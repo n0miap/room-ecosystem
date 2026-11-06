@@ -24,7 +24,6 @@ const long  gmtOffset_sec = 7 * 3600;
 const int   daylightOffset_sec = 0;
 
 // --- CẤU HÌNH IP TĨNH (STATIC IP) ---
-// (Lưu ý: Thay đổi các con số cho đúng với dải IP của Router nhà ông)
 inline IPAddress local_IP(192, 168, 100, 145);   // IP cố định muốn gán cho ESP32
 inline IPAddress gateway(192, 168, 100, 1);     // Địa chỉ IP của Router / Modem
 inline IPAddress subnet(255, 255, 255, 0);   // Subnet Mask chuẩn
@@ -32,6 +31,7 @@ inline IPAddress primaryDNS(8, 8, 8, 8);     // DNS Google
 inline IPAddress secondaryDNS(1, 1, 1, 1);   // DNS Cloudflare
 
 // --- I2C & PINOUT ---
+#define USE_GESTURE_SENSOR true // Đặt thành false nếu không cắm hoặc muốn tắt hoàn toàn cảm biến cử chỉ
 #define SDA_PIN 8
 #define SCL_PIN 9
 #define LED_PIN 10   
@@ -39,7 +39,15 @@ inline IPAddress secondaryDNS(1, 1, 1, 1);   // DNS Cloudflare
 
 // --- ĐỘ SÁNG MA TRẬN ---
 const uint8_t DAY_BRIGHTNESS = 30;   
-uint8_t nightBrightness      = 5;    
+uint8_t nightBrightness      = 10; // Đêm vẫn sáng dịu mắt (khi bật)
+
+// --- QUẢN LÝ NGUỒN MÀN HÌNH (GESTURE ƯU TIÊN CAO HƠN AUTOSLEEP) ---
+enum ScreenPowerState {
+  SCREEN_AUTO,      // Tự động theo giờ (0h - 6h tự động ngủ)
+  SCREEN_FORCE_ON,  // Cử chỉ ép BẬT -> Ưu tiên cao nhất, ghi đè AutoSleep (nửa đêm vẫn bật sáng)!
+  SCREEN_FORCE_OFF  // Cử chỉ ép TẮT -> Tắt màn hình
+};
+inline volatile ScreenPowerState screenPowerMode = SCREEN_AUTO;
 
 // --- OBJECTS TOÀN CỤC ---
 Adafruit_NeoMatrix matrix = Adafruit_NeoMatrix(
@@ -56,7 +64,7 @@ paj7620 gestureSensor;
 
 // --- BIẾN TRẠNG THÁI DÙNG CHUNG ---
 volatile bool isScreenOffByGesture = false; 
-volatile int standbyTheme = 0; // 0: Dashboard, 1: Fire, 2: Matrix Rain, 3: Ocean Waves, 4: Nyan Cat
+volatile int standbyTheme = 0; // 0: Dashboard, 1: Fire, 2: Matrix Rain, 3: Ocean Waves, 4: Nyan Cat, 5: Birthday Cake 19
 bool isPajOK = false;
 
 String currentTrack    = "";
@@ -89,12 +97,41 @@ inline bool getFastLocalTime(struct tm * timeinfo) {
 }
 
 inline void checkAutoBrightness() {
+  if (screenPowerMode == SCREEN_FORCE_OFF) {
+    matrix.setBrightness(0);
+    return;
+  }
+
   struct tm timeinfo;
-  if (!getFastLocalTime(&timeinfo)) return;
+  if (!getFastLocalTime(&timeinfo)) {
+    matrix.setBrightness(DAY_BRIGHTNESS);
+    return;
+  }
+
   int hour = timeinfo.tm_hour;
-  if (hour >= 0 && hour < 6) matrix.setBrightness(0);
-  else if (hour >= 21) matrix.setBrightness(nightBrightness);
-  else matrix.setBrightness(DAY_BRIGHTNESS);
+
+  static int lastHour = -1;
+  if (hour != lastHour) {
+    // Chuyển sang ngày mới (6h sáng) hoặc bắt đầu giờ ngủ đêm (0h) -> Reset về SCREEN_AUTO
+    if (hour == 6 || hour == 0) {
+      screenPowerMode = SCREEN_AUTO;
+    }
+    lastHour = hour;
+  }
+
+  // Nếu ở chế độ AUTO và đang trong giờ ngủ (0h - 6h) -> Tắt độ sáng
+  if (screenPowerMode == SCREEN_AUTO && (hour >= 0 && hour < 6)) {
+    matrix.setBrightness(0);
+    return;
+  }
+
+  // Khi màn hình thức (kể cả ban đêm do Gesture ép BẬT):
+  // Ban đêm (từ 21h đến 6h sáng) dùng nightBrightness (10), ban ngày dùng DAY_BRIGHTNESS (30)
+  if (hour >= 21 || hour < 6) {
+    matrix.setBrightness(nightBrightness);
+  } else {
+    matrix.setBrightness(DAY_BRIGHTNESS);
+  }
 }
 
 #endif

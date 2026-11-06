@@ -67,13 +67,24 @@ void loop() {
     lastRenderTime = now;
     checkAutoBrightness();
 
-    if (isScreenOffByGesture) { matrix.fillScreen(0); matrix.show(); return; }
-
-    struct tm timeinfo;
-    if (getFastLocalTime(&timeinfo) && (timeinfo.tm_hour >= 0 && timeinfo.tm_hour < 6)) {
-      matrix.fillScreen(0); matrix.show(); return; 
+    // 1. Gesture ép TẮT (ưu tiên tuyệt đối) -> Tắt màn hình
+    if (screenPowerMode == SCREEN_FORCE_OFF) {
+      matrix.fillScreen(0);
+      matrix.show();
+      return;
     }
 
+    // 2. Chế độ SCREEN_AUTO: Tự động ngủ từ 0h đến 6h sáng
+    if (screenPowerMode == SCREEN_AUTO) {
+      struct tm timeinfo;
+      if (getFastLocalTime(&timeinfo) && (timeinfo.tm_hour >= 0 && timeinfo.tm_hour < 6)) {
+        matrix.fillScreen(0);
+        matrix.show();
+        return;
+      }
+    }
+
+    // 3. Nếu screenPowerMode == SCREEN_FORCE_ON: Bỏ qua AutoSleep và vẽ bình thường!
     if (currentState == STATE_VISUALIZER) renderVisualizerFrame();
     else renderStandbyThemeManager();
   }
