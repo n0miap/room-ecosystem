@@ -558,43 +558,32 @@ void loop() {
               drawFftControlTab();
               break;
 
-            // --- TAB 4: TRÌNH CHỈNH SỬA 5 NÚT BẤM (BUTTON EDITOR) ---
-            case ACT_ED_SUBTAB_BEDLIGHT:
-              editorSubTab = 0;
-              editorTabDirtyRedraw = true;
-              drawButtonEditorTab();
-              break;
-
-            case ACT_ED_SUBTAB_FFT:
-              editorSubTab = 1;
-              editorTabDirtyRedraw = true;
-              drawButtonEditorTab();
-              break;
-
-            case ACT_ED_SAVE:
-              saveButtonSlotsToNVS();
-              editorSaveBannerUntilMs = now + 2000;
-              editorTabDirtyRedraw = true;
-              drawButtonEditorTab();
-              break;
-
-            case ACT_ED_BACK:
+            // --- TAB 4: CÀI ĐẶT & HỌC MÃ PHÍM REMOTE IR ---
+            case ACT_IR_BACK:
               currentTab = 0;
               resetDashboardCache();
               break;
 
-            case ACT_ED_SELECT_SLOT:
-              if (param >= 0 && param < 5) {
-                selectedEditorSlot = param;
-                drawButtonEditorTab();
-              }
+            case ACT_IR_RESET:
+              resetIrKeysToDefault();
+              editorSaveBannerUntilMs = 0;
+              lastLearnFeedbackMs = 0;
+              editorTabDirtyRedraw = true;
+              drawRemoteSetupTab();
               break;
 
-            case ACT_ED_ASSIGN_ACTION:
-              if (selectedEditorSlot >= 0 && selectedEditorSlot < 5 && param >= 1 && param <= 23) {
-                dashboardSlots[selectedEditorSlot] = (ButtonActionId)param;
-                executeAction((ButtonActionId)param);
-                drawButtonEditorTab();
+            case ACT_IR_SAVE:
+              saveIrKeysToNVS();
+              editorSaveBannerUntilMs = now + 2500;
+              editorTabDirtyRedraw = true;
+              drawRemoteSetupTab();
+              break;
+
+            case ACT_IR_SELECT_KEY:
+              if (param >= 0 && param < TOTAL_IR_KEYS) {
+                selectedIrKeyIndex = param;
+                editorTabDirtyRedraw = true;
+                drawRemoteSetupTab();
               }
               break;
 
@@ -616,29 +605,62 @@ void loop() {
     }
   }
 
-  // 3. Xử lý Remote IR
+  // 3. Xử lý Remote IR (Học mã khi ở Tab 4, Thực thi hành động khi ở các Tab khác)
   if (IrReceiver.decode()) {
     unsigned long irCode = IrReceiver.decodedIRData.decodedRawData;
     if (irCode > 0 && (now - lastIrProcessed > 150)) {
       lastIrProcessed = now;
       wakeScreen();
-      setRgb(0, 40, 0);
 
-      if (irCode == CODE_POWER_BTN) {
-        if (targetBrightness > 0) setTargetBrightness(0, true);
-        else turnOnLightOnly(true);
-      } else if (irCode == CODE_QUAT_0) {
-        toggleFan(true);
-      } else if (irCode == CODE_QUAT_1) {
-        setFan(true, true);
-      } else if (irCode == CODE_NGU) {
-        setTargetBrightness(settings.nightModeBr, true);
-      } else if (irCode == CODE_TANG) {
-        changeBrightness(STEP_IR);
-      } else if (irCode == CODE_GIAM) {
-        changeBrightness(-STEP_IR);
-      } else if (irCode == CODE_EXIT) {
-        systemTurnOFF(true);
+      if (currentTab == 4) {
+        // --- CHẾ ĐỘ HỌC PHÍM REMOTE TẠI TAB 4 ---
+        irKeys[selectedIrKeyIndex].code = (uint32_t)irCode;
+        saveIrKeysToNVS();
+        lastLearnedCode = (uint32_t)irCode;
+        lastLearnedKeyIndex = selectedIrKeyIndex;
+        lastLearnFeedbackMs = now;
+        Serial.printf("[IR LEARN] Phim %d (%s) -> Ma: 0x%08X\n",
+                      selectedIrKeyIndex + 1, irKeys[selectedIrKeyIndex].label, (unsigned int)irCode);
+
+        // Nháy LED RGB onboard xanh lá báo hiệu đã nhận mã
+        setRgb(0, 80, 20);
+
+        // Tự động chuyển con trỏ sang phím tiếp theo để học liên tục cực nhanh
+        selectedIrKeyIndex = (selectedIrKeyIndex + 1) % TOTAL_IR_KEYS;
+        editorTabDirtyRedraw = true;
+        drawRemoteSetupTab();
+      } else {
+        // --- CHẾ ĐỘ ĐIỀU KHIỂN BÌNH THƯỜNG ---
+        setRgb(0, 40, 0);
+        bool matched = false;
+
+        // 1. Kiểm tra đối chiếu với danh sách phím trong cấu hình NVS
+        for (int i = 0; i < TOTAL_IR_KEYS; i++) {
+          if (irKeys[i].code != 0 && irKeys[i].code == irCode) {
+            executeAction(irKeys[i].actionId);
+            matched = true;
+            break;
+          }
+        }
+
+        // 2. Dự phòng đối chiếu mã gốc mặc định (nếu chưa học phím mới)
+        if (!matched) {
+          if (irCode == CODE_POWER_BTN) {
+            executeAction(ACT_ID_LAMP_TOGGLE);
+          } else if (irCode == CODE_QUAT_0) {
+            executeAction(ACT_ID_FAN_TOGGLE);
+          } else if (irCode == CODE_QUAT_1) {
+            executeAction(ACT_ID_FAN_ON);
+          } else if (irCode == CODE_NGU) {
+            executeAction(ACT_ID_NIGHT_MODE);
+          } else if (irCode == CODE_TANG) {
+            executeAction(ACT_ID_LAMP_PLUS);
+          } else if (irCode == CODE_GIAM) {
+            executeAction(ACT_ID_LAMP_MINUS);
+          } else if (irCode == CODE_EXIT) {
+            executeAction(ACT_ID_OFF_ALL);
+          }
+        }
       }
     }
     IrReceiver.resume();
@@ -710,10 +732,12 @@ void loop() {
       drawFftControlTab();
     }
   } else if (currentTab == 4) {
-    // Tab 4: Trình biên tập 5 nút bấm (vẽ khi dirty hoặc đang hiện banner lưu)
-    if (editorTabDirtyRedraw || (editorSaveBannerUntilMs > 0 && now < editorSaveBannerUntilMs + 100)) {
+    // Tab 4: Cài đặt phím Remote IR (vẽ khi dirty hoặc đang hiện banner lưu / học phím)
+    if (editorTabDirtyRedraw || 
+        (editorSaveBannerUntilMs > 0 && now < editorSaveBannerUntilMs + 100) ||
+        (lastLearnFeedbackMs > 0 && now < lastLearnFeedbackMs + 2200)) {
       lastUIDrawTime = now;
-      drawButtonEditorTab();
+      drawRemoteSetupTab();
     }
   } else if (now - lastUIDrawTime >= 250) {
     lastUIDrawTime = now;

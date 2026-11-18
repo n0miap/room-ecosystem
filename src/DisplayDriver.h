@@ -332,7 +332,7 @@ struct DashboardCache {
 };
 
 inline DashboardCache uiCache;
-inline int currentTab = 0;          // 0: Dashboard, 1: Cài đặt NVS, 2: GIF Screensaver, 3: FFT Control, 4: Button Editor
+inline int currentTab = 0;          // 0: Dashboard, 1: Cài đặt NVS, 2: GIF Screensaver, 3: FFT Control, 4: Cài đặt Phím Remote
 inline int selectedSettingRow = 0;  // Dòng đang chọn trên Tab Cài đặt (0..4)
 inline bool settingsDirtyRedraw = true;
 inline bool fftTabDirtyRedraw = true;
@@ -340,8 +340,13 @@ inline bool editorTabDirtyRedraw = true;
 inline unsigned long saveBannerUntilMs = 0;
 inline unsigned long editorSaveBannerUntilMs = 0;
 
-inline int editorSubTab = 0;        // 0: BEDLIGHT, 1: LED FFT
-inline int selectedEditorSlot = 0;  // 0..4 (5 Ô nút đáy trên Dashboard)
+inline int selectedIrKeyIndex = 0;       // 0..9 (Phím Remote đang chọn để học mã HEX)
+inline uint32_t lastLearnedCode = 0;     // Mã vừa học được
+inline int lastLearnedKeyIndex = -1;     // Vị trí vừa học
+inline unsigned long lastLearnFeedbackMs = 0;
+
+inline int editorSubTab = 0;        // 0: BEDLIGHT, 1: LED FFT (dự phòng)
+inline int selectedEditorSlot = 0;  // 0..4 (dự phòng)
 
 // Cấu trúc mô tả hành động nút bấm
 struct ActionDesc {
@@ -1012,12 +1017,12 @@ inline void drawFftControlTab() {
 }
 
 // -----------------------------------------------------------------------------
-// VẼ TAB 4: TRÌNH CHỈNH SỬA NÚT BẤM (BUTTON EDITOR) & GÁN CHO 5 Ô DASHBOARD
+// VẼ TAB 4: CÀI ĐẶT & HỌC MÃ PHÍM REMOTE HỒNG NGOẠI (IR REMOTE SETUP)
 // -----------------------------------------------------------------------------
-inline void drawButtonEditorTab() {
-  const uint16_t topBg  = lcd.color565(20, 24, 36);
-  const uint16_t cardBg = lcd.color565(16, 20, 26);
-  const uint16_t border = lcd.color565(60, 70, 85);
+inline void drawRemoteSetupTab() {
+  unsigned long now = millis();
+  const uint16_t topBg  = lcd.color565(18, 24, 34);
+  const uint16_t cardBg = lcd.color565(12, 16, 24);
 
   if (editorTabDirtyRedraw) {
     lcd.fillScreen(TFT_BLACK);
@@ -1026,115 +1031,95 @@ inline void drawButtonEditorTab() {
     lcd.fillRect(0, 0, 320, 30, topBg);
     lcd.drawFastHLine(0, 30, 320, TFT_CYAN);
 
-    // Tab 1: BEDLIGHT
-    uint16_t tab1Bg = (editorSubTab == 0) ? lcd.color565(25, 120, 160) : lcd.color565(35, 45, 55);
-    lcd.fillRoundRect(4, 3, 92, 24, 4, tab1Bg);
-    lcd.drawRoundRect(4, 3, 92, 24, 4, (editorSubTab == 0) ? TFT_YELLOW : TFT_WHITE);
+    // Nút [ < VE DASHBOARD ]
+    lcd.fillRoundRect(4, 3, 106, 24, 4, lcd.color565(35, 45, 60));
+    lcd.drawRoundRect(4, 3, 106, 24, 4, TFT_WHITE);
     lcd.setTextSize(1);
-    lcd.setTextColor(TFT_WHITE, tab1Bg);
-    lcd.drawCenterString("1. BEDLIGHT", 50, 11);
+    lcd.setTextColor(TFT_WHITE);
+    lcd.drawCenterString("< DASHBOARD", 57, 11);
 
-    // Tab 2: LED FFT
-    uint16_t tab2Bg = (editorSubTab == 1) ? lcd.color565(25, 120, 160) : lcd.color565(35, 45, 55);
-    lcd.fillRoundRect(100, 3, 82, 24, 4, tab2Bg);
-    lcd.drawRoundRect(100, 3, 82, 24, 4, (editorSubTab == 1) ? TFT_YELLOW : TFT_WHITE);
-    lcd.setTextColor(TFT_WHITE, tab2Bg);
-    lcd.drawCenterString("2. LED FFT", 141, 11);
+    // Tiêu đề
+    lcd.setTextColor(TFT_CYAN);
+    lcd.drawCenterString("CAI DAT PHIM IR", 164, 11);
+
+    // Nút [ RESET ]
+    lcd.fillRoundRect(218, 3, 46, 24, 4, lcd.color565(150, 35, 35));
+    lcd.drawRoundRect(218, 3, 46, 24, 4, TFT_WHITE);
+    lcd.setTextColor(TFT_WHITE);
+    lcd.drawCenterString("RESET", 241, 11);
 
     // Nút [ LUU ]
-    lcd.fillRoundRect(186, 3, 62, 24, 4, lcd.color565(25, 140, 50));
-    lcd.drawRoundRect(186, 3, 62, 24, 4, TFT_GREEN);
+    lcd.fillRoundRect(268, 3, 48, 24, 4, lcd.color565(25, 140, 50));
+    lcd.drawRoundRect(268, 3, 48, 24, 4, TFT_GREEN);
     lcd.setTextColor(TFT_WHITE);
-    lcd.drawCenterString("LUU", 217, 11);
+    lcd.drawCenterString("LUU", 292, 11);
 
-    // Nút [ XONG ]
-    lcd.fillRoundRect(254, 3, 62, 24, 4, lcd.color565(170, 40, 40));
-    lcd.drawRoundRect(254, 3, 62, 24, 4, TFT_WHITE);
-    lcd.drawCenterString("XONG", 285, 11);
-
-    // 2. HÀNG CHỌN 5 Ô DASHBOARD (Y = 32..64)
-    lcd.fillRect(0, 32, 320, 34, cardBg);
-    lcd.drawFastHLine(0, 65, 320, border);
-
-    for (int s = 0; s < 5; s++) {
-      int sx = 6 + s * 62;
-      bool isSel = (s == selectedEditorSlot);
-      uint16_t slotBg = isSel ? lcd.color565(40, 75, 115) : lcd.color565(25, 30, 40);
-      lcd.fillRoundRect(sx, 34, 58, 28, 4, slotBg);
-      lcd.drawRoundRect(sx, 34, 58, 28, 4, isSel ? TFT_YELLOW : lcd.color565(70, 80, 95));
-      if (isSel) lcd.drawRoundRect(sx + 1, 35, 56, 26, TFT_YELLOW);
-
-      char oLabel[8];
-      snprintf(oLabel, sizeof(oLabel), "O %d", s + 1);
-      lcd.setTextSize(1);
-      lcd.setTextColor(isSel ? TFT_YELLOW : TFT_LIGHTGRAY, slotBg);
-      lcd.drawCenterString(oLabel, sx + 29, 37);
-
-      ActionDesc d = getActionDesc(dashboardSlots[s]);
-      lcd.setTextColor(TFT_WHITE, slotBg);
-      lcd.drawCenterString(d.shortName, sx + 29, 49);
+    // 2. DÒNG THÔNG BÁO / HƯỚNG DẪN (Y = 32..49)
+    lcd.fillRect(0, 32, 320, 18, cardBg);
+    lcd.drawFastHLine(0, 50, 320, lcd.color565(40, 50, 65));
+    lcd.setTextSize(1);
+    if (editorSaveBannerUntilMs > 0 && now < editorSaveBannerUntilMs) {
+      lcd.setTextColor(TFT_GREEN, cardBg);
+      lcd.drawCenterString(">>> DA LUU 10 PHIM REMOTE VAO FLASH! <<<", 160, 37);
+    } else if (lastLearnFeedbackMs > 0 && (now - lastLearnFeedbackMs < 2200) && lastLearnedKeyIndex >= 0) {
+      lcd.setTextColor(TFT_YELLOW, cardBg);
+      char fMsg[64];
+      snprintf(fMsg, sizeof(fMsg), "DA HOC PHIM %d: 0x%08X (THANH CONG!)", lastLearnedKeyIndex + 1, (unsigned int)lastLearnedCode);
+      lcd.drawCenterString(fMsg, 160, 37);
+    } else {
+      lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
+      lcd.drawCenterString("Cham o can set roi bam nut tren Remote IR", 160, 37);
     }
 
-    // 3. LƯỚI NÚT CHỨC NĂNG (Y = 68..236)
-    if (editorSubTab == 0) {
-      // 9 Nút Bedlight (3 cột x 3 dòng)
-      const uint8_t bActions[9] = {
-        ACT_ID_LAMP_TOGGLE, ACT_ID_FAN_TOGGLE,  ACT_ID_NIGHT_MODE,
-        ACT_ID_LAMP_MINUS,  ACT_ID_LAMP_PLUS,   ACT_ID_LAMP_MAX,
-        ACT_ID_OFF_ALL,     ACT_ID_OPEN_GIF,    ACT_ID_SD_TOGGLE
-      };
+    // 3. LƯỚI 10 Ô PHÍM (2 cột x 5 dòng, Y = 52..234)
+    for (int i = 0; i < TOTAL_IR_KEYS; i++) {
+      int col = (i >= 5) ? 1 : 0;
+      int row = (i >= 5) ? (i - 5) : i;
+      int bx = (col == 0) ? 4 : 162;
+      int by = 53 + row * 36;
+      int bw = 154;
+      int bh = 33;
 
-      for (int i = 0; i < 9; i++) {
-        int c = i % 3;
-        int r = i / 3;
-        int bx = 6 + c * 104;
-        int by = 68 + r * 56;
-        ActionDesc d = getActionDesc(bActions[i]);
+      bool isSelected = (i == selectedIrKeyIndex);
+      bool isJustLearned = (i == lastLearnedKeyIndex && (now - lastLearnFeedbackMs < 1800));
 
-        lcd.fillRoundRect(bx, by, 100, 52, 5, d.color);
-        lcd.drawRoundRect(bx, by, 100, 52, 5, TFT_WHITE);
-        lcd.setTextSize(1);
-        lcd.setTextColor(TFT_WHITE, d.color);
-        lcd.drawCenterString(d.l1, bx + 50, by + 14);
-        lcd.drawCenterString(d.l2, bx + 50, by + 30);
+      uint16_t boxBg = isJustLearned ? lcd.color565(15, 80, 35) :
+                       (isSelected ? lcd.color565(20, 60, 100) : lcd.color565(22, 28, 38));
+      uint16_t boxBorder = isJustLearned ? TFT_GREEN :
+                           (isSelected ? TFT_YELLOW : lcd.color565(55, 65, 80));
+
+      lcd.fillRoundRect(bx, by, bw, bh, 4, boxBg);
+      lcd.drawRoundRect(bx, by, bw, bh, 4, boxBorder);
+      if (isSelected || isJustLearned) {
+        lcd.drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, boxBorder);
       }
-    } else {
-      // 14 Nút LED FFT (3 cột x 5 dòng)
-      const uint8_t fftActions[14] = {
-        ACT_ID_FFT_POWER,      ACT_ID_FFT_AUTO,       ACT_ID_FFT_BR_UP,
-        ACT_ID_FFT_BR_DOWN,    ACT_ID_FFT_SPD_UP,     ACT_ID_FFT_SPD_DOWN,
-        ACT_ID_FFT_THEME_PREV, ACT_ID_FFT_THEME_NEXT, ACT_ID_FFT_THEME_0,
-        ACT_ID_FFT_THEME_1,    ACT_ID_FFT_THEME_2,    ACT_ID_FFT_THEME_3,
-        ACT_ID_FFT_THEME_4,    ACT_ID_FFT_THEME_5
-      };
 
-      for (int i = 0; i < 14; i++) {
-        int c = i % 3;
-        int r = i / 3;
-        int bx = 6 + c * 104;
-        int by = 68 + r * 34;
-        ActionDesc d = getActionDesc(fftActions[i]);
+      // Dòng 1: Tên phím
+      lcd.setTextSize(1);
+      lcd.setTextColor(isSelected ? TFT_YELLOW : TFT_WHITE, boxBg);
+      lcd.drawString(irKeys[i].label, bx + 6, by + 4);
 
-        lcd.fillRoundRect(bx, by, 100, 30, 4, d.color);
-        lcd.drawRoundRect(bx, by, 100, 30, 4, TFT_WHITE);
-        lcd.setTextSize(1);
-        lcd.setTextColor(TFT_WHITE, d.color);
-        char btnText[32];
-        snprintf(btnText, sizeof(btnText), "%s %s", d.l1, d.l2);
-        lcd.drawCenterString(btnText, bx + 50, by + 11);
+      // Dòng 2: Mã HEX hoặc trạng thái
+      char codeBuf[28];
+      if (isSelected) {
+        snprintf(codeBuf, sizeof(codeBuf), "0x%08X [HOC...]", (unsigned int)irKeys[i].code);
+        lcd.setTextColor(TFT_CYAN, boxBg);
+      } else if (irKeys[i].code != 0) {
+        snprintf(codeBuf, sizeof(codeBuf), "HEX: 0x%08X", (unsigned int)irKeys[i].code);
+        lcd.setTextColor(lcd.color565(175, 195, 215), boxBg);
+      } else {
+        snprintf(codeBuf, sizeof(codeBuf), "[Chua cai dat]");
+        lcd.setTextColor(TFT_DARKGRAY, boxBg);
       }
+      lcd.drawString(codeBuf, bx + 6, by + 18);
     }
 
     editorTabDirtyRedraw = false;
   }
+}
 
-  // Banner thông báo "DA LUU FLASH!"
-  if (millis() < editorSaveBannerUntilMs) {
-    lcd.fillRect(180, 4, 136, 22, topBg);
-    lcd.setTextSize(1);
-    lcd.setTextColor(TFT_GREEN, topBg);
-    lcd.drawCenterString("DA LUU FLASH!", 248, 11);
-  }
+inline void drawButtonEditorTab() {
+  drawRemoteSetupTab();
 }
 
 // =============================================================================
@@ -1179,13 +1164,18 @@ enum TouchAction {
   ACT_FFT_THEME_NEXT     = 40,
   ACT_FFT_SELECT_THEME   = 41,    // param: theme (0..5)
 
-  // Tab 4: Button Editor
+  // Tab 4: Cài đặt Phím Remote IR
+  ACT_IR_BACK            = 50,
+  ACT_IR_RESET           = 51,
+  ACT_IR_SAVE            = 52,
+  ACT_IR_SELECT_KEY      = 53, // param: keyIndex (0..9)
+  // Alias giữ tương thích mã nguồn cũ
   ACT_ED_SUBTAB_BEDLIGHT = 50,
   ACT_ED_SUBTAB_FFT      = 51,
   ACT_ED_SAVE            = 52,
   ACT_ED_BACK            = 53,
-  ACT_ED_SELECT_SLOT     = 54,    // param: slot (0..4)
-  ACT_ED_ASSIGN_ACTION   = 55     // param: actionId (1..23)
+  ACT_ED_SELECT_SLOT     = 54,
+  ACT_ED_ASSIGN_ACTION   = 55
 };
 
 inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = nullptr) {
@@ -1278,55 +1268,21 @@ inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = null
       }
     }
   } else if (currentTab == 4) {
-    // TAB 4: TRÌNH CHỈNH SỬA NÚT BẤM (BUTTON EDITOR)
-    if (y <= 32) {
-      if (x >= 4   && x <= 96)  return ACT_ED_SUBTAB_BEDLIGHT;
-      if (x >= 98  && x <= 182) return ACT_ED_SUBTAB_FFT;
-      if (x >= 184 && x <= 250) return ACT_ED_SAVE;
-      if (x >= 252 && x <= 318) return ACT_ED_BACK;
+    // TAB 4: CÀI ĐẶT PHÍM REMOTE IR (IR SETUP)
+    if (y <= 30) {
+      if (x <= 112) return ACT_IR_BACK;
+      if (x >= 216 && x <= 265) return ACT_IR_RESET;
+      if (x >= 266) return ACT_IR_SAVE;
     }
-    // Hàng 5 Slot (Y = 32..66)
-    if (y >= 32 && y <= 66) {
-      int s = (x - 6) / 62;
-      if (s >= 0 && s < 5) {
-        if (outParam) *outParam = s;
-        return ACT_ED_SELECT_SLOT;
-      }
-    }
-    // Lưới các nút hành động (Y >= 68 && Y <= 238)
-    if (y >= 68 && y <= 238) {
-      int col = (x - 6) / 104;
-      if (col >= 0 && col < 3) {
-        if (editorSubTab == 0) {
-          int row = (y - 68) / 56;
-          if (row >= 0 && row < 3) {
-            int idx = row * 3 + col;
-            const uint8_t bActions[9] = {
-              ACT_ID_LAMP_TOGGLE, ACT_ID_FAN_TOGGLE,  ACT_ID_NIGHT_MODE,
-              ACT_ID_LAMP_MINUS,  ACT_ID_LAMP_PLUS,   ACT_ID_LAMP_MAX,
-              ACT_ID_OFF_ALL,     ACT_ID_OPEN_GIF,    ACT_ID_SD_TOGGLE
-            };
-            if (idx < 9) {
-              if (outParam) *outParam = bActions[idx];
-              return ACT_ED_ASSIGN_ACTION;
-            }
-          }
-        } else {
-          int row = (y - 68) / 34;
-          if (row >= 0 && row < 5) {
-            int idx = row * 3 + col;
-            const uint8_t fftActions[14] = {
-              ACT_ID_FFT_POWER,      ACT_ID_FFT_AUTO,       ACT_ID_FFT_BR_UP,
-              ACT_ID_FFT_BR_DOWN,    ACT_ID_FFT_SPD_UP,     ACT_ID_FFT_SPD_DOWN,
-              ACT_ID_FFT_THEME_PREV, ACT_ID_FFT_THEME_NEXT, ACT_ID_FFT_THEME_0,
-              ACT_ID_FFT_THEME_1,    ACT_ID_FFT_THEME_2,    ACT_ID_FFT_THEME_3,
-              ACT_ID_FFT_THEME_4,    ACT_ID_FFT_THEME_5
-            };
-            if (idx < 14) {
-              if (outParam) *outParam = fftActions[idx];
-              return ACT_ED_ASSIGN_ACTION;
-            }
-          }
+    // Lưới 10 ô phím (2 cột x 5 dòng, Y = 52..234)
+    if (y >= 52 && y <= 234) {
+      int col = (x < 160) ? 0 : 1;
+      int row = (y - 53) / 36;
+      if (row >= 0 && row < 5) {
+        int idx = (col == 0) ? row : (5 + row);
+        if (idx >= 0 && idx < TOTAL_IR_KEYS) {
+          if (outParam) *outParam = idx;
+          return ACT_IR_SELECT_KEY;
         }
       }
     }

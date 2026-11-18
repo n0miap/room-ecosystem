@@ -106,7 +106,7 @@ struct SystemSettings {
 };
 
 // =============================================================================
-// --- 5. MÃ REMOTE HỒNG NGOẠI (IR) ---
+// --- 5. MÃ REMOTE HỒNG NGOẠI (IR) GỐC ---
 // =============================================================================
 inline const unsigned long CODE_POWER_BTN = 0xFD020707; // Toggle Bật / Tắt Đèn
 inline const unsigned long CODE_TANG      = 0xF8070707; // Tăng sáng
@@ -175,7 +175,8 @@ enum ButtonActionId : uint8_t {
   ACT_ID_FFT_THEME_2    = 20, // Bật Theme 2: Rain (Mưa)
   ACT_ID_FFT_THEME_3    = 21, // Bật Theme 3: Ocean Waves (Sóng)
   ACT_ID_FFT_THEME_4    = 22, // Bật Theme 4: Nyan Cat
-  ACT_ID_FFT_THEME_5    = 23  // Bật Theme 5: Birthday Cake 19
+  ACT_ID_FFT_THEME_5    = 23, // Bật Theme 5: Birthday Cake 19
+  ACT_ID_FAN_ON         = 24  // Bật Quạt ON
 };
 
 // 5 Ô Nút Bấm tùy biến ở đáy màn hình chính Dashboard (Mặc định: ĐÈN, QUẠT, ĐÊM, -, +)
@@ -185,6 +186,31 @@ inline uint8_t dashboardSlots[5] = {
   ACT_ID_NIGHT_MODE,  // Slot 2: ĐÊM
   ACT_ID_LAMP_MINUS,  // Slot 3: -
   ACT_ID_LAMP_PLUS    // Slot 4: +
+};
+
+// =============================================================================
+// --- 8. CẤU HÌNH BẢNG PHÍM REMOTE IR HỌC MÃ (10 PHÍM) ---
+// =============================================================================
+#define TOTAL_IR_KEYS 10
+
+struct IrKeyItem {
+  char label[20];
+  uint32_t defaultCode;
+  uint32_t code;
+  uint8_t actionId;
+};
+
+inline IrKeyItem irKeys[TOTAL_IR_KEYS] = {
+  {"1. BAT/TAT DEN",   CODE_POWER_BTN, CODE_POWER_BTN, ACT_ID_LAMP_TOGGLE},
+  {"2. TANG SANG (+)", CODE_TANG,      CODE_TANG,      ACT_ID_LAMP_PLUS},
+  {"3. GIAM SANG (-)", CODE_GIAM,      CODE_GIAM,      ACT_ID_LAMP_MINUS},
+  {"4. CHE DO NGU",    CODE_NGU,       CODE_NGU,       ACT_ID_NIGHT_MODE},
+  {"5. BAT/TAT QUAT",  CODE_QUAT_0,    CODE_QUAT_0,    ACT_ID_FAN_TOGGLE},
+  {"6. BAT QUAT ON",   CODE_QUAT_1,    CODE_QUAT_1,    ACT_ID_FAN_ON},
+  {"7. TAT TAT CA",    CODE_EXIT,      CODE_EXIT,      ACT_ID_OFF_ALL},
+  {"8. FFT BAT/TAT",   0x00000000,     0x00000000,     ACT_ID_FFT_POWER},
+  {"9. FFT DOI THEME", 0x00000000,     0x00000000,     ACT_ID_FFT_THEME_NEXT},
+  {"10. MAN HINH GIF", 0x00000000,     0x00000000,     ACT_ID_OPEN_GIF}
 };
 
 #endif

@@ -80,6 +80,14 @@ inline void loadSettingsFromNVS() {
     }
     if (valid) memcpy(dashboardSlots, loadedSlots, 5);
   }
+
+  uint32_t loadedIrCodes[TOTAL_IR_KEYS] = {0};
+  if (prefs.getBytes("irCodes", loadedIrCodes, sizeof(loadedIrCodes)) == sizeof(loadedIrCodes)) {
+    for (int i = 0; i < TOTAL_IR_KEYS; i++) {
+      irKeys[i].code = loadedIrCodes[i];
+    }
+    Serial.println("[NVS] Da tai bang ma Remote IR tu Flash!");
+  }
   prefs.end();
 
   Serial.printf("[NVS] Da tai cau hinh: MaxDist=%ucm, OffDelay=%us, NightBr=%u, Toi=%uh, Dem=%uh, Tat=%uh, Day=%uh\n",
@@ -106,6 +114,23 @@ inline void saveButtonSlotsToNVS() {
   prefs.putBytes("btnSlots", dashboardSlots, 5);
   prefs.end();
   Serial.println("[NVS] Da luu 5 Nut Bam Dashboard vao Flash!");
+}
+
+inline void saveIrKeysToNVS() {
+  prefs.begin("bedlight_cfg", false);
+  uint32_t codes[TOTAL_IR_KEYS];
+  for (int i = 0; i < TOTAL_IR_KEYS; i++) codes[i] = irKeys[i].code;
+  prefs.putBytes("irCodes", codes, sizeof(codes));
+  prefs.end();
+  Serial.println("[NVS] Da luu 10 ma phim Remote IR vao Flash!");
+}
+
+inline void resetIrKeysToDefault() {
+  for (int i = 0; i < TOTAL_IR_KEYS; i++) {
+    irKeys[i].code = irKeys[i].defaultCode;
+  }
+  saveIrKeysToNVS();
+  Serial.println("[NVS] Da khoi phuc ma phim Remote IR ve mac dinh!");
 }
 
 inline void resetSettingsToDefault() {
@@ -475,6 +500,10 @@ inline void executeAction(uint8_t actionId) {
 
     case ACT_ID_FAN_TOGGLE:
       toggleFan(true);
+      break;
+
+    case ACT_ID_FAN_ON:
+      setFan(true, true);
       break;
 
     case ACT_ID_NIGHT_MODE:
