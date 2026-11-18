@@ -558,14 +558,33 @@ void loop() {
               drawFftControlTab();
               break;
 
-            // --- TAB 4: CÀI ĐẶT & HỌC MÃ PHÍM REMOTE IR ---
+            // --- TAB 4: CÀI ĐẶT & HỌC MÃ PHÍM REMOTE IR (2 SUB-TAB: BEDLIGHT & FFT) ---
             case ACT_IR_BACK:
+              if (irHasUnsavedChanges) {
+                reloadIrKeysFromNVS();
+                irHasUnsavedChanges = false;
+              }
               currentTab = 0;
               resetDashboardCache();
               break;
 
+            case ACT_IR_SUBTAB_BEDLIGHT:
+              irSubTab = 0;
+              if (selectedIrKeyIndex >= 9) selectedIrKeyIndex = 0;
+              editorTabDirtyRedraw = true;
+              drawRemoteSetupTab();
+              break;
+
+            case ACT_IR_SUBTAB_FFT:
+              irSubTab = 1;
+              if (selectedIrKeyIndex < 9) selectedIrKeyIndex = 9;
+              editorTabDirtyRedraw = true;
+              drawRemoteSetupTab();
+              break;
+
             case ACT_IR_RESET:
               resetIrKeysToDefault();
+              irHasUnsavedChanges = true;
               editorSaveBannerUntilMs = 0;
               lastLearnFeedbackMs = 0;
               editorTabDirtyRedraw = true;
@@ -574,14 +593,32 @@ void loop() {
 
             case ACT_IR_SAVE:
               saveIrKeysToNVS();
+              irHasUnsavedChanges = false;
               editorSaveBannerUntilMs = now + 2500;
               editorTabDirtyRedraw = true;
               drawRemoteSetupTab();
               break;
 
+            case ACT_IR_CLEAR_KEY:
+              if (selectedIrKeyIndex >= 0 && selectedIrKeyIndex < TOTAL_IR_KEYS) {
+                irKeys[selectedIrKeyIndex].code = 0x00000000;
+                irHasUnsavedChanges = true;
+                lastLearnedCode = 0;
+                lastLearnedKeyIndex = selectedIrKeyIndex;
+                lastLearnFeedbackMs = now;
+                editorSaveBannerUntilMs = 0;
+                setRgb(40, 20, 0); // Nháy cam xác nhận
+                editorTabDirtyRedraw = true;
+                drawRemoteSetupTab();
+                Serial.printf("[IR CLEAR] Da xoa ma phim %d (%s) ve 0x00000000 (Chua luu Flash)\n",
+                              selectedIrKeyIndex + 1, irKeys[selectedIrKeyIndex].label);
+              }
+              break;
+
             case ACT_IR_SELECT_KEY:
               if (param >= 0 && param < TOTAL_IR_KEYS) {
                 selectedIrKeyIndex = param;
+                irSubTab = (param < 9) ? 0 : 1;
                 editorTabDirtyRedraw = true;
                 drawRemoteSetupTab();
               }
@@ -614,19 +651,24 @@ void loop() {
 
       if (currentTab == 4) {
         // --- CHẾ ĐỘ HỌC PHÍM REMOTE TẠI TAB 4 ---
+        // Lưu trên RAM, KHÔNG ghi Flash NVS ngay để tránh nhầm lẫn (chỉ ghi khi bấm [LUU])
         irKeys[selectedIrKeyIndex].code = (uint32_t)irCode;
-        saveIrKeysToNVS();
+        irHasUnsavedChanges = true;
         lastLearnedCode = (uint32_t)irCode;
         lastLearnedKeyIndex = selectedIrKeyIndex;
         lastLearnFeedbackMs = now;
-        Serial.printf("[IR LEARN] Phim %d (%s) -> Ma: 0x%08X\n",
+        Serial.printf("[IR LEARN] Phim %d (%s) -> Ma: 0x%08X (Chua luu Flash, hay bam [LUU])\n",
                       selectedIrKeyIndex + 1, irKeys[selectedIrKeyIndex].label, (unsigned int)irCode);
 
         // Nháy LED RGB onboard xanh lá báo hiệu đã nhận mã
         setRgb(0, 80, 20);
 
-        // Tự động chuyển con trỏ sang phím tiếp theo để học liên tục cực nhanh
-        selectedIrKeyIndex = (selectedIrKeyIndex + 1) % TOTAL_IR_KEYS;
+        // Tự động chuyển con trỏ sang phím tiếp theo trong cùng Sub-tab để học liên tục cực nhanh
+        if (irSubTab == 0) {
+          selectedIrKeyIndex = (selectedIrKeyIndex < 8) ? (selectedIrKeyIndex + 1) : 0;
+        } else {
+          selectedIrKeyIndex = (selectedIrKeyIndex < 23) ? (selectedIrKeyIndex + 1) : 9;
+        }
         editorTabDirtyRedraw = true;
         drawRemoteSetupTab();
       } else {

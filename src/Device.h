@@ -122,15 +122,26 @@ inline void saveIrKeysToNVS() {
   for (int i = 0; i < TOTAL_IR_KEYS; i++) codes[i] = irKeys[i].code;
   prefs.putBytes("irCodes", codes, sizeof(codes));
   prefs.end();
-  Serial.println("[NVS] Da luu 10 ma phim Remote IR vao Flash!");
+  Serial.println("[NVS] Da luu 24 ma phim Remote IR vao Flash!");
 }
 
 inline void resetIrKeysToDefault() {
   for (int i = 0; i < TOTAL_IR_KEYS; i++) {
     irKeys[i].code = irKeys[i].defaultCode;
   }
-  saveIrKeysToNVS();
-  Serial.println("[NVS] Da khoi phuc ma phim Remote IR ve mac dinh!");
+  Serial.println("[RAM] Da khoi phuc ma phim Remote IR ve mac dinh tren RAM (chua luu Flash)!");
+}
+
+inline void reloadIrKeysFromNVS() {
+  prefs.begin("bedlight_cfg", true);
+  uint32_t loadedIrCodes[TOTAL_IR_KEYS] = {0};
+  if (prefs.getBytes("irCodes", loadedIrCodes, sizeof(loadedIrCodes)) == sizeof(loadedIrCodes)) {
+    for (int i = 0; i < TOTAL_IR_KEYS; i++) {
+      irKeys[i].code = loadedIrCodes[i];
+    }
+    Serial.println("[NVS] Da huy thay doi, tai lai ma goc tu Flash!");
+  }
+  prefs.end();
 }
 
 inline void resetSettingsToDefault() {
@@ -507,7 +518,12 @@ inline void executeAction(uint8_t actionId) {
       break;
 
     case ACT_ID_NIGHT_MODE:
-      setTargetBrightness(settings.nightModeBr, true);
+      // Toggle giữa Chế độ Ngủ đêm và Đèn Max 100%
+      if (targetBrightness >= MAX_BRIGHTNESS - 15) {
+        setTargetBrightness(settings.nightModeBr, true);
+      } else {
+        setTargetBrightness(MAX_BRIGHTNESS, true);
+      }
       break;
 
     case ACT_ID_LAMP_MINUS:
@@ -606,6 +622,17 @@ inline void executeAction(uint8_t actionId) {
 
     case ACT_ID_FFT_THEME_5:
       sendFftCommand(CMD_SET_THEME, 5);
+      break;
+
+    case ACT_ID_FFT_NIGHT:
+      // Toggle giữa Độ sáng ngủ đêm (15) và Max sáng (255) cho FFT
+      if (fftManualBrightness >= 220) {
+        fftManualBrightness = 15;
+      } else {
+        fftManualBrightness = 255;
+      }
+      lastFftTelemetry.brightness255 = fftManualBrightness;
+      sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
       break;
   }
 }

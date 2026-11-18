@@ -153,7 +153,8 @@ enum ButtonActionId : uint8_t {
   // NHÓM 1: CHỨC NĂNG CỦA BEDLIGHT (1..9)
   ACT_ID_LAMP_TOGGLE    = 1,  // Bật / Tắt Đèn
   ACT_ID_FAN_TOGGLE     = 2,  // Bật / Tắt Quạt
-  ACT_ID_NIGHT_MODE     = 3,  // Chế độ Ngủ đêm
+  ACT_ID_NIGHT_MODE     = 3,  // Chế độ Ngủ đêm / Toggle Max (tương thích)
+  ACT_ID_LAMP_NIGHT_MAX = 3,  // Toggle Đèn: Ngủ đêm <-> Max 100%
   ACT_ID_LAMP_MINUS     = 4,  // Giảm sáng Đèn (-)
   ACT_ID_LAMP_PLUS      = 5,  // Tăng sáng Đèn (+)
   ACT_ID_LAMP_MAX       = 6,  // Bật Đèn Max 100%
@@ -161,7 +162,7 @@ enum ButtonActionId : uint8_t {
   ACT_ID_OPEN_GIF       = 8,  // Mở màn hình chờ GIF
   ACT_ID_SD_TOGGLE      = 9,  // Eject / Đọc lại thẻ SD
 
-  // NHÓM 2: CHỨC NĂNG ĐIỀU KHIỂN BẢNG LED FFT (10..23)
+  // NHÓM 2: CHỨC NĂNG ĐIỀU KHIỂN BẢNG LED FFT (10..25)
   ACT_ID_FFT_POWER      = 10, // Bật / Tắt bảng LED FFT
   ACT_ID_FFT_AUTO       = 11, // Bật chế độ Auto Sync
   ACT_ID_FFT_BR_UP      = 12, // Tăng độ sáng bảng LED
@@ -176,7 +177,8 @@ enum ButtonActionId : uint8_t {
   ACT_ID_FFT_THEME_3    = 21, // Bật Theme 3: Ocean Waves (Sóng)
   ACT_ID_FFT_THEME_4    = 22, // Bật Theme 4: Nyan Cat
   ACT_ID_FFT_THEME_5    = 23, // Bật Theme 5: Birthday Cake 19
-  ACT_ID_FAN_ON         = 24  // Bật Quạt ON
+  ACT_ID_FAN_ON         = 24, // Bật Quạt ON
+  ACT_ID_FFT_NIGHT      = 25  // Toggle Độ sáng ngủ <-> Max FFT
 };
 
 // 5 Ô Nút Bấm tùy biến ở đáy màn hình chính Dashboard (Mặc định: ĐÈN, QUẠT, ĐÊM, -, +)
@@ -189,9 +191,9 @@ inline uint8_t dashboardSlots[5] = {
 };
 
 // =============================================================================
-// --- 8. CẤU HÌNH BẢNG PHÍM REMOTE IR HỌC MÃ (10 PHÍM) ---
+// --- 8. CẤU HÌNH BẢNG PHÍM REMOTE IR HỌC MÃ (24 PHÍM: 9 BEDLIGHT + 15 FFT) ---
 // =============================================================================
-#define TOTAL_IR_KEYS 10
+#define TOTAL_IR_KEYS 24
 
 struct IrKeyItem {
   char label[20];
@@ -201,16 +203,33 @@ struct IrKeyItem {
 };
 
 inline IrKeyItem irKeys[TOTAL_IR_KEYS] = {
-  {"1. BAT/TAT DEN",   CODE_POWER_BTN, CODE_POWER_BTN, ACT_ID_LAMP_TOGGLE},
-  {"2. TANG SANG (+)", CODE_TANG,      CODE_TANG,      ACT_ID_LAMP_PLUS},
-  {"3. GIAM SANG (-)", CODE_GIAM,      CODE_GIAM,      ACT_ID_LAMP_MINUS},
-  {"4. CHE DO NGU",    CODE_NGU,       CODE_NGU,       ACT_ID_NIGHT_MODE},
-  {"5. BAT/TAT QUAT",  CODE_QUAT_0,    CODE_QUAT_0,    ACT_ID_FAN_TOGGLE},
-  {"6. BAT QUAT ON",   CODE_QUAT_1,    CODE_QUAT_1,    ACT_ID_FAN_ON},
-  {"7. TAT TAT CA",    CODE_EXIT,      CODE_EXIT,      ACT_ID_OFF_ALL},
-  {"8. FFT BAT/TAT",   0x00000000,     0x00000000,     ACT_ID_FFT_POWER},
-  {"9. FFT DOI THEME", 0x00000000,     0x00000000,     ACT_ID_FFT_THEME_NEXT},
-  {"10. MAN HINH GIF", 0x00000000,     0x00000000,     ACT_ID_OPEN_GIF}
+  // --- NHÓM 1: CÁC PHÍM ĐIỀU KHIỂN BEDLIGHT & MÀN HÌNH (INDEX 0..8) ---
+  {"1. BAT/TAT DEN",    CODE_POWER_BTN, CODE_POWER_BTN, ACT_ID_LAMP_TOGGLE},
+  {"2. TANG SANG (+)",  CODE_TANG,      CODE_TANG,      ACT_ID_LAMP_PLUS},
+  {"3. GIAM SANG (-)",  CODE_GIAM,      CODE_GIAM,      ACT_ID_LAMP_MINUS},
+  {"4. NGU/MAX TOGGLE", CODE_NGU,       CODE_NGU,       ACT_ID_LAMP_NIGHT_MAX},
+  {"5. BAT/TAT QUAT",   CODE_QUAT_0,    CODE_QUAT_0,    ACT_ID_FAN_TOGGLE},
+  {"6. BAT QUAT ON",    CODE_QUAT_1,    CODE_QUAT_1,    ACT_ID_FAN_ON},
+  {"7. TAT TAT CA",     CODE_EXIT,      CODE_EXIT,      ACT_ID_OFF_ALL},
+  {"8. MAN HINH GIF",   0x00000000,     0x00000000,     ACT_ID_OPEN_GIF},
+  {"9. THE NHO SD",     0x00000000,     0x00000000,     ACT_ID_SD_TOGGLE},
+
+  // --- NHÓM 2: CÁC PHÍM ĐIỀU KHIỂN BẢNG LED MATRIX FFT (INDEX 9..23) ---
+  {"FFT BAT/TAT",       0x00000000,     0x00000000,     ACT_ID_FFT_POWER},
+  {"FFT AUTO SYNC",     0x00000000,     0x00000000,     ACT_ID_FFT_AUTO},
+  {"FFT NGU/MAX TOG",   0x00000000,     0x00000000,     ACT_ID_FFT_NIGHT},
+  {"FFT TANG SANG",     0x00000000,     0x00000000,     ACT_ID_FFT_BR_UP},
+  {"FFT GIAM SANG",     0x00000000,     0x00000000,     ACT_ID_FFT_BR_DOWN},
+  {"FFT THEME PREV",    0x00000000,     0x00000000,     ACT_ID_FFT_THEME_PREV},
+  {"FFT TANG TOC",      0x00000000,     0x00000000,     ACT_ID_FFT_SPD_UP},
+  {"FFT GIAM TOC",      0x00000000,     0x00000000,     ACT_ID_FFT_SPD_DOWN},
+  {"FFT THEME NEXT",    0x00000000,     0x00000000,     ACT_ID_FFT_THEME_NEXT},
+  {"THEME 0: F1",       0x00000000,     0x00000000,     ACT_ID_FFT_THEME_0},
+  {"THEME 1: LUA",      0x00000000,     0x00000000,     ACT_ID_FFT_THEME_1},
+  {"THEME 2: MUA",      0x00000000,     0x00000000,     ACT_ID_FFT_THEME_2},
+  {"THEME 3: SONG",     0x00000000,     0x00000000,     ACT_ID_FFT_THEME_3},
+  {"THEME 4: NYAN",     0x00000000,     0x00000000,     ACT_ID_FFT_THEME_4},
+  {"THEME 5: CAKE",     0x00000000,     0x00000000,     ACT_ID_FFT_THEME_5}
 };
 
 #endif

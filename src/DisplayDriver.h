@@ -340,12 +340,14 @@ inline bool editorTabDirtyRedraw = true;
 inline unsigned long saveBannerUntilMs = 0;
 inline unsigned long editorSaveBannerUntilMs = 0;
 
-inline int selectedIrKeyIndex = 0;       // 0..9 (Phím Remote đang chọn để học mã HEX)
+inline int selectedIrKeyIndex = 0;       // 0..23 (Phím Remote đang chọn để học mã HEX)
 inline uint32_t lastLearnedCode = 0;     // Mã vừa học được
 inline int lastLearnedKeyIndex = -1;     // Vị trí vừa học
 inline unsigned long lastLearnFeedbackMs = 0;
+inline bool irHasUnsavedChanges = false; // Cờ kiểm tra có thay đổi mã IR chưa lưu Flash
 
-inline int editorSubTab = 0;        // 0: BEDLIGHT, 1: LED FFT (dự phòng)
+inline int irSubTab = 0;            // 0: 1. BEDLIGHT (0..8), 1: 2. LED FFT (9..23)
+inline int editorSubTab = 0;        // alias tương thích
 inline int selectedEditorSlot = 0;  // 0..4 (dự phòng)
 
 // Cấu trúc mô tả hành động nút bấm
@@ -1017,7 +1019,7 @@ inline void drawFftControlTab() {
 }
 
 // -----------------------------------------------------------------------------
-// VẼ TAB 4: CÀI ĐẶT & HỌC MÃ PHÍM REMOTE HỒNG NGOẠI (IR REMOTE SETUP)
+// VẼ TAB 4: CÀI ĐẶT & HỌC MÃ PHÍM REMOTE IR (2 SUB-TAB: 1. BEDLIGHT & 2. LED FFT)
 // -----------------------------------------------------------------------------
 inline void drawRemoteSetupTab() {
   unsigned long now = millis();
@@ -1031,28 +1033,46 @@ inline void drawRemoteSetupTab() {
     lcd.fillRect(0, 0, 320, 30, topBg);
     lcd.drawFastHLine(0, 30, 320, TFT_CYAN);
 
-    // Nút [ < VE DASHBOARD ]
-    lcd.fillRoundRect(4, 3, 106, 24, 4, lcd.color565(35, 45, 60));
-    lcd.drawRoundRect(4, 3, 106, 24, 4, TFT_WHITE);
+    // Nút [ < ]
+    lcd.fillRoundRect(2, 3, 27, 24, 4, lcd.color565(35, 45, 60));
+    lcd.drawRoundRect(2, 3, 27, 24, 4, TFT_WHITE);
     lcd.setTextSize(1);
     lcd.setTextColor(TFT_WHITE);
-    lcd.drawCenterString("< DASHBOARD", 57, 11);
+    lcd.drawCenterString("<", 15, 11);
 
-    // Tiêu đề
-    lcd.setTextColor(TFT_CYAN);
-    lcd.drawCenterString("CAI DAT PHIM IR", 164, 11);
+    // Sub-tab 1: [ 1. BEDLIGHT ]
+    uint16_t tab1Bg = (irSubTab == 0) ? lcd.color565(25, 120, 160) : lcd.color565(35, 45, 55);
+    lcd.fillRoundRect(31, 3, 83, 24, 4, tab1Bg);
+    lcd.drawRoundRect(31, 3, 83, 24, 4, (irSubTab == 0) ? TFT_YELLOW : TFT_WHITE);
+    lcd.setTextColor(TFT_WHITE, tab1Bg);
+    lcd.drawCenterString("1. BEDLIGHT", 72, 11);
 
-    // Nút [ RESET ]
-    lcd.fillRoundRect(218, 3, 46, 24, 4, lcd.color565(150, 35, 35));
-    lcd.drawRoundRect(218, 3, 46, 24, 4, TFT_WHITE);
+    // Sub-tab 2: [ 2. LED FFT ]
+    uint16_t tab2Bg = (irSubTab == 1) ? lcd.color565(25, 120, 160) : lcd.color565(35, 45, 55);
+    lcd.fillRoundRect(116, 3, 75, 24, 4, tab2Bg);
+    lcd.drawRoundRect(116, 3, 75, 24, 4, (irSubTab == 1) ? TFT_YELLOW : TFT_WHITE);
+    lcd.setTextColor(TFT_WHITE, tab2Bg);
+    lcd.drawCenterString("2. LED FFT", 153, 11);
+
+    // Nút [ XOA ] (Xóa mã phím đang chọn về 0x00000000)
+    lcd.fillRoundRect(193, 3, 41, 24, 4, lcd.color565(170, 50, 40));
+    lcd.drawRoundRect(193, 3, 41, 24, 4, TFT_ORANGE);
     lcd.setTextColor(TFT_WHITE);
-    lcd.drawCenterString("RESET", 241, 11);
+    lcd.drawCenterString("XOA", 213, 11);
 
-    // Nút [ LUU ]
-    lcd.fillRoundRect(268, 3, 48, 24, 4, lcd.color565(25, 140, 50));
-    lcd.drawRoundRect(268, 3, 48, 24, 4, TFT_GREEN);
+    // Nút [ RST ] (Khôi phục toàn bộ mặc định ban đầu)
+    lcd.fillRoundRect(236, 3, 41, 24, 4, lcd.color565(130, 30, 30));
+    lcd.drawRoundRect(236, 3, 41, 24, 4, TFT_WHITE);
     lcd.setTextColor(TFT_WHITE);
-    lcd.drawCenterString("LUU", 292, 11);
+    lcd.drawCenterString("RST", 256, 11);
+
+    // Nút [ LUU ] (Lưu Flash NVS - Sáng vàng nếu có thay đổi chưa lưu)
+    uint16_t saveBg = irHasUnsavedChanges ? lcd.color565(180, 110, 0) : lcd.color565(25, 140, 50);
+    uint16_t saveBorder = irHasUnsavedChanges ? TFT_YELLOW : TFT_GREEN;
+    lcd.fillRoundRect(279, 3, 40, 24, 4, saveBg);
+    lcd.drawRoundRect(279, 3, 40, 24, 4, saveBorder);
+    lcd.setTextColor(irHasUnsavedChanges ? TFT_YELLOW : TFT_WHITE);
+    lcd.drawCenterString("LUU", 299, 11);
 
     // 2. DÒNG THÔNG BÁO / HƯỚNG DẪN (Y = 32..49)
     lcd.fillRect(0, 32, 320, 18, cardBg);
@@ -1060,58 +1080,115 @@ inline void drawRemoteSetupTab() {
     lcd.setTextSize(1);
     if (editorSaveBannerUntilMs > 0 && now < editorSaveBannerUntilMs) {
       lcd.setTextColor(TFT_GREEN, cardBg);
-      lcd.drawCenterString(">>> DA LUU 10 PHIM REMOTE VAO FLASH! <<<", 160, 37);
-    } else if (lastLearnFeedbackMs > 0 && (now - lastLearnFeedbackMs < 2200) && lastLearnedKeyIndex >= 0) {
+      lcd.drawCenterString(">>> DA LUU 24 PHIM REMOTE VAO FLASH! <<<", 160, 37);
+    } else if (irHasUnsavedChanges) {
       lcd.setTextColor(TFT_YELLOW, cardBg);
+      lcd.drawCenterString("* CO THAY DOI CHUA LUU! Nho bam [LUU]", 160, 37);
+    } else if (lastLearnFeedbackMs > 0 && (now - lastLearnFeedbackMs < 2200) && lastLearnedKeyIndex >= 0) {
       char fMsg[64];
-      snprintf(fMsg, sizeof(fMsg), "DA HOC PHIM %d: 0x%08X (THANH CONG!)", lastLearnedKeyIndex + 1, (unsigned int)lastLearnedCode);
+      if (lastLearnedCode == 0) {
+        lcd.setTextColor(TFT_ORANGE, cardBg);
+        snprintf(fMsg, sizeof(fMsg), "DA XOA [%s] VE 0x00000000! (Bam [LUU])", irKeys[lastLearnedKeyIndex].label);
+      } else {
+        lcd.setTextColor(TFT_YELLOW, cardBg);
+        snprintf(fMsg, sizeof(fMsg), "DA HOC [%s]: 0x%08X (Bam [LUU])", irKeys[lastLearnedKeyIndex].label, (unsigned int)lastLearnedCode);
+      }
       lcd.drawCenterString(fMsg, 160, 37);
     } else {
       lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
-      lcd.drawCenterString("Cham o can set roi bam nut tren Remote IR", 160, 37);
+      if (irSubTab == 0) {
+        lcd.drawCenterString("Chon o Bedlight (1..9) -> Bam Remote / [XOA]", 160, 37);
+      } else {
+        lcd.drawCenterString("Chon o LED FFT (1..15) -> Bam Remote / [XOA]", 160, 37);
+      }
     }
 
-    // 3. LƯỚI 10 Ô PHÍM (2 cột x 5 dòng, Y = 52..234)
-    for (int i = 0; i < TOTAL_IR_KEYS; i++) {
-      int col = (i >= 5) ? 1 : 0;
-      int row = (i >= 5) ? (i - 5) : i;
-      int bx = (col == 0) ? 4 : 162;
-      int by = 53 + row * 36;
-      int bw = 154;
-      int bh = 33;
+    // 3. VÙNG HIỂN THỊ CÁC Ô PHÍM (Y = 52..234)
+    if (irSubTab == 0) {
+      // --- SUB-TAB 1: 9 PHÍM BEDLIGHT & MÀN HÌNH (2 cột x 5 hàng) ---
+      for (int i = 0; i < 9; i++) {
+        int col = (i >= 5) ? 1 : 0;
+        int row = (i >= 5) ? (i - 5) : i;
+        int bx = (col == 0) ? 4 : 162;
+        int by = 53 + row * 36;
+        int bw = 154;
+        int bh = 33;
 
-      bool isSelected = (i == selectedIrKeyIndex);
-      bool isJustLearned = (i == lastLearnedKeyIndex && (now - lastLearnFeedbackMs < 1800));
+        bool isSelected = (i == selectedIrKeyIndex);
+        bool isJustLearned = (i == lastLearnedKeyIndex && (now - lastLearnFeedbackMs < 1800));
 
-      uint16_t boxBg = isJustLearned ? lcd.color565(15, 80, 35) :
-                       (isSelected ? lcd.color565(20, 60, 100) : lcd.color565(22, 28, 38));
-      uint16_t boxBorder = isJustLearned ? TFT_GREEN :
-                           (isSelected ? TFT_YELLOW : lcd.color565(55, 65, 80));
+        uint16_t boxBg = isJustLearned ? lcd.color565(15, 80, 35) :
+                         (isSelected ? lcd.color565(20, 60, 100) : lcd.color565(22, 28, 38));
+        uint16_t boxBorder = isJustLearned ? TFT_GREEN :
+                             (isSelected ? TFT_YELLOW : lcd.color565(55, 65, 80));
 
-      lcd.fillRoundRect(bx, by, bw, bh, 4, boxBg);
-      lcd.drawRoundRect(bx, by, bw, bh, 4, boxBorder);
-      if (isSelected || isJustLearned) {
-        lcd.drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, boxBorder);
+        lcd.fillRoundRect(bx, by, bw, bh, 4, boxBg);
+        lcd.drawRoundRect(bx, by, bw, bh, 4, boxBorder);
+        if (isSelected || isJustLearned) {
+          lcd.drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, boxBorder);
+        }
+
+        // Dòng 1: Tên phím
+        lcd.setTextSize(1);
+        lcd.setTextColor(isSelected ? TFT_YELLOW : TFT_WHITE, boxBg);
+        lcd.drawString(irKeys[i].label, bx + 6, by + 4);
+
+        // Dòng 2: Mã HEX hoặc trạng thái
+        char codeBuf[28];
+        if (isSelected) {
+          snprintf(codeBuf, sizeof(codeBuf), "0x%08X [HOC...]", (unsigned int)irKeys[i].code);
+          lcd.setTextColor(TFT_CYAN, boxBg);
+        } else if (irKeys[i].code != 0) {
+          snprintf(codeBuf, sizeof(codeBuf), "HEX: 0x%08X", (unsigned int)irKeys[i].code);
+          lcd.setTextColor(lcd.color565(175, 195, 215), boxBg);
+        } else {
+          snprintf(codeBuf, sizeof(codeBuf), "[Chua cai dat]");
+          lcd.setTextColor(TFT_DARKGRAY, boxBg);
+        }
+        lcd.drawString(codeBuf, bx + 6, by + 18);
       }
+    } else {
+      // --- SUB-TAB 2: 15 PHÍM LED MATRIX FFT (3 cột x 5 hàng) ---
+      for (int k = 0; k < 15; k++) {
+        int i = 9 + k;
+        int col = k / 5;   // 0, 1, 2
+        int row = k % 5;   // 0..4
+        int bx = 4 + col * 106;
+        int by = 53 + row * 36;
+        int bw = 100;
+        int bh = 33;
 
-      // Dòng 1: Tên phím
-      lcd.setTextSize(1);
-      lcd.setTextColor(isSelected ? TFT_YELLOW : TFT_WHITE, boxBg);
-      lcd.drawString(irKeys[i].label, bx + 6, by + 4);
+        bool isSelected = (i == selectedIrKeyIndex);
+        bool isJustLearned = (i == lastLearnedKeyIndex && (now - lastLearnFeedbackMs < 1800));
 
-      // Dòng 2: Mã HEX hoặc trạng thái
-      char codeBuf[28];
-      if (isSelected) {
-        snprintf(codeBuf, sizeof(codeBuf), "0x%08X [HOC...]", (unsigned int)irKeys[i].code);
-        lcd.setTextColor(TFT_CYAN, boxBg);
-      } else if (irKeys[i].code != 0) {
-        snprintf(codeBuf, sizeof(codeBuf), "HEX: 0x%08X", (unsigned int)irKeys[i].code);
-        lcd.setTextColor(lcd.color565(175, 195, 215), boxBg);
-      } else {
-        snprintf(codeBuf, sizeof(codeBuf), "[Chua cai dat]");
-        lcd.setTextColor(TFT_DARKGRAY, boxBg);
+        uint16_t boxBg = isJustLearned ? lcd.color565(15, 80, 35) :
+                         (isSelected ? lcd.color565(20, 60, 100) : lcd.color565(22, 28, 38));
+        uint16_t boxBorder = isJustLearned ? TFT_GREEN :
+                             (isSelected ? TFT_YELLOW : lcd.color565(55, 65, 80));
+
+        lcd.fillRoundRect(bx, by, bw, bh, 4, boxBg);
+        lcd.drawRoundRect(bx, by, bw, bh, 4, boxBorder);
+        if (isSelected || isJustLearned) {
+          lcd.drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, boxBorder);
+        }
+
+        lcd.setTextSize(1);
+        lcd.setTextColor(isSelected ? TFT_YELLOW : TFT_WHITE, boxBg);
+        lcd.drawString(irKeys[i].label, bx + 4, by + 4);
+
+        char codeBuf[24];
+        if (isSelected) {
+          snprintf(codeBuf, sizeof(codeBuf), "[DANG HOC]");
+          lcd.setTextColor(TFT_CYAN, boxBg);
+        } else if (irKeys[i].code != 0) {
+          snprintf(codeBuf, sizeof(codeBuf), "0x%08X", (unsigned int)irKeys[i].code);
+          lcd.setTextColor(lcd.color565(175, 195, 215), boxBg);
+        } else {
+          snprintf(codeBuf, sizeof(codeBuf), "--");
+          lcd.setTextColor(TFT_DARKGRAY, boxBg);
+        }
+        lcd.drawString(codeBuf, bx + 4, by + 18);
       }
-      lcd.drawString(codeBuf, bx + 6, by + 18);
     }
 
     editorTabDirtyRedraw = false;
@@ -1164,18 +1241,21 @@ enum TouchAction {
   ACT_FFT_THEME_NEXT     = 40,
   ACT_FFT_SELECT_THEME   = 41,    // param: theme (0..5)
 
-  // Tab 4: Cài đặt Phím Remote IR
+  // Tab 4: Cài đặt Phím Remote IR (2 Sub-tab: Bedlight & FFT)
   ACT_IR_BACK            = 50,
-  ACT_IR_RESET           = 51,
-  ACT_IR_SAVE            = 52,
-  ACT_IR_SELECT_KEY      = 53, // param: keyIndex (0..9)
+  ACT_IR_SUBTAB_BEDLIGHT = 51,
+  ACT_IR_SUBTAB_FFT      = 52,
+  ACT_IR_CLEAR_KEY       = 53, // Xóa mã phím đang chọn về 0x00000000
+  ACT_IR_RESET           = 54, // Khôi phục mặc định
+  ACT_IR_SAVE            = 55, // Lưu Flash
+  ACT_IR_SELECT_KEY      = 56, // param: keyIndex (0..24)
   // Alias giữ tương thích mã nguồn cũ
-  ACT_ED_SUBTAB_BEDLIGHT = 50,
-  ACT_ED_SUBTAB_FFT      = 51,
-  ACT_ED_SAVE            = 52,
-  ACT_ED_BACK            = 53,
-  ACT_ED_SELECT_SLOT     = 54,
-  ACT_ED_ASSIGN_ACTION   = 55
+  ACT_ED_SUBTAB_BEDLIGHT = 51,
+  ACT_ED_SUBTAB_FFT      = 52,
+  ACT_ED_SAVE            = 55,
+  ACT_ED_BACK            = 50,
+  ACT_ED_SELECT_SLOT     = 56,
+  ACT_ED_ASSIGN_ACTION   = 56
 };
 
 inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = nullptr) {
@@ -1268,21 +1348,37 @@ inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = null
       }
     }
   } else if (currentTab == 4) {
-    // TAB 4: CÀI ĐẶT PHÍM REMOTE IR (IR SETUP)
+    // TAB 4: CÀI ĐẶT PHÍM REMOTE IR (2 SUB-TAB: BEDLIGHT & LED FFT)
     if (y <= 30) {
-      if (x <= 112) return ACT_IR_BACK;
-      if (x >= 216 && x <= 265) return ACT_IR_RESET;
-      if (x >= 266) return ACT_IR_SAVE;
+      if (x <= 30) return ACT_IR_BACK;
+      if (x >= 31 && x <= 113) return ACT_IR_SUBTAB_BEDLIGHT;
+      if (x >= 115 && x <= 190) return ACT_IR_SUBTAB_FFT;
+      if (x >= 192 && x <= 233) return ACT_IR_CLEAR_KEY;
+      if (x >= 235 && x <= 276) return ACT_IR_RESET;
+      if (x >= 278) return ACT_IR_SAVE;
     }
-    // Lưới 10 ô phím (2 cột x 5 dòng, Y = 52..234)
+    // Lưới các ô phím (Y = 52..234)
     if (y >= 52 && y <= 234) {
-      int col = (x < 160) ? 0 : 1;
       int row = (y - 53) / 36;
       if (row >= 0 && row < 5) {
-        int idx = (col == 0) ? row : (5 + row);
-        if (idx >= 0 && idx < TOTAL_IR_KEYS) {
-          if (outParam) *outParam = idx;
-          return ACT_IR_SELECT_KEY;
+        if (irSubTab == 0) {
+          // Sub-tab 0: 9 phím Bedlight & Màn hình (2 cột x 5 hàng)
+          int col = (x < 160) ? 0 : 1;
+          int idx = (col == 0) ? row : (5 + row);
+          if (idx >= 0 && idx < 9) {
+            if (outParam) *outParam = idx;
+            return ACT_IR_SELECT_KEY;
+          }
+        } else {
+          // Sub-tab 1: 15 phím LED Matrix FFT (3 cột x 5 hàng)
+          int col = (x - 4) / 106;
+          if (col >= 0 && col < 3) {
+            int idx = 9 + col * 5 + row;
+            if (idx >= 9 && idx < TOTAL_IR_KEYS) {
+              if (outParam) *outParam = idx;
+              return ACT_IR_SELECT_KEY;
+            }
+          }
         }
       }
     }
