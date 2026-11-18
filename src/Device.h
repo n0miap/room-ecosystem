@@ -3,6 +3,7 @@
 
 #include "Config.h"
 #include "DisplayDriver.h"
+#include "Storage.h"
 
 // =============================================================================
 // --- 1. KHỞI TẠO ĐỐI TƯỢNG PHẦN CỨNG & LƯU TRỮ NVS ---
@@ -23,18 +24,15 @@ inline SystemSettings settings;
 // =============================================================================
 // --- 2. BIẾN TRẠNG THÁI HỆ THỐNG ---
 // =============================================================================
-// Đèn (8-bit logic 0..255 + 11-bit Gamma PWM 0..2047)
 inline int currentBrightness = 0;
 inline int targetBrightness = 0;
 inline int currentPwmDuty = 0;
 inline int targetPwmDuty = 0;
 inline unsigned long lastFadeTime = 0;
 
-// Quạt (Bật / Tắt)
 inline bool fanState = false;
 inline bool manualFanOverride = false;
 
-// Trạng thái tổng thể
 inline bool systemActive = false;
 inline bool manualSleep = false;
 inline bool manualOverride = false;
@@ -43,13 +41,13 @@ inline bool wifiConnected = false;
 inline bool ntpSynced = false;
 
 // Trạng thái Radar UART & Đếm ngược tắt đèn (Grace Period)
-inline uint16_t radarLiveDistCm = 0;       // Khoảng cách thực tế đo từ UART (cm)
-inline uint8_t  radarTargetType = 0;       // 0: Không có, 1: Động, 2: Tĩnh, 3: Cả hai
-inline unsigned long lastRadarFrameMs = 0; // Thời điểm nhận gói UART gần nhất
-inline bool radarOccupied = false;         // Có người nằm trong phạm vi <= radarMaxDistCm hay không
+inline uint16_t radarLiveDistCm = 0;
+inline uint8_t  radarTargetType = 0;
+inline unsigned long lastRadarFrameMs = 0;
+inline bool radarOccupied = false;
 inline bool lastRadarOccupied = false;
-inline unsigned long radarAbsentStartMs = 0; // Mốc bắt đầu không thấy người để đếm ngược
-inline int radarCountdownSec = -1;           // Số giây còn lại trước khi tắt (-1: không đếm)
+inline unsigned long radarAbsentStartMs = 0;
+inline int radarCountdownSec = -1;
 
 // Thời tiết + Mutex đa nhân
 inline WeatherInfo weather;
@@ -65,7 +63,7 @@ inline unsigned long lastUIDrawTime = 0;
 // --- 3. QUẢN LÝ LƯU / ĐỌC CẤU HÌNH TRONG BỘ NHỚ FLASH (NVS) ---
 // =============================================================================
 inline void loadSettingsFromNVS() {
-  prefs.begin("bedlight_cfg", true); // Read-only
+  prefs.begin("bedlight_cfg", true);
   settings.radarMaxDistCm   = prefs.getUShort("maxDist", DEFAULT_RADAR_MAX_DIST_CM);
   settings.radarOffDelaySec = prefs.getUShort("offDelay", DEFAULT_RADAR_OFF_DELAY_SEC);
   settings.nightModeBr      = prefs.getUChar("nightBr", DEFAULT_NIGHT_MODE_BR);
@@ -73,6 +71,15 @@ inline void loadSettingsFromNVS() {
   settings.nightHour        = prefs.getUChar("nigHour", DEFAULT_GIO_BAT_DEN_NGU);
   settings.curfewHour       = prefs.getUChar("curHour", DEFAULT_GIO_TAT_HET);
   settings.wakeHour         = prefs.getUChar("wakHour", DEFAULT_GIO_THUC_DAY);
+
+  uint8_t loadedSlots[5] = {0};
+  if (prefs.getBytes("btnSlots", loadedSlots, 5) == 5) {
+    bool valid = true;
+    for (int i = 0; i < 5; i++) {
+      if (loadedSlots[i] == 0 || loadedSlots[i] > 23) { valid = false; break; }
+    }
+    if (valid) memcpy(dashboardSlots, loadedSlots, 5);
+  }
   prefs.end();
 
   Serial.printf("[NVS] Da tai cau hinh: MaxDist=%ucm, OffDelay=%us, NightBr=%u, Toi=%uh, Dem=%uh, Tat=%uh, Day=%uh\n",
@@ -81,7 +88,7 @@ inline void loadSettingsFromNVS() {
 }
 
 inline void saveSettingsToNVS() {
-  prefs.begin("bedlight_cfg", false); // Read-write
+  prefs.begin("bedlight_cfg", false);
   prefs.putUShort("maxDist", settings.radarMaxDistCm);
   prefs.putUShort("offDelay", settings.radarOffDelaySec);
   prefs.putUChar("nightBr", settings.nightModeBr);
@@ -89,38 +96,45 @@ inline void saveSettingsToNVS() {
   prefs.putUChar("nigHour", settings.nightHour);
   prefs.putUChar("curHour", settings.curfewHour);
   prefs.putUChar("wakHour", settings.wakeHour);
+  prefs.putBytes("btnSlots", dashboardSlots, 5);
   prefs.end();
   Serial.println("[NVS] Da luu cau hinh moi vao Flash!");
+}
+
+inline void saveButtonSlotsToNVS() {
+  prefs.begin("bedlight_cfg", false);
+  prefs.putBytes("btnSlots", dashboardSlots, 5);
+  prefs.end();
+  Serial.println("[NVS] Da luu 5 Nut Bam Dashboard vao Flash!");
 }
 
 inline void resetSettingsToDefault() {
   settings = SystemSettings();
 }
 
-// Chỉnh giá trị dòng đang chọn trên Tab Cài đặt (dir = -1 hoặc +1)
 inline void adjustSettingRow(int row, int dir) {
   switch (row) {
-    case 0: // Khoảng cách cắt Radar: 50 .. 600 cm (bước 25 cm)
+    case 0:
       settings.radarMaxDistCm = constrain((int)settings.radarMaxDistCm + dir * 25, 50, 600);
       break;
-    case 1: // Thời gian đếm ngược tắt: 5 .. 300 giây (bước 5 giây)
+    case 1:
       settings.radarOffDelaySec = constrain((int)settings.radarOffDelaySec + dir * 5, 5, 300);
       break;
-    case 2: // Độ sáng chế độ ngủ đêm: 5 .. 205 (bước ~5% = 12 đơn vị)
+    case 2:
       settings.nightModeBr = constrain((int)settings.nightModeBr + dir * 12, 5, 205);
       break;
-    case 3: // Giờ Bật Tối / Đêm (Nút - chỉnh Giờ Tối, Nút + chỉnh Giờ Đêm)
+    case 3:
       if (dir < 0) {
         settings.eveningHour = (settings.eveningHour >= 20) ? 15 : (settings.eveningHour + 1);
       } else {
         settings.nightHour = (settings.nightHour >= 23) ? 20 : (settings.nightHour + 1);
       }
       break;
-    case 4: // Giờ Giới nghiêm / Thức dậy (Nút - chỉnh Giờ Tắt, Nút + chỉnh Giờ Dậy)
+    case 4:
       if (dir < 0) {
-        settings.curfewHour = (settings.curfewHour + 1) % 5; // 0h .. 4h
+        settings.curfewHour = (settings.curfewHour + 1) % 5;
       } else {
-        settings.wakeHour = (settings.wakeHour >= 9) ? 5 : (settings.wakeHour + 1); // 5h .. 9h
+        settings.wakeHour = (settings.wakeHour >= 9) ? 5 : (settings.wakeHour + 1);
       }
       break;
   }
@@ -128,20 +142,22 @@ inline void adjustSettingRow(int row, int dir) {
 }
 
 // =============================================================================
-// --- 4. HÀM TÍNH BÙ GAMMA 2.2 (8-BIT 0..255 -> 11-BIT 0..2047) ---
+// --- 4. HÀM TÍNH BÙ GAMMA (8-BIT 0..255 -> 10-BIT 18..1023) ---
 // =============================================================================
 inline int logicalToGammaDuty(int br255) {
   if (br255 <= 0) return 0;
   if (br255 >= MAX_BRIGHTNESS) return PWM_MAX_DUTY;
   float norm = (float)br255 / (float)MAX_BRIGHTNESS;
-  int duty = (int)roundf(powf(norm, GAMMA_VALUE) * (float)PWM_MAX_DUTY);
-  return (duty < 1) ? 1 : duty; // Đảm bảo mức sáng > 0 luôn có ít nhất 1/2047 duty
+  int span = PWM_MAX_DUTY - PWM_MIN_DUTY;
+  int duty = PWM_MIN_DUTY + (int)roundf(powf(norm, GAMMA_VALUE) * (float)span);
+  return constrain(duty, PWM_MIN_DUTY, PWM_MAX_DUTY);
 }
 
-inline int gammaDutyToLogical(int duty11) {
-  if (duty11 <= 0) return 0;
-  if (duty11 >= PWM_MAX_DUTY) return MAX_BRIGHTNESS;
-  float norm = (float)duty11 / (float)PWM_MAX_DUTY;
+inline int gammaDutyToLogical(int duty10) {
+  if (duty10 <= 0) return 0;
+  if (duty10 <= PWM_MIN_DUTY) return 1;
+  if (duty10 >= PWM_MAX_DUTY) return MAX_BRIGHTNESS;
+  float norm = (float)(duty10 - PWM_MIN_DUTY) / (float)(PWM_MAX_DUTY - PWM_MIN_DUTY);
   return constrain((int)roundf(powf(norm, 1.0f / GAMMA_VALUE) * (float)MAX_BRIGHTNESS), 1, MAX_BRIGHTNESS);
 }
 
@@ -199,8 +215,8 @@ inline void fetchWeather() {
   if (WiFi.status() != WL_CONNECTED) return;
 
   HTTPClient http;
-  String url = String("http://api.open-meteo.com/v1/forecast?latitude=") + WEATHER_LAT + 
-               "&longitude=" + WEATHER_LON + 
+  String url = String("http://api.open-meteo.com/v1/forecast?latitude=") + netCfg.weatherLat + 
+               "&longitude=" + netCfg.weatherLon + 
                "&current=temperature_2m,relative_humidity_2m,rain,weather_code&hourly=precipitation_probability&forecast_hours=1&timezone=" + WEATHER_TIMEZONE;
   http.begin(url);
   http.setTimeout(4000);
@@ -250,7 +266,7 @@ inline void syncNTPTime() {
 }
 
 inline bool fetchCurrentTime(struct tm* outTime) {
-  bool ok = getLocalTime(outTime, 0); // Timeout 0ms: Không bao giờ gây treo loop()
+  bool ok = getLocalTime(outTime, 0);
   if (ok) ntpSynced = true;
   return ok;
 }
@@ -289,7 +305,7 @@ inline const char* getActiveModeName(int h = -2) {
 }
 
 // =============================================================================
-// --- 9. ĐIỀU KHIỂN ĐÈN 11-BIT GAMMA FADE NON-BLOCKING ---
+// --- 9. ĐIỀU KHIỂN ĐÈN 10-BIT 24kHz GAMMA FADE NON-BLOCKING ---
 // =============================================================================
 inline void setTargetBrightness(int target, bool isManual = false) {
   target = constrain(target, 0, MAX_BRIGHTNESS);
@@ -305,7 +321,7 @@ inline void setTargetBrightness(int target, bool isManual = false) {
       manualSleep = false;
       radarAbsentStartMs = 0;
       radarCountdownSec = -1;
-      Serial.printf("[MANUAL] Bat den: %d/255 (PWM11: %d/2047)\n", target, targetPwmDuty);
+      Serial.printf("[MANUAL] Bat den: %d/255 (PWM10: %d/1023)\n", target, targetPwmDuty);
     } else {
       manualOverride = false;
       if (!fanState) systemActive = false;
@@ -336,18 +352,22 @@ inline void updateLightFade() {
     if (now - lastFadeTime >= FADE_INTERVAL_MS) {
       lastFadeTime = now;
       int diff = abs(targetPwmDuty - currentPwmDuty);
-      // Bước nhảy thích ứng: vùng sáng thấp đi từng nấc 1/2047 cực mịn, vùng cao lướt nhanh
-      int step = (diff > 120) ? (diff / 35) : 1;
+      int step = (diff > 30) ? max(1, diff / 35) : 1;
+
       if (targetPwmDuty > currentPwmDuty) {
         currentPwmDuty = min(currentPwmDuty + step, targetPwmDuty);
       } else {
         currentPwmDuty = max(currentPwmDuty - step, targetPwmDuty);
       }
+
       ledcWrite(PWM_CHANNEL, currentPwmDuty);
       currentBrightness = (currentPwmDuty == targetPwmDuty)
                           ? targetBrightness
                           : gammaDutyToLogical(currentPwmDuty);
-      updateRgbIndicator();
+
+      if (currentPwmDuty == targetPwmDuty) {
+        updateRgbIndicator();
+      }
     }
   }
 }
@@ -403,10 +423,167 @@ inline void systemTurnOFF(bool isManual = false) {
 }
 
 // =============================================================================
+// --- 10B. GỬI LỆNH ESP-NOW SANG ESP32-S3 FFT & THỰC THI 23 HÀNH ĐỘNG NÚT BẤM ---
+// =============================================================================
+inline void sendFftCommand(uint8_t cmdType, int8_t param = 0) {
+  EspNowCommandPacket cmd = {};
+  cmd.magic = ESPNOW_CMD_MAGIC;
+  cmd.cmdType = cmdType;
+  cmd.powerMode = fftPowerMode;
+
+  int h = getHour();
+  bool isCurfew = isDeepSleepTime(h);
+  cmd.autoTargetOn = (systemActive && !isCurfew && (targetBrightness > 0 || currentBrightness > 0 || radarOccupied)) ? 1 : 0;
+  cmd.autoBrightness255 = (uint8_t)constrain(targetBrightness > 0 ? targetBrightness : settings.nightModeBr, 0, 255);
+  cmd.manualBrightness255 = fftManualBrightness;
+  cmd.speedPercent = fftSpeedPercent;
+  cmd.themeIndex = (param >= 0) ? param : fftThemeIndex;
+
+  if (cmdType == CMD_SET_POWER_MODE) {
+    cmd.powerMode = (uint8_t)param;
+    fftPowerMode = (uint8_t)param;
+  } else if (cmdType == CMD_SET_BRIGHTNESS) {
+    cmd.manualBrightness255 = (uint8_t)param;
+    fftManualBrightness = (uint8_t)param;
+    cmd.powerMode = PWR_FORCE_ON;
+    fftPowerMode = PWR_FORCE_ON;
+  } else if (cmdType == CMD_SET_SPEED) {
+    cmd.speedPercent = (uint8_t)param;
+    fftSpeedPercent = (uint8_t)param;
+  } else if (cmdType == CMD_SET_THEME) {
+    cmd.themeIndex = param;
+    fftThemeIndex = param;
+    cmd.powerMode = PWR_FORCE_ON;
+    fftPowerMode = PWR_FORCE_ON;
+  } else if (cmdType == CMD_STEP_THEME) {
+    cmd.themeIndex = param;
+    cmd.powerMode = PWR_FORCE_ON;
+    fftPowerMode = PWR_FORCE_ON;
+  }
+
+  const uint8_t* targetMac = fftPeerAdded ? fftMac : ESPNOW_BROADCAST_MAC;
+  esp_now_send(targetMac, (const uint8_t*)&cmd, sizeof(cmd));
+}
+
+inline void executeAction(uint8_t actionId) {
+  wakeScreen();
+  switch (actionId) {
+    case ACT_ID_LAMP_TOGGLE:
+      if (targetBrightness > 0) setTargetBrightness(0, true);
+      else turnOnLightOnly(true);
+      break;
+
+    case ACT_ID_FAN_TOGGLE:
+      toggleFan(true);
+      break;
+
+    case ACT_ID_NIGHT_MODE:
+      setTargetBrightness(settings.nightModeBr, true);
+      break;
+
+    case ACT_ID_LAMP_MINUS:
+      changeBrightness(-STEP_IR);
+      break;
+
+    case ACT_ID_LAMP_PLUS:
+      changeBrightness(STEP_IR);
+      break;
+
+    case ACT_ID_LAMP_MAX:
+      setTargetBrightness(MAX_BRIGHTNESS, true);
+      break;
+
+    case ACT_ID_OFF_ALL:
+      systemTurnOFF(true);
+      break;
+
+    case ACT_ID_OPEN_GIF:
+      currentTab = 2;
+      startRandomGif(true);
+      break;
+
+    case ACT_ID_SD_TOGGLE:
+      if (sdCardMounted) {
+        SD_MMC.end();
+        sdCardMounted = false;
+      } else {
+        initSDCard();
+      }
+      resetDashboardCache();
+      break;
+
+    case ACT_ID_FFT_POWER:
+      if (lastFftTelemetry.isMatrixOn) {
+        fftPowerMode = PWR_OFF;
+        sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
+      } else {
+        fftPowerMode = PWR_FORCE_ON;
+        sendFftCommand(CMD_SET_POWER_MODE, PWR_FORCE_ON);
+      }
+      break;
+
+    case ACT_ID_FFT_AUTO:
+      fftPowerMode = PWR_AUTO_SYNC;
+      sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
+      break;
+
+    case ACT_ID_FFT_BR_UP:
+      fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness + 25, 10, 255);
+      sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
+      break;
+
+    case ACT_ID_FFT_BR_DOWN:
+      fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness - 25, 10, 255);
+      sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
+      break;
+
+    case ACT_ID_FFT_SPD_UP:
+      fftSpeedPercent = (uint8_t)constrain((int)fftSpeedPercent + 15, 10, 200);
+      sendFftCommand(CMD_SET_SPEED, fftSpeedPercent);
+      break;
+
+    case ACT_ID_FFT_SPD_DOWN:
+      fftSpeedPercent = (uint8_t)constrain((int)fftSpeedPercent - 15, 10, 200);
+      sendFftCommand(CMD_SET_SPEED, fftSpeedPercent);
+      break;
+
+    case ACT_ID_FFT_THEME_PREV:
+      sendFftCommand(CMD_STEP_THEME, -1);
+      break;
+
+    case ACT_ID_FFT_THEME_NEXT:
+      sendFftCommand(CMD_STEP_THEME, 1);
+      break;
+
+    case ACT_ID_FFT_THEME_0:
+      sendFftCommand(CMD_SET_THEME, 0);
+      break;
+
+    case ACT_ID_FFT_THEME_1:
+      sendFftCommand(CMD_SET_THEME, 1);
+      break;
+
+    case ACT_ID_FFT_THEME_2:
+      sendFftCommand(CMD_SET_THEME, 2);
+      break;
+
+    case ACT_ID_FFT_THEME_3:
+      sendFftCommand(CMD_SET_THEME, 3);
+      break;
+
+    case ACT_ID_FFT_THEME_4:
+      sendFftCommand(CMD_SET_THEME, 4);
+      break;
+
+    case ACT_ID_FFT_THEME_5:
+      sendFftCommand(CMD_SET_THEME, 5);
+      break;
+  }
+}
+
+// =============================================================================
 // --- 11. BỘ GIẢI MÃ FRAME UART HLK-LD2410C + COUNTDOWN TẮT ĐÈN ---
 // =============================================================================
-// Frame báo cáo chuẩn của HLK-LD2410C:
-// Header: F4 F3 F2 F1 | Len(2B) | Type(02/01) | AA | State(1B) | MoveDist(2B) | MoveEn(1B) | StatDist(2B) | StatEn(1B) | DetectDist(2B) ...
 inline void pollRadarUART() {
   static uint8_t rxBuf[64];
   static uint8_t idx = 0;
@@ -414,7 +591,6 @@ inline void pollRadarUART() {
   while (radarSerial.available()) {
     uint8_t b = radarSerial.read();
 
-    // Đồng bộ 4 byte Header: 0xF4, 0xF3, 0xF2, 0xF1
     if (idx == 0) {
       if (b == 0xF4) rxBuf[idx++] = b;
     } else if (idx == 1) {
@@ -429,7 +605,6 @@ inline void pollRadarUART() {
     } else {
       rxBuf[idx++] = b;
       if (idx >= 23) {
-        // Kiểm tra marker dữ liệu hợp lệ (rxBuf[7] == 0xAA)
         if (rxBuf[7] == 0xAA) {
           uint8_t state = rxBuf[8] & 0x03;
           uint16_t moveDist   = rxBuf[9]  | (rxBuf[10] << 8);
@@ -451,15 +626,12 @@ inline void pollRadarUART() {
     }
   }
 
-  // Xác định có người trong vùng cài đặt (<= radarMaxDistCm) hay không
   unsigned long now = millis();
   if (now - lastRadarFrameMs < 3000) {
-    // Đang nhận UART từ HLK-LD2410C
     radarOccupied = (radarTargetType != 0) &&
                     (radarLiveDistCm > 0) &&
                     (radarLiveDistCm <= settings.radarMaxDistCm);
   } else {
-    // Dự phòng nếu tuột dây UART: đọc chân OUT (IO14)
     radarOccupied = (digitalRead(HLK_OUT_PIN) == HIGH);
     radarLiveDistCm = radarOccupied ? settings.radarMaxDistCm : 0;
   }
@@ -470,24 +642,20 @@ inline void processRadarPresenceAndCountdown(int currentHour) {
   unsigned long now = millis();
 
   if (radarOccupied) {
-    // Có người nằm trong phạm vi <= radarMaxDistCm -> Hủy ngay countdown tắt
     radarAbsentStartMs = 0;
     radarCountdownSec = -1;
 
     if (!lastRadarOccupied) {
       Serial.printf("[RADAR] Phat hien nguoi trong vung: %u cm (<= %u cm)\n",
                     radarLiveDistCm, settings.radarMaxDistCm);
-      wakeScreen();
-      if (!systemActive && !manualSleep) {
-        if (!isDeepSleepTime(currentHour)) {
+      if (!isDeepSleepTime(currentHour)) {
+        wakeScreen();
+        if (!systemActive && !manualSleep) {
           systemTurnON(false);
-        } else {
-          Serial.println("[RADAR] Trong gio ngu sau, khoa radar khong tu bat.");
         }
       }
     }
   } else {
-    // Không thấy người trong vùng (hoặc đứng xa hơn radarMaxDistCm)
     if (systemActive || manualSleep) {
       if (radarAbsentStartMs == 0) {
         radarAbsentStartMs = now;
@@ -516,15 +684,34 @@ inline void processRadarPresenceAndCountdown(int currentHour) {
   lastRadarOccupied = radarOccupied;
 }
 
+// Tự động bật GIF Screensaver vào ban ngày/tối hoặc giảm sáng vào giờ ngủ đêm
 inline void updateScreenBrightness(int currentHour = -2) {
   unsigned long now = millis();
-  if (!screenDimmed && (now - lastTouchOrActivity > LCD_DIM_TIMEOUT_MS)) {
-    // Nếu đang ở Tab Cài đặt thì tự quay về Dashboard trước khi giảm sáng
+  if (now - lastTouchOrActivity <= LCD_DIM_TIMEOUT_MS) return;
+
+  bool nightOrSleep = isNightTime(currentHour) || isDeepSleepTime(currentHour);
+
+  if (nightOrSleep) {
+    // Ban đêm: Đóng GIF hoặc Tab Cài đặt, quay về Dashboard và giảm sáng dịu
     if (currentTab != 0) {
+      stopGifPlayer();
       currentTab = 0;
       resetDashboardCache();
     }
-    if (isNightTime(currentHour) || isDeepSleepTime(currentHour) || (currentBrightness == 0 && !fanState)) {
+    if (!screenDimmed) {
+      setBacklight(LCD_BRIGHT_DIMMED);
+      screenDimmed = true;
+    }
+  } else {
+    // Ban ngày / Chiều tối: Tự động chuyển sang màn hình chờ GIF nếu đang ở Dashboard
+    if (currentTab == 1) {
+      currentTab = 0;
+      resetDashboardCache();
+    }
+    if (currentTab == 0 && !gifFileList.empty() && radarOccupied) {
+      currentTab = 2;
+      startRandomGif(true);
+    } else if (currentTab == 0 && !radarOccupied && !screenDimmed) {
       setBacklight(LCD_BRIGHT_DIMMED);
       screenDimmed = true;
     }

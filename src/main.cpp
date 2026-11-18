@@ -1,45 +1,97 @@
 #include "Config.h"
 #include "DisplayDriver.h"
+#include "Storage.h"
 #include "Device.h"
 #include <esp_task_wdt.h>
 
 bool curfewExecuted = false;
 unsigned long lastTouchProcessed = 0;
 unsigned long lastIrProcessed = 0;
+unsigned long rstHoldStartMs = 0;
+uint8_t lastRstHoldPct = 0;
+bool isOtaUpdating = false;
 bool otaInitialized = false;
 
-// Cấu hình ArduinoOTA để nạp code không dây qua WiFi
+// Callback nhận Telemetry ESP-NOW từ ESP32-S3 FFT
+void onFftTelemetryRecv(const uint8_t* mac_addr, const uint8_t* data, int data_len) {
+  if (data_len < (int)sizeof(EspNowTelemetryPacket)) return;
+  const EspNowTelemetryPacket* telem = (const EspNowTelemetryPacket*)data;
+  if (telem->magic != ESPNOW_TELEM_MAGIC) return;
+
+  // Auto-pairing: nếu chưa ghép nối hoặc địa chỉ MAC khác
+  if (!fftPeerAdded || memcmp(fftMac, mac_addr, 6) != 0) {
+    memcpy(fftMac, mac_addr, 6);
+    esp_now_peer_info_t peerInfo = {};
+    memcpy(peerInfo.peer_addr, mac_addr, 6);
+    peerInfo.channel = 0;
+    peerInfo.encrypt = false;
+    
+    if (esp_now_is_peer_exist(mac_addr)) {
+      esp_now_del_peer(mac_addr);
+    }
+    if (esp_now_add_peer(&peerInfo) == ESP_OK) {
+      fftPeerAdded = true;
+      Serial.printf("[ESP-NOW] Da tu dong ket noi Node FFT: %02X:%02X:%02X:%02X:%02X:%02X\n",
+                    mac_addr[0], mac_addr[1], mac_addr[2], mac_addr[3], mac_addr[4], mac_addr[5]);
+    }
+  }
+
+  lastFftTelemetry = *telem;
+  lastFftTelemetryMs = millis();
+  fftNodeOnline = true;
+}
+
+// Biến theo dõi cử chỉ Vuốt ngang (Swipe Left / Right)
+bool touchTracking = false;
+uint16_t swipeStartX = 0;
+uint16_t swipeStartY = 0;
+unsigned long lastTouchSeenMs = 0;
+bool swipeHandledThisGesture = false;
+
 void setupOTA() {
   if (otaInitialized) return;
   ArduinoOTA.setHostname(OTA_HOSTNAME);
 
   ArduinoOTA.onStart([]() {
+    isOtaUpdating = true;
+    stopGifPlayer();
+    WiFi.setSleep(false);
     wakeScreen();
     lcd.fillScreen(TFT_BLACK);
     lcd.setTextSize(2);
     lcd.setTextColor(TFT_CYAN, TFT_BLACK);
     lcd.drawCenterString("DANG CAP NHAT OTA...", 160, 80);
+    lcd.fillRect(40, 120, 240, 24, lcd.color565(20, 25, 35));
   });
 
   ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
-    esp_task_wdt_reset();
+    static int lastOtaPct = -1;
     int pct = (progress * 100) / total;
-    lcd.fillRect(40, 120, 240, 24, lcd.color565(20, 25, 35));
-    lcd.fillRect(42, 122, map(pct, 0, 100, 0, 236), 20, TFT_GREEN);
+    if (pct - lastOtaPct >= 5 || pct == 100) {
+      lastOtaPct = pct;
+      esp_task_wdt_reset();
+      lcd.fillRect(42, 122, map(pct, 0, 100, 0, 236), 20, TFT_GREEN);
+    }
   });
 
   ArduinoOTA.onEnd([]() {
+    isOtaUpdating = false;
     lcd.fillScreen(TFT_BLACK);
     lcd.setTextColor(TFT_GREEN, TFT_BLACK);
     lcd.drawCenterString("OTA HOAN TAT! KHOI DONG LAI", 160, 110);
   });
 
+  ArduinoOTA.onError([](ota_error_t error) {
+    isOtaUpdating = false;
+    resetDashboardCache();
+  });
+
   ArduinoOTA.begin();
   otaInitialized = true;
-  Serial.printf("[OTA] San sang tai hostname: %s.local\n", OTA_HOSTNAME);
+  Serial.printf("[OTA] San sang tai IP: %s (%s.local)\n",
+                WiFi.localIP().toString().c_str(), OTA_HOSTNAME);
 }
 
-// Task chạy ngầm trên Core 0: Tự kết nối lại WiFi, đồng bộ NTP và cập nhật Thời tiết
 void networkBackgroundWorker(void* pvParameters) {
   unsigned long lastWeatherCheck = millis();
   unsigned long lastWifiCheck = millis();
@@ -74,12 +126,13 @@ void setup() {
   esp_task_wdt_reset();
 
   Serial.println("\n=======================================================");
-  Serial.println("  SMART BEDLIGHT & FAN PRO - ESP32-S3 2.8\" DISPLAY");
+  Serial.println("  SMART BEDLIGHT & FAN PRO - ESP32-S3 2.8\" + SD GIF");
   Serial.println("=======================================================");
 
   weatherMutex = xSemaphoreCreateMutex();
+  randomSeed(esp_random());
 
-  // 1. Tải cấu hình đã lưu từ bộ nhớ Flash NVS
+  // 1. Tải cấu hình từ NVS Flash
   loadSettingsFromNVS();
 
   // 2. Khởi tạo đèn LED RGB Onboard (WS2812 - IO42)
@@ -92,38 +145,47 @@ void setup() {
   initDisplayAndTouch();
   esp_task_wdt_reset();
 
+  // 4. Khởi tạo thẻ nhớ microSD (đọc /config.txt và quét /gifs, /icons)
+  initSDCard();
+  esp_task_wdt_reset();
+
   lcd.fillScreen(TFT_BLACK);
   lcd.setTextColor(TFT_CYAN, TFT_BLACK);
   lcd.setTextSize(2);
-  lcd.drawCenterString("SMART BEDLIGHT PRO", 160, 50);
+  lcd.drawCenterString("SMART BEDLIGHT PRO", 160, 45);
   lcd.setTextSize(1);
   lcd.setTextColor(TFT_WHITE, TFT_BLACK);
-  lcd.drawCenterString("11-Bit Gamma PWM | Radar UART | NVS UI", 160, 85);
-  lcd.setTextColor(TFT_YELLOW, TFT_BLACK);
-  lcd.drawCenterString("Khoi dong module & ket noi WiFi...", 160, 130);
+  lcd.drawCenterString("24kHz PWM | Radar UART | SD GIF & Icons", 160, 80);
 
-  // 4. Cấu hình MOSFET PWM 11-bit (0..2047) điều khiển đèn ngủ (IO2)
+  char sdMsg[48];
+  if (sdCardMounted) {
+    snprintf(sdMsg, sizeof(sdMsg), "The microSD: OK (%u file GIF)", (unsigned int)gifFileList.size());
+    lcd.setTextColor(TFT_GREEN, TFT_BLACK);
+  } else {
+    snprintf(sdMsg, sizeof(sdMsg), "The microSD: Chua cam (Vector Icons)");
+    lcd.setTextColor(TFT_ORANGE, TFT_BLACK);
+  }
+  lcd.drawCenterString(sdMsg, 160, 105);
+
+  // 5. Cấu hình MOSFET PWM 10-bit 24kHz điều khiển đèn ngủ (IO2)
   ledcSetup(PWM_CHANNEL, PWM_FREQ, PWM_RESOLUTION);
   ledcAttachPin(MOSFET_PIN, PWM_CHANNEL);
   ledcWrite(PWM_CHANNEL, 0);
-  Serial.println("[PWM] MOSFET 11-bit Gamma (IO2): San sang");
 
-  // 5. Cấu hình Rơ-le điều khiển Quạt (IO21)
+  // 6. Cấu hình Rơ-le điều khiển Quạt (IO21)
   pinMode(FAN_PIN, OUTPUT);
   digitalWrite(FAN_PIN, RELAY_OFF);
 
-  // 6. Khởi tạo Radar HLK-LD2410C qua 2 chân UART (IO44 RX, IO43 TX) + chân OUT dự phòng
+  // 7. Khởi tạo Radar HLK-LD2410C qua 2 chân UART (IO44 RX, IO43 TX)
   pinMode(HLK_OUT_PIN, INPUT);
   radarSerial.setRxBufferSize(512);
   radarSerial.begin(RADAR_BAUD, SERIAL_8N1, RADAR_RX_PIN, RADAR_TX_PIN);
-  Serial.printf("[RADAR] UART HLK-LD2410C (RX=IO%d, TX=IO%d, %d baud): San sang\n",
-                RADAR_RX_PIN, RADAR_TX_PIN, RADAR_BAUD);
 
-  // 7. Khởi tạo mắt nhận Remote hồng ngoại (IO3)
+  // 8. Khởi tạo mắt nhận Remote hồng ngoại (IO3)
   IrReceiver.begin(IR_RECEIVE_PIN, DISABLE_LED_FEEDBACK);
   esp_task_wdt_reset();
 
-  // 8. Khởi tạo Module giọng nói SEN0539-EN (DF2301Q) qua I2C (0x64)
+  // 9. Khởi tạo Module giọng nói SEN0539-EN (DF2301Q) qua I2C (0x64)
   Wire.beginTransmission(VOICE_I2C_ADDR);
   if (Wire.endTransmission() == 0) {
     if (asr.begin()) {
@@ -131,17 +193,18 @@ void setup() {
       voiceReady = true;
     }
   } else {
-    Serial.println("[VOICE] SEN0539-EN (I2C 0x64): Chua ket noi (bo qua an toan).");
     voiceReady = false;
   }
   esp_task_wdt_reset();
 
-  // 9. Kết nối WiFi với chế độ Auto-Reconnect
-  lcd.drawCenterString("Ket noi WiFi, NTP & ArduinoOTA...", 160, 155);
+  // 10. Kết nối WiFi (Ưu tiên thông tin từ /config.txt trên thẻ SD nếu có)
+  lcd.setTextColor(TFT_YELLOW, TFT_BLACK);
+  lcd.drawCenterString("Ket noi WiFi, NTP & ArduinoOTA...", 160, 145);
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
   WiFi.setAutoReconnect(true);
   WiFi.persistent(false);
-  WiFi.begin(ssid, pass);
+  WiFi.begin(netCfg.wifiSsid.c_str(), netCfg.wifiPass.c_str());
 
   unsigned long startWifi = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - startWifi < 5000) {
@@ -155,11 +218,23 @@ void setup() {
     setupOTA();
     fetchWeather();
   } else {
-    Serial.println("[WIFI] Chua ket noi ngay -> Task Core 0 se tu ket noi ngam.");
     wifiConnected = false;
   }
 
-  // Luôn khởi chạy Task quản lý mạng & thời tiết trên Core 0
+  // 10B. Khởi tạo ESP-NOW điều khiển Node phụ ESP32-S3 FFT
+  if (esp_now_init() == ESP_OK) {
+    Serial.println("[ESP-NOW] Khoi tao thanh cong!");
+    esp_now_register_recv_cb(onFftTelemetryRecv);
+
+    esp_now_peer_info_t bcastPeer = {};
+    memcpy(bcastPeer.peer_addr, ESPNOW_BROADCAST_MAC, 6);
+    bcastPeer.channel = 0;
+    bcastPeer.encrypt = false;
+    esp_now_add_peer(&bcastPeer);
+  } else {
+    Serial.println("[ESP-NOW] Khoi tao that bai!");
+  }
+
   xTaskCreatePinnedToCore(
     networkBackgroundWorker,
     "NetWorker",
@@ -179,99 +254,365 @@ void setup() {
 void loop() {
   unsigned long now = millis();
 
-  // Xử lý nạp code không dây OTA nếu đã có WiFi
+  // Kiểm tra timeout kết nối ESP-NOW Node FFT (3500ms không có telemetry -> offline)
+  if (fftNodeOnline && (now - lastFftTelemetryMs > 3500)) {
+    fftNodeOnline = false;
+  }
+
+  // Gửi Heartbeat đồng bộ định kỳ 1000ms sang Node FFT
+  if (now - lastFftHeartbeatMs >= 1000) {
+    lastFftHeartbeatMs = now;
+    sendFftCommand(CMD_SYNC_HEARTBEAT);
+  }
+
   if (WiFi.status() == WL_CONNECTED) {
     if (!otaInitialized) setupOTA();
     ArduinoOTA.handle();
+    if (isOtaUpdating) return;
   }
 
-  // Đọc thời gian thực 1 lần duy nhất mỗi chu kỳ loop (non-blocking)
   struct tm timeinfo;
   bool hasTime = fetchCurrentTime(&timeinfo);
   int currentHour = hasTime ? timeinfo.tm_hour : -1;
   int currentMin  = hasTime ? timeinfo.tm_min  : -1;
   int currentSec  = hasTime ? timeinfo.tm_sec  : -1;
 
-  // 1. Cập nhật hiệu ứng fade đèn 11-bit Gamma
+  // 1. Cập nhật hiệu ứng fade đèn 10-bit 24kHz Gamma
   updateLightFade();
 
-  // 2. Xử lý Cảm ứng trên màn hình (Hỗ trợ cả Tab Dashboard, Touch Slider & Tab Cài đặt)
+  // 2. Xử lý Cảm ứng: Vuốt ngang chuyển trang (Swipe), Slider, Nút bấm & Nhấn giữ RST
   uint16_t touchX, touchY;
   if (getTouch(&touchX, &touchY)) {
-    int param = 0;
-    TouchAction act = checkTouchAction(touchX, touchY, &param);
-
-    // Thanh trượt độ sáng (Slider) cho phép vuốt liên tục mỗi 45ms
-    if (act == ACT_SLIDER_BRIGHTNESS) {
-      if (now - lastTouchProcessed > 45) {
-        lastTouchProcessed = now;
-        setTargetBrightness(param, true);
-      }
+    if (!touchTracking || (now - lastTouchSeenMs > 90)) {
+      touchTracking = true;
+      swipeStartX = touchX;
+      swipeStartY = touchY;
+      swipeHandledThisGesture = false;
     }
-    // Các nút bấm thông thường chống dội 220ms
-    else if (act != ACT_NONE && (now - lastTouchProcessed > 220)) {
+    lastTouchSeenMs = now;
+
+    // Kiểm tra có phải đang kéo thanh Slider trên Tab 0 hoặc Tab 3 hay không
+    bool startedInSlider = (currentTab == 0 &&
+                            swipeStartY >= 50 && swipeStartY <= 86 &&
+                            swipeStartX >= 8  && swipeStartX <= 176) ||
+                           (currentTab == 3 &&
+                            swipeStartY >= 90 && swipeStartY <= 152 &&
+                            swipeStartX >= 36 && swipeStartX <= 284);
+
+    int dx = (int)touchX - (int)swipeStartX;
+    int dy = (int)touchY - (int)swipeStartY;
+
+    // Nhận diện cử chỉ Vuốt ngang (Swipe Right / Swipe Left) khi dịch ngón tay >= 55px
+    if (!startedInSlider && !swipeHandledThisGesture &&
+        abs(dx) >= 55 && abs(dx) > (abs(dy) * 3) / 2) 
+    {
+      swipeHandledThisGesture = true;
       lastTouchProcessed = now;
-      setRgb(0, 40, 0);
+      rstHoldStartMs = 0;
 
-      switch (act) {
-        case ACT_BTN_LAMP:
-          if (targetBrightness > 0) setTargetBrightness(0, true);
-          else turnOnLightOnly(true);
-          break;
-
-        case ACT_BTN_FAN:
-          toggleFan(true);
-          break;
-
-        case ACT_BTN_NIGHT:
-          setTargetBrightness(settings.nightModeBr, true);
-          break;
-
-        case ACT_BTN_MINUS:
-          changeBrightness(-STEP_IR);
-          break;
-
-        case ACT_BTN_PLUS:
-          changeBrightness(STEP_IR);
-          break;
-
-        case ACT_OPEN_SETTINGS:
-          currentTab = 1;
-          settingsDirtyRedraw = true;
-          break;
-
-        case ACT_CFG_SELECT_ROW:
-          selectedSettingRow = param;
-          settingsDirtyRedraw = true;
-          break;
-
-        case ACT_CFG_MINUS:
-          adjustSettingRow(selectedSettingRow, -1);
-          break;
-
-        case ACT_CFG_PLUS:
-          adjustSettingRow(selectedSettingRow, +1);
-          break;
-
-        case ACT_CFG_SAVE:
-          saveSettingsToNVS();
-          saveBannerUntilMs = now + 2500;
-          settingsDirtyRedraw = true;
-          break;
-
-        case ACT_CFG_DEFAULTS:
-          resetSettingsToDefault();
-          settingsDirtyRedraw = true;
-          break;
-
-        case ACT_CFG_BACK:
+      if (currentTab == 0) {
+        if (dx > 0) {
+          // VUỐT SANG PHẢI (---->) : Chuyển từ Dashboard sang Màn hình GIF
+          Serial.println("[SWIPE] Vuot sang PHAI -> Mo GIF Screensaver!");
+          currentTab = 2;
+          startRandomGif(true);
+        } else if (dx < 0) {
+          // VUỐT SANG TRÁI (<----) : Chuyển từ Dashboard sang Tab 3 (Điều khiển LED FFT)
+          Serial.println("[SWIPE] Vuot sang TRAI -> Mo Tab 3 (FFT Control)!");
+          currentTab = 3;
+          fftTabDirtyRedraw = true;
+        }
+      } else if (currentTab == 2) {
+        if (dx < 0) {
+          // VUỐT SANG TRÁI (<----) : Quay về Dashboard từ GIF
+          Serial.println("[SWIPE] Vuot sang TRAI -> Quay ve Dashboard!");
+          stopGifPlayer();
           currentTab = 0;
           resetDashboardCache();
-          break;
-
-        default:
-          break;
+          lastUIDrawTime = 0;
+        }
+      } else if (currentTab == 3) {
+        if (dx > 0) {
+          // VUỐT SANG PHẢI (---->) : Quay về Dashboard từ Tab 3 FFT
+          Serial.println("[SWIPE] Vuot sang PHAI -> Quay ve Dashboard!");
+          currentTab = 0;
+          resetDashboardCache();
+          lastUIDrawTime = 0;
+        }
       }
+    }
+
+    if (!swipeHandledThisGesture) {
+      int param = 0;
+      TouchAction act = checkTouchAction(touchX, touchY, &param);
+
+      if (act == ACT_HARD_RESET) {
+        if (rstHoldStartMs == 0) {
+          rstHoldStartMs = now;
+          lastRstHoldPct = 0;
+        }
+        unsigned long heldMs = now - rstHoldStartMs;
+        uint8_t pct = (uint8_t)min(100UL, (heldMs * 100UL) / 1000UL);
+
+        if (pct >= lastRstHoldPct + 10 || pct == 100) {
+          lastRstHoldPct = pct;
+          drawRstButton(pct);
+        }
+
+        if (heldMs >= 1000) {
+          Serial.println("[SYSTEM] Hard Reset (da giu du 1 giay)!");
+          stopGifPlayer();
+          ledcWrite(PWM_CHANNEL, 0);
+          digitalWrite(FAN_PIN, RELAY_OFF);
+          setRgb(40, 0, 0);
+          lcd.fillScreen(TFT_BLACK);
+          lcd.setTextSize(2);
+          lcd.setTextColor(TFT_RED, TFT_BLACK);
+          lcd.drawCenterString("DANG RESET...", 160, 108);
+          delay(350);
+          ESP.restart();
+        }
+      } else {
+        if (rstHoldStartMs != 0) {
+          rstHoldStartMs = 0;
+          lastRstHoldPct = 0;
+          if (currentTab == 0) drawRstButton(0);
+        }
+
+        if (act == ACT_SLIDER_BRIGHTNESS) {
+          if (now - lastTouchProcessed > 45) {
+            lastTouchProcessed = now;
+            setTargetBrightness(param, true);
+          }
+        } else if (act == ACT_FFT_SLIDER_BRIGHTNESS) {
+          if (now - lastTouchProcessed > 50) {
+            lastTouchProcessed = now;
+            fftManualBrightness = (uint8_t)param;
+            lastFftTelemetry.brightness255 = fftManualBrightness;
+            sendFftCommand(CMD_SET_BRIGHTNESS, param);
+            drawFftControlTab();
+          }
+        } else if (act == ACT_FFT_SLIDER_SPEED) {
+          if (now - lastTouchProcessed > 50) {
+            lastTouchProcessed = now;
+            fftSpeedPercent = (uint8_t)param;
+            lastFftTelemetry.speedPercent = fftSpeedPercent;
+            sendFftCommand(CMD_SET_SPEED, param);
+            drawFftControlTab();
+          }
+        } else if (act != ACT_NONE && (now - lastTouchProcessed > 180)) {
+          lastTouchProcessed = now;
+          lastUIDrawTime = 0;
+          setRgb(0, 40, 0);
+
+          switch (act) {
+            case ACT_BTN_LAMP:
+              if (targetBrightness > 0) setTargetBrightness(0, true);
+              else turnOnLightOnly(true);
+              break;
+
+            case ACT_BTN_FAN:
+              toggleFan(true);
+              break;
+
+            case ACT_BTN_NIGHT:
+              setTargetBrightness(settings.nightModeBr, true);
+              break;
+
+            case ACT_BTN_MINUS:
+              changeBrightness(-STEP_IR);
+              break;
+
+            case ACT_BTN_PLUS:
+              changeBrightness(STEP_IR);
+              break;
+
+            case ACT_OPEN_SETTINGS:
+              currentTab = 1;
+              settingsDirtyRedraw = true;
+              break;
+
+            case ACT_OPEN_BUTTON_EDITOR:
+              currentTab = 4;
+              editorTabDirtyRedraw = true;
+              break;
+
+            case ACT_EXECUTE_DASH_SLOT:
+              if (param >= 0 && param < 5) {
+                executeAction(dashboardSlots[param]);
+              }
+              break;
+
+            case ACT_CFG_SELECT_ROW:
+              selectedSettingRow = param;
+              settingsDirtyRedraw = true;
+              break;
+
+            case ACT_CFG_MINUS:
+              adjustSettingRow(selectedSettingRow, -1);
+              break;
+
+            case ACT_CFG_PLUS:
+              adjustSettingRow(selectedSettingRow, +1);
+              break;
+
+            case ACT_CFG_SAVE:
+              saveSettingsToNVS();
+              saveBannerUntilMs = now + 2500;
+              settingsDirtyRedraw = true;
+              break;
+
+            case ACT_CFG_DEFAULTS:
+              resetSettingsToDefault();
+              settingsDirtyRedraw = true;
+              break;
+
+            case ACT_CFG_BACK:
+              currentTab = 0;
+              resetDashboardCache();
+              break;
+
+            case ACT_GIF_NEXT:
+              startRandomGif(true);
+              break;
+
+            case ACT_GIF_TOGGLE_PIN:
+              gifPinned = !gifPinned;
+              lastHudDrawMs = 0;
+              break;
+
+            case ACT_GIF_TOGGLE_HUD:
+              gifShowHud = !gifShowHud;
+              lcd.fillScreen(TFT_BLACK);
+              if (gifIsPlaying) gif.reset();
+              lastHudDrawMs = 0;
+              break;
+
+            case ACT_TOGGLE_SD_EJECT:
+              if (sdCardMounted) {
+                ejectSDCard();
+              } else {
+                remountSDCard();
+              }
+              resetDashboardCache();
+              break;
+
+            // --- TAB 3: ĐIỀU KHIỂN FFT MATRIX ---
+            case ACT_FFT_BACK:
+              currentTab = 0;
+              resetDashboardCache();
+              break;
+
+            case ACT_FFT_BTN_BR_MINUS:
+              fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness - 20, 0, 255);
+              lastFftTelemetry.brightness255 = fftManualBrightness;
+              sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
+              drawFftControlTab();
+              break;
+
+            case ACT_FFT_BTN_BR_PLUS:
+              fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness + 20, 0, 255);
+              lastFftTelemetry.brightness255 = fftManualBrightness;
+              sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
+              drawFftControlTab();
+              break;
+
+            case ACT_FFT_BTN_SPD_MINUS:
+              fftSpeedPercent = (uint8_t)constrain((int)fftSpeedPercent - 15, 10, 200);
+              lastFftTelemetry.speedPercent = fftSpeedPercent;
+              sendFftCommand(CMD_SET_SPEED, fftSpeedPercent);
+              drawFftControlTab();
+              break;
+
+            case ACT_FFT_BTN_SPD_PLUS:
+              fftSpeedPercent = (uint8_t)constrain((int)fftSpeedPercent + 15, 10, 200);
+              lastFftTelemetry.speedPercent = fftSpeedPercent;
+              sendFftCommand(CMD_SET_SPEED, fftSpeedPercent);
+              drawFftControlTab();
+              break;
+
+            case ACT_FFT_POWER_TOGGLE:
+              executeAction(ACT_ID_FFT_POWER);
+              drawFftControlTab();
+              break;
+
+            case ACT_FFT_AUTO_SYNC:
+              executeAction(ACT_ID_FFT_AUTO);
+              drawFftControlTab();
+              break;
+
+            case ACT_FFT_THEME_PREV:
+              executeAction(ACT_ID_FFT_THEME_PREV);
+              drawFftControlTab();
+              break;
+
+            case ACT_FFT_THEME_NEXT:
+              executeAction(ACT_ID_FFT_THEME_NEXT);
+              drawFftControlTab();
+              break;
+
+            case ACT_FFT_SELECT_THEME:
+              fftThemeIndex = (int8_t)param;
+              lastFftTelemetry.activeTheme = (uint8_t)param;
+              sendFftCommand(CMD_SET_THEME, param);
+              drawFftControlTab();
+              break;
+
+            // --- TAB 4: TRÌNH CHỈNH SỬA 5 NÚT BẤM (BUTTON EDITOR) ---
+            case ACT_ED_SUBTAB_BEDLIGHT:
+              editorSubTab = 0;
+              editorTabDirtyRedraw = true;
+              drawButtonEditorTab();
+              break;
+
+            case ACT_ED_SUBTAB_FFT:
+              editorSubTab = 1;
+              editorTabDirtyRedraw = true;
+              drawButtonEditorTab();
+              break;
+
+            case ACT_ED_SAVE:
+              saveButtonSlotsToNVS();
+              editorSaveBannerUntilMs = now + 2000;
+              editorTabDirtyRedraw = true;
+              drawButtonEditorTab();
+              break;
+
+            case ACT_ED_BACK:
+              currentTab = 0;
+              resetDashboardCache();
+              break;
+
+            case ACT_ED_SELECT_SLOT:
+              if (param >= 0 && param < 5) {
+                selectedEditorSlot = param;
+                drawButtonEditorTab();
+              }
+              break;
+
+            case ACT_ED_ASSIGN_ACTION:
+              if (selectedEditorSlot >= 0 && selectedEditorSlot < 5 && param >= 1 && param <= 23) {
+                dashboardSlots[selectedEditorSlot] = (ButtonActionId)param;
+                executeAction((ButtonActionId)param);
+                drawButtonEditorTab();
+              }
+              break;
+
+            default:
+              break;
+          }
+        }
+      }
+    }
+  } else {
+    if (touchTracking && (now - lastTouchSeenMs > 90)) {
+      touchTracking = false;
+      swipeHandledThisGesture = false;
+    }
+    if (rstHoldStartMs != 0) {
+      rstHoldStartMs = 0;
+      lastRstHoldPct = 0;
+      if (currentTab == 0) drawRstButton(0);
     }
   }
 
@@ -357,8 +698,24 @@ void loop() {
     curfewExecuted = false;
   }
 
-  // 7. Cập nhật Màn hình LCD mỗi 250ms theo Tab hiện tại
-  if (now - lastUIDrawTime >= 250) {
+  // 7. Cập nhật Màn hình theo Tab hiện tại
+  if (currentTab == 2) {
+    // Tab 2: Chạy GIF non-blocking theo tốc độ frame thực tế
+    WeatherInfo weatherSnap = getWeatherSnapshot();
+    updateGifScreen(currentHour, currentMin, currentSec, weatherSnap);
+  } else if (currentTab == 3) {
+    // Tab 3: Điều khiển LED Matrix FFT (vẽ khi dirty hoặc mỗi 200ms)
+    if (fftTabDirtyRedraw || (now - lastUIDrawTime >= 200)) {
+      lastUIDrawTime = now;
+      drawFftControlTab();
+    }
+  } else if (currentTab == 4) {
+    // Tab 4: Trình biên tập 5 nút bấm (vẽ khi dirty hoặc đang hiện banner lưu)
+    if (editorTabDirtyRedraw || (editorSaveBannerUntilMs > 0 && now < editorSaveBannerUntilMs + 100)) {
+      lastUIDrawTime = now;
+      drawButtonEditorTab();
+    }
+  } else if (now - lastUIDrawTime >= 250) {
     lastUIDrawTime = now;
     wifiConnected = (WiFi.status() == WL_CONNECTED);
 
@@ -374,11 +731,15 @@ void loop() {
         getActiveModeName(currentHour), (manualOverride || manualFanOverride),
         settings
       );
-    } else {
+    } else if (currentTab == 1) {
       drawSettingsTab(settings, radarLiveDistCm, radarOccupied);
     }
   }
 
-  // 8. Tự động giảm sáng màn hình khi không thao tác
+  // 8. Ghi log giấc ngủ & môi trường vào thẻ SD mỗi 5 phút
+  WeatherInfo wLog = getWeatherSnapshot();
+  logSleepAndEnvironmentCSV(hasTime, timeinfo, wLog, radarTargetType, radarLiveDistCm, currentBrightness, fanState);
+
+  // 9. Tự động chuyển GIF Screensaver (ban ngày) hoặc giảm sáng (ban đêm)
   updateScreenBrightness(currentHour);
 }

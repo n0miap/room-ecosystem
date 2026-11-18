@@ -2,6 +2,8 @@
 #define CONFIG_H
 
 #include <Arduino.h>
+#include <FS.h>
+#include <SD_MMC.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
@@ -13,9 +15,10 @@
 #include <DFRobot_DF2301Q.h>
 #pragma pack() // BẮT BUỘC: Vá lỗi thư viện DFRobot_DF2301Q để sót #pragma pack(1)
 #include <Adafruit_NeoPixel.h>
+#include "EspNowLink.h"
 
 // =============================================================================
-// --- 1. THÔNG TIN WIFI, OTA & ĐỒNG BỘ GIỜ NTP ---
+// --- 1. THÔNG TIN WIFI, OTA & ĐỒNG BỘ GIỜ NTP (CÓ THỂ GHI ĐÈ TỪ /config.txt) ---
 // =============================================================================
 inline const char* ssid = "Vinh Phu";
 inline const char* pass = "apua2007";
@@ -26,7 +29,7 @@ inline const char* pass = "apua2007";
 // --- 2. SƠ ĐỒ CHÂN (PINOUT) BO MẠCH 2.8" ESP32-S3 DISPLAY (LCDWiki ES3C28P) ---
 // =============================================================================
 // Giắc cắm mở rộng GPIO (Expand Socket 1.25mm 4-Pin: IO2, IO3, IO14, IO21):
-#define MOSFET_PIN          2    // IO2: Điều khiển MOSFET độ sáng đèn ngủ (PWM 11-bit)
+#define MOSFET_PIN          2    // IO2: Điều khiển MOSFET độ sáng đèn ngủ (PWM 10-bit 24kHz)
 #define IR_RECEIVE_PIN      3    // IO3: Mắt nhận tín hiệu hồng ngoại (IR Remote)
 #define HLK_OUT_PIN         14   // IO14: Chân OUT dự phòng của Radar (nếu có nối kèm)
 #define FAN_PIN             21   // IO21: Điều khiển Rơ-le / MOSFET Bật-Tắt Quạt
@@ -44,38 +47,47 @@ inline const char* pass = "apua2007";
 #define RADAR_TX_PIN        43
 #define RADAR_BAUD          256000 // Baudrate mặc định của HLK-LD2410C
 
+// Khe thẻ nhớ microSD trên bo ES3C28P (Chuẩn SDIO):
+#define SD_MMC_CLK_PIN      38
+#define SD_MMC_CMD_PIN      40
+#define SD_MMC_D0_PIN       39
+#define SD_MMC_D1_PIN       41
+#define SD_MMC_D2_PIN       48
+#define SD_MMC_D3_PIN       47
+
 // Đèn LED RGB WS2812 onboard (IO42) & Đèn nền LCD (IO45)
 #define RGB_LED_PIN         42
 #define NUM_LEDS            1
 #define LCD_BL_PIN          45
 
 // =============================================================================
-// --- 3. CẤU HÌNH PWM 11-BIT (0..2047) + BÙ GAMMA 2.2 CHO ĐÈN NGỦ ---
+// --- 3. CẤU HÌNH PWM 10-BIT SIÊU ÂM (24kHz, 0..1023) + BÙ GAMMA ---
 // =============================================================================
-#define PWM_FREQ            20000 
-#define PWM_CHANNEL         0      
-#define PWM_RESOLUTION      11     // 11-bit (0..2047) mượt gấp 8 lần 8-bit ở vùng tối
-#define PWM_MAX_DUTY        2047
-#define GAMMA_VALUE         2.2f
+#define PWM_FREQ            24000  // 24kHz: Vượt ngưỡng nghe 20kHz (hết hẳn tiếng rít)
+#define PWM_CHANNEL         2      // Tránh kênh 0 mặc định của thư viện IRremote
+#define PWM_RESOLUTION      10     // 10-bit (0..1023): Hợp lệ ở 24kHz trên ESP32-S3
+#define PWM_MAX_DUTY        1023
+#define PWM_MIN_DUTY        18     // Mức sàn (~730ns) đủ nạp tụ Gate IRLB3034 ở 24kHz
+#define GAMMA_VALUE         1.85f  // Đường cong dịu cho LED dây qua MOSFET 3.3V
 
 // Mức độ sáng logic hiển thị & điều khiển (0..255)
 #define MAX_BRIGHTNESS      255
 #define STEP_VOICE          40
 #define STEP_IR             25
-#define FADE_INTERVAL_MS    2      // Chu kỳ cập nhật nội suy PWM 11-bit (ms)
+#define FADE_INTERVAL_MS    8      // Nhịp fade 8ms -> Sáng/tắt êm trong ~0.9 giây
 
-// Quản lý đèn nền màn hình LCD
+// Quản lý đèn nền màn hình LCD & Screensaver GIF
 #define LCD_BRIGHT_ACTIVE   220
 #define LCD_BRIGHT_DIMMED   15
-#define LCD_DIM_TIMEOUT_MS  25000  // Sau 25 giây không thao tác tự giảm sáng màn hình
+#define LCD_DIM_TIMEOUT_MS  25000  // Sau 25s không thao tác: Ban ngày bật GIF, Ban đêm giảm sáng
+#define GIF_MIN_PLAY_MS     5000   // Mỗi GIF chạy ít nhất 5 giây (và hết vòng lặp) mới đổi bài
+#define GIF_MAX_PLAY_MS     30000  // Giới hạn tối đa 30s nếu gặp GIF dài vô tận
+#define SLEEP_LOG_INTERVAL_MS (5 * 60 * 1000UL) // Ghi log giấc ngủ CSV vào thẻ SD mỗi 5 phút
 
 // =============================================================================
 // --- 4. GIÁ TRỊ MẶC ĐỊNH CHO RADAR & KỊCH BẢN (SỬA Ở ĐÂY HOẶC TRÊN MÀN HÌNH) ---
 // =============================================================================
-// Các giá trị dưới đây là mặc định lần đầu nạp code. Sau khi bạn chỉnh trên
-// Tab [CAI DAT] của màn hình cảm ứng và bấm [LUU FLASH], mạch sẽ ưu tiên dùng
-// thông số đã lưu trong Flash (NVS).
-#define DEFAULT_RADAR_MAX_DIST_CM   250 // Khoảng cách tối đa tính là có người (cm). Vượt ngưỡng này coi như OFF
+#define DEFAULT_RADAR_MAX_DIST_CM   250 // Khoảng cách tối đa tính là có người (cm)
 #define DEFAULT_RADAR_OFF_DELAY_SEC 30  // Thời gian countdown không thấy người liên tục trước khi tắt (giây)
 #define DEFAULT_NIGHT_MODE_BR       25  // Độ sáng đèn ngủ dịu ban đêm (thang 0..255, ~10%)
 #define DEFAULT_GIO_BAT_DEN_TOI     17  // 17h: Chiều tối (bật sáng MAX)
@@ -105,7 +117,7 @@ inline const unsigned long CODE_QUAT_1    = 0xFB040707; // Phím Quạt 1: Bật
 inline const unsigned long CODE_EXIT      = 0xFE010707; // Tắt tất cả (Đèn + Quạt)
 
 // =============================================================================
-// --- 6. CẤU HÌNH API THỜI TIẾT OPEN-METEO ---
+// --- 6. CẤU HÌNH API THỜI TIẾT OPEN-METEO & TRẠNG THÁI THẺ SD ---
 // =============================================================================
 #define WEATHER_LAT         "10.82"
 #define WEATHER_LON         "106.63"
@@ -120,6 +132,59 @@ struct WeatherInfo {
   int weatherCode = 0;
   bool valid = false;
   unsigned long lastUpdate = 0;
+};
+
+// Cấu hình mạng & vị trí có thể nạp động từ file /config.txt trên thẻ nhớ
+struct RuntimeNetConfig {
+  String wifiSsid = ssid;
+  String wifiPass = pass;
+  String weatherLat = WEATHER_LAT;
+  String weatherLon = WEATHER_LON;
+};
+
+inline RuntimeNetConfig netCfg;
+inline bool sdCardMounted = false;
+
+// =============================================================================
+// --- 7. DANH SÁCH HÀNH ĐỘNG GÁN CHO 5 Ô NÚT BẤM (BUTTON EDITOR) ---
+// =============================================================================
+enum ButtonActionId : uint8_t {
+  ACT_ID_NONE           = 0,
+  // NHÓM 1: CHỨC NĂNG CỦA BEDLIGHT (1..9)
+  ACT_ID_LAMP_TOGGLE    = 1,  // Bật / Tắt Đèn
+  ACT_ID_FAN_TOGGLE     = 2,  // Bật / Tắt Quạt
+  ACT_ID_NIGHT_MODE     = 3,  // Chế độ Ngủ đêm
+  ACT_ID_LAMP_MINUS     = 4,  // Giảm sáng Đèn (-)
+  ACT_ID_LAMP_PLUS      = 5,  // Tăng sáng Đèn (+)
+  ACT_ID_LAMP_MAX       = 6,  // Bật Đèn Max 100%
+  ACT_ID_OFF_ALL        = 7,  // Tắt tất cả (Đèn + Quạt)
+  ACT_ID_OPEN_GIF       = 8,  // Mở màn hình chờ GIF
+  ACT_ID_SD_TOGGLE      = 9,  // Eject / Đọc lại thẻ SD
+
+  // NHÓM 2: CHỨC NĂNG ĐIỀU KHIỂN BẢNG LED FFT (10..23)
+  ACT_ID_FFT_POWER      = 10, // Bật / Tắt bảng LED FFT
+  ACT_ID_FFT_AUTO       = 11, // Bật chế độ Auto Sync
+  ACT_ID_FFT_BR_UP      = 12, // Tăng độ sáng bảng LED
+  ACT_ID_FFT_BR_DOWN    = 13, // Giảm độ sáng bảng LED
+  ACT_ID_FFT_SPD_UP     = 14, // Tăng tốc độ hiệu ứng
+  ACT_ID_FFT_SPD_DOWN   = 15, // Giảm tốc độ hiệu ứng
+  ACT_ID_FFT_THEME_PREV = 16, // Chuyển Theme sang trái (<)
+  ACT_ID_FFT_THEME_NEXT = 17, // Chuyển Theme sang phải (>)
+  ACT_ID_FFT_THEME_0    = 18, // Bật Theme 0: F1 Info
+  ACT_ID_FFT_THEME_1    = 19, // Bật Theme 1: Fire (Lửa)
+  ACT_ID_FFT_THEME_2    = 20, // Bật Theme 2: Rain (Mưa)
+  ACT_ID_FFT_THEME_3    = 21, // Bật Theme 3: Ocean Waves (Sóng)
+  ACT_ID_FFT_THEME_4    = 22, // Bật Theme 4: Nyan Cat
+  ACT_ID_FFT_THEME_5    = 23  // Bật Theme 5: Birthday Cake 19
+};
+
+// 5 Ô Nút Bấm tùy biến ở đáy màn hình chính Dashboard (Mặc định: ĐÈN, QUẠT, ĐÊM, -, +)
+inline uint8_t dashboardSlots[5] = {
+  ACT_ID_LAMP_TOGGLE, // Slot 0: ĐÈN
+  ACT_ID_FAN_TOGGLE,  // Slot 1: QUẠT
+  ACT_ID_NIGHT_MODE,  // Slot 2: ĐÊM
+  ACT_ID_LAMP_MINUS,  // Slot 3: -
+  ACT_ID_LAMP_PLUS    // Slot 4: +
 };
 
 #endif

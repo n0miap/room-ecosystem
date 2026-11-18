@@ -1,0 +1,465 @@
+#ifndef STORAGE_H
+#define STORAGE_H
+
+#include <vector>
+#include <AnimatedGIF.h>
+#include "Config.h"
+#include "DisplayDriver.h"
+
+// =============================================================================
+// --- 1. BIẾN QUẢN LÝ DANH SÁCH GIF & TRÌNH PHÁT ANIMATEDGIF ---
+// =============================================================================
+inline AnimatedGIF gif;
+inline File gifFile;
+inline std::vector<String> gifFileList;
+inline int currentGifIndex = -1;
+inline bool gifIsPlaying = false;
+inline bool gifPinned = false;       // true = Khóa cố định 1 GIF không tự chuyển
+inline bool gifShowHud = true;       // true = Hiện thanh Giờ & Nhiệt độ nhỏ trên góc GIF
+inline unsigned long gifStartTimeMs = 0;
+inline unsigned long nextGifFrameDueMs = 0;
+inline int gifOffsetX = 0;
+inline int gifOffsetY = 0;
+inline unsigned long lastHudDrawMs = 0;
+inline unsigned long lastSleepLogMs = 15000;
+
+// =============================================================================
+// --- 2. CALLBACKS ĐỌC FILE & VẼ SCANLINE CHO THƯ VIỆN ANIMATEDGIF ---
+// =============================================================================
+inline void* GIFOpenFile(const char* fname, int32_t* pSize) {
+  gifFile = SD_MMC.open(fname, FILE_READ);
+  if (gifFile) {
+    *pSize = gifFile.size();
+    return (void*)&gifFile;
+  }
+  return nullptr;
+}
+
+inline void GIFCloseFile(void* pHandle) {
+  File* f = static_cast<File*>(pHandle);
+  if (f != nullptr && *f) {
+    f->close();
+  }
+}
+
+inline int32_t GIFReadFile(GIFFILE* pFile, uint8_t* pBuf, int32_t iLen) {
+  int32_t iBytesRead = iLen;
+  File* f = static_cast<File*>(pFile->fHandle);
+  if ((pFile->iSize - pFile->iPos) < iLen) {
+    iBytesRead = pFile->iSize - pFile->iPos - 1;
+  }
+  if (iBytesRead <= 0) return 0;
+  iBytesRead = (int32_t)f->read(pBuf, iBytesRead);
+  pFile->iPos = f->position();
+  return iBytesRead;
+}
+
+inline int32_t GIFSeekFile(GIFFILE* pFile, int32_t iPosition) {
+  File* f = static_cast<File*>(pFile->fHandle);
+  f->seek(iPosition);
+  pFile->iPos = (int32_t)f->position();
+  return pFile->iPos;
+}
+
+// Vẽ từng dòng quét (scanline) của GIF trực tiếp lên màn hình ILI9341V
+inline void GIFDraw(GIFDRAW* pDraw) {
+  static uint16_t lineBuf[320];
+
+  int y = gifOffsetY + pDraw->iY + pDraw->y;
+  if (y < 0 || y >= 240 || pDraw->iWidth <= 0) return;
+
+  // Nếu bật HUD ở cạnh trên (Y = 0..22), chừa vùng HUD ra để không bị nháy chữ
+  if (gifShowHud && y < 22) return;
+
+  int x0 = gifOffsetX + pDraw->iX;
+  int w  = pDraw->iWidth;
+  if (x0 >= 320 || x0 + w <= 0) return;
+
+  uint8_t* s = pDraw->pPixels;
+  uint16_t* pal = pDraw->pPalette;
+
+  // Xử lý nền trong suốt (Disposal / Transparency) của frame GIF
+  if (pDraw->ucDisposalMethod == 2) {
+    for (int i = 0; i < w; i++) {
+      if (s[i] == pDraw->ucTransparent) s[i] = pDraw->ucBackground;
+    }
+    pDraw->ucHasTransparency = 0;
+  }
+
+  bool oldSwap = lcd.getSwapBytes();
+  lcd.setSwapBytes(true);
+
+  if (pDraw->ucHasTransparency) {
+    uint8_t ucTransparent = pDraw->ucTransparent;
+    int runStart = -1;
+    int runLen = 0;
+    for (int i = 0; i < w; i++) {
+      int sx = x0 + i;
+      if (sx < 0 || sx >= 320) continue;
+      uint8_t c = s[i];
+      if (c != ucTransparent) {
+        if (runStart < 0) runStart = sx;
+        lineBuf[runLen++] = pal[c];
+      } else if (runLen > 0) {
+        lcd.pushImage(runStart, y, runLen, 1, lineBuf);
+        runStart = -1;
+        runLen = 0;
+      }
+    }
+    if (runLen > 0) {
+      lcd.pushImage(runStart, y, runLen, 1, lineBuf);
+    }
+  } else {
+    int startIdx = (x0 < 0) ? -x0 : 0;
+    int drawX = max(0, x0);
+    int drawW = min(320 - drawX, w - startIdx);
+    if (drawW > 0) {
+      for (int i = 0; i < drawW; i++) {
+        lineBuf[i] = pal[s[startIdx + i]];
+      }
+      lcd.pushImage(drawX, y, drawW, 1, lineBuf);
+    }
+  }
+
+  lcd.setSwapBytes(oldSwap);
+}
+
+// =============================================================================
+// --- 3. KHỞI TẠO THẺ MICROSD, QUÉT THƯ MỤC /gifs & ĐỌC /config.txt ---
+// =============================================================================
+inline void scanGifDirectory() {
+  gifFileList.clear();
+  if (!sdCardMounted) return;
+
+  File dir = SD_MMC.open("/gifs");
+  if (!dir || !dir.isDirectory()) return;
+
+  File entry = dir.openNextFile();
+  while (entry) {
+    if (!entry.isDirectory()) {
+      String name = String(entry.name());
+      String lower = name;
+      lower.toLowerCase();
+      if (lower.endsWith(".gif")) {
+        if (!name.startsWith("/")) name = "/gifs/" + name;
+        else if (!name.startsWith("/gifs/")) name = "/gifs" + name;
+        gifFileList.push_back(name);
+      }
+    }
+    entry.close();
+    entry = dir.openNextFile();
+  }
+  dir.close();
+  Serial.printf("[SD] Tim thay %u file GIF trong /gifs\n", (unsigned int)gifFileList.size());
+}
+
+inline void loadConfigFromSD() {
+  if (!sdCardMounted) return;
+
+  // Nếu chưa có /config.txt -> Tạo sẵn file mẫu để người dùng tiện chỉnh sau này
+  if (!SD_MMC.exists("/config.txt")) {
+    File f = SD_MMC.open("/config.txt", FILE_WRITE);
+    if (f) {
+      f.println("# Cau hinh WiFi va Toa do Thoi tiet Open-Meteo");
+      f.printf("ssid=%s\n", ssid);
+      f.printf("pass=%s\n", pass);
+      f.printf("lat=%s\n", WEATHER_LAT);
+      f.printf("lon=%s\n", WEATHER_LON);
+      f.close();
+      Serial.println("[SD] Da tao file mau /config.txt tren the nho.");
+    }
+    return;
+  }
+
+  File f = SD_MMC.open("/config.txt", FILE_READ);
+  if (!f) return;
+
+  while (f.available()) {
+    String line = f.readStringUntil('\n');
+    line.trim();
+    if (line.length() == 0 || line.startsWith("#")) continue;
+
+    int eqPos = line.indexOf('=');
+    if (eqPos <= 0) continue;
+
+    String key = line.substring(0, eqPos);
+    String val = line.substring(eqPos + 1);
+    key.trim();
+    val.trim();
+
+    if (key.equalsIgnoreCase("ssid") && val.length() > 0) netCfg.wifiSsid = val;
+    else if (key.equalsIgnoreCase("pass") && val.length() > 0) netCfg.wifiPass = val;
+    else if (key.equalsIgnoreCase("lat") && val.length() > 0)  netCfg.weatherLat = val;
+    else if (key.equalsIgnoreCase("lon") && val.length() > 0)  netCfg.weatherLon = val;
+  }
+  f.close();
+  Serial.printf("[SD] Nap /config.txt: WiFi='%s', Lat=%s, Lon=%s\n",
+                netCfg.wifiSsid.c_str(), netCfg.weatherLat.c_str(), netCfg.weatherLon.c_str());
+}
+
+inline bool initSDCard() {
+  Serial.println("[SD] Khoi dong khe the nho microSD (1-bit SDIO 10MHz)...");
+  // Chỉ dùng đúng 3 chân CLK(38), CMD(40), D0(39) ở chế độ 1-bit để chống lỗi bảng FAT
+  SD_MMC.setPins(SD_MMC_CLK_PIN, SD_MMC_CMD_PIN, SD_MMC_D0_PIN);
+
+  if (!SD_MMC.begin("/sdcard", true, false, 10000)) {
+    Serial.println("[SD] Khong tim thay the microSD (Chay che do Vector Fallback).");
+    sdCardMounted = false;
+    return false;
+  }
+
+  if (SD_MMC.cardType() == CARD_NONE) {
+    sdCardMounted = false;
+    return false;
+  }
+
+  sdCardMounted = true;
+  uint64_t cardSizeMB = SD_MMC.cardSize() / (1024ULL * 1024ULL);
+  Serial.printf("[SD] The microSD SAN SANG! Dung luong: %llu MB\n", cardSizeMB);
+
+  // Chỉ tạo thư mục nếu chưa có sẵn
+  if (!SD_MMC.exists("/gifs"))  SD_MMC.mkdir("/gifs");
+  if (!SD_MMC.exists("/icons")) SD_MMC.mkdir("/icons");
+  if (!SD_MMC.exists("/logs"))  SD_MMC.mkdir("/logs");
+
+  loadConfigFromSD();
+  scanGifDirectory();
+  gif.begin(LITTLE_ENDIAN_PIXELS);
+  return true;
+}
+
+// =============================================================================
+// --- 4. ĐIỀU KHIỂN PHÁT GIF RANDOM + HUD OVERLAY + CHẠY TỐI THIỂU 5 GIÂY ---
+// =============================================================================
+inline void stopGifPlayer() {
+  if (gifIsPlaying) {
+    gif.close();
+    gifIsPlaying = false;
+  }
+}
+
+// Ngắt kết nối thẻ microSD an toàn để rút nóng không cần tắt nguồn
+inline void ejectSDCard() {
+  stopGifPlayer();
+  gifFileList.clear();
+  currentGifIndex = -1;
+  if (sdCardMounted) {
+    SD_MMC.end();
+  }
+  sdCardMounted = false;
+  Serial.println("[SD] Da ngat ket noi the microSD an toan (Co the rut the)!");
+}
+
+// Nhận lại thẻ microSD sau khi cắm thẻ vào khe
+inline bool remountSDCard() {
+  bool ok = initSDCard();
+  if (ok) {
+    Serial.println("[SD] Da ket noi lai the microSD thanh cong!");
+  } else {
+    Serial.println("[SD] Khong doc duoc the (Kiem tra lai khe cam)!");
+  }
+  return ok;
+}
+
+inline void drawGifHudOverlay(int hour, int min, float tempC, bool validWeather) {
+  if (!gifShowHud) return;
+  uint16_t hudBg = lcd.color565(10, 14, 22);
+  lcd.fillRect(0, 0, 320, 22, hudBg);
+  lcd.drawFastHLine(0, 21, 320, lcd.color565(45, 65, 90));
+
+  lcd.setTextSize(1);
+  // Góc trái: Giờ + Nhiệt độ
+  char infoBuf[32];
+  if (hour >= 0 && validWeather) {
+    snprintf(infoBuf, sizeof(infoBuf), "%02d:%02d | %.1fC", hour, min, tempC);
+  } else if (hour >= 0) {
+    snprintf(infoBuf, sizeof(infoBuf), "%02d:%02d", hour, min);
+  } else {
+    snprintf(infoBuf, sizeof(infoBuf), "VUOT TRAI <- VE CHINH");
+  }
+  lcd.setTextColor(TFT_CYAN, hudBg);
+  lcd.drawString(infoBuf, 6, 7);
+
+  // Ở giữa: Tên file GIF hiện tại
+  if (!gifFileList.empty() && currentGifIndex >= 0 && currentGifIndex < (int)gifFileList.size()) {
+    String shortName = gifFileList[currentGifIndex];
+    int slash = shortName.lastIndexOf('/');
+    if (slash >= 0) shortName = shortName.substring(slash + 1);
+    lcd.setTextColor(TFT_LIGHTGRAY, hudBg);
+    lcd.drawCenterString(shortName.c_str(), 165, 7);
+  }
+
+  // Góc phải: Trạng thái GHIM hoặc RANDOM
+  if (gifPinned) {
+    lcd.setTextColor(TFT_YELLOW, hudBg);
+    lcd.drawRightString("[DA GHIM]", 314, 7);
+  } else {
+    lcd.setTextColor(TFT_GREEN, hudBg);
+    lcd.drawRightString("[RANDOM]", 314, 7);
+  }
+}
+
+inline bool startRandomGif(bool forceNext = false) {
+  stopGifPlayer();
+
+  if (!sdCardMounted) return false;
+  if (gifFileList.empty()) scanGifDirectory();
+  if (gifFileList.empty()) return false;
+
+  int count = (int)gifFileList.size();
+  int nextIdx = 0;
+  if (count == 1) {
+    nextIdx = 0;
+  } else {
+    // Chọn ngẫu nhiên nhưng không trùng lại đúng bài vừa phát
+    do {
+      nextIdx = random(0, count);
+    } while (nextIdx == currentGifIndex && count > 1);
+  }
+  currentGifIndex = nextIdx;
+
+  const char* path = gifFileList[currentGifIndex].c_str();
+  if (gif.open(path, GIFOpenFile, GIFCloseFile, GIFReadFile, GIFSeekFile, GIFDraw)) {
+    gifOffsetX = (320 - gif.getCanvasWidth()) / 2;
+    gifOffsetY = (240 - gif.getCanvasHeight()) / 2;
+    if (gifShowHud && gifOffsetY < 22) gifOffsetY = 22;
+
+    lcd.fillScreen(TFT_BLACK);
+    gifIsPlaying = true;
+    gifStartTimeMs = millis();
+    nextGifFrameDueMs = 0;
+    lastHudDrawMs = 0;
+    Serial.printf("[GIF] Dang phat: %s (%dx%d)\n", path, gif.getCanvasWidth(), gif.getCanvasHeight());
+    return true;
+  }
+  return false;
+}
+
+// Chạy hiệu ứng bầu trời sao động nếu thẻ nhớ chưa có file .gif nào
+inline void drawFallbackStarfieldScreensaver(int hour, int min, int sec, float tempC, bool validW) {
+  static bool bgCleared = false;
+  static unsigned long lastStarMs = 0;
+  unsigned long now = millis();
+
+  if (!gifIsPlaying && (now - lastStarMs > 180)) {
+    lastStarMs = now;
+    // Vẽ ngẫu nhiên các ngôi sao lấp lánh
+    int sx = random(8, 312);
+    int sy = random(28, 225);
+    uint16_t starCols[4] = {TFT_WHITE, TFT_CYAN, TFT_YELLOW, lcd.color565(180, 200, 255)};
+    lcd.drawPixel(sx, sy, starCols[random(0, 4)]);
+
+    // Khung đồng hồ lớn ở giữa
+    uint16_t boxBg = lcd.color565(14, 18, 28);
+    lcd.fillRoundRect(50, 68, 220, 105, 8, boxBg);
+    lcd.drawRoundRect(50, 68, 220, 105, 8, lcd.color565(60, 90, 140));
+
+    char tStr[16];
+    if (hour >= 0) snprintf(tStr, sizeof(tStr), "%02d:%02d:%02d", hour, min, sec);
+    else snprintf(tStr, sizeof(tStr), "--:--:--");
+    lcd.setTextSize(3);
+    lcd.setTextColor(TFT_WHITE, boxBg);
+    lcd.drawCenterString(tStr, 160, 82);
+
+    lcd.setTextSize(1);
+    lcd.setTextColor(TFT_YELLOW, boxBg);
+    if (!sdCardMounted) {
+      lcd.drawCenterString("Chua cam the microSD", 160, 125);
+    } else {
+      lcd.drawCenterString("Bo file .gif vao thu muc /gifs tren SD", 160, 125);
+    }
+    lcd.setTextColor(TFT_CYAN, boxBg);
+    lcd.drawCenterString("<< Vuot sang TRAI de quay ve >>", 160, 148);
+  }
+}
+
+// Hàm cập nhật từng frame GIF (Non-blocking, gọi trong loop khi currentTab == 2)
+inline void updateGifScreen(int hour, int min, int sec, const WeatherInfo& w) {
+  unsigned long now = millis();
+
+  // Cập nhật thanh HUD mỗi giây
+  if (gifShowHud && (now - lastHudDrawMs >= 1000)) {
+    lastHudDrawMs = now;
+    drawGifHudOverlay(hour, min, w.temp, w.valid);
+  }
+
+  if (!gifIsPlaying) {
+    if (!startRandomGif()) {
+      drawFallbackStarfieldScreensaver(hour, min, sec, w.temp, w.valid);
+      return;
+    }
+    drawGifHudOverlay(hour, min, w.temp, w.valid);
+  }
+
+  // Chưa đến thời điểm vẽ frame tiếp theo -> Trả quyền ngay cho loop()
+  if (now < nextGifFrameDueMs) return;
+
+  int frameDelayMs = 0;
+  int result = gif.playFrame(false, &frameDelayMs);
+
+  if (result == 1) {
+    // Còn frame tiếp theo trong vòng lặp GIF hiện tại
+    nextGifFrameDueMs = now + constrain(frameDelayMs, 15, 500);
+    // Nếu 1 file GIF quá dài (> 30s) và không bị Ghim -> Chuyển bài mới
+    if (!gifPinned && (now - gifStartTimeMs >= GIF_MAX_PLAY_MS) && gifFileList.size() > 1) {
+      startRandomGif(true);
+    }
+  } else if (result == 0) {
+    // Đã chạy hết 1 vòng lặp của file GIF:
+    // Kiểm tra đã đủ tối thiểu 5 giây (GIF_MIN_PLAY_MS) chưa
+    if (!gifPinned && (now - gifStartTimeMs >= GIF_MIN_PLAY_MS) && gifFileList.size() > 1) {
+      startRandomGif(true);
+    } else {
+      // Chưa đủ 5 giây (hoặc đang Ghim / chỉ có 1 file GIF) -> Tua về đầu chạy tiếp
+      gif.reset();
+      nextGifFrameDueMs = now + constrain(frameDelayMs, 20, 500);
+    }
+  } else {
+    // File GIF lỗi -> Chuyển sang bài kế tiếp
+    startRandomGif(true);
+  }
+}
+
+// =============================================================================
+// --- 5. GHI NHẬT KÝ GIẤC NGỦ & MÔI TRƯỜNG VÀO /logs/sleep.csv MỖI 5 PHÚT ---
+// =============================================================================
+inline void logSleepAndEnvironmentCSV(
+    bool hasTime, const struct tm& timeinfo,
+    const WeatherInfo& w,
+    uint8_t radarType, uint16_t radarDistCm,
+    int lampBr, bool fanOn) 
+{
+  if (!sdCardMounted) return;
+  unsigned long now = millis();
+  if (lastSleepLogMs != 0 && (now - lastSleepLogMs < SLEEP_LOG_INTERVAL_MS)) return;
+  lastSleepLogMs = now;
+
+  bool writeHeader = !SD_MMC.exists("/logs/sleep.csv");
+  File f = SD_MMC.open("/logs/sleep.csv", FILE_APPEND);
+  if (!f) return;
+
+  if (writeHeader) {
+    f.println("Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn");
+  }
+
+  char timeBuf[24];
+  if (hasTime) {
+    snprintf(timeBuf, sizeof(timeBuf), "%04d-%02d-%02d %02d:%02d:%02d",
+             timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday,
+             timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_sec);
+  } else {
+    snprintf(timeBuf, sizeof(timeBuf), "Uptime_%lus", now / 1000UL);
+  }
+
+  const char* rStateStr = (radarType == 0) ? "NONE" :
+                          (radarType == 1) ? "MOVING" :
+                          (radarType == 2) ? "STATIC_SLEEP" : "BOTH";
+
+  f.printf("%s,%.1f,%d,%d,%s,%u,%d,%d\n",
+           timeBuf, w.temp, w.humidity, w.rainProb,
+           rStateStr, radarDistCm, lampBr, fanOn ? 1 : 0);
+  f.close();
+  Serial.printf("[SD-LOG] Da ghi 1 dong vao /logs/sleep.csv (%s)\n", timeBuf);
+}
+
+#endif
