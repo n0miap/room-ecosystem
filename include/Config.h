@@ -154,12 +154,16 @@ inline uint8_t checkAutoBrightness() {
       } else {
         targetBr255 = (bedlightAutoBrightness255 > 0) ? bedlightAutoBrightness255 : currentLogicBrightness;
       }
+      // Khi Bedlight chỉ định chế độ đêm (độ sáng <= 25), ép maxHw phần cứng ở mức ban đêm an toàn
+      if (bedlightAutoBrightness255 > 0 && bedlightAutoBrightness255 <= 25) {
+        maxHw = FFT_MAX_HW_BRIGHTNESS_NIGHT;
+      }
     } else {
       // Fallback khi Bedlight chưa bật hoặc mất kết nối
       if (hour >= 0 && hour < 6) {
         targetBr255 = 0;
       } else if (isNight) {
-        targetBr255 = 50; // Sáng dịu ban đêm
+        targetBr255 = 15; // Sáng dịu ban đêm
       } else {
         targetBr255 = currentLogicBrightness;
       }
