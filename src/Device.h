@@ -468,9 +468,35 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param = 0) {
   cmd.powerMode = fftPowerMode;
 
   int h = getHour();
+
+  // 1. Sau giờ tắt tới sáng (Curfew / Giới nghiêm): TẮT LUÔN tới sáng mới bật lại
   bool isCurfew = isDeepSleepTime(h);
-  cmd.autoTargetOn = (systemActive && !isCurfew && (targetBrightness > 0 || currentBrightness > 0 || radarOccupied)) ? 1 : 0;
-  cmd.autoBrightness255 = (uint8_t)constrain(targetBrightness > 0 ? targetBrightness : settings.nightModeBr, 0, 255);
+
+  // 2. Từ đêm tới giờ tắt: CHẾ ĐỘ ĐÊM (sáng dịu 15)
+  bool isNight;
+  if (settings.curfewHour == 0) {
+    isNight = (h >= settings.nightHour);
+  } else {
+    isNight = (h >= settings.nightHour || h < settings.curfewHour);
+  }
+
+  // 3. Trạng thái có người theo cảm biến HLK-LD2410C & Countdown trễ
+  bool isPersonPresent = radarOccupied || (radarCountdownSec > 0);
+
+  if (isCurfew) {
+    // Sau giờ tắt thì tắt luôn tới sáng bật lại (không auto bật kể cả có người)
+    cmd.autoTargetOn = 0;
+    cmd.autoBrightness255 = 0;
+  } else if (isNight) {
+    // Từ đêm tới giờ tắt: chạy ở Chế độ đêm (độ sáng 15 dịu mắt) khi có người
+    cmd.autoTargetOn = isPersonPresent ? 1 : 0;
+    cmd.autoBrightness255 = 15;
+  } else {
+    // Ban ngày & chiều tối: mở liên tục theo HLK, cứ có người là bật, không người là tắt
+    cmd.autoTargetOn = isPersonPresent ? 1 : 0;
+    cmd.autoBrightness255 = (fftManualBrightness > 0) ? fftManualBrightness : 180;
+  }
+
   cmd.manualBrightness255 = fftManualBrightness;
   cmd.speedPercent = fftSpeedPercent;
   cmd.themeIndex = (param >= 0) ? param : fftThemeIndex;
@@ -710,30 +736,32 @@ inline void processRadarPresenceAndCountdown(int currentHour) {
           systemTurnON(false);
         }
       }
+      // Gửi lệnh ESP-NOW đồng bộ ngay tức thì cho bảng LED FFT khi vừa phát hiện người
+      sendFftCommand(CMD_SYNC_HEARTBEAT);
     }
   } else {
-    if (systemActive || manualSleep) {
-      if (radarAbsentStartMs == 0) {
-        radarAbsentStartMs = now;
-        Serial.printf("[RADAR] Ngoai vung (%u cm) -> Bat dau dem nguoc %u giay...\n",
-                      radarLiveDistCm, settings.radarOffDelaySec);
-      }
+    // Quản lý đếm ngược khi vắng mặt cho cả Bedlight và bảng LED FFT
+    if (radarAbsentStartMs == 0) {
+      radarAbsentStartMs = now;
+      Serial.printf("[RADAR] Ngoai vung (%u cm) -> Bat dau dem nguoc %u giay...\n",
+                    radarLiveDistCm, settings.radarOffDelaySec);
+    }
 
-      unsigned long elapsedSec = (now - radarAbsentStartMs) / 1000UL;
-      if (elapsedSec >= settings.radarOffDelaySec) {
+    unsigned long elapsedSec = (now - radarAbsentStartMs) / 1000UL;
+    if (elapsedSec >= settings.radarOffDelaySec) {
+      if (systemActive || manualSleep) {
         Serial.println("[RADAR] Het thoi gian countdown -> Tu dong TAT den & quat!");
         systemTurnOFF(false);
         manualSleep = false;
         manualOverride = false;
         manualFanOverride = false;
-        radarAbsentStartMs = 0;
-        radarCountdownSec = -1;
-      } else {
-        radarCountdownSec = (int)settings.radarOffDelaySec - (int)elapsedSec;
       }
-    } else {
       radarAbsentStartMs = 0;
       radarCountdownSec = -1;
+      // Gửi lệnh ESP-NOW đồng bộ ngay tức thì khi hết countdown (người đã rời đi)
+      sendFftCommand(CMD_SYNC_HEARTBEAT);
+    } else {
+      radarCountdownSec = (int)settings.radarOffDelaySec - (int)elapsedSec;
     }
   }
 
