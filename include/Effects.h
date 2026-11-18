@@ -5,10 +5,14 @@
 #include "AudioFFT.h"
 
 // --- SPRITES & BITMASKS ---
-float carX = -12.0; int topPage = 0; uint16_t carHue = 0;
-int topScrollX = 32; unsigned long lastTopScrollTime = 0; const int TOP_SCROLL_SPEED = 30;      
+inline float carX = -12.0; 
+inline int topPage = 0; 
+inline uint16_t carHue = 0;
+inline int topScrollX = 32; 
+inline unsigned long lastTopScrollTime = 0; 
+inline const int TOP_SCROLL_SPEED = 30;      
 
-const uint8_t f1CarSprite[5][10] = {
+inline const uint8_t f1CarSprite[5][10] = {
   {0, 0, 0, 0, 1, 0, 0, 0, 0, 0}, {2, 1, 1, 1, 3, 1, 0, 0, 0, 0}, 
   {1, 1, 1, 1, 1, 1, 1, 1, 1, 1}, {2, 1, 0, 0, 0, 0, 0, 0, 1, 2}, {0, 0, 0, 0, 0, 0, 0, 0, 1, 0}  
 };
@@ -17,7 +21,7 @@ inline void drawBitmask8x8(int x, int y, const uint8_t* bmp, uint16_t color) {
   for(int i=0; i<8; i++) for(int j=0; j<8; j++) if(bmp[i] & (1 << (7 - j))) matrix.drawPixel(x+j, y+i, color);
 }
 
-const uint8_t bmp_nyan_cat[8]     = {0x00, 0x81, 0xDB, 0xFF, 0xFF, 0x7E, 0x42, 0x00};
+inline const uint8_t bmp_nyan_cat[8] = {0x00, 0x81, 0xDB, 0xFF, 0xFF, 0x7E, 0x42, 0x00};
 
 // --- THEME 0: F1 DASHBOARD ---
 inline void drawF1Car(int startX, int startY) {
@@ -34,13 +38,21 @@ inline void drawF1Car(int startX, int startY) {
 }
 
 inline void renderStandbyDashboard() {
-  matrix.fillScreen(0); String currentText = ""; uint16_t textColor = 0xFFFF;
+  matrix.fillScreen(0); 
+  String currentText = ""; 
+  uint16_t textColor = 0xFFFF;
+
   if (topPage == 0) {
-    textColor = matrix.Color(0, 255, 200); struct tm timeinfo;
+    textColor = matrix.Color(0, 255, 200); 
+    struct tm timeinfo;
     if (getFastLocalTime(&timeinfo)) {
-      char tBuf[50]; sprintf(tBuf, "%02d:%02d - %02d/%02d/%04d - %dC (Mua %d%%)", timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_mday, timeinfo.tm_mon + 1, timeinfo.tm_year + 1900, currentTemp, rainChance);
+      char tBuf[50]; 
+      sprintf(tBuf, "%02d:%02d - %02d/%02d/%04d - %dC (Mua %d%%)", 
+              timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_mday, timeinfo.tm_mon + 1, timeinfo.tm_year + 1900, currentTemp, rainChance);
       currentText = String(tBuf);
-    } else currentText = "12:34 - 26/07/2026 - 28C (Mua 0%)";
+    } else {
+      currentText = "12:34 - 26/07/2026 - 28C (Mua 0%)";
+    }
   } 
   else if (topPage == 1) { textColor = matrix.Color(150, 255, 0); currentText = f1LastWinText; }
   else if (topPage == 2) { textColor = matrix.Color(255, 50, 50); currentText = f1CountdownText; } 
@@ -48,26 +60,39 @@ inline void renderStandbyDashboard() {
   else if (topPage == 4) { textColor = matrix.Color(0, 150, 255); currentText = f1WccText; }
 
   int textWidth = currentText.length() * 6;
-  if (millis() - lastTopScrollTime > TOP_SCROLL_SPEED) {
-    lastTopScrollTime = millis(); topScrollX--; 
-    if (topScrollX < -textWidth) { topScrollX = 32; topPage = (topPage + 1) % 5; }
+  unsigned long scrollDelay = (unsigned long)max(5.0f, (float)TOP_SCROLL_SPEED / max(0.1f, (float)speedFactor));
+  if (millis() - lastTopScrollTime > scrollDelay) {
+    lastTopScrollTime = millis(); 
+    topScrollX--; 
+    if (topScrollX < -textWidth) { 
+      topScrollX = 32; 
+      topPage = (topPage + 1) % 5; 
+    }
   }
-  carX += 0.6f; if (carX > 36) carX = -12; drawF1Car((int)carX, 9); 
+
+  carX += 0.6f * speedFactor; 
+  if (carX > 36) carX = -12; 
+  drawF1Car((int)carX, 9); 
   for (int x = 0; x < 32; x += 4) matrix.drawFastHLine(x, 15, 2, matrix.Color(40, 40, 40));
-  matrix.setCursor(topScrollX, 0); matrix.setTextColor(textColor); matrix.print(currentText);
+  matrix.setCursor(topScrollX, 0); 
+  matrix.setTextColor(textColor); 
+  matrix.print(currentText);
   matrix.show();
 }
 
 // --- THEME 1: LỬA ---
-uint8_t heat[32][16];
+inline uint8_t heat[32][16];
 inline void renderFireEffect() {
+  float cooling = 3.1f / max(0.5f, min(2.0f, (float)speedFactor));
   for (int x = 0; x < 32; x++) for (int y = 0; y < 15; y++) {
-    heat[x][y] = (heat[x][y + 1] + heat[(x + 1) % 32][y + 1] + heat[(x - 1 + 32) % 32][y + 1]) / 3.1f;
-    if (heat[x][y] > 2) heat[x][y] -= random(0, 3);
+    heat[x][y] = (heat[x][y + 1] + heat[(x + 1) % 32][y + 1] + heat[(x - 1 + 32) % 32][y + 1]) / cooling;
+    if (heat[x][y] > 2) heat[x][y] -= random(0, max(2, (int)round(3.0f * speedFactor)));
   }
-  for (int x = 0; x < 32; x++) if (random(0, 100) < 60) heat[x][15] = random(180, 255);
+  int spawnProb = (int)constrain(60.0f * speedFactor, 30.0f, 95.0f);
+  for (int x = 0; x < 32; x++) if (random(0, 100) < spawnProb) heat[x][15] = random(180, 255);
   for (int x = 0; x < 32; x++) for (int y = 0; y < 16; y++) {
-    uint8_t h = heat[x][y]; uint16_t c = 0;
+    uint8_t h = heat[x][y]; 
+    uint16_t c = 0;
     if (h > 180) c = matrix.Color(255, 255, h - 180);
     else if (h > 80) c = matrix.Color(255, (h - 80) * 2, 0);
     else if (h > 10) c = matrix.Color(h * 2, 0, 0);
@@ -77,12 +102,22 @@ inline void renderFireEffect() {
 }
 
 // --- THEME 2: MƯA ---
-int dropY[32] = {0}, dropSpeed[32] = {0};
+inline int dropY[32] = {0};
+inline int dropSpeed[32] = {0};
 inline void renderRainEffect() {
   matrix.fillScreen(0);
   for (int x = 0; x < 32; x++) {
-    if (dropSpeed[x] == 0) { if (random(0, 30) == 1) { dropY[x] = 0; dropSpeed[x] = random(1, 3); } } 
-    else { dropY[x] += dropSpeed[x]; if (dropY[x] > 20) dropSpeed[x] = 0; }
+    if (dropSpeed[x] == 0) { 
+      int chance = max(5, (int)(30.0f / max(0.2f, (float)speedFactor)));
+      if (random(0, chance) == 1) { 
+        dropY[x] = 0; 
+        dropSpeed[x] = max(1, (int)round(random(1, 4) * speedFactor)); 
+      } 
+    } 
+    else { 
+      dropY[x] += dropSpeed[x]; 
+      if (dropY[x] > 20) dropSpeed[x] = 0; 
+    }
     if (dropSpeed[x] > 0) {
       int y = dropY[x];
       if (y < 16) matrix.drawPixel(x, y, 0xFFFF);
@@ -97,9 +132,10 @@ inline void renderRainEffect() {
 inline void renderOceanWavesEffect() {
   matrix.fillScreen(0);
   unsigned long t = millis();
+  float tf = (float)t * speedFactor;
   for (int x = 0; x < 32; x++) {
-    int y1 = 10 + sin((x * 0.4) + (t * 0.003)) * 2;
-    int y2 = 12 + cos((x * 0.5) + (t * 0.004)) * 2;
+    int y1 = 10 + sin((x * 0.4f) + (tf * 0.003f)) * 2;
+    int y2 = 12 + cos((x * 0.5f) + (tf * 0.004f)) * 2;
     matrix.drawFastVLine(x, y1, 16 - y1, matrix.Color(0, 50, 255)); 
     matrix.drawPixel(x, y1, 0xFFFF);
     matrix.drawFastVLine(x, y2, 16 - y2, matrix.Color(0, 150, 255)); 
@@ -112,6 +148,7 @@ inline void renderOceanWavesEffect() {
 inline void renderNyanCatEffect() {
   matrix.fillScreen(0);
   unsigned long t = millis();
+  float tf = (float)t * speedFactor;
   uint16_t colors[6] = { 
     matrix.Color(255, 0, 0), 
     matrix.Color(255, 128, 0), 
@@ -122,10 +159,10 @@ inline void renderNyanCatEffect() {
   };
   for (int x = 0; x < 12; x++) {
     for (int i = 0; i < 6; i++) {
-      matrix.drawPixel(x, 5 + i + (((x + t / 100) / 2) % 2), colors[i]);
+      matrix.drawPixel(x, 5 + i + (((x + (int)(tf / 100.0f)) / 2) % 2), colors[i]);
     }
   }
-  drawBitmask8x8(12, 4 + (t / 150) % 2, bmp_nyan_cat, matrix.Color(255, 200, 200));
+  drawBitmask8x8(12, 4 + ((int)(tf / 150.0f)) % 2, bmp_nyan_cat, matrix.Color(255, 200, 200));
   matrix.show();
 }
 
@@ -137,9 +174,9 @@ struct CakeConfettiParticle {
   uint16_t color;
 };
 
-const int NUM_CAKE_CONFETTI = 12;
-CakeConfettiParticle cakeConfetti[NUM_CAKE_CONFETTI];
-bool cakeConfettiInit = false;
+inline const int NUM_CAKE_CONFETTI = 12;
+inline CakeConfettiParticle cakeConfetti[NUM_CAKE_CONFETTI];
+inline bool cakeConfettiInit = false;
 
 inline void initCakeConfetti() {
   for (int i = 0; i < NUM_CAKE_CONFETTI; i++) {
@@ -157,9 +194,9 @@ inline void renderBirthdayCakeEffect() {
   if (!cakeConfettiInit) initCakeConfetti();
   matrix.fillScreen(0);
 
-  // 1. Pháo giấy Confetti rơi lấp lánh trong không khí
+  // 1. Pháo giấy Confetti rơi lấp lánh trong không khí (nhân speedFactor)
   for (int i = 0; i < NUM_CAKE_CONFETTI; i++) {
-    cakeConfetti[i].y += cakeConfetti[i].vy;
+    cakeConfetti[i].y += cakeConfetti[i].vy * speedFactor;
     if (cakeConfetti[i].y >= 16.0f) {
       cakeConfetti[i].y = 0.0f;
       if (i < 5) cakeConfetti[i].x = random(0, 4);
@@ -225,9 +262,9 @@ inline void renderBirthdayCakeEffect() {
   matrix.drawPixel(23, 12, matrix.Color(255, 140, 0));  // Cam
   matrix.drawPixel(25, 9, matrix.Color(0, 240, 255));   // Xanh ngọc
 
-  // 8. Số "19" phát sáng vàng kim lấp lánh ở trung tâm thân bánh
+  // 8. Số "19" phát sáng vàng kim lấp lánh ở trung tâm thân bánh (nhân speedFactor)
   unsigned long t = millis();
-  float pulse = (sin(t * 0.006f) + 1.0f) * 0.5f;
+  float pulse = (sin(t * 0.006f * speedFactor) + 1.0f) * 0.5f;
   uint8_t r = 220 + (uint8_t)(pulse * 35.0f);
   uint8_t g = 170 + (uint8_t)(pulse * 50.0f);
   uint8_t b = (uint8_t)(pulse * 60.0f);
@@ -247,7 +284,7 @@ inline void renderBirthdayCakeEffect() {
   matrix.drawPixel(19, 12, numColor);
   for (int x = 16; x <= 19; x++) matrix.drawPixel(x, 13, numColor);
 
-  // 9. Hàng nến phía sau: 10 nến (x = 6, 8, 10, 12, 14, 16, 18, 20, 22, 24)
+  // 9. Hàng nến phía sau: 10 nến
   for (int c = 0; c < 10; c++) {
     int cx = 6 + c * 2;
     uint16_t stickColor = HsvToRgb565((c * 2 * 360) / 19, 210, 255);
@@ -256,17 +293,17 @@ inline void renderBirthdayCakeEffect() {
 
     int flicker = random(0, 100);
     if (flicker < 25) {
-      matrix.drawPixel(cx, 0, matrix.Color(255, 255, 210)); // Tia lửa sáng
-      matrix.drawPixel(cx, 1, matrix.Color(255, 140, 0));   // Lửa cam
+      matrix.drawPixel(cx, 0, matrix.Color(255, 255, 210));
+      matrix.drawPixel(cx, 1, matrix.Color(255, 140, 0));
     } else if (flicker < 80) {
-      matrix.drawPixel(cx, 0, matrix.Color(255, 215, 0));   // Lửa vàng
-      matrix.drawPixel(cx, 1, matrix.Color(255, 100, 0));   // Lửa cam đỏ
+      matrix.drawPixel(cx, 0, matrix.Color(255, 215, 0));
+      matrix.drawPixel(cx, 1, matrix.Color(255, 100, 0));
     } else {
-      matrix.drawPixel(cx, 1, matrix.Color(255, 220, 40));  // Đốm lửa ấm
+      matrix.drawPixel(cx, 1, matrix.Color(255, 220, 40));
     }
   }
 
-  // 10. Hàng nến phía trước: 9 nến (x = 7, 9, 11, 13, 15, 17, 19, 21, 23)
+  // 10. Hàng nến phía trước: 9 nến
   for (int c = 0; c < 9; c++) {
     int cx = 7 + c * 2;
     uint16_t stickColor = HsvToRgb565(((c * 2 + 1) * 360) / 19, 210, 255);
@@ -275,13 +312,13 @@ inline void renderBirthdayCakeEffect() {
 
     int flicker = random(0, 100);
     if (flicker < 25) {
-      matrix.drawPixel(cx, 2, matrix.Color(255, 255, 210)); // Tia lửa sáng
-      matrix.drawPixel(cx, 3, matrix.Color(255, 140, 0));   // Lửa cam
+      matrix.drawPixel(cx, 2, matrix.Color(255, 255, 210));
+      matrix.drawPixel(cx, 3, matrix.Color(255, 140, 0));
     } else if (flicker < 80) {
-      matrix.drawPixel(cx, 2, matrix.Color(255, 215, 0));   // Lửa vàng
-      matrix.drawPixel(cx, 3, matrix.Color(255, 100, 0));   // Lửa cam đỏ
+      matrix.drawPixel(cx, 2, matrix.Color(255, 215, 0));
+      matrix.drawPixel(cx, 3, matrix.Color(255, 100, 0));
     } else {
-      matrix.drawPixel(cx, 3, matrix.Color(255, 220, 40));  // Đốm lửa ấm
+      matrix.drawPixel(cx, 3, matrix.Color(255, 220, 40));
     }
   }
 

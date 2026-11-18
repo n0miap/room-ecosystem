@@ -93,7 +93,7 @@ inline void processAudioFFT() {
 }
 
 inline void renderVisualizerFrame() {
-  hueShift = (hueShift + 2) % 360;
+  hueShift = (hueShift + max(1, (int)round(2.0f * speedFactor))) % 360;
   matrix.fillScreen(bgColor); 
 
   for (int col = 0; col < 16; col++) {

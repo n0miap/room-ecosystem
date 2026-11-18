@@ -15,13 +15,15 @@
 #include <time.h>
 #include <Wire.h>
 #include <Gesture.h>
+#include <math.h>
+#include "EspNowLink.h"
 
 // --- WI-FI & NTP ---
-const char* ssid     = "Vinh Phu";
-const char* password = "apua2007";
-const char* ntpServer = "pool.ntp.org";
-const long  gmtOffset_sec = 7 * 3600; 
-const int   daylightOffset_sec = 0;
+inline const char* ssid     = "Vinh Phu";
+inline const char* password = "apua2007";
+inline const char* ntpServer = "pool.ntp.org";
+inline const long  gmtOffset_sec = 7 * 3600; 
+inline const int   daylightOffset_sec = 0;
 
 // --- CẤU HÌNH IP TĨNH (STATIC IP) ---
 inline IPAddress local_IP(192, 168, 100, 145);   // IP cố định muốn gán cho ESP32
@@ -37,20 +39,34 @@ inline IPAddress secondaryDNS(1, 1, 1, 1);   // DNS Cloudflare
 #define LED_PIN 10   
 #define GES_REACTION_TIME 60 
 
-// --- ĐỘ SÁNG MA TRẬN ---
-const uint8_t DAY_BRIGHTNESS = 30;   
-uint8_t nightBrightness      = 10; // Đêm vẫn sáng dịu mắt (khi bật)
+// --- ĐỘ SÁNG MA TRẬN & BÙ GAMMA 1.85 (512 LED WS2812B) ---
+#define FFT_MAX_HW_BRIGHTNESS_DAY   80   // Giới hạn an toàn dòng điện ban ngày (~15-30% LED duty)
+#define FFT_MAX_HW_BRIGHTNESS_NIGHT 18   // Sáng dịu ban đêm tránh chói mắt và tiết kiệm điện
+#define FFT_GAMMA_VALUE             1.85f
 
-// --- QUẢN LÝ NGUỒN MÀN HÌNH (GESTURE ƯU TIÊN CAO HƠN AUTOSLEEP) ---
+// Quản lý nguồn & chế độ
+inline volatile uint8_t currentPowerMode = PWR_AUTO_SYNC; // 0: OFF, 1: FORCE_ON, 2: AUTO_SYNC
+inline volatile uint8_t currentLogicBrightness = 180;     // Độ sáng logic (0..255)
+inline volatile uint8_t currentSpeedPercent = 100;        // Tốc độ hiệu ứng (10..200%, mặc định 100)
+inline volatile float speedFactor = 1.0f;                 // currentSpeedPercent / 100.0f
+
+// Trạng thái đồng bộ tự động từ Bedlight
+inline volatile uint8_t bedlightAutoTargetOn = 1;         // 1 = Bedlight đang bật (có người)
+inline volatile uint8_t bedlightAutoBrightness255 = 255;  // Mức sáng gợi ý
+inline volatile unsigned long lastBedlightPacketMs = 0;
+inline uint8_t bedlightMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+inline bool bedlightPeerAdded = false;
+
+// Tương thích ngược với enum cũ nếu có gọi
 enum ScreenPowerState {
-  SCREEN_AUTO,      // Tự động theo giờ (0h - 6h tự động ngủ)
-  SCREEN_FORCE_ON,  // Cử chỉ ép BẬT -> Ưu tiên cao nhất, ghi đè AutoSleep (nửa đêm vẫn bật sáng)!
-  SCREEN_FORCE_OFF  // Cử chỉ ép TẮT -> Tắt màn hình
+  SCREEN_AUTO      = PWR_AUTO_SYNC,
+  SCREEN_FORCE_ON  = PWR_FORCE_ON,
+  SCREEN_FORCE_OFF = PWR_OFF
 };
-inline volatile ScreenPowerState screenPowerMode = SCREEN_AUTO;
+#define screenPowerMode currentPowerMode
 
 // --- OBJECTS TOÀN CỤC ---
-Adafruit_NeoMatrix matrix = Adafruit_NeoMatrix(
+inline Adafruit_NeoMatrix matrix = Adafruit_NeoMatrix(
   32, 8, 1, 2,
   LED_PIN,
   NEO_TILE_BOTTOM + NEO_TILE_LEFT + NEO_TILE_ROWS + NEO_TILE_ZIGZAG +
@@ -58,80 +74,101 @@ Adafruit_NeoMatrix matrix = Adafruit_NeoMatrix(
   NEO_GRB + NEO_KHZ800
 );
 
-WiFiUDP udp;
-const unsigned int localPort = 12345;
-paj7620 gestureSensor;
+inline WiFiUDP udp;
+inline const unsigned int localPort = 12345;
+inline paj7620 gestureSensor;
 
 // --- BIẾN TRẠNG THÁI DÙNG CHUNG ---
-volatile bool isScreenOffByGesture = false; 
-volatile int standbyTheme = 0; // 0: Dashboard, 1: Fire, 2: Matrix Rain, 3: Ocean Waves, 4: Nyan Cat, 5: Birthday Cake 19
-bool isPajOK = false;
+inline volatile bool isScreenOffByGesture = false; 
+inline volatile int standbyTheme = 0; // 0: F1 Dashboard, 1: Fire, 2: Rain, 3: Ocean Waves, 4: Nyan Cat, 5: Birthday Cake 19
+inline bool isPajOK = false;
 
-String currentTrack    = "";
-String f1LastWinText   = "LAST: FETCHING...";
-String f1CountdownText = "NEXT: FETCHING...";
-String f1WdcText       = "WDC: FETCHING...";
-String f1WccText       = "WCC: FETCHING...";
+inline String currentTrack    = "";
+inline String f1LastWinText   = "LAST: FETCHING...";
+inline String f1CountdownText = "NEXT: FETCHING...";
+inline String f1WdcText       = "WDC: FETCHING...";
+inline String f1WccText       = "WCC: FETCHING...";
 
-int currentTemp = 28;
-int rainChance  = 0;
+inline int currentTemp = 28;
+inline int rainChance  = 0;
 
 enum AppState { STATE_VISUALIZER, STATE_STANDBY };
-AppState currentState = STATE_STANDBY;
+inline AppState currentState = STATE_STANDBY;
 
-unsigned long lastAudioTime = 0;
-const unsigned long IDLE_TIMEOUT_MS = 2500; 
-const int TARGET_FPS = 45; 
-const unsigned long FRAME_INTERVAL = 1000 / TARGET_FPS;
-unsigned long lastRenderTime = 0;
+inline unsigned long lastAudioTime = 0;
+inline const unsigned long IDLE_TIMEOUT_MS = 2500; 
+inline const int TARGET_FPS = 45; 
+inline const unsigned long FRAME_INTERVAL = 1000 / TARGET_FPS;
+inline unsigned long lastRenderTime = 0;
 
 // --- HÀM THỜI GIAN NHANH ---
 inline bool getFastLocalTime(struct tm * timeinfo) {
   time_t now; time(&now);
   struct tm *timeData = localtime(&now);
-  if (timeData->tm_year > 120) {
+  if (timeData != nullptr && timeData->tm_year > 120) {
     *timeinfo = *timeData;
     return true;
   }
   return false;
 }
 
-inline void checkAutoBrightness() {
-  if (screenPowerMode == SCREEN_FORCE_OFF) {
-    matrix.setBrightness(0);
-    return;
-  }
+// Ánh xạ phi tuyến Gamma 1.85 từ thang logic 0..255 sang phần cứng an toàn
+inline uint8_t calculateHwBrightness(uint8_t br255, uint8_t maxHwLimit) {
+  if (br255 == 0) return 0;
+  float norm = (float)br255 / 255.0f;
+  float gammaDuty = powf(norm, FFT_GAMMA_VALUE) * (float)maxHwLimit;
+  uint8_t duty = (uint8_t)roundf(gammaDuty);
+  if (duty == 0 && br255 > 0) duty = 1;
+  return duty;
+}
 
+// Cập nhật độ sáng ma trận LED theo chế độ nguồn & thời gian
+inline uint8_t checkAutoBrightness() {
   struct tm timeinfo;
-  if (!getFastLocalTime(&timeinfo)) {
-    matrix.setBrightness(DAY_BRIGHTNESS);
-    return;
-  }
+  bool hasTime = getFastLocalTime(&timeinfo);
+  int hour = hasTime ? timeinfo.tm_hour : 12;
+  bool isNight = (hour >= 21 || hour < 6);
+  uint8_t maxHw = isNight ? FFT_MAX_HW_BRIGHTNESS_NIGHT : FFT_MAX_HW_BRIGHTNESS_DAY;
 
-  int hour = timeinfo.tm_hour;
-
+  // Tự động trở về AUTO_SYNC vào lúc 6h sáng nếu trước đó bị force thủ công
   static int lastHour = -1;
   if (hour != lastHour) {
-    // Chuyển sang ngày mới (6h sáng) hoặc bắt đầu giờ ngủ đêm (0h) -> Reset về SCREEN_AUTO
-    if (hour == 6 || hour == 0) {
-      screenPowerMode = SCREEN_AUTO;
+    if (hour == 6) {
+      currentPowerMode = PWR_AUTO_SYNC;
+      isScreenOffByGesture = false;
     }
     lastHour = hour;
   }
 
-  // Nếu ở chế độ AUTO và đang trong giờ ngủ (0h - 6h) -> Tắt độ sáng
-  if (screenPowerMode == SCREEN_AUTO && (hour >= 0 && hour < 6)) {
-    matrix.setBrightness(0);
-    return;
+  uint8_t targetBr255 = 0;
+
+  if (currentPowerMode == PWR_OFF) {
+    targetBr255 = 0;
+  } else if (currentPowerMode == PWR_FORCE_ON) {
+    targetBr255 = currentLogicBrightness;
+  } else { // PWR_AUTO_SYNC
+    if (millis() - lastBedlightPacketMs < 10000) {
+      // Có kết nối từ Bedlight trong 10s: Đi theo trạng thái của Bedlight
+      if (bedlightAutoTargetOn == 0) {
+        targetBr255 = 0;
+      } else {
+        targetBr255 = (bedlightAutoBrightness255 > 0) ? bedlightAutoBrightness255 : currentLogicBrightness;
+      }
+    } else {
+      // Fallback khi Bedlight chưa bật hoặc mất kết nối
+      if (hour >= 0 && hour < 6) {
+        targetBr255 = 0;
+      } else if (isNight) {
+        targetBr255 = 50; // Sáng dịu ban đêm
+      } else {
+        targetBr255 = currentLogicBrightness;
+      }
+    }
   }
 
-  // Khi màn hình thức (kể cả ban đêm do Gesture ép BẬT):
-  // Ban đêm (từ 21h đến 6h sáng) dùng nightBrightness (10), ban ngày dùng DAY_BRIGHTNESS (30)
-  if (hour >= 21 || hour < 6) {
-    matrix.setBrightness(nightBrightness);
-  } else {
-    matrix.setBrightness(DAY_BRIGHTNESS);
-  }
+  uint8_t hwBr = calculateHwBrightness(targetBr255, maxHw);
+  matrix.setBrightness(hwBr);
+  return hwBr;
 }
 
 #endif
