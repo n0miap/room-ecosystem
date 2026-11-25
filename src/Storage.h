@@ -193,6 +193,23 @@ inline void loadConfigFromSD() {
     else if (key.equalsIgnoreCase("lon") && val.length() > 0)  netCfg.weatherLon = val;
   }
   f.close();
+
+  // Tự động migrate tọa độ cũ sang Phường Bình Tiên (Quận 6, TP.HCM)
+  if (netCfg.weatherLat == "10.82" && netCfg.weatherLon == "106.63") {
+    netCfg.weatherLat = WEATHER_LAT;
+    netCfg.weatherLon = WEATHER_LON;
+    File wf = SD_MMC.open("/config.txt", FILE_WRITE);
+    if (wf) {
+      wf.println("# Cau hinh WiFi va Toa do Thoi tiet Open-Meteo");
+      wf.printf("ssid=%s\n", netCfg.wifiSsid.c_str());
+      wf.printf("pass=%s\n", netCfg.wifiPass.c_str());
+      wf.printf("lat=%s\n", netCfg.weatherLat.c_str());
+      wf.printf("lon=%s\n", netCfg.weatherLon.c_str());
+      wf.close();
+    }
+    Serial.println("[SD] Da tu dong cap nhat toa do /config.txt sang Phuong Binh Tien, Quan 6!");
+  }
+
   Serial.printf("[SD] Nap /config.txt: WiFi='%s', Lat=%s, Lon=%s\n",
                 netCfg.wifiSsid.c_str(), netCfg.weatherLat.c_str(), netCfg.weatherLon.c_str());
 }

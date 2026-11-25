@@ -756,6 +756,8 @@ void loop() {
       if (systemActive && !manualOverride && !manualFanOverride) {
         systemTurnOFF(false);
       }
+      fftAutoActive = false;
+      sendFftCommand(CMD_SYNC_HEARTBEAT);
       curfewExecuted = true;
     }
   } else {

@@ -48,6 +48,8 @@ inline bool radarOccupied = false;
 inline bool lastRadarOccupied = false;
 inline unsigned long radarAbsentStartMs = 0;
 inline int radarCountdownSec = -1;
+inline bool fftAutoActive = false;       // Trạng thái bật/tắt tự động của bảng LED FFT (y chang quạt)
+#define FFT_NIGHT_LOGIC_BR 60            // Mức sáng logic chế độ ngủ đêm cho FFT (~hwBr 8/255, dịu mắt rõ chữ)
 
 // Thời tiết + Mutex đa nhân
 inline WeatherInfo weather;
@@ -411,6 +413,8 @@ inline void updateLightFade() {
 // =============================================================================
 // --- 10. LOGIC BẬT / TẮT THEO KỊCH BẢN ---
 // =============================================================================
+inline void sendFftCommand(uint8_t cmdType, int8_t param = 0);
+
 inline void turnOnLightOnly(bool isManual = false) {
   int h = getHour();
   int targetLight = 0;
@@ -445,6 +449,7 @@ inline void systemTurnOFF(bool isManual = false) {
   setFan(false, isManual);
 
   systemActive = false;
+  fftAutoActive = false;
   radarAbsentStartMs = 0;
   radarCountdownSec = -1;
 
@@ -455,13 +460,14 @@ inline void systemTurnOFF(bool isManual = false) {
       manualSleep = true;
       Serial.println("[MANUAL] Tat he thong khi con nguoi (ManualSleep = TRUE)");
     }
+    sendFftCommand(CMD_SYNC_HEARTBEAT);
   }
 }
 
 // =============================================================================
 // --- 10B. GỬI LỆNH ESP-NOW SANG ESP32-S3 FFT & THỰC THI 23 HÀNH ĐỘNG NÚT BẤM ---
 // =============================================================================
-inline void sendFftCommand(uint8_t cmdType, int8_t param = 0) {
+inline void sendFftCommand(uint8_t cmdType, int8_t param) {
   EspNowCommandPacket cmd = {};
   cmd.magic = ESPNOW_CMD_MAGIC;
   cmd.cmdType = cmdType;
@@ -470,30 +476,29 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param = 0) {
   int h = getHour();
 
   // 1. Sau giờ tắt tới sáng (Curfew / Giới nghiêm): TẮT LUÔN tới sáng mới bật lại
-  bool isCurfew = isDeepSleepTime(h);
+  bool isCurfew = isDeepSleepTime(h); // Trả về false nếu h < 0 (chưa đồng bộ NTP)
 
-  // 2. Từ đêm tới giờ tắt: CHẾ ĐỘ ĐÊM (sáng dịu 15)
-  bool isNight;
-  if (settings.curfewHour == 0) {
-    isNight = (h >= settings.nightHour);
-  } else {
-    isNight = (h >= settings.nightHour || h < settings.curfewHour);
+  // 2. Từ đêm tới giờ tắt: CHẾ ĐỘ ĐÊM (ánh sáng ngủ dịu mắt)
+  bool isNight = false;
+  if (h >= 0) {
+    if (settings.curfewHour == 0) {
+      isNight = (h >= settings.nightHour);
+    } else {
+      isNight = (h >= settings.nightHour || h < settings.curfewHour);
+    }
   }
 
-  // 3. Trạng thái có người theo cảm biến HLK-LD2410C & Countdown trễ
-  bool isPersonPresent = radarOccupied || (radarCountdownSec > 0);
-
-  if (isCurfew) {
-    // Sau giờ tắt thì tắt luôn tới sáng bật lại (không auto bật kể cả có người)
+  // 3. Trạng thái BẬT/TẮT tự động đồng bộ y chang Quạt theo HLK & giờ giấc
+  if (isCurfew || !fftAutoActive || manualSleep) {
     cmd.autoTargetOn = 0;
     cmd.autoBrightness255 = 0;
   } else if (isNight) {
-    // Từ đêm tới giờ tắt: chạy ở Chế độ đêm (độ sáng 15 dịu mắt) khi có người
-    cmd.autoTargetOn = isPersonPresent ? 1 : 0;
-    cmd.autoBrightness255 = 15;
+    // Từ đêm tới giờ tắt: giảm xuống ánh sáng ngủ dịu mắt
+    cmd.autoTargetOn = 1;
+    cmd.autoBrightness255 = FFT_NIGHT_LOGIC_BR;
   } else {
-    // Ban ngày & chiều tối: mở liên tục theo HLK, cứ có người là bật, không người là tắt
-    cmd.autoTargetOn = isPersonPresent ? 1 : 0;
+    // Ban ngày & chiều tối: mở liên tục theo HLK (giống Quạt)
+    cmd.autoTargetOn = 1;
     cmd.autoBrightness255 = (fftManualBrightness > 0) ? fftManualBrightness : 180;
   }
 
@@ -515,12 +520,16 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param = 0) {
   } else if (cmdType == CMD_SET_THEME) {
     cmd.themeIndex = param;
     fftThemeIndex = param;
-    cmd.powerMode = PWR_FORCE_ON;
-    fftPowerMode = PWR_FORCE_ON;
+    if (fftPowerMode == PWR_OFF) {
+      cmd.powerMode = PWR_FORCE_ON;
+      fftPowerMode = PWR_FORCE_ON;
+    }
   } else if (cmdType == CMD_STEP_THEME) {
     cmd.themeIndex = param;
-    cmd.powerMode = PWR_FORCE_ON;
-    fftPowerMode = PWR_FORCE_ON;
+    if (fftPowerMode == PWR_OFF) {
+      cmd.powerMode = PWR_FORCE_ON;
+      fftPowerMode = PWR_FORCE_ON;
+    }
   }
 
   const uint8_t* targetMac = fftPeerAdded ? fftMac : ESPNOW_BROADCAST_MAC;
@@ -651,9 +660,9 @@ inline void executeAction(uint8_t actionId) {
       break;
 
     case ACT_ID_FFT_NIGHT:
-      // Toggle giữa Độ sáng ngủ đêm (15) và Max sáng (255) cho FFT
+      // Toggle giữa Độ sáng ngủ đêm (FFT_NIGHT_LOGIC_BR) và Max sáng (255) cho FFT
       if (fftManualBrightness >= 220) {
-        fftManualBrightness = 15;
+        fftManualBrightness = FFT_NIGHT_LOGIC_BR;
       } else {
         fftManualBrightness = 255;
       }
@@ -722,6 +731,13 @@ inline void pollRadarUART() {
 inline void processRadarPresenceAndCountdown(int currentHour) {
   pollRadarUART();
   unsigned long now = millis();
+  bool curDeepSleep = isDeepSleepTime(currentHour);
+
+  // Nếu đang trong giờ ngủ sâu (curfew -> wakeHour): khóa tự động & tắt FFT nếu đang bật
+  if (curDeepSleep && fftAutoActive) {
+    fftAutoActive = false;
+    sendFftCommand(CMD_SYNC_HEARTBEAT);
+  }
 
   if (radarOccupied) {
     radarAbsentStartMs = 0;
@@ -730,38 +746,49 @@ inline void processRadarPresenceAndCountdown(int currentHour) {
     if (!lastRadarOccupied) {
       Serial.printf("[RADAR] Phat hien nguoi trong vung: %u cm (<= %u cm)\n",
                     radarLiveDistCm, settings.radarMaxDistCm);
-      if (!isDeepSleepTime(currentHour)) {
+      if (!curDeepSleep) {
         wakeScreen();
         if (!systemActive && !manualSleep) {
           systemTurnON(false);
         }
       }
-      // Gửi lệnh ESP-NOW đồng bộ ngay tức thì cho bảng LED FFT khi vừa phát hiện người
+    }
+
+    // Bảng LED FFT đi y chang Quạt: có người ngoài giờ ngủ sâu và không bị manualSleep -> BẬT
+    // (Cũng tự bật lại vào buổi sáng wakeHour nếu đang có người trong phòng)
+    if (!curDeepSleep && !manualSleep && !fftAutoActive) {
+      fftAutoActive = true;
       sendFftCommand(CMD_SYNC_HEARTBEAT);
     }
   } else {
-    // Quản lý đếm ngược khi vắng mặt cho cả Bedlight và bảng LED FFT
-    if (radarAbsentStartMs == 0) {
-      radarAbsentStartMs = now;
-      Serial.printf("[RADAR] Ngoai vung (%u cm) -> Bat dau dem nguoc %u giay...\n",
-                    radarLiveDistCm, settings.radarOffDelaySec);
-    }
+    // CHỈ đếm ngược khi có thiết bị đang bật hoặc đang chờ reset manualSleep!
+    if (systemActive || manualSleep || fftAutoActive) {
+      if (radarAbsentStartMs == 0) {
+        radarAbsentStartMs = now;
+        Serial.printf("[RADAR] Ngoai vung (%u cm) -> Bat dau dem nguoc %u giay...\n",
+                      radarLiveDistCm, settings.radarOffDelaySec);
+      }
 
-    unsigned long elapsedSec = (now - radarAbsentStartMs) / 1000UL;
-    if (elapsedSec >= settings.radarOffDelaySec) {
-      if (systemActive || manualSleep) {
-        Serial.println("[RADAR] Het thoi gian countdown -> Tu dong TAT den & quat!");
-        systemTurnOFF(false);
+      unsigned long elapsedSec = (now - radarAbsentStartMs) / 1000UL;
+      if (elapsedSec >= settings.radarOffDelaySec) {
+        Serial.println("[RADAR] Het thoi gian countdown -> Tu dong TAT he thong & LED FFT!");
+        if (systemActive || manualSleep) {
+          systemTurnOFF(false);
+        }
+        fftAutoActive = false;
         manualSleep = false;
         manualOverride = false;
         manualFanOverride = false;
+        radarAbsentStartMs = 0;
+        radarCountdownSec = -1;
+        sendFftCommand(CMD_SYNC_HEARTBEAT);
+      } else {
+        radarCountdownSec = (int)settings.radarOffDelaySec - (int)elapsedSec;
       }
+    } else {
+      // Phòng đang trống và mọi thứ đã tắt -> Đứng yên, KHÔNG chạy lại countdown!
       radarAbsentStartMs = 0;
       radarCountdownSec = -1;
-      // Gửi lệnh ESP-NOW đồng bộ ngay tức thì khi hết countdown (người đã rời đi)
-      sendFftCommand(CMD_SYNC_HEARTBEAT);
-    } else {
-      radarCountdownSec = (int)settings.radarOffDelaySec - (int)elapsedSec;
     }
   }
 

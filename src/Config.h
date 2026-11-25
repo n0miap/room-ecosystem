@@ -119,8 +119,8 @@ inline const unsigned long CODE_EXIT      = 0xFE010707; // Tắt tất cả (Đ�
 // =============================================================================
 // --- 6. CẤU HÌNH API THỜI TIẾT OPEN-METEO & TRẠNG THÁI THẺ SD ---
 // =============================================================================
-#define WEATHER_LAT         "10.82"
-#define WEATHER_LON         "106.63"
+#define WEATHER_LAT         "10.7492"
+#define WEATHER_LON         "106.6425"
 #define WEATHER_TIMEZONE    "Asia%2FBangkok"
 #define WEATHER_INTERVAL_MS (15 * 60 * 1000)
 
