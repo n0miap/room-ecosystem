@@ -121,16 +121,20 @@ void onEspNowDataRecv(const uint8_t *mac_addr, const uint8_t *data, int data_len
 
     case CMD_SET_THEME:
       standbyTheme = constrain((int)cmd->themeIndex, 0, 5);
-      currentPowerMode = PWR_FORCE_ON;
-      isScreenOffByGesture = false;
-      Serial.printf("[ESP-NOW] Cmd: Set Theme = %d\n", standbyTheme);
+      if (currentPowerMode == PWR_OFF) {
+        currentPowerMode = PWR_FORCE_ON;
+        isScreenOffByGesture = false;
+      }
+      Serial.printf("[ESP-NOW] Cmd: Set Theme = %d (PowerMode=%d)\n", standbyTheme, currentPowerMode);
       break;
 
     case CMD_STEP_THEME:
       standbyTheme = (standbyTheme + cmd->themeIndex + 6) % 6;
-      currentPowerMode = PWR_FORCE_ON;
-      isScreenOffByGesture = false;
-      Serial.printf("[ESP-NOW] Cmd: Step Theme (%+d) -> %d\n", cmd->themeIndex, standbyTheme);
+      if (currentPowerMode == PWR_OFF) {
+        currentPowerMode = PWR_FORCE_ON;
+        isScreenOffByGesture = false;
+      }
+      Serial.printf("[ESP-NOW] Cmd: Step Theme (%+d) -> %d (PowerMode=%d)\n", cmd->themeIndex, standbyTheme, currentPowerMode);
       break;
   }
 

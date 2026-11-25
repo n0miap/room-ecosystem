@@ -6,14 +6,17 @@
 inline void fetchWeatherData() {
   if (WiFi.status() != WL_CONNECTED) return;
   WiFiClientSecure client; client.setInsecure(); HTTPClient http;
-  String url = "https://api.open-meteo.com/v1/forecast?latitude=10.76&longitude=106.66&current=temperature_2m&hourly=precipitation_probability&forecast_hours=1&timezone=Asia%2FBangkok";
+  String url = "https://api.open-meteo.com/v1/forecast?latitude=10.7492&longitude=106.6425&current=temperature_2m&hourly=precipitation_probability&forecast_hours=1&timezone=Asia%2FBangkok";
 
   if (http.begin(client, url)) {
+    http.setTimeout(5000);
     if (http.GET() == HTTP_CODE_OK) {
-      JsonDocument doc; deserializeJson(doc, http.getString());
-      currentTemp = (int)doc["current"]["temperature_2m"].as<float>();
-      rainChance  = doc["hourly"]["precipitation_probability"][0].as<int>();
-      Serial.printf("☀️ Weather updated: %d°C | Rain: %d%%\n", currentTemp, rainChance);
+      JsonDocument doc;
+      if (!deserializeJson(doc, http.getString())) {
+        currentTemp = (int)roundf(doc["current"]["temperature_2m"].as<float>());
+        rainChance  = doc["hourly"]["precipitation_probability"][0].as<int>();
+        Serial.printf("☀️ Weather updated: %d°C | Rain: %d%%\n", currentTemp, rainChance);
+      }
     }
     http.end();
   }

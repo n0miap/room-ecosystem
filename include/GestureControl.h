@@ -58,15 +58,19 @@ inline void gestureTask(void * pvParameters) {
           switch (result) {
             case UP:    
               standbyTheme = (standbyTheme - 1 + 6) % 6; 
-              screenPowerMode = SCREEN_FORCE_ON; // Vuốt đổi theme cũng đánh thức màn hình
-              isScreenOffByGesture = false;
-              Serial.println("👆 [Gesture] Đổi Theme & Đánh thức màn hình!");
+              if (screenPowerMode == SCREEN_FORCE_OFF) {
+                screenPowerMode = SCREEN_FORCE_ON; // Chỉ bật lại nếu đang bị ép tắt; giữ nguyên SCREEN_AUTO nếu đang Auto
+                isScreenOffByGesture = false;
+              }
+              Serial.println("👆 [Gesture] Đổi Theme!");
               break;
             case DOWN:  
               standbyTheme = (standbyTheme + 1) % 6; 
-              screenPowerMode = SCREEN_FORCE_ON; // Vuốt đổi theme cũng đánh thức màn hình
-              isScreenOffByGesture = false;
-              Serial.println("👇 [Gesture] Đổi Theme & Đánh thức màn hình!");
+              if (screenPowerMode == SCREEN_FORCE_OFF) {
+                screenPowerMode = SCREEN_FORCE_ON;
+                isScreenOffByGesture = false;
+              }
+              Serial.println("👇 [Gesture] Đổi Theme!");
               break;
             case RIGHT: 
               screenPowerMode = SCREEN_FORCE_ON; // Vuốt BẬT -> Có quyền tối cao, ép bật ghi đè AutoSleep!

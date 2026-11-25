@@ -51,7 +51,7 @@ inline volatile uint8_t currentSpeedPercent = 100;        // Tốc độ hiệu 
 inline volatile float speedFactor = 1.0f;                 // currentSpeedPercent / 100.0f
 
 // Trạng thái đồng bộ tự động từ Bedlight
-inline volatile uint8_t bedlightAutoTargetOn = 1;         // 1 = Bedlight đang bật (có người)
+inline volatile uint8_t bedlightAutoTargetOn = 0;         // Mặc định tắt chờ tín hiệu có người từ Bedlight
 inline volatile uint8_t bedlightAutoBrightness255 = 255;  // Mức sáng gợi ý
 inline volatile unsigned long lastBedlightPacketMs = 0;
 inline uint8_t bedlightMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
@@ -112,14 +112,13 @@ inline bool getFastLocalTime(struct tm * timeinfo) {
   return false;
 }
 
-// Ánh xạ phi tuyến Gamma 1.85 từ thang logic 0..255 sang phần cứng an toàn
+// Ánh xạ phi tuyến Gamma 1.85 từ thang logic 0..255 sang phần cứng an toàn (tránh mất màu ở mức thấp)
 inline uint8_t calculateHwBrightness(uint8_t br255, uint8_t maxHwLimit) {
-  if (br255 == 0) return 0;
+  if (br255 == 0 || maxHwLimit == 0) return 0;
   float norm = (float)br255 / 255.0f;
-  float gammaDuty = powf(norm, FFT_GAMMA_VALUE) * (float)maxHwLimit;
-  uint8_t duty = (uint8_t)roundf(gammaDuty);
-  if (duty == 0 && br255 > 0) duty = 1;
-  return duty;
+  uint8_t minHw = (maxHwLimit >= 3) ? 3 : 1;
+  float gammaDuty = (float)minHw + powf(norm, FFT_GAMMA_VALUE) * (float)(maxHwLimit - minHw);
+  return (uint8_t)constrain((int)roundf(gammaDuty), (int)minHw, (int)maxHwLimit);
 }
 
 // Cập nhật độ sáng ma trận LED theo chế độ nguồn & thời gian
@@ -128,7 +127,8 @@ inline uint8_t checkAutoBrightness() {
   bool hasTime = getFastLocalTime(&timeinfo);
   int hour = hasTime ? timeinfo.tm_hour : 12;
   bool isNight = (hour >= 21 || hour < 6);
-  uint8_t maxHw = isNight ? FFT_MAX_HW_BRIGHTNESS_NIGHT : FFT_MAX_HW_BRIGHTNESS_DAY;
+  // Một đường cong Gamma duy nhất 0..255 -> 0..80 (không nhân giảm 2 lần làm tối đen chữ)
+  uint8_t maxHw = FFT_MAX_HW_BRIGHTNESS_DAY;
 
   // Tự động trở về AUTO_SYNC vào lúc 6h sáng nếu trước đó bị force thủ công
   static int lastHour = -1;
@@ -147,23 +147,19 @@ inline uint8_t checkAutoBrightness() {
   } else if (currentPowerMode == PWR_FORCE_ON) {
     targetBr255 = currentLogicBrightness;
   } else { // PWR_AUTO_SYNC
-    if (millis() - lastBedlightPacketMs < 10000) {
+    if (lastBedlightPacketMs > 0 && (millis() - lastBedlightPacketMs < 10000)) {
       // Có kết nối từ Bedlight trong 10s: Đi theo trạng thái của Bedlight
       if (bedlightAutoTargetOn == 0) {
         targetBr255 = 0;
       } else {
         targetBr255 = (bedlightAutoBrightness255 > 0) ? bedlightAutoBrightness255 : currentLogicBrightness;
       }
-      // Khi Bedlight chỉ định chế độ đêm (độ sáng <= 25), ép maxHw phần cứng ở mức ban đêm an toàn
-      if (bedlightAutoBrightness255 > 0 && bedlightAutoBrightness255 <= 25) {
-        maxHw = FFT_MAX_HW_BRIGHTNESS_NIGHT;
-      }
     } else {
       // Fallback khi Bedlight chưa bật hoặc mất kết nối
       if (hour >= 0 && hour < 6) {
         targetBr255 = 0;
       } else if (isNight) {
-        targetBr255 = 15; // Sáng dịu ban đêm
+        targetBr255 = 60; // Sáng ngủ dịu mắt (~hwBr 8)
       } else {
         targetBr255 = currentLogicBrightness;
       }
