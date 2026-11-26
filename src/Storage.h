@@ -281,23 +281,28 @@ inline bool remountSDCard() {
   return ok;
 }
 
-inline void drawGifHudOverlay(int hour, int min, float tempC, bool validWeather) {
+inline void drawGifHudOverlay(int hour, int min, float tempC, bool validWeather, uint8_t rainAlertPct = 0) {
   if (!gifShowHud) return;
   uint16_t hudBg = lcd.color565(10, 14, 22);
   lcd.fillRect(0, 0, 320, 22, hudBg);
   lcd.drawFastHLine(0, 21, 320, lcd.color565(45, 65, 90));
 
   useVnFont();
-  // Góc trái: Giờ + Nhiệt độ
-  char infoBuf[44];
-  if (hour >= 0 && validWeather) {
+  // Góc trái: Giờ + Nhiệt độ (+ cảnh báo mưa >= 70%)
+  char infoBuf[48];
+  if (hour >= 0 && validWeather && rainAlertPct >= 70) {
+    snprintf(infoBuf, sizeof(infoBuf), "%02d:%02d %.0f°C MƯA %u%%", hour, min, tempC, rainAlertPct);
+    lcd.setTextColor(lcd.color565(90, 210, 255), hudBg);
+  } else if (hour >= 0 && validWeather) {
     snprintf(infoBuf, sizeof(infoBuf), "%02d:%02d | %.1f°C", hour, min, tempC);
+    lcd.setTextColor(TFT_CYAN, hudBg);
   } else if (hour >= 0) {
     snprintf(infoBuf, sizeof(infoBuf), "%02d:%02d", hour, min);
+    lcd.setTextColor(TFT_CYAN, hudBg);
   } else {
     snprintf(infoBuf, sizeof(infoBuf), "VUỐT TRÁI <- VỀ CHÍNH");
+    lcd.setTextColor(TFT_CYAN, hudBg);
   }
-  lcd.setTextColor(TFT_CYAN, hudBg);
   lcd.drawString(infoBuf, 6, 4);
 
   // Ở giữa: Ưu tiên hiển thị bài hát đang phát từ FFT, nếu không có thì hiện tên file GIF
@@ -427,9 +432,10 @@ inline void updateGifScreen(int hour, int min, int sec, const WeatherInfo& w) {
   unsigned long now = millis();
 
   // Cập nhật thanh HUD mỗi giây
+  uint8_t rainAlert = getUpcomingRainAlertPct(w);
   if (gifShowHud && (now - lastHudDrawMs >= 1000)) {
     lastHudDrawMs = now;
-    drawGifHudOverlay(hour, min, w.temp, w.valid);
+    drawGifHudOverlay(hour, min, w.temp, w.valid, rainAlert);
   }
 
   if (!gifIsPlaying) {
@@ -437,7 +443,7 @@ inline void updateGifScreen(int hour, int min, int sec, const WeatherInfo& w) {
       drawFallbackStarfieldScreensaver(hour, min, sec, w.temp, w.valid);
       return;
     }
-    drawGifHudOverlay(hour, min, w.temp, w.valid);
+    drawGifHudOverlay(hour, min, w.temp, w.valid, rainAlert);
   }
 
   // Chưa đến thời điểm vẽ frame tiếp theo -> Trả quyền ngay cho loop()

@@ -48,7 +48,9 @@ inline bool radarOccupied = false;
 inline bool lastRadarOccupied = false;
 inline unsigned long radarAbsentStartMs = 0;
 inline int radarCountdownSec = -1;
-inline bool fftAutoActive = false;       // Trạng thái bật/tắt tự động của bảng LED FFT (y chang quạt)
+inline bool fftAutoActive = false;       // Trạng thái bật/tắt tự động thực tế của bảng LED FFT theo HLK
+inline bool autoModeEnabled = true;      // Công tắc Bật/Tắt Tự động riêng cho Đèn ngủ & Quạt
+inline bool fftAutoEnabled = true;       // Công tắc Bật/Tắt Tự động riêng cho Bảng LED Matrix FFT
 #define FFT_NIGHT_LOGIC_BR 60            // Mức sáng logic chế độ ngủ đêm cho FFT (~hwBr 8/255, dịu mắt rõ chữ)
 
 // Thời tiết + Mutex đa nhân
@@ -74,6 +76,36 @@ inline unsigned long lastIrAnyMs = 0;
 // =============================================================================
 // --- 3. QUẢN LÝ LƯU / ĐỌC CẤU HÌNH TRONG BỘ NHỚ FLASH (NVS) ---
 // =============================================================================
+inline void loadIrCodesFromPrefsSafely() {
+  size_t storedLen = prefs.getBytesLength("irCodes");
+  if (storedLen == TOTAL_IR_KEYS * sizeof(uint32_t)) {
+    uint32_t loadedIrCodes[TOTAL_IR_KEYS] = {0};
+    if (prefs.getBytes("irCodes", loadedIrCodes, sizeof(loadedIrCodes)) == sizeof(loadedIrCodes)) {
+      for (int i = 0; i < TOTAL_IR_KEYS; i++) irKeys[i].code = loadedIrCodes[i];
+      Serial.println("[NVS] Da tai bang ma 27 phim Remote IR tu Flash!");
+    }
+  } else if (storedLen == 25 * sizeof(uint32_t)) {
+    uint32_t oldCodes[25] = {0};
+    if (prefs.getBytes("irCodes", oldCodes, sizeof(oldCodes)) == sizeof(oldCodes)) {
+      for (int i = 0; i < 10; i++) irKeys[i].code = oldCodes[i];
+      irKeys[10].code = 0;
+      irKeys[11].code = 0;
+      for (int i = 10; i < 25; i++) irKeys[i + 2].code = oldCodes[i];
+      Serial.println("[NVS] Da migrate bang ma 25 -> 27 phim Remote IR!");
+    }
+  } else if (storedLen == 24 * sizeof(uint32_t)) {
+    uint32_t oldCodes[24] = {0};
+    if (prefs.getBytes("irCodes", oldCodes, sizeof(oldCodes)) == sizeof(oldCodes)) {
+      for (int i = 0; i < 9; i++) irKeys[i].code = oldCodes[i];
+      irKeys[9].code = 0;
+      irKeys[10].code = 0;
+      irKeys[11].code = 0;
+      for (int i = 9; i < 24; i++) irKeys[i + 3].code = oldCodes[i];
+      Serial.println("[NVS] Da migrate bang ma 24 -> 27 phim Remote IR!");
+    }
+  }
+}
+
 inline void loadSettingsFromNVS() {
   prefs.begin("bedlight_cfg", true);
   settings.radarMaxDistCm   = prefs.getUShort("maxDist", DEFAULT_RADAR_MAX_DIST_CM);
@@ -83,28 +115,35 @@ inline void loadSettingsFromNVS() {
   settings.nightHour        = prefs.getUChar("nigHour", DEFAULT_GIO_BAT_DEN_NGU);
   settings.curfewHour       = prefs.getUChar("curHour", DEFAULT_GIO_TAT_HET);
   settings.wakeHour         = prefs.getUChar("wakHour", DEFAULT_GIO_THUC_DAY);
+  settings.lcdBrightActive  = (uint8_t)constrain((int)prefs.getUChar("lcdBrAct", LCD_BRIGHT_ACTIVE), 30, 255);
+  settings.lcdBrightDimmed  = (uint8_t)constrain((int)prefs.getUChar("lcdBrDim", LCD_BRIGHT_DIMMED), 5, 150);
+  settings.lcdDimTimeoutSec = (uint16_t)constrain((int)prefs.getUShort("lcdDimS", (LCD_DIM_TIMEOUT_MS / 1000UL)), 10, 600);
+  autoModeEnabled           = prefs.getBool("autoEn", true);
+  fftAutoEnabled            = prefs.getBool("fftAutoEn", true);
 
   uint8_t loadedSlots[5] = {0};
   if (prefs.getBytes("btnSlots", loadedSlots, 5) == 5) {
     bool valid = true;
     for (int i = 0; i < 5; i++) {
-      if (loadedSlots[i] == 0 || loadedSlots[i] > 25) { valid = false; break; }
+      if (loadedSlots[i] == 0 || loadedSlots[i] > 28) { valid = false; break; }
     }
     if (valid) memcpy(dashboardSlots, loadedSlots, 5);
   }
 
-  uint32_t loadedIrCodes[TOTAL_IR_KEYS] = {0};
-  if (prefs.getBytes("irCodes", loadedIrCodes, sizeof(loadedIrCodes)) == sizeof(loadedIrCodes)) {
-    for (int i = 0; i < TOTAL_IR_KEYS; i++) {
-      irKeys[i].code = loadedIrCodes[i];
-    }
-    Serial.println("[NVS] Da tai bang ma Remote IR tu Flash!");
-  }
+  loadIrCodesFromPrefsSafely();
   prefs.end();
 
-  Serial.printf("[NVS] Da tai cau hinh: MaxDist=%ucm, OffDelay=%us, NightBr=%u, Toi=%uh, Dem=%uh, Tat=%uh, Day=%uh\n",
+  Serial.printf("[NVS] Da tai cau hinh: MaxDist=%ucm, OffDelay=%us, NightBr=%u, AutoDen=%d, AutoFFT=%d, Toi=%uh, Dem=%uh, Tat=%uh, Day=%uh\n",
                 settings.radarMaxDistCm, settings.radarOffDelaySec, settings.nightModeBr,
+                autoModeEnabled ? 1 : 0, fftAutoEnabled ? 1 : 0,
                 settings.eveningHour, settings.nightHour, settings.curfewHour, settings.wakeHour);
+}
+
+inline void saveAutoModeToNVS() {
+  prefs.begin("bedlight_cfg", false);
+  prefs.putBool("autoEn", autoModeEnabled);
+  prefs.putBool("fftAutoEn", fftAutoEnabled);
+  prefs.end();
 }
 
 inline void saveSettingsToNVS() {
@@ -116,6 +155,9 @@ inline void saveSettingsToNVS() {
   prefs.putUChar("nigHour", settings.nightHour);
   prefs.putUChar("curHour", settings.curfewHour);
   prefs.putUChar("wakHour", settings.wakeHour);
+  prefs.putUChar("lcdBrAct", settings.lcdBrightActive);
+  prefs.putUChar("lcdBrDim", settings.lcdBrightDimmed);
+  prefs.putUShort("lcdDimS", settings.lcdDimTimeoutSec);
   prefs.putBytes("btnSlots", dashboardSlots, 5);
   prefs.end();
   Serial.println("[NVS] Da luu cau hinh moi vao Flash!");
@@ -134,7 +176,7 @@ inline void saveIrKeysToNVS() {
   for (int i = 0; i < TOTAL_IR_KEYS; i++) codes[i] = irKeys[i].code;
   prefs.putBytes("irCodes", codes, sizeof(codes));
   prefs.end();
-  Serial.println("[NVS] Da luu 24 ma phim Remote IR vao Flash!");
+  Serial.printf("[NVS] Da luu %d ma phim Remote IR vao Flash!\n", TOTAL_IR_KEYS);
 }
 
 inline void resetIrKeysToDefault() {
@@ -146,13 +188,7 @@ inline void resetIrKeysToDefault() {
 
 inline void reloadIrKeysFromNVS() {
   prefs.begin("bedlight_cfg", true);
-  uint32_t loadedIrCodes[TOTAL_IR_KEYS] = {0};
-  if (prefs.getBytes("irCodes", loadedIrCodes, sizeof(loadedIrCodes)) == sizeof(loadedIrCodes)) {
-    for (int i = 0; i < TOTAL_IR_KEYS; i++) {
-      irKeys[i].code = loadedIrCodes[i];
-    }
-    Serial.println("[NVS] Da huy thay doi, tai lai ma goc tu Flash!");
-  }
+  loadIrCodesFromPrefsSafely();
   prefs.end();
 }
 
@@ -514,11 +550,11 @@ inline void systemTurnOFF(bool isManual = false) {
   setFan(false, isManual);
 
   systemActive = false;
-  fftAutoActive = false;
   radarAbsentStartMs = 0;
   radarCountdownSec = -1;
 
   if (isManual) {
+    fftAutoActive = false;
     manualOverride = false;
     manualFanOverride = false;
     if (radarOccupied) {
@@ -601,6 +637,63 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param) {
   esp_now_send(targetMac, (const uint8_t*)&cmd, sizeof(cmd));
 }
 
+inline void setAutoModeEnabled(bool enabled) {
+  autoModeEnabled = enabled;
+  saveAutoModeToNVS();
+
+  if (enabled) {
+    manualOverride = false;
+    manualFanOverride = false;
+    manualSleep = false;
+    radarAbsentStartMs = 0;
+    radarCountdownSec = -1;
+    int h = getHour();
+    bool curDeepSleep = isDeepSleepTime(h);
+    if (radarOccupied && !curDeepSleep && !systemActive) {
+      systemTurnON(false);
+    }
+    Serial.println("[AUTO DEN] Da BAT che do tu dong (Den ngu & Quat)");
+  } else {
+    if (!fftAutoEnabled) {
+      radarAbsentStartMs = 0;
+      radarCountdownSec = -1;
+    }
+    Serial.println("[AUTO DEN] Da TAT che do tu dong (Den ngu & Quat)");
+  }
+  resetDashboardCache();
+}
+
+inline void toggleAutoMode() {
+  setAutoModeEnabled(!autoModeEnabled);
+}
+
+inline void setFftAutoEnabled(bool enabled) {
+  fftAutoEnabled = enabled;
+  saveAutoModeToNVS();
+
+  if (enabled) {
+    manualSleep = false;
+    fftPowerMode = PWR_AUTO_SYNC;
+    int h = getHour();
+    bool curDeepSleep = isDeepSleepTime(h);
+    fftAutoActive = (radarOccupied && !curDeepSleep);
+    lastFftTelemetry.powerMode = PWR_AUTO_SYNC;
+    sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
+    Serial.println("[AUTO FFT] Da BAT che do tu dong (Bang LED Matrix FFT)");
+  } else {
+    fftAutoActive = false;
+    fftPowerMode = lastFftTelemetry.isMatrixOn ? PWR_FORCE_ON : PWR_OFF;
+    lastFftTelemetry.powerMode = fftPowerMode;
+    sendFftCommand(CMD_SET_POWER_MODE, fftPowerMode);
+    Serial.println("[AUTO FFT] Da TAT che do tu dong (Bang LED Matrix FFT)");
+  }
+  uiCache.initialized = false;
+}
+
+inline void toggleFftAutoMode() {
+  setFftAutoEnabled(!fftAutoEnabled);
+}
+
 inline void executeAction(uint8_t actionId) {
   wakeScreen();
   switch (actionId) {
@@ -658,26 +751,34 @@ inline void executeAction(uint8_t actionId) {
       break;
 
     case ACT_ID_FFT_POWER:
+      fftAutoEnabled = false;
+      fftAutoActive = false;
+      saveAutoModeToNVS();
       if (lastFftTelemetry.isMatrixOn) {
         fftPowerMode = PWR_OFF;
+        lastFftTelemetry.powerMode = PWR_OFF;
         sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
       } else {
         fftPowerMode = PWR_FORCE_ON;
+        lastFftTelemetry.powerMode = PWR_FORCE_ON;
         sendFftCommand(CMD_SET_POWER_MODE, PWR_FORCE_ON);
       }
       break;
 
     case ACT_ID_FFT_AUTO:
-      fftPowerMode = PWR_AUTO_SYNC;
-      sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
+      toggleFftAutoMode();
       break;
 
     case ACT_ID_FFT_BR_UP:
+      fftAutoEnabled = false;
+      fftAutoActive = false;
       fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness + 25, 10, 255);
       sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
       break;
 
     case ACT_ID_FFT_BR_DOWN:
+      fftAutoEnabled = false;
+      fftAutoActive = false;
       fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness - 25, 10, 255);
       sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
       break;
@@ -733,6 +834,10 @@ inline void executeAction(uint8_t actionId) {
       }
       lastFftTelemetry.brightness255 = fftManualBrightness;
       sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
+      break;
+
+    case ACT_ID_AUTO_TOGGLE:
+      toggleAutoMode();
       break;
   }
 }
@@ -798,8 +903,8 @@ inline void processRadarPresenceAndCountdown(int currentHour) {
   unsigned long now = millis();
   bool curDeepSleep = isDeepSleepTime(currentHour);
 
-  // Nếu đang trong giờ ngủ sâu (curfew -> wakeHour): khóa tự động & tắt FFT nếu đang bật
-  if (curDeepSleep && fftAutoActive) {
+  // Nếu đang trong giờ ngủ sâu (curfew -> wakeHour): khóa tự động FFT nếu đang bật
+  if (curDeepSleep && fftAutoEnabled && fftAutoActive) {
     fftAutoActive = false;
     sendFftCommand(CMD_SYNC_HEARTBEAT);
   }
@@ -813,21 +918,23 @@ inline void processRadarPresenceAndCountdown(int currentHour) {
                     radarLiveDistCm, settings.radarMaxDistCm);
       if (!curDeepSleep) {
         wakeScreen();
-        if (!systemActive && !manualSleep) {
+        if (autoModeEnabled && !systemActive && !manualSleep) {
           systemTurnON(false);
         }
       }
     }
 
-    // Bảng LED FFT đi y chang Quạt: có người ngoài giờ ngủ sâu và không bị manualSleep -> BẬT
-    // (Cũng tự bật lại vào buổi sáng wakeHour nếu đang có người trong phòng)
-    if (!curDeepSleep && !manualSleep && !fftAutoActive) {
+    // Bảng LED FFT đi theo công tắc riêng fftAutoEnabled
+    if (fftAutoEnabled && !curDeepSleep && !manualSleep && !fftAutoActive) {
       fftAutoActive = true;
       sendFftCommand(CMD_SYNC_HEARTBEAT);
     }
   } else {
-    // CHỈ đếm ngược khi có thiết bị đang bật hoặc đang chờ reset manualSleep!
-    if (systemActive || manualSleep || fftAutoActive) {
+    bool bedNeedsOff = autoModeEnabled && (systemActive || manualSleep);
+    bool fftNeedsOff = fftAutoEnabled && fftAutoActive;
+
+    // CHỈ đếm ngược khi có thiết bị đang bật tự động!
+    if (bedNeedsOff || fftNeedsOff) {
       if (radarAbsentStartMs == 0) {
         radarAbsentStartMs = now;
         Serial.printf("[RADAR] Ngoai vung (%u cm) -> Bat dau dem nguoc %u giay...\n",
@@ -836,22 +943,24 @@ inline void processRadarPresenceAndCountdown(int currentHour) {
 
       unsigned long elapsedSec = (now - radarAbsentStartMs) / 1000UL;
       if (elapsedSec >= settings.radarOffDelaySec) {
-        Serial.println("[RADAR] Het thoi gian countdown -> Tu dong TAT he thong & LED FFT!");
-        if (systemActive || manualSleep) {
+        Serial.println("[RADAR] Het thoi gian countdown -> Tu dong TAT!");
+        if (bedNeedsOff) {
           systemTurnOFF(false);
+          manualSleep = false;
+          manualOverride = false;
+          manualFanOverride = false;
         }
-        fftAutoActive = false;
-        manualSleep = false;
-        manualOverride = false;
-        manualFanOverride = false;
+        if (fftNeedsOff) {
+          fftAutoActive = false;
+          sendFftCommand(CMD_SYNC_HEARTBEAT);
+        }
         radarAbsentStartMs = 0;
         radarCountdownSec = -1;
-        sendFftCommand(CMD_SYNC_HEARTBEAT);
       } else {
         radarCountdownSec = (int)settings.radarOffDelaySec - (int)elapsedSec;
       }
     } else {
-      // Phòng đang trống và mọi thứ đã tắt -> Đứng yên, KHÔNG chạy lại countdown!
+      // Phòng đang trống và mọi thứ tự động đã tắt -> Đứng yên, KHÔNG chạy countdown!
       radarAbsentStartMs = 0;
       radarCountdownSec = -1;
     }
@@ -907,8 +1016,12 @@ inline void updateScreenBrightness(int currentHour = -2) {
   }
 
   unsigned long now = millis();
-  if (now - lastTouchOrActivity <= LCD_DIM_TIMEOUT_MS) {
-    lastTargetBl = 255;
+  unsigned long dimTimeoutMs = (unsigned long)constrain((int)settings.lcdDimTimeoutSec, 10, 600) * 1000UL;
+  if (now - lastTouchOrActivity <= dimTimeoutMs) {
+    if (!screenDimmed && !screenBlanked && lastTargetBl != settings.lcdBrightActive) {
+      setBacklight(settings.lcdBrightActive);
+      lastTargetBl = settings.lcdBrightActive;
+    }
     return;
   }
 
@@ -919,7 +1032,7 @@ inline void updateScreenBrightness(int currentHour = -2) {
       currentTab = 0;
       resetDashboardCache();
     }
-    uint8_t targetBl = deepSleep ? 0 : LCD_BRIGHT_DIMMED;
+    uint8_t targetBl = deepSleep ? 0 : settings.lcdBrightDimmed;
     if (!screenDimmed || lastTargetBl != targetBl) {
       setBacklight(targetBl);
       screenDimmed = true;
@@ -935,13 +1048,41 @@ inline void updateScreenBrightness(int currentHour = -2) {
     if (currentTab == 0 && !gifFileList.empty() && radarOccupied) {
       currentTab = 2;
       startRandomGif(true);
-    } else if (currentTab == 0 && !radarOccupied && !screenDimmed) {
-      setBacklight(LCD_BRIGHT_DIMMED);
+    } else if (currentTab == 0 && !radarOccupied && (!screenDimmed || lastTargetBl != settings.lcdBrightDimmed)) {
+      setBacklight(settings.lcdBrightDimmed);
       screenDimmed = true;
       screenBlanked = false;
-      lastTargetBl = LCD_BRIGHT_DIMMED;
+      lastTargetBl = settings.lcdBrightDimmed;
     }
   }
+}
+
+// Nháy dịu LED RGB màu xanh dương khi xác suất mưa sắp tới >= 70% (trừ giờ ngủ sâu)
+inline void updateRainAlertRgbPulse(int currentHour, const WeatherInfo& w) {
+  static unsigned long lastPulseStepMs = 0;
+  static bool wasPulsing = false;
+  unsigned long now = millis();
+  if (now - lastPulseStepMs < 60) return;
+  lastPulseStepMs = now;
+
+  bool canPulse = (getUpcomingRainAlertPct(w) >= 70) && !isDeepSleepTime(currentHour);
+  if (!canPulse) {
+    if (wasPulsing) {
+      wasPulsing = false;
+      updateRgbIndicator();
+    }
+    return;
+  }
+
+  // Giữ phản hồi nháy xanh lá ngắn khi vừa chạm / bấm remote
+  if (now - lastTouchOrActivity < 1400) return;
+
+  wasPulsing = true;
+  uint32_t phase = now % 3200UL;
+  uint32_t half = (phase < 1600UL) ? phase : (3200UL - phase);
+  uint8_t blue = (uint8_t)(8 + (half * 52UL) / 1600UL);
+  uint8_t green = (uint8_t)(2 + (half * 12UL) / 1600UL);
+  setRgb(0, green, blue);
 }
 
 #endif

@@ -45,6 +45,7 @@ void onFftTelemetryRecv(const uint8_t* mac_addr, const uint8_t* data, int data_l
   // Khi mới kết nối lại sau reboot, đồng bộ trạng thái NVS của FFT lên Bedlight
   if (wasOffline) {
     fftPowerMode = telem->powerMode;
+    fftAutoEnabled = (telem->powerMode == PWR_AUTO_SYNC);
     fftThemeIndex = (int8_t)telem->activeTheme;
     fftSpeedPercent = constrain((int)telem->speedPercent, 10, 200);
     if (telem->brightness255 > FFT_NIGHT_LOGIC_BR || telem->powerMode != PWR_AUTO_SYNC) {
@@ -57,8 +58,12 @@ void onFftTelemetryRecv(const uint8_t* mac_addr, const uint8_t* data, int data_l
 bool touchTracking = false;
 uint16_t swipeStartX = 0;
 uint16_t swipeStartY = 0;
+uint16_t lastTouchX = 0;
+uint16_t lastTouchY = 0;
+bool pendingWeatherTap = false;
 unsigned long lastTouchSeenMs = 0;
 bool swipeHandledThisGesture = false;
+unsigned long swipeCooldownUntilMs = 0;
 
 void setupOTA() {
   if (otaInitialized) return;
@@ -310,7 +315,10 @@ void loop() {
       swipeStartX = touchX;
       swipeStartY = touchY;
       swipeHandledThisGesture = false;
+      pendingWeatherTap = false;
     }
+    lastTouchX = touchX;
+    lastTouchY = touchY;
     lastTouchSeenMs = now;
 
     // Kiểm tra có phải đang kéo thanh Slider trên Tab 0 hoặc Tab 3 hay không
@@ -324,11 +332,13 @@ void loop() {
     int dx = (int)touchX - (int)swipeStartX;
     int dy = (int)touchY - (int)swipeStartY;
 
-    // Nhận diện cử chỉ Vuốt ngang (Swipe Right / Swipe Left) khi dịch ngón tay >= 55px
+    // Nhận diện cử chỉ Vuốt ngang (Swipe Right / Swipe Left) khi dịch ngón tay đủ dài >= 100px
     if (!startedInSlider && !swipeHandledThisGesture &&
-        abs(dx) >= 55 && abs(dx) > (abs(dy) * 3) / 2) 
+        abs(dx) >= 100 && abs(dx) >= (abs(dy) * 2)) 
     {
       swipeHandledThisGesture = true;
+      pendingWeatherTap = false;
+      swipeCooldownUntilMs = now + 260;
       lastTouchProcessed = now;
       rstHoldStartMs = 0;
 
@@ -377,11 +387,17 @@ void loop() {
       }
     }
 
-    if (!swipeHandledThisGesture) {
+    if (!swipeHandledThisGesture && (now >= swipeCooldownUntilMs)) {
       int param = 0;
       TouchAction act = checkTouchAction(touchX, touchY, &param);
 
-      if (act == ACT_HARD_RESET) {
+      if (act == ACT_OPEN_WEATHER_TAB) {
+        if (!startedInSlider && abs(dx) < 25 && abs(dy) < 25) {
+          pendingWeatherTap = true;
+        } else {
+          pendingWeatherTap = false;
+        }
+      } else if (act == ACT_HARD_RESET) {
         if (rstHoldStartMs == 0) {
           rstHoldStartMs = now;
           lastRstHoldPct = 0;
@@ -422,10 +438,13 @@ void loop() {
         } else if (act == ACT_FFT_SLIDER_BRIGHTNESS) {
           if (now - lastTouchProcessed > 30) {
             lastTouchProcessed = now;
+            fftAutoEnabled = false;
+            fftAutoActive = false;
             fftManualBrightness = (uint8_t)param;
             lastFftTelemetry.brightness255 = fftManualBrightness;
+            lastFftTelemetry.powerMode = PWR_FORCE_ON;
             sendFftCommand(CMD_SET_BRIGHTNESS, param);
-            drawFftControlTab();
+            drawFftControlTab(fftAutoEnabled);
           }
         } else if (act == ACT_FFT_SLIDER_SPEED) {
           if (now - lastTouchProcessed > 30) {
@@ -433,7 +452,7 @@ void loop() {
             fftSpeedPercent = (uint8_t)param;
             lastFftTelemetry.speedPercent = fftSpeedPercent;
             sendFftCommand(CMD_SET_SPEED, param);
-            drawFftControlTab();
+            drawFftControlTab(fftAutoEnabled);
           }
         } else if (act != ACT_NONE && (now - lastTouchProcessed > 110)) {
           lastTouchProcessed = now;
@@ -476,6 +495,10 @@ void loop() {
               if (param >= 0 && param < 5) {
                 executeAction(dashboardSlots[param]);
               }
+              break;
+
+            case ACT_TOGGLE_AUTO_MODE:
+              toggleAutoMode();
               break;
 
             case ACT_CFG_SELECT_ROW:
@@ -539,58 +562,70 @@ void loop() {
               break;
 
             case ACT_FFT_BTN_BR_MINUS:
+              fftAutoEnabled = false;
+              fftAutoActive = false;
+              saveAutoModeToNVS();
               fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness - 20, 0, 255);
               lastFftTelemetry.brightness255 = fftManualBrightness;
+              lastFftTelemetry.powerMode = PWR_FORCE_ON;
               sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
-              drawFftControlTab();
+              drawFftControlTab(fftAutoEnabled);
               break;
 
             case ACT_FFT_BTN_BR_PLUS:
+              fftAutoEnabled = false;
+              fftAutoActive = false;
+              saveAutoModeToNVS();
               fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness + 20, 0, 255);
               lastFftTelemetry.brightness255 = fftManualBrightness;
+              lastFftTelemetry.powerMode = PWR_FORCE_ON;
               sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
-              drawFftControlTab();
+              drawFftControlTab(fftAutoEnabled);
               break;
 
             case ACT_FFT_BTN_SPD_MINUS:
               fftSpeedPercent = (uint8_t)constrain((int)fftSpeedPercent - 15, 10, 200);
               lastFftTelemetry.speedPercent = fftSpeedPercent;
               sendFftCommand(CMD_SET_SPEED, fftSpeedPercent);
-              drawFftControlTab();
+              drawFftControlTab(fftAutoEnabled);
               break;
 
             case ACT_FFT_BTN_SPD_PLUS:
               fftSpeedPercent = (uint8_t)constrain((int)fftSpeedPercent + 15, 10, 200);
               lastFftTelemetry.speedPercent = fftSpeedPercent;
               sendFftCommand(CMD_SET_SPEED, fftSpeedPercent);
-              drawFftControlTab();
+              drawFftControlTab(fftAutoEnabled);
               break;
 
             case ACT_FFT_POWER_TOGGLE:
               executeAction(ACT_ID_FFT_POWER);
-              drawFftControlTab();
+              drawFftControlTab(fftAutoEnabled);
               break;
 
             case ACT_FFT_AUTO_SYNC:
               executeAction(ACT_ID_FFT_AUTO);
-              drawFftControlTab();
+              drawFftControlTab(fftAutoEnabled);
               break;
 
             case ACT_FFT_THEME_PREV:
               executeAction(ACT_ID_FFT_THEME_PREV);
-              drawFftControlTab();
+              drawFftControlTab(fftAutoEnabled);
               break;
 
             case ACT_FFT_THEME_NEXT:
               executeAction(ACT_ID_FFT_THEME_NEXT);
-              drawFftControlTab();
+              drawFftControlTab(fftAutoEnabled);
               break;
 
             case ACT_FFT_SELECT_THEME:
+              fftAutoEnabled = false;
+              fftAutoActive = false;
+              saveAutoModeToNVS();
               fftThemeIndex = (int8_t)param;
               lastFftTelemetry.activeTheme = (uint8_t)param;
+              lastFftTelemetry.powerMode = PWR_FORCE_ON;
               sendFftCommand(CMD_SET_THEME, param);
-              drawFftControlTab();
+              drawFftControlTab(fftAutoEnabled);
               break;
 
             // --- TAB 4: CÀI ĐẶT & HỌC MÃ PHÍM REMOTE IR (2 SUB-TAB: BEDLIGHT & FFT) ---
@@ -605,14 +640,14 @@ void loop() {
 
             case ACT_IR_SUBTAB_BEDLIGHT:
               irSubTab = 0;
-              if (selectedIrKeyIndex >= 9) selectedIrKeyIndex = 0;
+              if (selectedIrKeyIndex >= 10) selectedIrKeyIndex = 0;
               editorTabDirtyRedraw = true;
               drawRemoteSetupTab();
               break;
 
             case ACT_IR_SUBTAB_FFT:
               irSubTab = 1;
-              if (selectedIrKeyIndex < 9) selectedIrKeyIndex = 9;
+              if (selectedIrKeyIndex < 10) selectedIrKeyIndex = 10;
               editorTabDirtyRedraw = true;
               drawRemoteSetupTab();
               break;
@@ -653,7 +688,7 @@ void loop() {
             case ACT_IR_SELECT_KEY:
               if (param >= 0 && param < TOTAL_IR_KEYS) {
                 selectedIrKeyIndex = param;
-                irSubTab = (param < 9) ? 0 : 1;
+                irSubTab = (param < 10) ? 0 : 1;
                 editorTabDirtyRedraw = true;
                 drawRemoteSetupTab();
               }
@@ -685,6 +720,14 @@ void loop() {
     }
   } else {
     if (touchTracking && (now - lastTouchSeenMs > 90)) {
+      if (pendingWeatherTap && !swipeHandledThisGesture && currentTab == 0 && now >= swipeCooldownUntilMs) {
+        if (abs((int)lastTouchX - (int)swipeStartX) < 25 && abs((int)lastTouchY - (int)swipeStartY) < 25) {
+          currentTab = 5;
+          weatherTabDirtyRedraw = true;
+          lastTouchProcessed = now;
+        }
+      }
+      pendingWeatherTap = false;
       touchTracking = false;
       swipeHandledThisGesture = false;
     }
@@ -732,9 +775,9 @@ void loop() {
 
         // Tự động chuyển con trỏ sang phím tiếp theo trong cùng Sub-tab để học liên tục cực nhanh
         if (irSubTab == 0) {
-          selectedIrKeyIndex = (selectedIrKeyIndex < 8) ? (selectedIrKeyIndex + 1) : 0;
+          selectedIrKeyIndex = (selectedIrKeyIndex < 9) ? (selectedIrKeyIndex + 1) : 0;
         } else {
-          selectedIrKeyIndex = (selectedIrKeyIndex < 23) ? (selectedIrKeyIndex + 1) : 9;
+          selectedIrKeyIndex = (selectedIrKeyIndex < 24) ? (selectedIrKeyIndex + 1) : 10;
         }
         editorTabDirtyRedraw = true;
         drawRemoteSetupTab();
@@ -817,14 +860,16 @@ void loop() {
   // 5. Đọc UART Radar HLK-LD2410C, kiểm tra ngưỡng khoảng cách và chạy Countdown tắt
   processRadarPresenceAndCountdown(currentHour);
 
-  // 6. Kiểm tra Giờ giới nghiêm tự động tắt
+  // 6. Kiểm tra Giờ giới nghiêm tự động tắt (độc lập giữa Đèn ngủ & LED FFT)
   if (hasTime && currentHour == settings.curfewHour) {
     if (!curfewExecuted && currentMin == 0 && currentSec < 5) {
-      if (systemActive && !manualOverride && !manualFanOverride) {
+      if (autoModeEnabled && systemActive && !manualOverride && !manualFanOverride) {
         systemTurnOFF(false);
       }
-      fftAutoActive = false;
-      sendFftCommand(CMD_SYNC_HEARTBEAT);
+      if (fftAutoEnabled) {
+        fftAutoActive = false;
+        sendFftCommand(CMD_SYNC_HEARTBEAT);
+      }
       curfewExecuted = true;
     }
   } else {
@@ -837,10 +882,10 @@ void loop() {
     WeatherInfo weatherSnap = getWeatherSnapshot();
     updateGifScreen(currentHour, currentMin, currentSec, weatherSnap);
   } else if (currentTab == 3) {
-    // Tab 3: Điều khiển LED Matrix FFT (vẽ khi dirty hoặc mỗi 150ms)
-    if (fftTabDirtyRedraw || (now - lastUIDrawTime >= 150)) {
+    // Tab 3: Điều khiển LED Matrix FFT (chỉ vẽ phần thay đổi để chống nhấp nháy)
+    if (fftTabDirtyRedraw || (now - lastUIDrawTime >= 120)) {
       lastUIDrawTime = now;
-      drawFftControlTab();
+      drawFftControlTab(fftAutoEnabled);
     }
   } else if (currentTab == 4) {
     // Tab 4: Cài đặt phím Remote IR (vẽ khi dirty hoặc đang hiện banner lưu / học phím)
@@ -871,6 +916,7 @@ void loop() {
         fanState,
         weatherSnap,
         getActiveModeName(currentHour), (manualOverride || manualFanOverride),
+        autoModeEnabled,
         settings
       );
     } else if (currentTab == 1) {
@@ -881,6 +927,7 @@ void loop() {
   // 8. Ghi log giấc ngủ & môi trường vào thẻ SD mỗi 5 phút
   WeatherInfo wLog = getWeatherSnapshot();
   logSleepAndEnvironmentCSV(hasTime, timeinfo, wLog, radarTargetType, radarLiveDistCm, currentBrightness, fanState);
+  updateRainAlertRgbPulse(currentHour, wLog);
 
   // 9. Xử lý Sleep Timer & Tự động chuyển GIF / giảm sáng / tắt đèn nền LCD
   processSleepTimer();

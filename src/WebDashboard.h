@@ -106,6 +106,7 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
       <div class="note" id="rDistTxt">Khoảng cách: -- cm</div>
       <div class="row"><span class="note">Độ sáng đèn: <b id="lampPct">0%</b></span><input id="lampSlider" type="range" min="0" max="255" value="0" oninput="onSlide('lamp',this.value)" onchange="ctrl({lamp:this.value})"></div>
       <div class="row">
+        <button id="autoModeBtn" class="b-on" onclick="ctrl({action:26})">Tự động Đèn: ĐANG BẬT</button>
         <button class="b-acc" onclick="ctrl({action:1})">Bật/Tắt Đèn</button>
         <button class="b-acc" onclick="ctrl({action:2})">Bật/Tắt Quạt</button>
         <button onclick="ctrl({action:3})">Ngủ / Tối đa</button>
@@ -124,13 +125,14 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
       <div class="row"><span class="note">Tốc độ hiệu ứng: <b id="fftSpdLbl">100%</b></span><input id="fftSpd" type="range" min="10" max="200" value="100" oninput="onSlide('fft_spd',this.value)" onchange="ctrl({fft_spd:this.value})"></div>
       <div class="row">
         <button class="b-acc" onclick="ctrl({fft_power:'toggle'})">Bật/Tắt FFT</button>
-        <button class="b-on" onclick="ctrl({fft_power:2})">Tự động Sync</button>
+        <button id="fftAutoBtn" class="b-on" onclick="ctrl({action:11})">Tự động FFT: ĐANG BẬT</button>
         <button onclick="ctrl({action:25})">Ngủ/Max FFT</button>
       </div>
       <div class="row" id="themeBtns">
         <button onclick="ctrl({fft_theme:0})">0:F1</button><button onclick="ctrl({fft_theme:1})">1:Lửa</button>
         <button onclick="ctrl({fft_theme:2})">2:Mưa</button><button onclick="ctrl({fft_theme:3})">3:Sóng</button>
         <button onclick="ctrl({fft_theme:4})">4:Nyan</button><button onclick="ctrl({fft_theme:5})">5:Bánh kem</button>
+        <button onclick="ctrl({fft_theme:6})">6:Giờ+TT</button><button onclick="ctrl({fft_theme:7})">7:Sao băng</button>
       </div>
     </div>
   </div>
@@ -155,6 +157,7 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
 
     <div class="card">
       <h2><span>Thời tiết P. Bình Tiên, Q.6</span><button onclick="loadWeather(true)">Làm mới</button></h2>
+      <div id="rainAlertBanner" style="display:none;background:#0c4a6e;border:1px solid #38bdf8;color:#e0f2fe;padding:7px 10px;border-radius:8px;font-size:12px;margin-bottom:8px"></div>
       <div class="wx-h" id="wxHourly"><div class="note">Đang tải...</div></div>
       <div class="wx-d" id="wxDaily"></div>
     </div>
@@ -174,6 +177,9 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
         <div>Giờ đêm (20..23h)<br><input id="cNigH" type="number" min="20" max="23" style="width:100%"></div>
         <div>Giờ tắt hẳn (0..4h)<br><input id="cCurH" type="number" min="0" max="4" style="width:100%"></div>
         <div>Giờ thức dậy (5..9h)<br><input id="cWakH" type="number" min="5" max="9" style="width:100%"></div>
+        <div>Sáng LCD ngày (30..255)<br><input id="cLcdBrAct" type="number" min="30" max="255" style="width:100%"></div>
+        <div>Sáng LCD đêm/mờ (5..150)<br><input id="cLcdBrDim" type="number" min="5" max="150" style="width:100%"></div>
+        <div>Tự mờ LCD sau (10..600s)<br><input id="cLcdDimSec" type="number" min="10" max="600" style="width:100%"></div>
       </div>
       <div class="row">
         <button class="b-on" onclick="saveSettings(false)">Lưu vào Flash</button>
@@ -210,10 +216,10 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
 <!-- TAB 2: REMOTE IR -->
 <div class="pane" id="p2">
   <div class="card">
-    <h2><span>Cài đặt 24 Phím Remote IR</span><span class="pill" id="irLastBadge">Mã vừa bấm: --</span></h2>
+    <h2><span>Cài đặt 25 Phím Remote IR</span><span class="pill" id="irLastBadge">Mã vừa bấm: --</span></h2>
     <div class="row">
-      <button class="b-on" onclick="irOp('save')">Lưu 24 phím vào Flash</button>
-      <button class="b-warn" onclick="if(confirm('Khôi phục 24 phím về mặc định (chưa lưu Flash)?'))irOp('reset')">Mặc định</button>
+      <button class="b-on" onclick="irOp('save')">Lưu 25 phím vào Flash</button>
+      <button class="b-warn" onclick="if(confirm('Khôi phục 25 phím về mặc định (chưa lưu Flash)?'))irOp('reset')">Mặc định</button>
       <a class="btn b-acc" href="/api/ir/export" download="bedlight_ir_backup.json">Xuất .json</a>
       <input type="file" id="irFile" accept=".json,application/json" style="width:200px">
       <button onclick="importIr()">Khôi phục .json</button>
@@ -258,6 +264,7 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
     <div class="kv" id="logStats" style="margin-bottom:8px"></div>
     <canvas id="logChart" width="960" height="240"></canvas>
     <div class="note" id="logInfo" style="margin-top:6px">Vàng: Nhiệt độ (°C) | Xanh dương: Độ ẩm (%) | Nền xanh: Radar có người | Vạch cam: Đèn | Vạch ngọc: Quạt</div>
+    <div class="kv" id="sleepSummary" style="margin-top:8px"></div>
   </div>
 </div>
 </div>
@@ -267,10 +274,10 @@ const $ = id => document.getElementById(id);
 const ACTIONS = [
   [1,'1. Bật/Tắt Đèn'],[2,'2. Bật/Tắt Quạt'],[3,'3. Đèn Ngủ/Max'],[4,'4. Giảm sáng (-)'],[5,'5. Tăng sáng (+)'],
   [6,'6. Đèn Tối đa 100%'],[7,'7. Tắt tất cả'],[8,'8. Mở GIF'],[9,'9. Tháo/Đọc SD'],[10,'10. FFT Bật/Tắt'],
-  [11,'11. FFT Tự động'],[12,'12. FFT Tăng sáng'],[13,'13. FFT Giảm sáng'],[14,'14. FFT Tăng tốc'],
+  [11,'11. Bật/Tắt Tự động FFT'],[12,'12. FFT Tăng sáng'],[13,'13. FFT Giảm sáng'],[14,'14. FFT Tăng tốc'],
   [15,'15. FFT Giảm tốc'],[16,'16. FFT Chủ đề <'],[17,'17. FFT Chủ đề >'],[18,'18. Chủ đề 0: F1'],
   [19,'19. Chủ đề 1: Lửa'],[20,'20. Chủ đề 2: Mưa'],[21,'21. Chủ đề 3: Sóng'],[22,'22. Chủ đề 4: Nyan'],
-  [23,'23. Chủ đề 5: Bánh kem'],[24,'24. Bật Quạt ON'],[25,'25. FFT Ngủ/Max']
+  [23,'23. Chủ đề 5: Bánh kem'],[24,'24. Bật Quạt ON'],[25,'25. FFT Ngủ/Max'],[26,'26. Bật/Tắt Tự động Đèn']
 ];
 let cachedRows = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0;
 
@@ -318,6 +325,18 @@ initSlotSelects();
 
 function applyStatus(d){
   $('topMeta').textContent = `${d.time||'--:--:--'} | RSSI: ${d.rssi}dBm | SD: ${d.sd?'OK':'--'} | ${d.ip}`;
+  const ab = $('autoModeBtn');
+  if(ab){
+    const on = d.autoMode !== false;
+    ab.textContent = on ? 'Tự động Đèn: ĐANG BẬT' : 'Tự động Đèn: ĐANG TẮT';
+    ab.className = on ? 'b-on' : 'b-off';
+  }
+  const fb = $('fftAutoBtn');
+  if(fb){
+    const fon = d.fftAutoMode !== false;
+    fb.textContent = fon ? 'Tự động FFT: ĐANG BẬT' : 'Tự động FFT: ĐANG TẮT';
+    fb.className = fon ? 'b-on' : 'b-off';
+  }
   $('radarBadge').textContent = d.radar ? `CÓ NGƯỜI (${d.dist}cm)` : (d.cd>=0?`TẮT SAU ${d.cd}s`:'PHÒNG TRỐNG');
   $('radarBadge').style.color = d.radar ? 'var(--ok)' : 'var(--mut)';
   $('cfgLiveDist').textContent = `Radar: ${d.radar?d.dist+'cm':'Trống'}`;
@@ -334,7 +353,14 @@ function applyStatus(d){
   $('fftBadge').textContent = d.fftOnline ? (d.fftOn?'TRỰC TUYẾN (BẬT)':'TRỰC TUYẾN (TẮT)') : 'NGOẠI TUYẾN';
   $('fftBadge').style.color = d.fftOnline ? 'var(--ok)' : 'var(--warn)';
   $('fftMode').textContent = d.fftMode==2?'TỰ ĐỘNG SYNC':(d.fftMode==1?'THỦ CÔNG':'TẮT');
-  $('fftTheme').textContent = `Chủ đề ${d.fftTheme}`;
+  const tNm = ['0: F1','1: Lửa','2: Mưa','3: Sóng','4: Nyan','5: Bánh kem','6: Giờ+TT','7: Sao băng'];
+  $('fftTheme').textContent = tNm[d.fftTheme] || `Chủ đề ${d.fftTheme}`;
+  const rbBanner = $('rainAlertBanner');
+  if(rbBanner){
+    const rp = Number(d.rainAlertPct||0);
+    if(rp >= 70){ rbBanner.style.display='block'; rbBanner.textContent = `Cảnh báo mưa sắp tới (3h tới): xác suất ${rp}% — nhớ mang áo mưa / đóng cửa sổ!`; }
+    else { rbBanner.style.display='none'; }
+  }
   $('fftTrack').textContent = d.fftTrack || '--';
   $('fftBrLbl').textContent = d.fftBr;
   if(document.activeElement !== $('fftBr')) $('fftBr').value = d.fftBr;
@@ -355,6 +381,9 @@ function applyStatus(d){
     $('cNightBr').value = d.settings.nightBr; $('cEveH').value = d.settings.eveHour;
     $('cNigH').value = d.settings.nigHour; $('cCurH').value = d.settings.curHour;
     $('cWakH').value = d.settings.wakHour;
+    $('cLcdBrAct').value = d.settings.lcdBrAct ?? 220;
+    $('cLcdBrDim').value = d.settings.lcdBrDim ?? 15;
+    $('cLcdDimSec').value = d.settings.lcdDimSec ?? 25;
     $('latIn').value = d.lat; $('lonIn').value = d.lon;
     if(d.slots) d.slots.forEach((v,i)=>{ const s=$('slot'+i); if(s) s.value=v; });
   }
@@ -400,7 +429,8 @@ async function loadWeather(force){
 async function saveSettings(reset){
   const body = reset ? {reset:1} : {
     maxDist:$('cMaxDist').value, offDelay:$('cOffDelay').value, nightBr:$('cNightBr').value,
-    eveHour:$('cEveH').value, nigHour:$('cNigH').value, curHour:$('cCurH').value, wakHour:$('cWakH').value
+    eveHour:$('cEveH').value, nigHour:$('cNigH').value, curHour:$('cCurH').value, wakHour:$('cWakH').value,
+    lcdBrAct:$('cLcdBrAct').value, lcdBrDim:$('cLcdBrDim').value, lcdDimSec:$('cLcdDimSec').value
   };
   const r = await postForm('/api/settings', body);
   cfgInit = false;
@@ -466,7 +496,7 @@ async function loadLogs(){
   const r = await fetch('/api/logs'); const txt = await r.text();
   cachedRows = txt.trim().split('\n').slice(1).filter(Boolean).map(l=>{
     const p=l.split(',');
-    return {ts:p[0],t:parseFloat(p[1])||0,h:parseFloat(p[2])||0,occ:(parseInt(p[4])||0)>0,lamp:(parseInt(p[6])||0)>0,fan:(parseInt(p[7])||0)>0};
+    return {ts:p[0],t:parseFloat(p[1])||0,h:parseFloat(p[2])||0,occ:(parseInt(p[4])||0)>0,lampBr:(parseInt(p[6])||0),lamp:(parseInt(p[6])||0)>0,fan:(parseInt(p[7])||0)>0};
   });
   drawLogs();
 }
@@ -500,6 +530,38 @@ function drawLogs(){
   ctx.fillText(rows[0].ts.slice(5,16),padL,c.height-4);
   ctx.fillText(rows[rows.length-1].ts.slice(5,16),c.width-padR-74,c.height-4);
   $('logInfo').textContent = `Hiển thị ${rows.length} mẫu (${rows[0].ts} -> ${rows[rows.length-1].ts})`;
+  const ss = $('sleepSummary');
+  if(ss){
+    const nights={}; let lMin=0, fMin=0;
+    cachedRows.forEach((rw, idx)=>{
+      const dt = new Date(rw.ts.replace(' ','T')); if(isNaN(dt)) return;
+      let step = 5;
+      if(idx>0){ const p=new Date(cachedRows[idx-1].ts.replace(' ','T')); const d=(dt-p)/60000; if(d>=1&&d<=15)step=d; }
+      if(rw.lamp) lMin+=step; if(rw.fan) fMin+=step;
+      const h = dt.getHours() + dt.getMinutes()/60;
+      if(h>=20 || h<=11.5){
+        const nd = new Date(dt); if(h<=11.5) nd.setDate(nd.getDate()-1);
+        const k = nd.toISOString().slice(0,10);
+        if(!nights[k]) nights[k]=[];
+        if(rw.occ && rw.lampBr<=65) nights[k].push({t:dt.getTime()});
+      }
+    });
+    const nk = Object.keys(nights).sort().slice(-1)[0];
+    let lastSleep='--';
+    if(nk && nights[nk].length>=3){
+      const pts=nights[nk]; let best=null, cur={s:pts[0].t,e:pts[0].t};
+      for(let i=1;i<pts.length;i++){
+        if((pts[i].t-cur.e)<=20*60000) cur.e=pts[i].t;
+        else{ if(!best||(cur.e-cur.s)>(best.e-best.s))best=cur; cur={s:pts[i].t,e:pts[i].t}; }
+      }
+      if(!best||(cur.e-cur.s)>(best.e-best.s))best=cur;
+      if(best && (best.e-best.s)>=30*60000){
+        const f=ms=>new Date(ms).toTimeString().slice(0,5), dm=Math.round((best.e-best.s)/60000);
+        lastSleep = `${f(best.s)} - ${f(best.e)} (${Math.floor(dm/60)}g ${dm%60}p)`;
+      }
+    }
+    ss.innerHTML = `<div>Ngủ đêm gần nhất: <b>${lastSleep}</b></div><div>Tổng Đèn ON (CSV): <b>${(lMin/60).toFixed(1)} giờ</b></div><div>Tổng Quạt ON (CSV): <b>${(fMin/60).toFixed(1)} giờ</b></div>`;
+  }
 }
 async function clearLogs(){ if(confirm('Xóa toàn bộ tệp /logs/sleep.csv trên thẻ SD?')){ await postForm('/api/logs/clear',{}); cachedRows=[]; drawLogs(); } }
 
@@ -570,10 +632,13 @@ inline String buildStatusJson() {
   doc["cd"] = radarCountdownSec;
   doc["lamp"] = targetBrightness;
   doc["fan"] = fanState;
+  doc["autoMode"] = autoModeEnabled;
+  doc["fftAutoMode"] = fftAutoEnabled;
   doc["wxValid"] = w.valid;
   doc["temp"] = w.temp;
   doc["hum"] = w.humidity;
   doc["rainProb"] = w.rainProb;
+  doc["rainAlertPct"] = getUpcomingRainAlertPct(w);
   doc["lat"] = netCfg.weatherLat;
   doc["lon"] = netCfg.weatherLon;
   doc["fftOnline"] = fftNodeOnline;
@@ -592,6 +657,9 @@ inline String buildStatusJson() {
   st["nigHour"] = settings.nightHour;
   st["curHour"] = settings.curfewHour;
   st["wakHour"] = settings.wakeHour;
+  st["lcdBrAct"] = settings.lcdBrightActive;
+  st["lcdBrDim"] = settings.lcdBrightDimmed;
+  st["lcdDimSec"] = settings.lcdDimTimeoutSec;
 
   JsonArray sl = doc["slots"].to<JsonArray>();
   for (int i = 0; i < 5; i++) sl.add(dashboardSlots[i]);
@@ -658,16 +726,22 @@ inline void applyControlArgs(bool hasLamp, int lampVal, bool hasFan, int fanVal,
   }
   if (fftPwrStr && fftPwrStr->length() > 0) {
     if (*fftPwrStr == "toggle") executeAction(ACT_ID_FFT_POWER);
-    else if (*fftPwrStr == "2") executeAction(ACT_ID_FFT_AUTO);
+    else if (*fftPwrStr == "2") setFftAutoEnabled(true);
     else {
       uint8_t pm = (uint8_t)constrain((int)fftPwrStr->toInt(), 0, 2);
+      fftAutoEnabled = false;
+      fftAutoActive = false;
+      saveAutoModeToNVS();
       sendFftCommand(CMD_SET_POWER_MODE, pm);
     }
   }
   if (hasFftBr) {
     uint8_t br = (uint8_t)constrain(fftBrVal, 10, 255);
+    fftAutoEnabled = false;
+    fftAutoActive = false;
     fftManualBrightness = br;
     lastFftTelemetry.brightness255 = br;
+    lastFftTelemetry.powerMode = PWR_FORCE_ON;
     sendFftCommand(CMD_SET_BRIGHTNESS, br);
   }
   if (hasFftSpd) {
@@ -677,7 +751,7 @@ inline void applyControlArgs(bool hasLamp, int lampVal, bool hasFan, int fanVal,
     sendFftCommand(CMD_SET_SPEED, sp);
   }
   if (hasFftTheme) {
-    int8_t th = (int8_t)constrain(fftThemeVal, 0, 5);
+    int8_t th = (int8_t)constrain(fftThemeVal, 0, 7);
     fftThemeIndex = th;
     lastFftTelemetry.activeTheme = (uint8_t)th;
     sendFftCommand(CMD_SET_THEME, th);
@@ -705,25 +779,32 @@ inline void applySceneCmd(const String& s) {
   if (s == "work") {
     setTargetBrightness(MAX_BRIGHTNESS, true);
     setFan(true, true);
+    fftAutoEnabled = false;
+    fftAutoActive = false;
     fftPowerMode = PWR_FORCE_ON;
     sendFftCommand(CMD_SET_BRIGHTNESS, 220);
     sendFftCommand(CMD_SET_THEME, 0);
   } else if (s == "chill") {
     setTargetBrightness(95, true);
+    fftAutoEnabled = false;
+    fftAutoActive = false;
     fftPowerMode = PWR_FORCE_ON;
     sendFftCommand(CMD_SET_BRIGHTNESS, 140);
     sendFftCommand(CMD_SET_THEME, 3);
   } else if (s == "sleep") {
     setTargetBrightness(settings.nightModeBr, true);
     setFan(true, true);
+    fftAutoEnabled = true;
     fftPowerMode = PWR_AUTO_SYNC;
     fftAutoActive = true;
     sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
   } else if (s == "off") {
     systemTurnOFF(true);
+    fftAutoEnabled = false;
     fftPowerMode = PWR_OFF;
     sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
   }
+  saveAutoModeToNVS();
   resetDashboardCache();
   webStatusDirty = true;
 }
@@ -816,10 +897,16 @@ inline void handleWebSettings() {
     if (webServer.hasArg("nightBr"))  settings.nightModeBr = (uint8_t)constrain(webServer.arg("nightBr").toInt(), 5, 205);
     if (webServer.hasArg("eveHour"))  settings.eveningHour = (uint8_t)constrain(webServer.arg("eveHour").toInt(), 15, 20);
     if (webServer.hasArg("nigHour"))  settings.nightHour = (uint8_t)constrain(webServer.arg("nigHour").toInt(), 20, 23);
-    if (webServer.hasArg("curHour"))  settings.curfewHour = (uint8_t)constrain(webServer.arg("curHour").toInt(), 0, 4);
-    if (webServer.hasArg("wakHour"))  settings.wakeHour = (uint8_t)constrain(webServer.arg("wakHour").toInt(), 5, 9);
+    if (webServer.hasArg("curHour"))   settings.curfewHour = (uint8_t)constrain(webServer.arg("curHour").toInt(), 0, 4);
+    if (webServer.hasArg("wakHour"))   settings.wakeHour = (uint8_t)constrain(webServer.arg("wakHour").toInt(), 5, 9);
+    if (webServer.hasArg("lcdBrAct"))  settings.lcdBrightActive = (uint8_t)constrain(webServer.arg("lcdBrAct").toInt(), 30, 255);
+    if (webServer.hasArg("lcdBrDim"))  settings.lcdBrightDimmed = (uint8_t)constrain(webServer.arg("lcdBrDim").toInt(), 5, 150);
+    if (webServer.hasArg("lcdDimSec")) settings.lcdDimTimeoutSec = (uint16_t)constrain(webServer.arg("lcdDimSec").toInt(), 10, 600);
   }
   saveSettingsToNVS();
+  if (!screenBlanked) {
+    setBacklight(screenDimmed ? settings.lcdBrightDimmed : settings.lcdBrightActive);
+  }
   settingsDirtyRedraw = true;
   resetDashboardCache();
   webServer.send(200, "application/json", "{\"ok\":true}");
@@ -830,7 +917,7 @@ inline void handleWebSlots() {
   for (int i = 0; i < 5; i++) {
     if (webServer.hasArg(keys[i])) {
       int v = webServer.arg(keys[i]).toInt();
-      if (v >= 1 && v <= 25) dashboardSlots[i] = (uint8_t)v;
+      if (v >= 1 && v <= 26) dashboardSlots[i] = (uint8_t)v;
     }
   }
   saveButtonSlotsToNVS();
@@ -1180,18 +1267,22 @@ inline void handleWebSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, s
 inline void broadcastWebStatus() {
   if (!webServerStarted || webSocket.connectedClients() == 0) return;
 
-  static int lastBr = -1, lastFan = -1, lastOcc = -1, lastCd = -99, lastTab = -1;
+  static int lastBr = -1, lastFan = -1, lastOcc = -1, lastCd = -99, lastTab = -1, lastAuto = -1, lastFftAuto = -1;
   static int lastFftBr = -1, lastFftSpd = -1, lastFftThm = -1, lastFftPwr = -1, lastFftOn = -1;
   static int lastIrIdx = -99;
   static uint32_t lastIrCode = 0;
 
-  if (targetBrightness != lastBr || (int)fanState != lastFan || (int)radarOccupied != lastOcc ||
+  if (targetBrightness != lastBr || (int)fanState != lastFan || (int)autoModeEnabled != lastAuto ||
+      (int)fftAutoEnabled != lastFftAuto ||
+      (int)radarOccupied != lastOcc ||
       radarCountdownSec != lastCd || currentTab != lastTab || (int)fftManualBrightness != lastFftBr ||
       (int)fftSpeedPercent != lastFftSpd || (int)lastFftTelemetry.activeTheme != lastFftThm ||
       (int)lastFftTelemetry.powerMode != lastFftPwr || (int)lastFftTelemetry.isMatrixOn != lastFftOn ||
       webIrLearnIndex != lastIrIdx || lastIrAnyCode != lastIrCode) {
     lastBr = targetBrightness;
     lastFan = (int)fanState;
+    lastAuto = (int)autoModeEnabled;
+    lastFftAuto = (int)fftAutoEnabled;
     lastOcc = (int)radarOccupied;
     lastCd = radarCountdownSec;
     lastTab = currentTab;

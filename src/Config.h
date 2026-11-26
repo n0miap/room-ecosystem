@@ -103,6 +103,9 @@ struct SystemSettings {
   uint8_t  nightHour        = DEFAULT_GIO_BAT_DEN_NGU;     // 20 .. 23h
   uint8_t  curfewHour       = DEFAULT_GIO_TAT_HET;         // 0 .. 4h
   uint8_t  wakeHour         = DEFAULT_GIO_THUC_DAY;        // 5 .. 9h
+  uint8_t  lcdBrightActive  = LCD_BRIGHT_ACTIVE;           // 30 .. 255
+  uint8_t  lcdBrightDimmed  = LCD_BRIGHT_DIMMED;           // 5 .. 150
+  uint16_t lcdDimTimeoutSec = (LCD_DIM_TIMEOUT_MS / 1000UL); // 10 .. 600 giây
 };
 
 // =============================================================================
@@ -155,6 +158,17 @@ struct WeatherInfo {
   uint8_t dailyCount = 0;
 };
 
+// Trả về xác suất mưa lớn nhất (%) trong hiện tại / 3h tới nếu >= 70%, ngược lại 0
+inline uint8_t getUpcomingRainAlertPct(const WeatherInfo& w) {
+  if (!w.valid) return 0;
+  int maxProb = constrain(w.rainProb, 0, 100);
+  int hCheck = (w.hourlyCount < 2) ? (int)w.hourlyCount : 2;
+  for (int i = 0; i < hCheck; i++) {
+    if ((int)w.hourly[i].rainProb > maxProb) maxProb = w.hourly[i].rainProb;
+  }
+  return (maxProb >= 70) ? (uint8_t)maxProb : 0;
+}
+
 // Cấu hình mạng & vị trí có thể nạp động từ file /config.txt trên thẻ nhớ
 struct RuntimeNetConfig {
   String wifiSsid = ssid;
@@ -199,7 +213,10 @@ enum ButtonActionId : uint8_t {
   ACT_ID_FFT_THEME_4    = 22, // Bật Theme 4: Nyan Cat
   ACT_ID_FFT_THEME_5    = 23, // Bật Theme 5: Birthday Cake 19
   ACT_ID_FAN_ON         = 24, // Bật Quạt ON
-  ACT_ID_FFT_NIGHT      = 25  // Toggle Độ sáng ngủ <-> Max FFT
+  ACT_ID_FFT_NIGHT      = 25, // Toggle Độ sáng ngủ <-> Max FFT
+  ACT_ID_AUTO_TOGGLE    = 26, // Bật / Tắt Tự động (Đèn ngủ + LED Matrix FFT)
+  ACT_ID_SCREEN_LEFT    = 27, // Chuyển màn hình sang TRÁI
+  ACT_ID_SCREEN_RIGHT   = 28  // Chuyển màn hình sang PHẢI
 };
 
 // 5 Ô Nút Bấm tùy biến ở đáy màn hình chính Dashboard (Mặc định: ĐÈN, QUẠT, ĐÊM, -, +)
@@ -212,9 +229,9 @@ inline uint8_t dashboardSlots[5] = {
 };
 
 // =============================================================================
-// --- 8. CẤU HÌNH BẢNG PHÍM REMOTE IR HỌC MÃ (24 PHÍM: 9 BEDLIGHT + 15 FFT) ---
+// --- 8. CẤU HÌNH BẢNG PHÍM REMOTE IR HỌC MÃ (27 PHÍM: 12 BEDLIGHT + 15 FFT) ---
 // =============================================================================
-#define TOTAL_IR_KEYS 24
+#define TOTAL_IR_KEYS 27
 
 struct IrKeyItem {
   char label[32];
@@ -224,20 +241,23 @@ struct IrKeyItem {
 };
 
 inline IrKeyItem irKeys[TOTAL_IR_KEYS] = {
-  // --- NHÓM 1: CÁC PHÍM ĐIỀU KHIỂN BEDLIGHT & MÀN HÌNH (INDEX 0..8) ---
-  {"1. Bật/Tắt Đèn",    CODE_POWER_BTN, CODE_POWER_BTN, ACT_ID_LAMP_TOGGLE},
-  {"2. Tăng Sáng (+)",  CODE_TANG,      CODE_TANG,      ACT_ID_LAMP_PLUS},
-  {"3. Giảm Sáng (-)",  CODE_GIAM,      CODE_GIAM,      ACT_ID_LAMP_MINUS},
-  {"4. Ngủ/Max Toggle", CODE_NGU,       CODE_NGU,       ACT_ID_LAMP_NIGHT_MAX},
-  {"5. Bật/Tắt Quạt",   CODE_QUAT_0,    CODE_QUAT_0,    ACT_ID_FAN_TOGGLE},
-  {"6. Bật Quạt ON",    CODE_QUAT_1,    CODE_QUAT_1,    ACT_ID_FAN_ON},
-  {"7. Tắt Tất Cả",     CODE_EXIT,      CODE_EXIT,      ACT_ID_OFF_ALL},
-  {"8. Màn Hình GIF",   0x00000000,     0x00000000,     ACT_ID_OPEN_GIF},
-  {"9. Thẻ Nhớ SD",     0x00000000,     0x00000000,     ACT_ID_SD_TOGGLE},
+  // --- NHÓM 1: CÁC PHÍM ĐIỀU KHIỂN BEDLIGHT & MÀN HÌNH (INDEX 0..11) ---
+  {"1. Bật/Tắt Đèn",      CODE_POWER_BTN, CODE_POWER_BTN, ACT_ID_LAMP_TOGGLE},
+  {"2. Tăng Sáng (+)",    CODE_TANG,      CODE_TANG,      ACT_ID_LAMP_PLUS},
+  {"3. Giảm Sáng (-)",    CODE_GIAM,      CODE_GIAM,      ACT_ID_LAMP_MINUS},
+  {"4. Ngủ/Max Toggle",   CODE_NGU,       CODE_NGU,       ACT_ID_LAMP_NIGHT_MAX},
+  {"5. Bật/Tắt Quạt",     CODE_QUAT_0,    CODE_QUAT_0,    ACT_ID_FAN_TOGGLE},
+  {"6. Bật Quạt ON",      CODE_QUAT_1,    CODE_QUAT_1,    ACT_ID_FAN_ON},
+  {"7. Tắt Tất Cả",       CODE_EXIT,      CODE_EXIT,      ACT_ID_OFF_ALL},
+  {"8. Màn Hình GIF",     0x00000000,     0x00000000,     ACT_ID_OPEN_GIF},
+  {"9. Thẻ Nhớ SD",       0x00000000,     0x00000000,     ACT_ID_SD_TOGGLE},
+  {"10. Tự Động Đèn",     0x00000000,     0x00000000,     ACT_ID_AUTO_TOGGLE},
+  {"11. Màn Hình < Trái", 0x00000000,     0x00000000,     ACT_ID_SCREEN_LEFT},
+  {"12. Màn Hình Phải >", 0x00000000,     0x00000000,     ACT_ID_SCREEN_RIGHT},
 
-  // --- NHÓM 2: CÁC PHÍM ĐIỀU KHIỂN BẢNG LED MATRIX FFT (INDEX 9..23) ---
+  // --- NHÓM 2: CÁC PHÍM ĐIỀU KHIỂN BẢNG LED MATRIX FFT (INDEX 12..26) ---
   {"FFT Bật/Tắt",       0x00000000,     0x00000000,     ACT_ID_FFT_POWER},
-  {"FFT Auto Sync",     0x00000000,     0x00000000,     ACT_ID_FFT_AUTO},
+  {"FFT Tự Động",       0x00000000,     0x00000000,     ACT_ID_FFT_AUTO},
   {"FFT Ngủ/Max Tog",   0x00000000,     0x00000000,     ACT_ID_FFT_NIGHT},
   {"FFT Tăng Sáng",     0x00000000,     0x00000000,     ACT_ID_FFT_BR_UP},
   {"FFT Giảm Sáng",     0x00000000,     0x00000000,     ACT_ID_FFT_BR_DOWN},
