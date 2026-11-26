@@ -1,0 +1,1255 @@
+#ifndef WEB_DASHBOARD_H
+#define WEB_DASHBOARD_H
+
+#include <WebServer.h>
+#include <WebSocketsServer.h>
+#include <ESPmDNS.h>
+#include <esp_task_wdt.h>
+#include "Config.h"
+#include "DisplayDriver.h"
+#include "Storage.h"
+#include "Device.h"
+
+inline WebServer webServer(80);
+inline WebSocketsServer webSocket(81);
+inline bool webServerStarted = false;
+inline bool webStatusDirty = false;
+inline unsigned long lastWsBroadcastMs = 0;
+inline File webUploadFile;
+inline String webUploadPath;
+inline bool webUploadValid = false;
+
+static const char WEB_INDEX_HTML[] PROGMEM = R"rawliteral(
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smart Bedlight & FFT Pro</title>
+<style>
+:root{--bg:#0b0f17;--card:#141a26;--card2:#0f141e;--bd:#253146;--txt:#e6edf7;--mut:#8fa1bc;--acc:#00d2ff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:12px}
+.wrap{max-width:1060px;margin:0 auto;display:grid;gap:12px}
+.hdr{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px 14px}
+.hdr h1{font-size:17px;margin:0;color:var(--acc)}
+.pill{font-size:12px;padding:3px 10px;border-radius:999px;background:#1d2636;border:1px solid var(--bd);color:var(--mut)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{background:#151c29;color:var(--mut);border:1px solid var(--bd);border-radius:8px;padding:8px 13px;font-size:13px;font-weight:600;cursor:pointer}
+.tab.active{background:#0e7490;color:#fff;border-color:var(--acc)}
+.pane{display:none;gap:12px}.pane.active{display:grid}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px}
+.card h2{margin:0 0 10px;font-size:14px;color:var(--acc);border-bottom:1px solid var(--bd);padding-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:6px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:6px;font-size:13px}
+.kv>div{background:var(--card2);padding:7px 9px;border-radius:6px;border:1px solid #1e2738}.kv b{color:#fff}
+button,.btn{background:#1f2b3e;color:#fff;border:1px solid #354764;border-radius:6px;padding:7px 11px;font-size:13px;cursor:pointer;text-decoration:none;display:inline-block}
+button:hover,.btn:hover{border-color:var(--acc)}
+.b-on{background:#166534;border-color:#22c55e}.b-off{background:#7f1d1d;border-color:#ef4444}.b-acc{background:#0e7490;border-color:#00d2ff}.b-warn{background:#92400e;border-color:#f59e0b}
+input[type=range]{width:100%;accent-color:var(--acc)}
+input[type=text],input[type=number],input[type=file],select{background:var(--card2);color:#fff;border:1px solid var(--bd);border-radius:6px;padding:6px 8px;font-size:13px}
+.rbar{position:relative;height:12px;background:#0a0e15;border:1px solid var(--bd);border-radius:999px;overflow:hidden;margin:6px 0}
+.rfill{height:100%;background:linear-gradient(90deg,#22c55e,#00d2ff);transition:width .2s}
+.rmark{position:absolute;top:0;bottom:0;width:2px;background:#f59e0b}
+.wx-h{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;text-align:center;font-size:12px;margin-bottom:10px}
+.wx-h>div{background:var(--card2);padding:6px 4px;border-radius:6px;border:1px solid #1e2738}
+.wx-d{display:grid;gap:4px;font-size:12px}
+.wx-dr{display:grid;grid-template-columns:82px 62px 38px 28px 1fr 38px;align-items:center;gap:6px;background:var(--card2);padding:5px 8px;border-radius:6px}
+.dbar{height:6px;background:#1f293a;border-radius:999px;position:relative;overflow:hidden}.dfill{position:absolute;top:0;bottom:0;background:linear-gradient(90deg,#38bdf8,#f59e0b);border-radius:999px}
+.gif-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-top:10px}
+.gif-card{background:var(--card2);border:1px solid var(--bd);border-radius:8px;padding:8px;display:grid;gap:6px;text-align:center}
+.gif-card img{width:100%;height:105px;object-fit:contain;background:#000;border-radius:4px}
+.ir-tbl{display:grid;gap:6px;max-height:460px;overflow:auto}
+.ir-row{display:grid;grid-template-columns:155px 108px repeat(3,auto);gap:6px;align-items:center;background:var(--card2);padding:6px 8px;border-radius:6px;font-size:12px}
+canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;border-radius:8px;display:block}
+.note{font-size:12px;color:var(--mut)}
+@media(max-width:600px){.wx-h{grid-template-columns:repeat(3,1fr)}.ir-row{grid-template-columns:1fr 100px auto auto auto}}
+</style></head><body><div class="wrap">
+<div class="hdr">
+  <h1>SMART BEDLIGHT &amp; FFT PRO</h1>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+    <span class="pill" id="wsBadge">Đang kết nối WS...</span>
+    <span class="pill" id="topMeta">Đang tải...</span>
+  </div>
+</div>
+
+<div class="tabs">
+  <button class="tab active" onclick="showTab(0,this)">Điều khiển</button>
+  <button class="tab" onclick="showTab(1,this)">Cài đặt</button>
+  <button class="tab" onclick="showTab(2,this)">Remote IR</button>
+  <button class="tab" onclick="showTab(3,this)">Thẻ SD &amp; GIF</button>
+  <button class="tab" onclick="showTab(4,this)">Nhật ký &amp; Biểu đồ</button>
+</div>
+
+<!-- TAB 0: ĐIỀU KHIỂN -->
+<div class="pane active" id="p0">
+  <div class="card">
+    <h2><span>Kịch bản nhanh (Quick Scenes)</span><span class="pill" id="sleepMeta">Hẹn giờ: Tắt</span></h2>
+    <div class="row">
+      <button class="b-acc" onclick="scene('work')">Học / Làm việc</button>
+      <button class="b-on" onclick="scene('chill')">Thư giãn / Nghe nhạc</button>
+      <button class="b-warn" onclick="scene('sleep')">Đi ngủ</button>
+      <button class="b-off" onclick="scene('off')">Tắt hết cả phòng</button>
+    </div>
+    <div class="row">
+      <span class="note">Hẹn giờ đi ngủ (tự mờ dần 60s cuối):</span>
+      <button onclick="setSleep(15)">15p</button><button onclick="setSleep(30)">30p</button>
+      <button onclick="setSleep(45)">45p</button><button onclick="setSleep(60)">60p</button>
+      <button class="b-off" onclick="setSleep(0)">Hủy</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2><span>Đèn ngủ &amp; Cảm biến Radar HLK</span><span class="pill" id="radarBadge">--</span></h2>
+      <div class="kv">
+        <div>Đèn ngủ: <b id="lampVal">--</b></div>
+        <div>Quạt: <b id="fanVal">--</b></div>
+      </div>
+      <div class="rbar"><div class="rfill" id="rFill" style="width:0%"></div><div class="rmark" id="rMark" title="Ngưỡng tối đa"></div></div>
+      <div class="note" id="rDistTxt">Khoảng cách: -- cm</div>
+      <div class="row"><span class="note">Độ sáng đèn: <b id="lampPct">0%</b></span><input id="lampSlider" type="range" min="0" max="255" value="0" oninput="onSlide('lamp',this.value)" onchange="ctrl({lamp:this.value})"></div>
+      <div class="row">
+        <button class="b-acc" onclick="ctrl({action:1})">Bật/Tắt Đèn</button>
+        <button class="b-acc" onclick="ctrl({action:2})">Bật/Tắt Quạt</button>
+        <button onclick="ctrl({action:3})">Ngủ / Tối đa</button>
+        <button class="b-off" onclick="ctrl({action:7})">Tắt Tất Cả</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span>Bảng LED Matrix FFT 32x16</span><span class="pill" id="fftBadge">--</span></h2>
+      <div class="kv">
+        <div>Chế độ: <b id="fftMode">--</b></div>
+        <div>Chủ đề: <b id="fftTheme">--</b></div>
+      </div>
+      <div class="row" style="font-size:13px;color:#fde047">Đang phát: <b id="fftTrack">--</b></div>
+      <div class="row"><span class="note">Độ sáng LED: <b id="fftBrLbl">180</b></span><input id="fftBr" type="range" min="10" max="255" value="180" oninput="onSlide('fft_br',this.value)" onchange="ctrl({fft_br:this.value})"></div>
+      <div class="row"><span class="note">Tốc độ hiệu ứng: <b id="fftSpdLbl">100%</b></span><input id="fftSpd" type="range" min="10" max="200" value="100" oninput="onSlide('fft_spd',this.value)" onchange="ctrl({fft_spd:this.value})"></div>
+      <div class="row">
+        <button class="b-acc" onclick="ctrl({fft_power:'toggle'})">Bật/Tắt FFT</button>
+        <button class="b-on" onclick="ctrl({fft_power:2})">Tự động Sync</button>
+        <button onclick="ctrl({action:25})">Ngủ/Max FFT</button>
+      </div>
+      <div class="row" id="themeBtns">
+        <button onclick="ctrl({fft_theme:0})">0:F1</button><button onclick="ctrl({fft_theme:1})">1:Lửa</button>
+        <button onclick="ctrl({fft_theme:2})">2:Mưa</button><button onclick="ctrl({fft_theme:3})">3:Sóng</button>
+        <button onclick="ctrl({fft_theme:4})">4:Nyan</button><button onclick="ctrl({fft_theme:5})">5:Bánh kem</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2><span>Màn hình 2.8" &amp; Hệ thống</span><span class="pill" id="tabMeta">Tab 0</span></h2>
+      <div class="row">
+        <button onclick="scr('tab',0)">Chính</button><button onclick="scr('tab',5)">Thời tiết</button>
+        <button onclick="scr('tab',2)">GIF</button><button onclick="scr('tab',3)">FFT</button>
+        <button onclick="scr('tab',1)">Cài đặt</button><button onclick="scr('tab',4)">Học IR</button>
+      </div>
+      <div class="row">
+        <button class="b-on" onclick="scr('wake')">Sáng LCD</button>
+        <button onclick="scr('blank')">Tắt nền LCD</button>
+        <button class="b-acc" onclick="scr('gif_next')">Đổi GIF</button>
+        <button onclick="scr('gif_pin')" id="pinBtn">Ghim GIF</button>
+        <button onclick="scr('gif_hud')" id="hudBtn">HUD GIF</button>
+        <button class="b-off" onclick="if(confirm('Khởi động lại ESP32 Bedlight?'))scr('reboot')">Khởi động lại</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span>Thời tiết P. Bình Tiên, Q.6</span><button onclick="loadWeather(true)">Làm mới</button></h2>
+      <div class="wx-h" id="wxHourly"><div class="note">Đang tải...</div></div>
+      <div class="wx-d" id="wxDaily"></div>
+    </div>
+  </div>
+</div>
+
+<!-- TAB 1: CÀI ĐẶT -->
+<div class="pane" id="p1">
+  <div class="grid">
+    <div class="card">
+      <h2><span>Cấu hình Hệ thống (NVS Flash)</span><span class="pill" id="cfgLiveDist">Radar: --</span></h2>
+      <div class="kv">
+        <div>Ngưỡng Radar (cm)<br><input id="cMaxDist" type="number" min="50" max="600" style="width:100%"></div>
+        <div>Trễ tắt Radar (giây)<br><input id="cOffDelay" type="number" min="5" max="300" style="width:100%"></div>
+        <div>Sáng đèn ngủ (5..205)<br><input id="cNightBr" type="number" min="5" max="205" style="width:100%"></div>
+        <div>Giờ tối (15..20h)<br><input id="cEveH" type="number" min="15" max="20" style="width:100%"></div>
+        <div>Giờ đêm (20..23h)<br><input id="cNigH" type="number" min="20" max="23" style="width:100%"></div>
+        <div>Giờ tắt hẳn (0..4h)<br><input id="cCurH" type="number" min="0" max="4" style="width:100%"></div>
+        <div>Giờ thức dậy (5..9h)<br><input id="cWakH" type="number" min="5" max="9" style="width:100%"></div>
+      </div>
+      <div class="row">
+        <button class="b-on" onclick="saveSettings(false)">Lưu vào Flash</button>
+        <button class="b-warn" onclick="if(confirm('Khôi phục cấu hình mặc định?'))saveSettings(true)">Mặc định</button>
+      </div>
+      <div class="note" id="cfgSaveMsg"></div>
+    </div>
+
+    <div class="card">
+      <h2><span>Tùy biến 5 Nút bấm nhanh Màn hình</span><button class="b-on" onclick="saveSlots()">Lưu 5 nút</button></h2>
+      <div class="kv" id="slotGrid"></div>
+      <div class="note" id="slotMsg" style="margin-top:8px"></div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2><span>Tọa độ Thời tiết</span><button onclick="setBinhTien()">Mặc định Bình Tiên Q.6</button></h2>
+      <div class="row">
+        Vĩ độ <input id="latIn" type="text" style="width:105px">
+        Kinh độ <input id="lonIn" type="text" style="width:105px">
+        <button class="b-acc" onclick="saveLoc()">Lưu &amp; Cập nhật</button>
+      </div>
+      <div class="note" id="locMsg"></div>
+    </div>
+
+    <div class="card">
+      <h2><span>Sức khỏe Hệ thống (ESP32-S3)</span></h2>
+      <div class="kv" id="sysHealth"></div>
+    </div>
+  </div>
+</div>
+
+<!-- TAB 2: REMOTE IR -->
+<div class="pane" id="p2">
+  <div class="card">
+    <h2><span>Cài đặt 24 Phím Remote IR</span><span class="pill" id="irLastBadge">Mã vừa bấm: --</span></h2>
+    <div class="row">
+      <button class="b-on" onclick="irOp('save')">Lưu 24 phím vào Flash</button>
+      <button class="b-warn" onclick="if(confirm('Khôi phục 24 phím về mặc định (chưa lưu Flash)?'))irOp('reset')">Mặc định</button>
+      <a class="btn b-acc" href="/api/ir/export" download="bedlight_ir_backup.json">Xuất .json</a>
+      <input type="file" id="irFile" accept=".json,application/json" style="width:200px">
+      <button onclick="importIr()">Khôi phục .json</button>
+    </div>
+    <div class="note" id="irStatusMsg">Bấm [Học] rồi chĩa remote vào mắt thu IR trên Bedlight để gán mã trực tiếp.</div>
+    <div class="ir-tbl" id="irList" style="margin-top:8px"></div>
+  </div>
+</div>
+
+<!-- TAB 3: THẺ SD & GIF -->
+<div class="pane" id="p3">
+  <div class="card">
+    <h2><span>Quản lý Thẻ SD &amp; Thư viện GIF (/gifs)</span>
+      <span><button onclick="scr('sd_toggle')" id="sdBtn">Tháo / Đọc SD</button> <button onclick="loadGifs()">Tải lại</button></span>
+    </h2>
+    <div class="kv"><div>Trạng thái SD: <b id="sdStat">--</b></div><div>Dung lượng đã dùng: <b id="sdCap">--</b></div></div>
+    <div class="row">
+      <input type="file" id="gifFile" accept=".gif,image/gif" multiple style="flex:1">
+      <button class="b-acc" onclick="uploadGifs()">Tải lên nhiều GIF</button>
+    </div>
+    <div class="note" id="upProg">Chọn 1 hoặc nhiều tệp .gif (khuyến nghị &lt;= 320x240) để tải lên qua Wi-Fi.</div>
+    <div class="gif-grid" id="gifList"></div>
+  </div>
+</div>
+
+<!-- TAB 4: NHẬT KÝ & BIỂU ĐỒ -->
+<div class="pane" id="p4">
+  <div class="card">
+    <h2><span>Nhật ký Giấc ngủ &amp; Môi trường (/logs/sleep.csv)</span>
+      <span>
+        <select id="logSpan" onchange="drawLogs()">
+          <option value="72">6 giờ gần nhất</option>
+          <option value="144">12 giờ gần nhất</option>
+          <option value="288" selected>24 giờ gần nhất</option>
+          <option value="2000">Tất cả</option>
+        </select>
+        <button onclick="loadLogs()">Tải lại</button>
+        <a class="btn b-acc" href="/api/logs?download=1" download="sleep.csv">Tải CSV</a>
+        <button class="b-off" onclick="clearLogs()">Xóa nhật ký cũ</button>
+      </span>
+    </h2>
+    <div class="kv" id="logStats" style="margin-bottom:8px"></div>
+    <canvas id="logChart" width="960" height="240"></canvas>
+    <div class="note" id="logInfo" style="margin-top:6px">Vàng: Nhiệt độ (°C) | Xanh dương: Độ ẩm (%) | Nền xanh: Radar có người | Vạch cam: Đèn | Vạch ngọc: Quạt</div>
+  </div>
+</div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const ACTIONS = [
+  [1,'1. Bật/Tắt Đèn'],[2,'2. Bật/Tắt Quạt'],[3,'3. Đèn Ngủ/Max'],[4,'4. Giảm sáng (-)'],[5,'5. Tăng sáng (+)'],
+  [6,'6. Đèn Tối đa 100%'],[7,'7. Tắt tất cả'],[8,'8. Mở GIF'],[9,'9. Tháo/Đọc SD'],[10,'10. FFT Bật/Tắt'],
+  [11,'11. FFT Tự động'],[12,'12. FFT Tăng sáng'],[13,'13. FFT Giảm sáng'],[14,'14. FFT Tăng tốc'],
+  [15,'15. FFT Giảm tốc'],[16,'16. FFT Chủ đề <'],[17,'17. FFT Chủ đề >'],[18,'18. Chủ đề 0: F1'],
+  [19,'19. Chủ đề 1: Lửa'],[20,'20. Chủ đề 2: Mưa'],[21,'21. Chủ đề 3: Sóng'],[22,'22. Chủ đề 4: Nyan'],
+  [23,'23. Chủ đề 5: Bánh kem'],[24,'24. Bật Quạt ON'],[25,'25. FFT Ngủ/Max']
+];
+let cachedRows = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0;
+
+function showTab(idx, btn){
+  document.querySelectorAll('.pane').forEach((p,i)=>p.classList.toggle('active', i===idx));
+  document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
+  if(btn) btn.classList.add('active');
+  if(idx===2) loadIrList();
+  if(idx===3) loadGifs();
+  if(idx===4) loadLogs();
+}
+function fmtUptime(s){ const d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60); return (d?d+'n ':'')+h+'g '+m+'p '+(s%60)+'s'; }
+function wsSend(obj){
+  if(ws && ws.readyState === 1){ ws.send(JSON.stringify(obj)); return true; }
+  return false;
+}
+async function postForm(url, obj){
+  const body = new URLSearchParams(obj).toString();
+  const r = await fetch(url,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});
+  if(!ws || ws.readyState !== 1) setTimeout(refreshStatus,120);
+  return r;
+}
+function ctrl(p){ if(!wsSend(Object.assign({type:'ctrl'},p))) return postForm('/api/control', p); }
+function scene(s){ if(!wsSend({type:'scene',scene:s})) return postForm('/api/scene', {scene:s}); }
+function setSleep(m){ if(!wsSend({type:'sleep',min:m})) return postForm('/api/sleeptimer', {min:m}); }
+function scr(c,v){ if(!wsSend(v!==undefined?{type:'screen',cmd:c,val:v}:{type:'screen',cmd:c})) return postForm('/api/screen', v!==undefined?{cmd:c,val:v}:{cmd:c}); }
+
+function onSlide(key, val){
+  if(key==='lamp') $('lampPct').textContent = Math.round(val*100/255)+'%';
+  if(key==='fft_br') $('fftBrLbl').textContent = val;
+  if(key==='fft_spd') $('fftSpdLbl').textContent = val+'%';
+  const now = Date.now();
+  if(now - slideAt >= 45){
+    slideAt = now;
+    const msg = {type:'ctrl'}; msg[key] = Number(val);
+    wsSend(msg);
+  }
+}
+
+function initSlotSelects(){
+  const g = $('slotGrid');
+  g.innerHTML = [0,1,2,3,4].map(i=>`<div>Ô nút ${i+1}<br><select id="slot${i}" style="width:100%">${ACTIONS.map(a=>`<option value="${a[0]}">${a[1]}</option>`).join('')}</select></div>`).join('');
+}
+initSlotSelects();
+
+function applyStatus(d){
+  $('topMeta').textContent = `${d.time||'--:--:--'} | RSSI: ${d.rssi}dBm | SD: ${d.sd?'OK':'--'} | ${d.ip}`;
+  $('radarBadge').textContent = d.radar ? `CÓ NGƯỜI (${d.dist}cm)` : (d.cd>=0?`TẮT SAU ${d.cd}s`:'PHÒNG TRỐNG');
+  $('radarBadge').style.color = d.radar ? 'var(--ok)' : 'var(--mut)';
+  $('cfgLiveDist').textContent = `Radar: ${d.radar?d.dist+'cm':'Trống'}`;
+  const maxD = Math.max(50, d.settings?.maxDist || 250);
+  $('rFill').style.width = Math.min(100, (d.dist*100)/600) + '%';
+  $('rMark').style.left = Math.min(100, (maxD*100)/600) + '%';
+  $('rDistTxt').textContent = `Khoảng cách: ${d.dist} cm / Ngưỡng cài: ${maxD} cm`;
+  $('lampVal').textContent = d.lamp>0 ? `${Math.round(d.lamp*100/255)}% (${d.lamp})` : 'TẮT';
+  $('lampPct').textContent = `${Math.round(d.lamp*100/255)}%`;
+  if(document.activeElement !== $('lampSlider')) $('lampSlider').value = d.lamp;
+  $('fanVal').textContent = d.fan ? 'ĐANG BẬT' : 'TẮT';
+  $('sleepMeta').textContent = d.sleepRemSec>=0 ? `Hẹn giờ còn: ${Math.floor(d.sleepRemSec/60)}p ${d.sleepRemSec%60}s` : 'Hẹn giờ: Tắt';
+  $('sleepMeta').style.color = d.sleepRemSec>=0 ? 'var(--warn)' : 'var(--mut)';
+  $('fftBadge').textContent = d.fftOnline ? (d.fftOn?'TRỰC TUYẾN (BẬT)':'TRỰC TUYẾN (TẮT)') : 'NGOẠI TUYẾN';
+  $('fftBadge').style.color = d.fftOnline ? 'var(--ok)' : 'var(--warn)';
+  $('fftMode').textContent = d.fftMode==2?'TỰ ĐỘNG SYNC':(d.fftMode==1?'THỦ CÔNG':'TẮT');
+  $('fftTheme').textContent = `Chủ đề ${d.fftTheme}`;
+  $('fftTrack').textContent = d.fftTrack || '--';
+  $('fftBrLbl').textContent = d.fftBr;
+  if(document.activeElement !== $('fftBr')) $('fftBr').value = d.fftBr;
+  $('fftSpdLbl').textContent = d.fftSpd + '%';
+  if(document.activeElement !== $('fftSpd')) $('fftSpd').value = d.fftSpd;
+  Array.from($('themeBtns').children).forEach((b,i)=>b.className=(d.fftOnline && d.fftTheme===i)?'b-acc':'');
+  $('tabMeta').textContent = `Tab ${d.curTab}${d.screenBlanked?' (LCD Tắt)':''}`;
+  $('pinBtn').textContent = d.gifPinned ? 'Bỏ ghim GIF' : 'Ghim GIF';
+  $('hudBtn').textContent = d.gifHud ? 'Ẩn HUD' : 'Hiện HUD';
+  $('sdStat').textContent = d.sd ? 'Đã kết nối' : 'Đã ngắt / Không có';
+  $('sdCap').textContent = d.sd ? `${d.sdUsedMb} / ${d.sdTotalMb} MB` : '--';
+  $('sdBtn').textContent = d.sd ? 'Tháo Thẻ SD' : 'Đọc lại Thẻ SD';
+  $('sysHealth').innerHTML = `<div>Thời gian chạy: <b>${fmtUptime(d.uptimeSec||0)}</b></div><div>RAM trống: <b>${d.freeHeapKb} KB</b></div><div>Wi-Fi RSSI: <b>${d.rssi} dBm</b></div><div>Nhiệt độ chip: <b>${Number(d.chipTemp||0).toFixed(1)} °C</b></div><div>Tên miền: <b>${d.host}.local</b></div><div>Địa chỉ IP: <b>${d.ip}</b></div>`;
+
+  if(!cfgInit && d.settings){
+    cfgInit = true;
+    $('cMaxDist').value = d.settings.maxDist; $('cOffDelay').value = d.settings.offDelay;
+    $('cNightBr').value = d.settings.nightBr; $('cEveH').value = d.settings.eveHour;
+    $('cNigH').value = d.settings.nigHour; $('cCurH').value = d.settings.curHour;
+    $('cWakH').value = d.settings.wakHour;
+    $('latIn').value = d.lat; $('lonIn').value = d.lon;
+    if(d.slots) d.slots.forEach((v,i)=>{ const s=$('slot'+i); if(s) s.value=v; });
+  }
+  const irSig = `${d.webIrLearnIdx}|${d.irUnsaved}|${d.lastIrHex}`;
+  if(d.lastIrHex) $('irLastBadge').textContent = 'Mã vừa bấm: ' + d.lastIrHex;
+  if($('p2').classList.contains('active') && irSig !== lastIrVer){ lastIrVer = irSig; loadIrList(); }
+}
+
+async function refreshStatus(){
+  try{ const r = await fetch('/api/status'); applyStatus(await r.json()); }catch(e){}
+}
+
+function connectWS(){
+  try{
+    const proto = location.protocol==='https:' ? 'wss://' : 'ws://';
+    ws = new WebSocket(proto + location.hostname + ':81/');
+    ws.onopen = ()=>{ $('wsBadge').textContent='WS Realtime'; $('wsBadge').style.color='var(--ok)'; };
+    ws.onmessage = ev=>{ try{ applyStatus(JSON.parse(ev.data)); }catch(e){} };
+    ws.onclose = ()=>{
+      $('wsBadge').textContent='Polling (2s)'; $('wsBadge').style.color='var(--warn)';
+      clearTimeout(wsTimer); wsTimer = setTimeout(connectWS, 2500);
+    };
+    ws.onerror = ()=>{ try{ ws.close(); }catch(e){} };
+  }catch(e){}
+}
+
+async function loadWeather(force){
+  if(force) await scr('wx_refresh');
+  const r = await fetch('/api/weather'); const w = await r.json();
+  if(!w.valid){ $('wxHourly').innerHTML='<div class="note">Đang tải dữ liệu thời tiết...</div>'; $('wxDaily').innerHTML=''; return; }
+  $('wxHourly').innerHTML = (w.hourly||[]).map((h,i)=>`<div><div style="color:${i?'#8fa1bc':'#00d2ff'}">${i?String(h.hour).padStart(2,'0')+'h':'Bây giờ'}</div><b style="font-size:14px">${h.temp}°C</b><div class="note" style="color:${h.rain>=30?'#38bdf8':'#64748b'}">${h.rain}% mưa</div></div>`).join('');
+  const dows = ['CN','T2','T3','T4','T5','T6','T7'];
+  const ds = w.daily || [];
+  let mn=99,mx=-99; ds.forEach(x=>{if(x.min<mn)mn=x.min;if(x.max>mx)mx=x.max;}); const sp=Math.max(1,mx-mn);
+  const wTxt = c => c==0?'Nắng':c<=3?'Có mây':c<=48?'Sương':c<=57?'Mưa nhẹ':c<=82?'Có mưa':'Giông';
+  $('wxDaily').innerHTML = ds.map((x,i)=>{
+    const l = Math.round(((x.min-mn)*100)/sp), wid = Math.max(8, Math.round(((x.max-x.min)*100)/sp));
+    const nm = i===0?`H.Nay ${x.day}/${x.month}`:`${dows[x.dow]||'--'} ${x.day}/${x.month}`;
+    return `<div class="wx-dr"><b style="color:${i===0?'#00d2ff':x.dow===0?'#f59e0b':'#fff'}">${nm}</b><span class="note">${wTxt(x.code)}</span><span style="color:${x.rain>=40?'#38bdf8':'#64748b'}">${x.rain}%</span><span style="color:#93c5fd">${x.min}°</span><div class="dbar"><div class="dfill" style="left:${l}%;width:${Math.min(100-l,wid)}%"></div></div><b style="color:#fbbf24">${x.max}°C</b></div>`;
+  }).join('');
+}
+
+async function saveSettings(reset){
+  const body = reset ? {reset:1} : {
+    maxDist:$('cMaxDist').value, offDelay:$('cOffDelay').value, nightBr:$('cNightBr').value,
+    eveHour:$('cEveH').value, nigHour:$('cNigH').value, curHour:$('cCurH').value, wakHour:$('cWakH').value
+  };
+  const r = await postForm('/api/settings', body);
+  cfgInit = false;
+  $('cfgSaveMsg').textContent = r.ok ? 'Đã lưu cấu hình vào Flash NVS!' : 'Lỗi lưu cấu hình!';
+}
+async function saveSlots(){
+  const body = {s0:$('slot0').value,s1:$('slot1').value,s2:$('slot2').value,s3:$('slot3').value,s4:$('slot4').value};
+  const r = await postForm('/api/slots', body);
+  $('slotMsg').textContent = r.ok ? 'Đã lưu 5 ô nút bấm vào Flash NVS!' : 'Lỗi lưu nút bấm!';
+}
+function setBinhTien(){ $('latIn').value='10.7492'; $('lonIn').value='106.6425'; }
+async function saveLoc(){
+  const r = await postForm('/api/location', {lat:$('latIn').value.trim(),lon:$('lonIn').value.trim()});
+  $('locMsg').textContent = r.ok ? 'Đã cập nhật tọa độ và đang tải lại thời tiết!' : 'Lỗi cập nhật tọa độ!';
+  setTimeout(()=>loadWeather(false), 2000);
+}
+
+async function loadIrList(){
+  const r = await fetch('/api/ir/list'); const d = await r.json();
+  $('irStatusMsg').textContent = d.learnIdx>=0 ? `>>> ĐANG CHỜ BẤM REMOTE CHO PHÍM #${d.learnIdx+1} <<<` :
+    (d.unsaved ? '* CÓ THAY ĐỔI CHƯA LƯU FLASH! Nhớ bấm [Lưu 24 phím vào Flash].' : 'Sẵn sàng. Bấm [Học] hoặc sửa mã HEX rồi bấm [Lưu].');
+  $('irStatusMsg').style.color = (d.learnIdx>=0||d.unsaved) ? 'var(--warn)' : 'var(--mut)';
+  $('irList').innerHTML = d.keys.map(k=>`<div class="ir-row"><b>${k.label}</b><input id="irh${k.index}" type="text" value="${k.codeHex}" onchange="irSet(${k.index},this.value)"><button class="${d.learnIdx===k.index?'b-warn':'b-acc'}" onclick="irOp('learn',${k.index})">${d.learnIdx===k.index?'Hủy học':'Học'}</button><button onclick="irOp('test',${k.index})">Thử</button><button class="b-off" onclick="irOp('clear',${k.index})">Xóa</button></div>`).join('');
+}
+async function irOp(op, idx){ await postForm('/api/ir/action', idx!==undefined?{op,idx}:{op}); loadIrList(); }
+async function irSet(idx, hex){ await postForm('/api/ir/action', {op:'set',idx,hex}); loadIrList(); }
+async function importIr(){
+  const f = $('irFile').files[0]; if(!f){alert('Chọn tệp JSON sao lưu IR!');return;}
+  const r = await fetch('/api/ir/import',{method:'POST',headers:{'Content-Type':'application/json'},body:await f.text()});
+  $('irStatusMsg').textContent = r.ok ? 'Đã khôi phục và lưu 24 phím IR vào Flash!' : 'Tệp JSON không hợp lệ!';
+  loadIrList();
+}
+
+async function loadGifs(){
+  const r = await fetch('/api/gifs'); const d = await r.json();
+  const el = $('gifList');
+  if(!d.mounted){ el.innerHTML='<div class="note">Chưa cắm thẻ microSD.</div>'; return; }
+  if(!d.files.length){ el.innerHTML='<div class="note">Chưa có tệp .gif nào trong /gifs.</div>'; return; }
+  el.innerHTML = d.files.map(f=>`<div class="gif-card"><img src="/api/gifs/raw?name=${encodeURIComponent(f.name)}" loading="lazy" alt="${f.name}"><div style="font-size:12px;word-break:break-all"><b>${f.name}</b> <span class="note">(${Math.round(f.size/1024)}KB)</span></div><div class="row" style="justify-content:center;margin:2px 0"><button class="b-acc" onclick="playGif('${f.name}')">Phát</button><button class="b-off" onclick="delGif('${f.name}')">Xóa</button></div></div>`).join('');
+}
+async function uploadGifs(){
+  const files = Array.from($('gifFile').files||[]);
+  if(!files.length){ alert('Chọn ít nhất 1 tệp .gif!'); return; }
+  for(let i=0;i<files.length;i++){
+    const f = files[i];
+    await new Promise(res=>{
+      const fd = new FormData(); fd.append('file', f, f.name);
+      const xhr = new XMLHttpRequest();
+      xhr.upload.onprogress = e => { if(e.lengthComputable) $('upProg').textContent = `Đang tải (${i+1}/${files.length}) ${f.name}: ${Math.round(e.loaded*100/e.total)}%`; };
+      xhr.onload = () => res();
+      xhr.onerror = () => res();
+      xhr.open('POST','/api/gifs/upload'); xhr.send(fd);
+    });
+  }
+  $('upProg').textContent = `Đã tải lên xong ${files.length} tệp GIF!`;
+  $('gifFile').value = '';
+  loadGifs();
+}
+async function delGif(n){ if(confirm('Xóa '+n+' khỏi thẻ SD?')){ await postForm('/api/gifs/delete',{name:n}); loadGifs(); } }
+function playGif(n){ return postForm('/api/gifs/play',{name:n}); }
+
+async function loadLogs(){
+  const r = await fetch('/api/logs'); const txt = await r.text();
+  cachedRows = txt.trim().split('\n').slice(1).filter(Boolean).map(l=>{
+    const p=l.split(',');
+    return {ts:p[0],t:parseFloat(p[1])||0,h:parseFloat(p[2])||0,occ:(parseInt(p[4])||0)>0,lamp:(parseInt(p[6])||0)>0,fan:(parseInt(p[7])||0)>0};
+  });
+  drawLogs();
+}
+function drawLogs(){
+  const span = parseInt($('logSpan').value)||288;
+  const rows = cachedRows.slice(-span);
+  const c = $('logChart'), ctx = c.getContext('2d');
+  ctx.clearRect(0,0,c.width,c.height);
+  if(rows.length < 2){ $('logStats').innerHTML=''; $('logInfo').textContent='Chưa đủ dữ liệu trong /logs/sleep.csv'; return; }
+  let tSum=0,hSum=0,tMin=99,tMax=-99,occN=0,lampN=0,fanN=0;
+  rows.forEach(r=>{ tSum+=r.t; hSum+=r.h; if(r.t<tMin)tMin=r.t; if(r.t>tMax)tMax=r.t; if(r.occ)occN++; if(r.lamp)lampN++; if(r.fan)fanN++; });
+  $('logStats').innerHTML = `<div>Nhiệt độ TB: <b>${(tSum/rows.length).toFixed(1)}°C</b> (${tMin.toFixed(1)}-${tMax.toFixed(1)}°C)</div><div>Độ ẩm TB: <b>${Math.round(hSum/rows.length)}%</b></div><div>Có người: <b>${Math.round(occN*100/rows.length)}%</b></div><div>Đèn / Quạt bật: <b>${Math.round(lampN*100/rows.length)}% / ${Math.round(fanN*100/rows.length)}%</b></div>`;
+  const padL=38,padR=38,padT=16,padB=30,W=c.width-padL-padR,H=c.height-padT-padB;
+  rows.forEach((rw,i)=>{
+    const x=padL+(i*W)/Math.max(1,rows.length-1), bw=Math.max(2,W/rows.length);
+    if(rw.occ){ ctx.fillStyle='rgba(34,197,94,0.14)'; ctx.fillRect(x,padT,bw,H); }
+    if(rw.lamp){ ctx.fillStyle='#f59e0b'; ctx.fillRect(x,padT+H+2,bw,3); }
+    if(rw.fan){ ctx.fillStyle='#00d2ff'; ctx.fillRect(x,padT+H+6,bw,3); }
+  });
+  ctx.strokeStyle='#223047'; ctx.beginPath(); ctx.rect(padL,padT,W,H); ctx.stroke();
+  const plot = (vals,mn,mx,col)=>{
+    ctx.strokeStyle=col; ctx.lineWidth=2; ctx.beginPath();
+    vals.forEach((v,i)=>{ const x=padL+(i*W)/(vals.length-1), y=padT+H-((Math.max(mn,Math.min(mx,v))-mn)/Math.max(1,mx-mn))*H; i?ctx.lineTo(x,y):ctx.moveTo(x,y); });
+    ctx.stroke();
+  };
+  plot(rows.map(x=>x.h),20,100,'#38bdf8');
+  plot(rows.map(x=>x.t),18,42,'#facc15');
+  ctx.fillStyle='#8fa1bc'; ctx.font='11px sans-serif';
+  ctx.fillText('42°C',4,padT+8); ctx.fillText('18°C',4,padT+H);
+  ctx.fillText('100%',c.width-34,padT+8); ctx.fillText('20%',c.width-30,padT+H);
+  ctx.fillText(rows[0].ts.slice(5,16),padL,c.height-4);
+  ctx.fillText(rows[rows.length-1].ts.slice(5,16),c.width-padR-74,c.height-4);
+  $('logInfo').textContent = `Hiển thị ${rows.length} mẫu (${rows[0].ts} -> ${rows[rows.length-1].ts})`;
+}
+async function clearLogs(){ if(confirm('Xóa toàn bộ tệp /logs/sleep.csv trên thẻ SD?')){ await postForm('/api/logs/clear',{}); cachedRows=[]; drawLogs(); } }
+
+refreshStatus(); connectWS(); loadWeather(false); loadGifs(); loadLogs();
+setInterval(()=>{ if(!ws || ws.readyState !== 1) refreshStatus(); }, 2000);
+setInterval(()=>loadWeather(false), 60000);
+</script></body></html>
+)rawliteral";
+
+inline String sanitizeGifFilename(String rawName) {
+  int slash = max(rawName.lastIndexOf('/'), rawName.lastIndexOf('\\'));
+  if (slash >= 0) rawName = rawName.substring(slash + 1);
+  String clean = "";
+  for (size_t i = 0; i < rawName.length() && clean.length() < 48; i++) {
+    char c = rawName[i];
+    if (isalnum((unsigned char)c) || c == '.' || c == '_' || c == '-') {
+      clean += c;
+    } else if (c == ' ') {
+      clean += '_';
+    }
+  }
+  String lower = clean;
+  lower.toLowerCase();
+  if (!lower.endsWith(".gif") || clean.startsWith(".")) return "";
+  return clean;
+}
+
+inline String buildStatusJson() {
+  struct tm ti;
+  char tBuf[12] = "--:--:--";
+  if (fetchCurrentTime(&ti)) {
+    snprintf(tBuf, sizeof(tBuf), "%02d:%02d:%02d", ti.tm_hour, ti.tm_min, ti.tm_sec);
+  }
+  WeatherInfo w = getWeatherSnapshot();
+
+  long sleepRemSec = -1;
+  if (sleepTimerEndMs > 0) {
+    long diff = (long)(sleepTimerEndMs - millis());
+    if (diff > 0) sleepRemSec = diff / 1000L;
+  }
+
+  char lastIrBuf[12] = "";
+  if (lastIrAnyCode != 0) {
+    snprintf(lastIrBuf, sizeof(lastIrBuf), "0x%08X", (unsigned int)lastIrAnyCode);
+  }
+
+  JsonDocument doc;
+  doc["time"] = tBuf;
+  doc["ip"] = WiFi.localIP().toString();
+  doc["host"] = OTA_HOSTNAME;
+  doc["uptimeSec"] = (uint32_t)(millis() / 1000UL);
+  doc["freeHeapKb"] = (uint32_t)(ESP.getFreeHeap() / 1024U);
+  doc["rssi"] = WiFi.RSSI();
+  doc["chipTemp"] = temperatureRead();
+  doc["sd"] = sdCardMounted;
+  doc["sdUsedMb"] = sdCardMounted ? (uint32_t)(SD_MMC.usedBytes() / (1024ULL * 1024ULL)) : 0;
+  doc["sdTotalMb"] = sdCardMounted ? (uint32_t)(SD_MMC.totalBytes() / (1024ULL * 1024ULL)) : 0;
+  doc["curTab"] = currentTab;
+  doc["gifPinned"] = gifPinned;
+  doc["gifHud"] = gifShowHud;
+  doc["screenBlanked"] = screenBlanked;
+  doc["sleepRemSec"] = sleepRemSec;
+  doc["irUnsaved"] = irHasUnsavedChanges;
+  doc["webIrLearnIdx"] = webIrLearnIndex;
+  doc["lastIrHex"] = lastIrBuf;
+  doc["radar"] = radarOccupied;
+  doc["dist"] = radarLiveDistCm;
+  doc["cd"] = radarCountdownSec;
+  doc["lamp"] = targetBrightness;
+  doc["fan"] = fanState;
+  doc["wxValid"] = w.valid;
+  doc["temp"] = w.temp;
+  doc["hum"] = w.humidity;
+  doc["rainProb"] = w.rainProb;
+  doc["lat"] = netCfg.weatherLat;
+  doc["lon"] = netCfg.weatherLon;
+  doc["fftOnline"] = fftNodeOnline;
+  doc["fftOn"] = lastFftTelemetry.isMatrixOn;
+  doc["fftMode"] = lastFftTelemetry.powerMode;
+  doc["fftTheme"] = lastFftTelemetry.activeTheme;
+  doc["fftBr"] = fftManualBrightness;
+  doc["fftSpd"] = fftSpeedPercent;
+  doc["fftTrack"] = lastFftTelemetry.infoLine1;
+
+  JsonObject st = doc["settings"].to<JsonObject>();
+  st["maxDist"] = settings.radarMaxDistCm;
+  st["offDelay"] = settings.radarOffDelaySec;
+  st["nightBr"] = settings.nightModeBr;
+  st["eveHour"] = settings.eveningHour;
+  st["nigHour"] = settings.nightHour;
+  st["curHour"] = settings.curfewHour;
+  st["wakHour"] = settings.wakeHour;
+
+  JsonArray sl = doc["slots"].to<JsonArray>();
+  for (int i = 0; i < 5; i++) sl.add(dashboardSlots[i]);
+
+  String out;
+  serializeJson(doc, out);
+  return out;
+}
+
+inline void handleWebStatus() {
+  webServer.send(200, "application/json", buildStatusJson());
+}
+
+inline void handleWebWeather() {
+  WeatherInfo w = getWeatherSnapshot();
+  JsonDocument doc;
+  doc["valid"] = w.valid;
+  doc["temp"] = w.temp;
+  doc["hum"] = w.humidity;
+  doc["rainProb"] = w.rainProb;
+  doc["rainMm"] = w.rainMm;
+  doc["weatherCode"] = w.weatherCode;
+  doc["lat"] = netCfg.weatherLat;
+  doc["lon"] = netCfg.weatherLon;
+
+  JsonArray hArr = doc["hourly"].to<JsonArray>();
+  for (int i = 0; i < w.hourlyCount && i < 6; i++) {
+    JsonObject o = hArr.add<JsonObject>();
+    o["hour"] = w.hourly[i].hour;
+    o["temp"] = w.hourly[i].tempC;
+    o["rain"] = w.hourly[i].rainProb;
+    o["code"] = w.hourly[i].weatherCode;
+  }
+
+  JsonArray dArr = doc["daily"].to<JsonArray>();
+  for (int d = 0; d < w.dailyCount && d < 7; d++) {
+    JsonObject o = dArr.add<JsonObject>();
+    o["month"] = w.daily[d].month;
+    o["day"] = w.daily[d].day;
+    o["dow"] = w.daily[d].dow;
+    o["min"] = w.daily[d].tempMin;
+    o["max"] = w.daily[d].tempMax;
+    o["rain"] = w.daily[d].rainProb;
+    o["code"] = w.daily[d].weatherCode;
+  }
+
+  String out;
+  serializeJson(doc, out);
+  webServer.send(200, "application/json", out);
+}
+
+inline void applyControlArgs(bool hasLamp, int lampVal, bool hasFan, int fanVal,
+                             bool hasAction, int actVal, const String* fftPwrStr,
+                             bool hasFftBr, int fftBrVal, bool hasFftSpd, int fftSpdVal,
+                             bool hasFftTheme, int fftThemeVal) {
+  if (hasLamp) {
+    setTargetBrightness(constrain(lampVal, 0, MAX_BRIGHTNESS), true);
+  }
+  if (hasFan) {
+    setFan(fanVal != 0, true);
+  }
+  if (hasAction) {
+    executeAction((uint8_t)actVal);
+  }
+  if (fftPwrStr && fftPwrStr->length() > 0) {
+    if (*fftPwrStr == "toggle") executeAction(ACT_ID_FFT_POWER);
+    else if (*fftPwrStr == "2") executeAction(ACT_ID_FFT_AUTO);
+    else {
+      uint8_t pm = (uint8_t)constrain((int)fftPwrStr->toInt(), 0, 2);
+      sendFftCommand(CMD_SET_POWER_MODE, pm);
+    }
+  }
+  if (hasFftBr) {
+    uint8_t br = (uint8_t)constrain(fftBrVal, 10, 255);
+    fftManualBrightness = br;
+    lastFftTelemetry.brightness255 = br;
+    sendFftCommand(CMD_SET_BRIGHTNESS, br);
+  }
+  if (hasFftSpd) {
+    uint8_t sp = (uint8_t)constrain(fftSpdVal, 10, 200);
+    fftSpeedPercent = sp;
+    lastFftTelemetry.speedPercent = sp;
+    sendFftCommand(CMD_SET_SPEED, sp);
+  }
+  if (hasFftTheme) {
+    int8_t th = (int8_t)constrain(fftThemeVal, 0, 5);
+    fftThemeIndex = th;
+    lastFftTelemetry.activeTheme = (uint8_t)th;
+    sendFftCommand(CMD_SET_THEME, th);
+  }
+  resetDashboardCache();
+  webStatusDirty = true;
+}
+
+inline void handleWebControl() {
+  String fftPwr = webServer.hasArg("fft_power") ? webServer.arg("fft_power") : "";
+  applyControlArgs(
+    webServer.hasArg("lamp"), webServer.arg("lamp").toInt(),
+    webServer.hasArg("fan"), webServer.arg("fan").toInt(),
+    webServer.hasArg("action"), webServer.arg("action").toInt(),
+    webServer.hasArg("fft_power") ? &fftPwr : nullptr,
+    webServer.hasArg("fft_br"), webServer.arg("fft_br").toInt(),
+    webServer.hasArg("fft_spd"), webServer.arg("fft_spd").toInt(),
+    webServer.hasArg("fft_theme"), webServer.arg("fft_theme").toInt()
+  );
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void applySceneCmd(const String& s) {
+  wakeScreen();
+  if (s == "work") {
+    setTargetBrightness(MAX_BRIGHTNESS, true);
+    setFan(true, true);
+    fftPowerMode = PWR_FORCE_ON;
+    sendFftCommand(CMD_SET_BRIGHTNESS, 220);
+    sendFftCommand(CMD_SET_THEME, 0);
+  } else if (s == "chill") {
+    setTargetBrightness(95, true);
+    fftPowerMode = PWR_FORCE_ON;
+    sendFftCommand(CMD_SET_BRIGHTNESS, 140);
+    sendFftCommand(CMD_SET_THEME, 3);
+  } else if (s == "sleep") {
+    setTargetBrightness(settings.nightModeBr, true);
+    setFan(true, true);
+    fftPowerMode = PWR_AUTO_SYNC;
+    fftAutoActive = true;
+    sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
+  } else if (s == "off") {
+    systemTurnOFF(true);
+    fftPowerMode = PWR_OFF;
+    sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
+  }
+  resetDashboardCache();
+  webStatusDirty = true;
+}
+
+inline void handleWebScene() {
+  applySceneCmd(webServer.arg("scene"));
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void handleWebSleepTimer() {
+  int mins = webServer.hasArg("min") ? webServer.arg("min").toInt() : 0;
+  setSleepTimerMinutes(constrain(mins, 0, 180));
+  webStatusDirty = true;
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline bool applyScreenCmd(const String& c, int val) {
+  if (c == "tab") {
+    int t = constrain(val, 0, 5);
+    if (currentTab == 2 && t != 2) stopGifPlayer();
+    if (currentTab == 4 && t != 4 && irHasUnsavedChanges) {
+      reloadIrKeysFromNVS();
+      irHasUnsavedChanges = false;
+    }
+    currentTab = t;
+    wakeScreen();
+    if (t == 0) resetDashboardCache();
+    else if (t == 1) settingsDirtyRedraw = true;
+    else if (t == 2) startRandomGif(true);
+    else if (t == 3) fftTabDirtyRedraw = true;
+    else if (t == 4) editorTabDirtyRedraw = true;
+    else if (t == 5) weatherTabDirtyRedraw = true;
+    lastUIDrawTime = 0;
+  } else if (c == "wake") {
+    wakeScreen();
+  } else if (c == "blank") {
+    stopGifPlayer();
+    currentTab = 0;
+    resetDashboardCache();
+    setBacklight(0);
+    screenDimmed = true;
+    screenBlanked = true;
+  } else if (c == "gif_next") {
+    currentTab = 2;
+    wakeScreen();
+    startRandomGif(true);
+  } else if (c == "gif_pin") {
+    gifPinned = !gifPinned;
+    lastHudDrawMs = 0;
+  } else if (c == "gif_hud") {
+    gifShowHud = !gifShowHud;
+    if (currentTab == 2) {
+      lcd.fillScreen(TFT_BLACK);
+      if (gifIsPlaying) gif.reset();
+      lastHudDrawMs = 0;
+    }
+  } else if (c == "sd_toggle") {
+    if (sdCardMounted) ejectSDCard();
+    else remountSDCard();
+    resetDashboardCache();
+  } else if (c == "wx_refresh") {
+    weatherForceRefresh = true;
+    weatherRefreshingBadge = true;
+    weatherTabDirtyRedraw = true;
+  } else if (c == "reboot") {
+    return true;
+  }
+  webStatusDirty = true;
+  return false;
+}
+
+inline void handleWebScreen() {
+  String c = webServer.arg("cmd");
+  int val = webServer.hasArg("val") ? webServer.arg("val").toInt() : 0;
+  if (applyScreenCmd(c, val)) {
+    webServer.send(200, "application/json", "{\"ok\":true}");
+    delay(200);
+    ESP.restart();
+    return;
+  }
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void handleWebSettings() {
+  if (webServer.hasArg("reset")) {
+    resetSettingsToDefault();
+  } else {
+    if (webServer.hasArg("maxDist"))  settings.radarMaxDistCm = (uint16_t)constrain(webServer.arg("maxDist").toInt(), 50, 600);
+    if (webServer.hasArg("offDelay")) settings.radarOffDelaySec = (uint16_t)constrain(webServer.arg("offDelay").toInt(), 5, 300);
+    if (webServer.hasArg("nightBr"))  settings.nightModeBr = (uint8_t)constrain(webServer.arg("nightBr").toInt(), 5, 205);
+    if (webServer.hasArg("eveHour"))  settings.eveningHour = (uint8_t)constrain(webServer.arg("eveHour").toInt(), 15, 20);
+    if (webServer.hasArg("nigHour"))  settings.nightHour = (uint8_t)constrain(webServer.arg("nigHour").toInt(), 20, 23);
+    if (webServer.hasArg("curHour"))  settings.curfewHour = (uint8_t)constrain(webServer.arg("curHour").toInt(), 0, 4);
+    if (webServer.hasArg("wakHour"))  settings.wakeHour = (uint8_t)constrain(webServer.arg("wakHour").toInt(), 5, 9);
+  }
+  saveSettingsToNVS();
+  settingsDirtyRedraw = true;
+  resetDashboardCache();
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void handleWebSlots() {
+  const char* keys[5] = {"s0", "s1", "s2", "s3", "s4"};
+  for (int i = 0; i < 5; i++) {
+    if (webServer.hasArg(keys[i])) {
+      int v = webServer.arg(keys[i]).toInt();
+      if (v >= 1 && v <= 25) dashboardSlots[i] = (uint8_t)v;
+    }
+  }
+  saveButtonSlotsToNVS();
+  resetDashboardCache();
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void handleWebIrList() {
+  JsonDocument doc;
+  doc["unsaved"] = irHasUnsavedChanges;
+  doc["learnIdx"] = webIrLearnIndex;
+  char lastHex[12] = "";
+  if (lastIrAnyCode != 0) snprintf(lastHex, sizeof(lastHex), "0x%08X", (unsigned int)lastIrAnyCode);
+  doc["lastIrHex"] = lastHex;
+
+  JsonArray arr = doc["keys"].to<JsonArray>();
+  for (int i = 0; i < TOTAL_IR_KEYS; i++) {
+    JsonObject o = arr.add<JsonObject>();
+    o["index"] = i;
+    o["label"] = irKeys[i].label;
+    char hexBuf[12];
+    snprintf(hexBuf, sizeof(hexBuf), "0x%08X", (unsigned int)irKeys[i].code);
+    o["codeHex"] = hexBuf;
+    o["actionId"] = irKeys[i].actionId;
+  }
+  String out;
+  serializeJson(doc, out);
+  webServer.send(200, "application/json", out);
+}
+
+inline void handleWebIrAction() {
+  String op = webServer.arg("op");
+  int idx = webServer.hasArg("idx") ? webServer.arg("idx").toInt() : -1;
+
+  if (op == "learn" && idx >= 0 && idx < TOTAL_IR_KEYS) {
+    webIrLearnIndex = (webIrLearnIndex == idx) ? -1 : idx;
+  } else if (op == "set" && idx >= 0 && idx < TOTAL_IR_KEYS && webServer.hasArg("hex")) {
+    irKeys[idx].code = (uint32_t)strtoul(webServer.arg("hex").c_str(), nullptr, 16);
+    irHasUnsavedChanges = true;
+    editorTabDirtyRedraw = true;
+  } else if (op == "clear" && idx >= 0 && idx < TOTAL_IR_KEYS) {
+    irKeys[idx].code = 0;
+    irHasUnsavedChanges = true;
+    editorTabDirtyRedraw = true;
+  } else if (op == "test" && idx >= 0 && idx < TOTAL_IR_KEYS) {
+    executeAction(irKeys[idx].actionId);
+    resetDashboardCache();
+  } else if (op == "save") {
+    saveIrKeysToNVS();
+    irHasUnsavedChanges = false;
+    webIrLearnIndex = -1;
+    editorTabDirtyRedraw = true;
+  } else if (op == "reset") {
+    resetIrKeysToDefault();
+    irHasUnsavedChanges = true;
+    webIrLearnIndex = -1;
+    editorTabDirtyRedraw = true;
+  } else {
+    webServer.send(400, "text/plain", "Bad IR op");
+    return;
+  }
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void handleWebGifList() {
+  JsonDocument doc;
+  doc["mounted"] = sdCardMounted;
+  JsonArray arr = doc["files"].to<JsonArray>();
+  if (sdCardMounted) {
+    File dir = SD_MMC.open("/gifs");
+    if (dir && dir.isDirectory()) {
+      File entry = dir.openNextFile();
+      while (entry) {
+        if (!entry.isDirectory()) {
+          String nm = String(entry.name());
+          int sl = nm.lastIndexOf('/');
+          if (sl >= 0) nm = nm.substring(sl + 1);
+          String lower = nm;
+          lower.toLowerCase();
+          if (lower.endsWith(".gif")) {
+            JsonObject o = arr.add<JsonObject>();
+            o["name"] = nm;
+            o["size"] = (uint32_t)entry.size();
+          }
+        }
+        entry.close();
+        entry = dir.openNextFile();
+      }
+      dir.close();
+    }
+  }
+  String out;
+  serializeJson(doc, out);
+  webServer.send(200, "application/json", out);
+}
+
+inline void handleWebGifRaw() {
+  if (!sdCardMounted || !webServer.hasArg("name")) {
+    webServer.send(404, "text/plain", "Not found");
+    return;
+  }
+  String clean = sanitizeGifFilename(webServer.arg("name"));
+  String path = "/gifs/" + clean;
+  if (clean.length() == 0 || !SD_MMC.exists(path)) {
+    webServer.send(404, "text/plain", "Not found");
+    return;
+  }
+  File f = SD_MMC.open(path, FILE_READ);
+  if (!f) {
+    webServer.send(500, "text/plain", "Open failed");
+    return;
+  }
+  webServer.sendHeader("Cache-Control", "public, max-age=3600");
+  webServer.streamFile(f, "image/gif");
+  f.close();
+}
+
+inline void handleWebGifUploadData() {
+  HTTPUpload& upload = webServer.upload();
+  if (upload.status == UPLOAD_FILE_START) {
+    webUploadValid = false;
+    if (!sdCardMounted) return;
+    stopGifPlayer();
+    String clean = sanitizeGifFilename(upload.filename);
+    if (clean.length() == 0) return;
+    if (!SD_MMC.exists("/gifs")) SD_MMC.mkdir("/gifs");
+    webUploadPath = "/gifs/" + clean;
+    webUploadFile = SD_MMC.open(webUploadPath, FILE_WRITE);
+    webUploadValid = (bool)webUploadFile;
+    Serial.printf("[WEB] Upload GIF bat dau: %s\n", webUploadPath.c_str());
+  } else if (upload.status == UPLOAD_FILE_WRITE) {
+    if (webUploadValid && webUploadFile) {
+      webUploadFile.write(upload.buf, upload.currentSize);
+      esp_task_wdt_reset();
+    }
+  } else if (upload.status == UPLOAD_FILE_END || upload.status == UPLOAD_FILE_ABORTED) {
+    if (webUploadFile) {
+      webUploadFile.close();
+      scanGifDirectory();
+      resetDashboardCache();
+      Serial.printf("[WEB] Upload GIF ket thuc (%u bytes)\n", (unsigned int)upload.totalSize);
+    }
+  }
+}
+
+inline void handleWebGifDelete() {
+  if (!sdCardMounted || !webServer.hasArg("name")) {
+    webServer.send(400, "text/plain", "Bad request");
+    return;
+  }
+  String clean = sanitizeGifFilename(webServer.arg("name"));
+  if (clean.length() == 0) {
+    webServer.send(400, "text/plain", "Invalid filename");
+    return;
+  }
+  stopGifPlayer();
+  String path = "/gifs/" + clean;
+  if (SD_MMC.exists(path)) SD_MMC.remove(path);
+  scanGifDirectory();
+  resetDashboardCache();
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void handleWebGifPlay() {
+  if (!sdCardMounted || !webServer.hasArg("name")) {
+    webServer.send(400, "text/plain", "Bad request");
+    return;
+  }
+  String clean = sanitizeGifFilename(webServer.arg("name"));
+  if (clean.length() == 0) {
+    webServer.send(400, "text/plain", "Invalid filename");
+    return;
+  }
+  currentTab = 2;
+  wakeScreen();
+  startSpecificGifPath("/gifs/" + clean);
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void handleWebLogs() {
+  const char* header = "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn\n";
+  if (!sdCardMounted || !SD_MMC.exists("/logs/sleep.csv")) {
+    webServer.send(200, "text/csv", header);
+    return;
+  }
+  File f = SD_MMC.open("/logs/sleep.csv", FILE_READ);
+  if (!f) {
+    webServer.send(200, "text/csv", header);
+    return;
+  }
+  if (webServer.hasArg("download")) {
+    webServer.sendHeader("Content-Disposition", "attachment; filename=sleep.csv");
+    webServer.streamFile(f, "text/csv");
+    f.close();
+    return;
+  }
+
+  size_t sz = f.size();
+  const size_t maxTail = 24576;
+  String out;
+  if (sz > maxTail) {
+    f.seek(sz - maxTail);
+    f.readStringUntil('\n');
+    out = String(header);
+  }
+  out.reserve(min(sz, maxTail) + 96);
+  char chunk[1025];
+  while (f.available()) {
+    size_t n = f.read((uint8_t*)chunk, 1024);
+    if (n == 0) break;
+    chunk[n] = '\0';
+    out += chunk;
+  }
+  f.close();
+  webServer.send(200, "text/csv", out);
+}
+
+inline void handleWebLogsClear() {
+  if (sdCardMounted && SD_MMC.exists("/logs/sleep.csv")) {
+    SD_MMC.remove("/logs/sleep.csv");
+  }
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void handleWebLocation() {
+  if (!webServer.hasArg("lat") || !webServer.hasArg("lon")) {
+    webServer.send(400, "text/plain", "Missing lat/lon");
+    return;
+  }
+  String lat = webServer.arg("lat");
+  String lon = webServer.arg("lon");
+  lat.trim();
+  lon.trim();
+  if (lat.length() == 0 || lon.length() == 0) {
+    webServer.send(400, "text/plain", "Empty lat/lon");
+    return;
+  }
+  netCfg.weatherLat = lat;
+  netCfg.weatherLon = lon;
+
+  if (sdCardMounted) {
+    File wf = SD_MMC.open("/config.txt", FILE_WRITE);
+    if (wf) {
+      wf.println("# Cau hinh WiFi va Toa do Thoi tiet Open-Meteo");
+      wf.printf("ssid=%s\n", netCfg.wifiSsid.c_str());
+      wf.printf("pass=%s\n", netCfg.wifiPass.c_str());
+      wf.printf("lat=%s\n", netCfg.weatherLat.c_str());
+      wf.printf("lon=%s\n", netCfg.weatherLon.c_str());
+      wf.close();
+    }
+  }
+  weatherForceRefresh = true;
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void handleWebIrExport() {
+  JsonDocument doc;
+  JsonArray arr = doc["keys"].to<JsonArray>();
+  for (int i = 0; i < TOTAL_IR_KEYS; i++) {
+    JsonObject o = arr.add<JsonObject>();
+    o["index"] = i;
+    o["label"] = irKeys[i].label;
+    char hexBuf[12];
+    snprintf(hexBuf, sizeof(hexBuf), "0x%08X", (unsigned int)irKeys[i].code);
+    o["codeHex"] = hexBuf;
+    o["code"] = (uint32_t)irKeys[i].code;
+  }
+  String out;
+  serializeJsonPretty(doc, out);
+  webServer.sendHeader("Content-Disposition", "attachment; filename=bedlight_ir_backup.json");
+  webServer.send(200, "application/json", out);
+}
+
+inline void handleWebIrImport() {
+  if (!webServer.hasArg("plain")) {
+    webServer.send(400, "text/plain", "Missing JSON body");
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, webServer.arg("plain"))) {
+    webServer.send(400, "text/plain", "Invalid JSON");
+    return;
+  }
+  JsonArray arr = doc.is<JsonArray>() ? doc.as<JsonArray>() : doc["keys"].as<JsonArray>();
+  if (arr.isNull()) {
+    webServer.send(400, "text/plain", "Missing keys array");
+    return;
+  }
+  int pos = 0;
+  for (JsonObject o : arr) {
+    int idx = o["index"].is<int>() ? o["index"].as<int>() : pos;
+    if (idx >= 0 && idx < TOTAL_IR_KEYS) {
+      if (o["codeHex"].is<const char*>()) {
+        irKeys[idx].code = (uint32_t)strtoul(o["codeHex"].as<const char*>(), nullptr, 16);
+      } else if (o["code"].is<uint32_t>()) {
+        irKeys[idx].code = o["code"].as<uint32_t>();
+      }
+    }
+    pos++;
+  }
+  saveIrKeysToNVS();
+  irHasUnsavedChanges = false;
+  webIrLearnIndex = -1;
+  editorTabDirtyRedraw = true;
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void handleWebSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length) {
+  if (type == WStype_CONNECTED) {
+    String snap = buildStatusJson();
+    webSocket.sendTXT(num, snap);
+    return;
+  }
+  if (type != WStype_TEXT || !payload || length == 0) return;
+
+  JsonDocument doc;
+  if (deserializeJson(doc, payload, length)) return;
+  const char* t = doc["type"] | "";
+
+  if (strcmp(t, "ctrl") == 0) {
+    String fftPwr = doc["fft_power"].is<const char*>() ? String(doc["fft_power"].as<const char*>())
+                  : (doc["fft_power"].is<int>() ? String(doc["fft_power"].as<int>()) : "");
+    applyControlArgs(
+      !doc["lamp"].isNull(), doc["lamp"] | 0,
+      !doc["fan"].isNull(), doc["fan"] | 0,
+      !doc["action"].isNull(), doc["action"] | 0,
+      !doc["fft_power"].isNull() ? &fftPwr : nullptr,
+      !doc["fft_br"].isNull(), doc["fft_br"] | 180,
+      !doc["fft_spd"].isNull(), doc["fft_spd"] | 100,
+      !doc["fft_theme"].isNull(), doc["fft_theme"] | 0
+    );
+  } else if (strcmp(t, "scene") == 0) {
+    applySceneCmd(String(doc["scene"] | ""));
+  } else if (strcmp(t, "sleep") == 0) {
+    setSleepTimerMinutes(constrain((int)(doc["min"] | 0), 0, 180));
+    webStatusDirty = true;
+  } else if (strcmp(t, "screen") == 0) {
+    String cmd = doc["cmd"] | "";
+    int val = doc["val"] | 0;
+    if (applyScreenCmd(cmd, val)) {
+      delay(150);
+      ESP.restart();
+    }
+  }
+}
+
+inline void broadcastWebStatus() {
+  if (!webServerStarted || webSocket.connectedClients() == 0) return;
+
+  static int lastBr = -1, lastFan = -1, lastOcc = -1, lastCd = -99, lastTab = -1;
+  static int lastFftBr = -1, lastFftSpd = -1, lastFftThm = -1, lastFftPwr = -1, lastFftOn = -1;
+  static int lastIrIdx = -99;
+  static uint32_t lastIrCode = 0;
+
+  if (targetBrightness != lastBr || (int)fanState != lastFan || (int)radarOccupied != lastOcc ||
+      radarCountdownSec != lastCd || currentTab != lastTab || (int)fftManualBrightness != lastFftBr ||
+      (int)fftSpeedPercent != lastFftSpd || (int)lastFftTelemetry.activeTheme != lastFftThm ||
+      (int)lastFftTelemetry.powerMode != lastFftPwr || (int)lastFftTelemetry.isMatrixOn != lastFftOn ||
+      webIrLearnIndex != lastIrIdx || lastIrAnyCode != lastIrCode) {
+    lastBr = targetBrightness;
+    lastFan = (int)fanState;
+    lastOcc = (int)radarOccupied;
+    lastCd = radarCountdownSec;
+    lastTab = currentTab;
+    lastFftBr = fftManualBrightness;
+    lastFftSpd = fftSpeedPercent;
+    lastFftThm = lastFftTelemetry.activeTheme;
+    lastFftPwr = lastFftTelemetry.powerMode;
+    lastFftOn = lastFftTelemetry.isMatrixOn;
+    lastIrIdx = webIrLearnIndex;
+    lastIrCode = lastIrAnyCode;
+    webStatusDirty = true;
+  }
+
+  unsigned long now = millis();
+  if ((webStatusDirty && (now - lastWsBroadcastMs >= 50)) || (now - lastWsBroadcastMs >= 1000)) {
+    lastWsBroadcastMs = now;
+    webStatusDirty = false;
+    String snap = buildStatusJson();
+    webSocket.broadcastTXT(snap);
+  }
+}
+
+inline void initWebDashboard() {
+  if (webServerStarted) return;
+
+  webServer.on("/", HTTP_GET, []() {
+    webServer.send_P(200, "text/html; charset=utf-8", WEB_INDEX_HTML);
+  });
+  webServer.on("/api/status", HTTP_GET, handleWebStatus);
+  webServer.on("/api/weather", HTTP_GET, handleWebWeather);
+  webServer.on("/api/control", HTTP_POST, handleWebControl);
+  webServer.on("/api/scene", HTTP_POST, handleWebScene);
+  webServer.on("/api/sleeptimer", HTTP_POST, handleWebSleepTimer);
+  webServer.on("/api/screen", HTTP_POST, handleWebScreen);
+  webServer.on("/api/settings", HTTP_POST, handleWebSettings);
+  webServer.on("/api/slots", HTTP_POST, handleWebSlots);
+  webServer.on("/api/ir/list", HTTP_GET, handleWebIrList);
+  webServer.on("/api/ir/action", HTTP_POST, handleWebIrAction);
+  webServer.on("/api/gifs", HTTP_GET, handleWebGifList);
+  webServer.on("/api/gifs/raw", HTTP_GET, handleWebGifRaw);
+  webServer.on("/api/gifs/upload", HTTP_POST, []() {
+    webServer.send(webUploadValid ? 200 : 400, "text/plain", webUploadValid ? "OK" : "Invalid GIF or missing SD");
+  }, handleWebGifUploadData);
+  webServer.on("/api/gifs/delete", HTTP_POST, handleWebGifDelete);
+  webServer.on("/api/gifs/play", HTTP_POST, handleWebGifPlay);
+  webServer.on("/api/logs", HTTP_GET, handleWebLogs);
+  webServer.on("/api/logs/clear", HTTP_POST, handleWebLogsClear);
+  webServer.on("/api/location", HTTP_POST, handleWebLocation);
+  webServer.on("/api/ir/export", HTTP_GET, handleWebIrExport);
+  webServer.on("/api/ir/import", HTTP_POST, handleWebIrImport);
+
+  MDNS.addService("http", "tcp", 80);
+  webServer.begin();
+  webSocket.begin();
+  webSocket.onEvent(handleWebSocketEvent);
+  webServerStarted = true;
+  Serial.printf("[WEB] Dashboard & WS (:81) san sang tai: http://%s.local (hoac http://%s)\n",
+                OTA_HOSTNAME, WiFi.localIP().toString().c_str());
+}
+
+#endif // WEB_DASHBOARD_H

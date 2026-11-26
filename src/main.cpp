@@ -2,6 +2,7 @@
 #include "DisplayDriver.h"
 #include "Storage.h"
 #include "Device.h"
+#include "WebDashboard.h"
 #include <esp_task_wdt.h>
 
 bool curfewExecuted = false;
@@ -36,9 +37,20 @@ void onFftTelemetryRecv(const uint8_t* mac_addr, const uint8_t* data, int data_l
     }
   }
 
+  bool wasOffline = !fftNodeOnline;
   lastFftTelemetry = *telem;
   lastFftTelemetryMs = millis();
   fftNodeOnline = true;
+
+  // Khi mới kết nối lại sau reboot, đồng bộ trạng thái NVS của FFT lên Bedlight
+  if (wasOffline) {
+    fftPowerMode = telem->powerMode;
+    fftThemeIndex = (int8_t)telem->activeTheme;
+    fftSpeedPercent = constrain((int)telem->speedPercent, 10, 200);
+    if (telem->brightness255 > FFT_NIGHT_LOGIC_BR || telem->powerMode != PWR_AUTO_SYNC) {
+      fftManualBrightness = constrain((int)telem->brightness255, 10, 255);
+    }
+  }
 }
 
 // Biến theo dõi cử chỉ Vuốt ngang (Swipe Left / Right)
@@ -90,6 +102,7 @@ void setupOTA() {
   otaInitialized = true;
   Serial.printf("[OTA] San sang tai IP: %s (%s.local)\n",
                 WiFi.localIP().toString().c_str(), OTA_HOSTNAME);
+  initWebDashboard();
 }
 
 void networkBackgroundWorker(void* pvParameters) {
@@ -97,16 +110,20 @@ void networkBackgroundWorker(void* pvParameters) {
   unsigned long lastWifiCheck = millis();
 
   for (;;) {
-    vTaskDelay(pdMS_TO_TICKS(2000));
+    vTaskDelay(pdMS_TO_TICKS(500));
+    if (isOtaUpdating) continue;
     unsigned long now = millis();
 
     if (WiFi.status() == WL_CONNECTED) {
       if (!ntpSynced) {
         syncNTPTime();
       }
-      if (!weather.valid || (now - lastWeatherCheck >= WEATHER_INTERVAL_MS)) {
+      if (!weather.valid || weatherForceRefresh || (now - lastWeatherCheck >= WEATHER_INTERVAL_MS)) {
+        weatherForceRefresh = false;
         lastWeatherCheck = now;
         fetchWeather();
+        weatherRefreshingBadge = false;
+        weatherTabDirtyRedraw = true;
       }
     } else if (now - lastWifiCheck >= WIFI_RETRY_MS) {
       lastWifiCheck = now;
@@ -151,18 +168,18 @@ void setup() {
 
   lcd.fillScreen(TFT_BLACK);
   lcd.setTextColor(TFT_CYAN, TFT_BLACK);
-  lcd.setTextSize(2);
+  useMonoFont(2);
   lcd.drawCenterString("SMART BEDLIGHT PRO", 160, 45);
-  lcd.setTextSize(1);
+  useVnFont();
   lcd.setTextColor(TFT_WHITE, TFT_BLACK);
-  lcd.drawCenterString("24kHz PWM | Radar UART | SD GIF & Icons", 160, 80);
+  lcd.drawCenterString("PWM 24kHz | Radar UART | Thẻ SD GIF & Icon", 160, 80);
 
-  char sdMsg[48];
+  char sdMsg[60];
   if (sdCardMounted) {
-    snprintf(sdMsg, sizeof(sdMsg), "The microSD: OK (%u file GIF)", (unsigned int)gifFileList.size());
+    snprintf(sdMsg, sizeof(sdMsg), "Thẻ microSD: OK (%u tệp GIF)", (unsigned int)gifFileList.size());
     lcd.setTextColor(TFT_GREEN, TFT_BLACK);
   } else {
-    snprintf(sdMsg, sizeof(sdMsg), "The microSD: Chua cam (Vector Icons)");
+    snprintf(sdMsg, sizeof(sdMsg), "Thẻ microSD: Chưa cắm (Icon Vector)");
     lcd.setTextColor(TFT_ORANGE, TFT_BLACK);
   }
   lcd.drawCenterString(sdMsg, 160, 105);
@@ -269,6 +286,11 @@ void loop() {
     if (!otaInitialized) setupOTA();
     ArduinoOTA.handle();
     if (isOtaUpdating) return;
+    if (webServerStarted) {
+      webServer.handleClient();
+      webSocket.loop();
+      broadcastWebStatus();
+    }
   }
 
   struct tm timeinfo;
@@ -312,15 +334,28 @@ void loop() {
 
       if (currentTab == 0) {
         if (dx > 0) {
-          // VUỐT SANG PHẢI (---->) : Chuyển từ Dashboard sang Màn hình GIF
-          Serial.println("[SWIPE] Vuot sang PHAI -> Mo GIF Screensaver!");
-          currentTab = 2;
-          startRandomGif(true);
+          // VUỐT TỪ TRÁI SANG PHẢI (---->) : Chuyển từ Dashboard sang Tab 5 (Dự báo Thời tiết)
+          Serial.println("[SWIPE] Vuot sang PHAI -> Mo Tab 5 (Du bao Thoi tiet)!");
+          currentTab = 5;
+          weatherTabDirtyRedraw = true;
         } else if (dx < 0) {
           // VUỐT SANG TRÁI (<----) : Chuyển từ Dashboard sang Tab 3 (Điều khiển LED FFT)
           Serial.println("[SWIPE] Vuot sang TRAI -> Mo Tab 3 (FFT Control)!");
           currentTab = 3;
           fftTabDirtyRedraw = true;
+        }
+      } else if (currentTab == 5) {
+        if (dx < 0) {
+          // VUỐT TỪ PHẢI SANG TRÁI (<----) : Quay về Dashboard từ Tab 5 Thời tiết
+          Serial.println("[SWIPE] Vuot sang TRAI -> Quay ve Dashboard!");
+          currentTab = 0;
+          resetDashboardCache();
+          lastUIDrawTime = 0;
+        } else if (dx > 0) {
+          // VUỐT TIẾP SANG PHẢI (---->) : Mở GIF Screensaver
+          Serial.println("[SWIPE] Vuot sang PHAI -> Mo GIF Screensaver!");
+          currentTab = 2;
+          startRandomGif(true);
         }
       } else if (currentTab == 2) {
         if (dx < 0) {
@@ -366,9 +401,9 @@ void loop() {
           digitalWrite(FAN_PIN, RELAY_OFF);
           setRgb(40, 0, 0);
           lcd.fillScreen(TFT_BLACK);
-          lcd.setTextSize(2);
+          useVnFont();
           lcd.setTextColor(TFT_RED, TFT_BLACK);
-          lcd.drawCenterString("DANG RESET...", 160, 108);
+          lcd.drawCenterString("ĐANG KHỞI ĐỘNG LẠI...", 160, 108);
           delay(350);
           ESP.restart();
         }
@@ -380,12 +415,12 @@ void loop() {
         }
 
         if (act == ACT_SLIDER_BRIGHTNESS) {
-          if (now - lastTouchProcessed > 45) {
+          if (now - lastTouchProcessed > 30) {
             lastTouchProcessed = now;
             setTargetBrightness(param, true);
           }
         } else if (act == ACT_FFT_SLIDER_BRIGHTNESS) {
-          if (now - lastTouchProcessed > 50) {
+          if (now - lastTouchProcessed > 30) {
             lastTouchProcessed = now;
             fftManualBrightness = (uint8_t)param;
             lastFftTelemetry.brightness255 = fftManualBrightness;
@@ -393,14 +428,14 @@ void loop() {
             drawFftControlTab();
           }
         } else if (act == ACT_FFT_SLIDER_SPEED) {
-          if (now - lastTouchProcessed > 50) {
+          if (now - lastTouchProcessed > 30) {
             lastTouchProcessed = now;
             fftSpeedPercent = (uint8_t)param;
             lastFftTelemetry.speedPercent = fftSpeedPercent;
             sendFftCommand(CMD_SET_SPEED, param);
             drawFftControlTab();
           }
-        } else if (act != ACT_NONE && (now - lastTouchProcessed > 180)) {
+        } else if (act != ACT_NONE && (now - lastTouchProcessed > 110)) {
           lastTouchProcessed = now;
           lastUIDrawTime = 0;
           setRgb(0, 40, 0);
@@ -624,6 +659,24 @@ void loop() {
               }
               break;
 
+            // --- TAB 5: DỰ BÁO THỜI TIẾT ---
+            case ACT_OPEN_WEATHER_TAB:
+              currentTab = 5;
+              weatherTabDirtyRedraw = true;
+              break;
+
+            case ACT_WEATHER_BACK:
+              currentTab = 0;
+              resetDashboardCache();
+              lastUIDrawTime = 0;
+              break;
+
+            case ACT_WEATHER_REFRESH:
+              weatherRefreshingBadge = true;
+              weatherForceRefresh = true;
+              weatherTabDirtyRedraw = true;
+              break;
+
             default:
               break;
           }
@@ -647,9 +700,23 @@ void loop() {
     unsigned long irCode = IrReceiver.decodedIRData.decodedRawData;
     if (irCode > 0 && (now - lastIrProcessed > 150)) {
       lastIrProcessed = now;
+      lastIrAnyCode = (uint32_t)irCode;
+      lastIrAnyMs = now;
       wakeScreen();
 
-      if (currentTab == 4) {
+      if (webIrLearnIndex >= 0 && webIrLearnIndex < TOTAL_IR_KEYS) {
+        // --- CHẾ ĐỘ HỌC PHÍM REMOTE TỪ WEB DASHBOARD ---
+        irKeys[webIrLearnIndex].code = (uint32_t)irCode;
+        irHasUnsavedChanges = true;
+        lastLearnedCode = (uint32_t)irCode;
+        lastLearnedKeyIndex = webIrLearnIndex;
+        lastLearnFeedbackMs = now;
+        Serial.printf("[WEB IR LEARN] Phim %d (%s) -> Ma: 0x%08X\n",
+                      webIrLearnIndex + 1, irKeys[webIrLearnIndex].label, (unsigned int)irCode);
+        webIrLearnIndex = -1;
+        setRgb(0, 80, 20);
+        editorTabDirtyRedraw = true;
+      } else if (currentTab == 4) {
         // --- CHẾ ĐỘ HỌC PHÍM REMOTE TẠI TAB 4 ---
         // Lưu trên RAM, KHÔNG ghi Flash NVS ngay để tránh nhầm lẫn (chỉ ghi khi bấm [LUU])
         irKeys[selectedIrKeyIndex].code = (uint32_t)irCode;
@@ -770,8 +837,8 @@ void loop() {
     WeatherInfo weatherSnap = getWeatherSnapshot();
     updateGifScreen(currentHour, currentMin, currentSec, weatherSnap);
   } else if (currentTab == 3) {
-    // Tab 3: Điều khiển LED Matrix FFT (vẽ khi dirty hoặc mỗi 200ms)
-    if (fftTabDirtyRedraw || (now - lastUIDrawTime >= 200)) {
+    // Tab 3: Điều khiển LED Matrix FFT (vẽ khi dirty hoặc mỗi 150ms)
+    if (fftTabDirtyRedraw || (now - lastUIDrawTime >= 150)) {
       lastUIDrawTime = now;
       drawFftControlTab();
     }
@@ -783,7 +850,14 @@ void loop() {
       lastUIDrawTime = now;
       drawRemoteSetupTab();
     }
-  } else if (now - lastUIDrawTime >= 250) {
+  } else if (currentTab == 5) {
+    // Tab 5: Dự báo Thời tiết Trong ngày & Trong tuần
+    if (weatherTabDirtyRedraw || (now - lastUIDrawTime >= 500)) {
+      lastUIDrawTime = now;
+      WeatherInfo weatherSnap = getWeatherSnapshot();
+      drawWeatherForecastTab(weatherSnap);
+    }
+  } else if (now - lastUIDrawTime >= 150) {
     lastUIDrawTime = now;
     wifiConnected = (WiFi.status() == WL_CONNECTED);
 
@@ -808,6 +882,7 @@ void loop() {
   WeatherInfo wLog = getWeatherSnapshot();
   logSleepAndEnvironmentCSV(hasTime, timeinfo, wLog, radarTargetType, radarLiveDistCm, currentBrightness, fanState);
 
-  // 9. Tự động chuyển GIF Screensaver (ban ngày) hoặc giảm sáng (ban đêm)
+  // 9. Xử lý Sleep Timer & Tự động chuyển GIF / giảm sáng / tắt đèn nền LCD
+  processSleepTimer();
   updateScreenBrightness(currentHour);
 }

@@ -124,6 +124,23 @@ inline const unsigned long CODE_EXIT      = 0xFE010707; // Tắt tất cả (Đ�
 #define WEATHER_TIMEZONE    "Asia%2FBangkok"
 #define WEATHER_INTERVAL_MS (15 * 60 * 1000)
 
+struct HourlyForecastItem {
+  uint8_t hour = 0;        // 0..23
+  int8_t  tempC = 0;       // Làm tròn độ C
+  uint8_t rainProb = 0;    // 0..100 (%)
+  uint8_t weatherCode = 0; // Mã WMO
+};
+
+struct DailyForecastItem {
+  uint8_t month = 0;       // 1..12
+  uint8_t day = 0;         // 1..31
+  uint8_t dow = 0;         // 0=CN, 1=T2 .. 6=T7
+  int8_t  tempMin = 0;     // Làm tròn độ C
+  int8_t  tempMax = 0;     // Làm tròn độ C
+  uint8_t rainProb = 0;    // 0..100 (%)
+  uint8_t weatherCode = 0; // Mã WMO
+};
+
 struct WeatherInfo {
   float temp = 0.0f;
   int humidity = 0;
@@ -132,6 +149,10 @@ struct WeatherInfo {
   int weatherCode = 0;
   bool valid = false;
   unsigned long lastUpdate = 0;
+  HourlyForecastItem hourly[6];
+  uint8_t hourlyCount = 0;
+  DailyForecastItem daily[7];
+  uint8_t dailyCount = 0;
 };
 
 // Cấu hình mạng & vị trí có thể nạp động từ file /config.txt trên thẻ nhớ
@@ -196,7 +217,7 @@ inline uint8_t dashboardSlots[5] = {
 #define TOTAL_IR_KEYS 24
 
 struct IrKeyItem {
-  char label[20];
+  char label[32];
   uint32_t defaultCode;
   uint32_t code;
   uint8_t actionId;
@@ -204,32 +225,32 @@ struct IrKeyItem {
 
 inline IrKeyItem irKeys[TOTAL_IR_KEYS] = {
   // --- NHÓM 1: CÁC PHÍM ĐIỀU KHIỂN BEDLIGHT & MÀN HÌNH (INDEX 0..8) ---
-  {"1. BAT/TAT DEN",    CODE_POWER_BTN, CODE_POWER_BTN, ACT_ID_LAMP_TOGGLE},
-  {"2. TANG SANG (+)",  CODE_TANG,      CODE_TANG,      ACT_ID_LAMP_PLUS},
-  {"3. GIAM SANG (-)",  CODE_GIAM,      CODE_GIAM,      ACT_ID_LAMP_MINUS},
-  {"4. NGU/MAX TOGGLE", CODE_NGU,       CODE_NGU,       ACT_ID_LAMP_NIGHT_MAX},
-  {"5. BAT/TAT QUAT",   CODE_QUAT_0,    CODE_QUAT_0,    ACT_ID_FAN_TOGGLE},
-  {"6. BAT QUAT ON",    CODE_QUAT_1,    CODE_QUAT_1,    ACT_ID_FAN_ON},
-  {"7. TAT TAT CA",     CODE_EXIT,      CODE_EXIT,      ACT_ID_OFF_ALL},
-  {"8. MAN HINH GIF",   0x00000000,     0x00000000,     ACT_ID_OPEN_GIF},
-  {"9. THE NHO SD",     0x00000000,     0x00000000,     ACT_ID_SD_TOGGLE},
+  {"1. Bật/Tắt Đèn",    CODE_POWER_BTN, CODE_POWER_BTN, ACT_ID_LAMP_TOGGLE},
+  {"2. Tăng Sáng (+)",  CODE_TANG,      CODE_TANG,      ACT_ID_LAMP_PLUS},
+  {"3. Giảm Sáng (-)",  CODE_GIAM,      CODE_GIAM,      ACT_ID_LAMP_MINUS},
+  {"4. Ngủ/Max Toggle", CODE_NGU,       CODE_NGU,       ACT_ID_LAMP_NIGHT_MAX},
+  {"5. Bật/Tắt Quạt",   CODE_QUAT_0,    CODE_QUAT_0,    ACT_ID_FAN_TOGGLE},
+  {"6. Bật Quạt ON",    CODE_QUAT_1,    CODE_QUAT_1,    ACT_ID_FAN_ON},
+  {"7. Tắt Tất Cả",     CODE_EXIT,      CODE_EXIT,      ACT_ID_OFF_ALL},
+  {"8. Màn Hình GIF",   0x00000000,     0x00000000,     ACT_ID_OPEN_GIF},
+  {"9. Thẻ Nhớ SD",     0x00000000,     0x00000000,     ACT_ID_SD_TOGGLE},
 
   // --- NHÓM 2: CÁC PHÍM ĐIỀU KHIỂN BẢNG LED MATRIX FFT (INDEX 9..23) ---
-  {"FFT BAT/TAT",       0x00000000,     0x00000000,     ACT_ID_FFT_POWER},
-  {"FFT AUTO SYNC",     0x00000000,     0x00000000,     ACT_ID_FFT_AUTO},
-  {"FFT NGU/MAX TOG",   0x00000000,     0x00000000,     ACT_ID_FFT_NIGHT},
-  {"FFT TANG SANG",     0x00000000,     0x00000000,     ACT_ID_FFT_BR_UP},
-  {"FFT GIAM SANG",     0x00000000,     0x00000000,     ACT_ID_FFT_BR_DOWN},
-  {"FFT THEME PREV",    0x00000000,     0x00000000,     ACT_ID_FFT_THEME_PREV},
-  {"FFT TANG TOC",      0x00000000,     0x00000000,     ACT_ID_FFT_SPD_UP},
-  {"FFT GIAM TOC",      0x00000000,     0x00000000,     ACT_ID_FFT_SPD_DOWN},
-  {"FFT THEME NEXT",    0x00000000,     0x00000000,     ACT_ID_FFT_THEME_NEXT},
-  {"THEME 0: F1",       0x00000000,     0x00000000,     ACT_ID_FFT_THEME_0},
-  {"THEME 1: LUA",      0x00000000,     0x00000000,     ACT_ID_FFT_THEME_1},
-  {"THEME 2: MUA",      0x00000000,     0x00000000,     ACT_ID_FFT_THEME_2},
-  {"THEME 3: SONG",     0x00000000,     0x00000000,     ACT_ID_FFT_THEME_3},
-  {"THEME 4: NYAN",     0x00000000,     0x00000000,     ACT_ID_FFT_THEME_4},
-  {"THEME 5: CAKE",     0x00000000,     0x00000000,     ACT_ID_FFT_THEME_5}
+  {"FFT Bật/Tắt",       0x00000000,     0x00000000,     ACT_ID_FFT_POWER},
+  {"FFT Auto Sync",     0x00000000,     0x00000000,     ACT_ID_FFT_AUTO},
+  {"FFT Ngủ/Max Tog",   0x00000000,     0x00000000,     ACT_ID_FFT_NIGHT},
+  {"FFT Tăng Sáng",     0x00000000,     0x00000000,     ACT_ID_FFT_BR_UP},
+  {"FFT Giảm Sáng",     0x00000000,     0x00000000,     ACT_ID_FFT_BR_DOWN},
+  {"FFT Theme Trước",   0x00000000,     0x00000000,     ACT_ID_FFT_THEME_PREV},
+  {"FFT Tăng Tốc",      0x00000000,     0x00000000,     ACT_ID_FFT_SPD_UP},
+  {"FFT Giảm Tốc",      0x00000000,     0x00000000,     ACT_ID_FFT_SPD_DOWN},
+  {"FFT Theme Sau",     0x00000000,     0x00000000,     ACT_ID_FFT_THEME_NEXT},
+  {"Theme 0: F1",       0x00000000,     0x00000000,     ACT_ID_FFT_THEME_0},
+  {"Theme 1: Lửa",      0x00000000,     0x00000000,     ACT_ID_FFT_THEME_1},
+  {"Theme 2: Mưa",      0x00000000,     0x00000000,     ACT_ID_FFT_THEME_2},
+  {"Theme 3: Sóng",     0x00000000,     0x00000000,     ACT_ID_FFT_THEME_3},
+  {"Theme 4: Nyan",     0x00000000,     0x00000000,     ACT_ID_FFT_THEME_4},
+  {"Theme 5: Bánh Kem", 0x00000000,     0x00000000,     ACT_ID_FFT_THEME_5}
 };
 
 #endif

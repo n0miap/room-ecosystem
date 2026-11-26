@@ -53,13 +53,23 @@ inline bool fftAutoActive = false;       // Trạng thái bật/tắt tự độ
 
 // Thời tiết + Mutex đa nhân
 inline WeatherInfo weather;
+inline volatile bool weatherForceRefresh = false;
 inline SemaphoreHandle_t weatherMutex = nullptr;
 
 // Màn hình & Cảm ứng
 inline unsigned long lastTouchOrActivity = 0;
 inline bool screenDimmed = false;
+inline bool screenBlanked = false;
 inline bool touchAvailable = false;
 inline unsigned long lastUIDrawTime = 0;
+
+// Hẹn giờ đi ngủ (Sleep Timer) & Học phím IR từ Web
+inline unsigned long sleepTimerEndMs = 0;
+inline int sleepTimerFadeStartBr = 0;
+inline unsigned long lastSleepFadeStepMs = 0;
+inline int webIrLearnIndex = -1;
+inline uint32_t lastIrAnyCode = 0;
+inline unsigned long lastIrAnyMs = 0;
 
 // =============================================================================
 // --- 3. QUẢN LÝ LƯU / ĐỌC CẤU HÌNH TRONG BỘ NHỚ FLASH (NVS) ---
@@ -78,7 +88,7 @@ inline void loadSettingsFromNVS() {
   if (prefs.getBytes("btnSlots", loadedSlots, 5) == 5) {
     bool valid = true;
     for (int i = 0; i < 5; i++) {
-      if (loadedSlots[i] == 0 || loadedSlots[i] > 23) { valid = false; break; }
+      if (loadedSlots[i] == 0 || loadedSlots[i] > 25) { valid = false; break; }
     }
     if (valid) memcpy(dashboardSlots, loadedSlots, 5);
   }
@@ -249,15 +259,24 @@ inline void toggleFan(bool isManual = true) {
 // =============================================================================
 // --- 7. LẤY THÔNG TIN THỜI TIẾT THỜI GIAN THỰC (THREAD-SAFE) ---
 // =============================================================================
+inline uint8_t calcDayOfWeek(int y, int m, int d) {
+  static const int t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+  if (m < 3) y -= 1;
+  return (uint8_t)((y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7); // 0=CN, 1=T2..6=T7
+}
+
 inline void fetchWeather() {
   if (WiFi.status() != WL_CONNECTED) return;
 
   HTTPClient http;
-  String url = String("http://api.open-meteo.com/v1/forecast?latitude=") + netCfg.weatherLat + 
-               "&longitude=" + netCfg.weatherLon + 
-               "&current=temperature_2m,relative_humidity_2m,rain,weather_code&hourly=precipitation_probability&forecast_hours=1&timezone=" + WEATHER_TIMEZONE;
+  String url = String("http://api.open-meteo.com/v1/forecast?latitude=") + netCfg.weatherLat +
+               "&longitude=" + netCfg.weatherLon +
+               "&current=temperature_2m,relative_humidity_2m,rain,weather_code"
+               "&hourly=temperature_2m,precipitation_probability,weather_code&forecast_hours=16"
+               "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7"
+               "&timezone=" + WEATHER_TIMEZONE;
   http.begin(url);
-  http.setTimeout(4000);
+  http.setTimeout(5000);
   int httpCode = http.GET();
 
   if (httpCode == HTTP_CODE_OK) {
@@ -270,6 +289,52 @@ inline void fetchWeather() {
       tempW.rainMm = doc["current"]["rain"] | 0.0f;
       tempW.weatherCode = doc["current"]["weather_code"] | 0;
       tempW.rainProb = doc["hourly"]["precipitation_probability"][0] | 0;
+
+      // Dự báo theo giờ (6 mốc cách nhau 3h trong 16h tới)
+      JsonArray hTimes = doc["hourly"]["time"].as<JsonArray>();
+      JsonArray hTemps = doc["hourly"]["temperature_2m"].as<JsonArray>();
+      JsonArray hRains = doc["hourly"]["precipitation_probability"].as<JsonArray>();
+      JsonArray hCodes = doc["hourly"]["weather_code"].as<JsonArray>();
+      uint8_t hCnt = 0;
+      for (int idx = 0; idx < 16 && hCnt < 6; idx += 3) {
+        if (idx < (int)hTimes.size() && idx < (int)hTemps.size() &&
+            idx < (int)hRains.size() && idx < (int)hCodes.size()) {
+          const char* ts = hTimes[idx] | "";
+          tempW.hourly[hCnt].hour = (strlen(ts) >= 13) ? (uint8_t)atoi(ts + 11) : (uint8_t)(idx % 24);
+          tempW.hourly[hCnt].tempC = (int8_t)roundf(hTemps[idx] | 0.0f);
+          tempW.hourly[hCnt].rainProb = (uint8_t)constrain((int)(hRains[idx] | 0), 0, 100);
+          tempW.hourly[hCnt].weatherCode = (uint8_t)(hCodes[idx] | 0);
+          hCnt++;
+        }
+      }
+      tempW.hourlyCount = hCnt;
+
+      // Dự báo 7 ngày trong tuần
+      JsonArray dTimes = doc["daily"]["time"].as<JsonArray>();
+      JsonArray dCodes = doc["daily"]["weather_code"].as<JsonArray>();
+      JsonArray dMax   = doc["daily"]["temperature_2m_max"].as<JsonArray>();
+      JsonArray dMin   = doc["daily"]["temperature_2m_min"].as<JsonArray>();
+      JsonArray dRain  = doc["daily"]["precipitation_probability_max"].as<JsonArray>();
+      uint8_t dCnt = 0;
+      for (int d = 0; d < 7; d++) {
+        if (d < (int)dTimes.size() && d < (int)dCodes.size() &&
+            d < (int)dMax.size() && d < (int)dMin.size() && d < (int)dRain.size()) {
+          const char* ds = dTimes[d] | "";
+          int y = 2026, m = 1, day = 1;
+          if (sscanf(ds, "%d-%d-%d", &y, &m, &day) == 3) {
+            tempW.daily[dCnt].month = (uint8_t)m;
+            tempW.daily[dCnt].day = (uint8_t)day;
+            tempW.daily[dCnt].dow = calcDayOfWeek(y, m, day);
+            tempW.daily[dCnt].tempMin = (int8_t)roundf(dMin[d] | 0.0f);
+            tempW.daily[dCnt].tempMax = (int8_t)roundf(dMax[d] | 0.0f);
+            tempW.daily[dCnt].rainProb = (uint8_t)constrain((int)(dRain[d] | 0), 0, 100);
+            tempW.daily[dCnt].weatherCode = (uint8_t)(dCodes[d] | 0);
+            dCnt++;
+          }
+        }
+      }
+      tempW.dailyCount = dCnt;
+
       tempW.valid = true;
       tempW.lastUpdate = millis();
 
@@ -335,11 +400,11 @@ inline bool isDeepSleepTime(int h = -2) {
 
 inline const char* getActiveModeName(int h = -2) {
   if (h == -2) h = getHour();
-  if (h < 0) return "Chua co gio NTP";
-  if (isEveningTime(h)) return "Chieu toi: Sang MAX";
-  if (isNightTime(h))   return "Ban dem: Sang diu";
-  if (isDeepSleepTime(h)) return "Ngu sau: Khoa Radar";
-  return "Ban ngay: Tat";
+  if (h < 0) return "Chưa có giờ NTP";
+  if (isEveningTime(h)) return "Chiều tối: Sáng MAX";
+  if (isNightTime(h))   return "Ban đêm: Sáng dịu";
+  if (isDeepSleepTime(h)) return "Ngủ sâu: Khóa Radar";
+  return "Ban ngày: Tắt";
 }
 
 // =============================================================================
@@ -493,8 +558,8 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param) {
     cmd.autoTargetOn = 0;
     cmd.autoBrightness255 = 0;
   } else if (isNight) {
-    // Từ đêm tới giờ tắt: giảm xuống ánh sáng ngủ dịu mắt
-    cmd.autoTargetOn = 1;
+    // Từ đêm tới giờ tắt: chế độ Đồng hồ đêm tối giản (autoTargetOn=2) + ánh sáng ngủ
+    cmd.autoTargetOn = 2;
     cmd.autoBrightness255 = FFT_NIGHT_LOGIC_BR;
   } else {
     // Ban ngày & chiều tối: mở liên tục theo HLK (giống Quạt)
@@ -795,23 +860,71 @@ inline void processRadarPresenceAndCountdown(int currentHour) {
   lastRadarOccupied = radarOccupied;
 }
 
-// Tự động bật GIF Screensaver vào ban ngày/tối hoặc giảm sáng vào giờ ngủ đêm
-inline void updateScreenBrightness(int currentHour = -2) {
+inline void setSleepTimerMinutes(int minutes) {
+  if (minutes <= 0) {
+    sleepTimerEndMs = 0;
+    sleepTimerFadeStartBr = 0;
+    return;
+  }
+  sleepTimerEndMs = millis() + (unsigned long)minutes * 60000UL;
+  sleepTimerFadeStartBr = targetBrightness;
+  lastSleepFadeStepMs = 0;
+}
+
+inline void processSleepTimer() {
+  if (sleepTimerEndMs == 0) return;
   unsigned long now = millis();
-  if (now - lastTouchOrActivity <= LCD_DIM_TIMEOUT_MS) return;
+  if ((long)(now - sleepTimerEndMs) >= 0) {
+    sleepTimerEndMs = 0;
+    sleepTimerFadeStartBr = 0;
+    Serial.println("[SLEEP TIMER] Het gio -> Tat den, quat va bang LED FFT!");
+    systemTurnOFF(true);
+    fftAutoActive = false;
+    sendFftCommand(CMD_SYNC_HEARTBEAT);
+    return;
+  }
+  unsigned long remMs = sleepTimerEndMs - now;
+  if (remMs <= 60000UL && sleepTimerFadeStartBr > 0 && (now - lastSleepFadeStepMs >= 2500)) {
+    lastSleepFadeStepMs = now;
+    int fadedBr = (int)((uint64_t)sleepTimerFadeStartBr * remMs / 60000UL);
+    if (fadedBr < targetBrightness) {
+      setTargetBrightness(max(1, fadedBr), false);
+    }
+  }
+}
 
-  bool nightOrSleep = isNightTime(currentHour) || isDeepSleepTime(currentHour);
+// Tự động bật GIF Screensaver vào ban ngày/tối, giảm sáng ban đêm, hoặc tắt hẳn đèn nền lúc ngủ sâu
+inline void updateScreenBrightness(int currentHour = -2) {
+  bool deepSleep = isDeepSleepTime(currentHour);
+  bool nightTime = isNightTime(currentHour);
+  static uint8_t lastTargetBl = 255;
 
-  if (nightOrSleep) {
-    // Ban đêm: Đóng GIF hoặc Tab Cài đặt, quay về Dashboard và giảm sáng dịu
+  // Sáng hôm sau khi có người thì đánh thức lại màn hình đang tắt đèn nền
+  if (!deepSleep && !nightTime && screenBlanked && radarOccupied) {
+    wakeScreen();
+    lastTargetBl = 255;
+    return;
+  }
+
+  unsigned long now = millis();
+  if (now - lastTouchOrActivity <= LCD_DIM_TIMEOUT_MS) {
+    lastTargetBl = 255;
+    return;
+  }
+
+  if (deepSleep || nightTime) {
+    // Ban đêm / Ngủ sâu: Đóng GIF hoặc Tab khác, quay về Dashboard
     if (currentTab != 0) {
       stopGifPlayer();
       currentTab = 0;
       resetDashboardCache();
     }
-    if (!screenDimmed) {
-      setBacklight(LCD_BRIGHT_DIMMED);
+    uint8_t targetBl = deepSleep ? 0 : LCD_BRIGHT_DIMMED;
+    if (!screenDimmed || lastTargetBl != targetBl) {
+      setBacklight(targetBl);
       screenDimmed = true;
+      screenBlanked = (targetBl == 0);
+      lastTargetBl = targetBl;
     }
   } else {
     // Ban ngày / Chiều tối: Tự động chuyển sang màn hình chờ GIF nếu đang ở Dashboard
@@ -825,6 +938,8 @@ inline void updateScreenBrightness(int currentHour = -2) {
     } else if (currentTab == 0 && !radarOccupied && !screenDimmed) {
       setBacklight(LCD_BRIGHT_DIMMED);
       screenDimmed = true;
+      screenBlanked = false;
+      lastTargetBl = LCD_BRIGHT_DIMMED;
     }
   }
 }

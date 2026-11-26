@@ -215,14 +215,17 @@ inline void loadConfigFromSD() {
 }
 
 inline bool initSDCard() {
-  Serial.println("[SD] Khoi dong khe the nho microSD (1-bit SDIO 10MHz)...");
+  Serial.println("[SD] Khoi dong khe the nho microSD (1-bit SDIO 20MHz)...");
   // Chỉ dùng đúng 3 chân CLK(38), CMD(40), D0(39) ở chế độ 1-bit để chống lỗi bảng FAT
   SD_MMC.setPins(SD_MMC_CLK_PIN, SD_MMC_CMD_PIN, SD_MMC_D0_PIN);
 
-  if (!SD_MMC.begin("/sdcard", true, false, 10000)) {
-    Serial.println("[SD] Khong tim thay the microSD (Chay che do Vector Fallback).");
-    sdCardMounted = false;
-    return false;
+  if (!SD_MMC.begin("/sdcard", true, false, 20000)) {
+    Serial.println("[SD] Thu lai microSD o xung nhip 10MHz...");
+    if (!SD_MMC.begin("/sdcard", true, false, 10000)) {
+      Serial.println("[SD] Khong tim thay the microSD (Chay che do Vector Fallback).");
+      sdCardMounted = false;
+      return false;
+    }
   }
 
   if (SD_MMC.cardType() == CARD_NONE) {
@@ -284,57 +287,50 @@ inline void drawGifHudOverlay(int hour, int min, float tempC, bool validWeather)
   lcd.fillRect(0, 0, 320, 22, hudBg);
   lcd.drawFastHLine(0, 21, 320, lcd.color565(45, 65, 90));
 
-  lcd.setTextSize(1);
+  useVnFont();
   // Góc trái: Giờ + Nhiệt độ
-  char infoBuf[32];
+  char infoBuf[44];
   if (hour >= 0 && validWeather) {
-    snprintf(infoBuf, sizeof(infoBuf), "%02d:%02d | %.1fC", hour, min, tempC);
+    snprintf(infoBuf, sizeof(infoBuf), "%02d:%02d | %.1f°C", hour, min, tempC);
   } else if (hour >= 0) {
     snprintf(infoBuf, sizeof(infoBuf), "%02d:%02d", hour, min);
   } else {
-    snprintf(infoBuf, sizeof(infoBuf), "VUOT TRAI <- VE CHINH");
+    snprintf(infoBuf, sizeof(infoBuf), "VUỐT TRÁI <- VỀ CHÍNH");
   }
   lcd.setTextColor(TFT_CYAN, hudBg);
-  lcd.drawString(infoBuf, 6, 7);
+  lcd.drawString(infoBuf, 6, 4);
 
-  // Ở giữa: Tên file GIF hiện tại
-  if (!gifFileList.empty() && currentGifIndex >= 0 && currentGifIndex < (int)gifFileList.size()) {
+  // Ở giữa: Ưu tiên hiển thị bài hát đang phát từ FFT, nếu không có thì hiện tên file GIF
+  if (fftNodeOnline && lastFftTelemetry.isVisualizerActive && lastFftTelemetry.infoLine1[0] != '\0') {
+    char trackHud[40];
+    snprintf(trackHud, sizeof(trackHud), "Nhạc: %.22s", lastFftTelemetry.infoLine1);
+    lcd.setTextColor(TFT_YELLOW, hudBg);
+    lcd.drawCenterString(trackHud, 165, 4);
+  } else if (!gifFileList.empty() && currentGifIndex >= 0 && currentGifIndex < (int)gifFileList.size()) {
     String shortName = gifFileList[currentGifIndex];
     int slash = shortName.lastIndexOf('/');
     if (slash >= 0) shortName = shortName.substring(slash + 1);
     lcd.setTextColor(TFT_LIGHTGRAY, hudBg);
-    lcd.drawCenterString(shortName.c_str(), 165, 7);
+    lcd.drawCenterString(shortName.c_str(), 165, 4);
   }
 
   // Góc phải: Trạng thái GHIM hoặc RANDOM
   if (gifPinned) {
     lcd.setTextColor(TFT_YELLOW, hudBg);
-    lcd.drawRightString("[DA GHIM]", 314, 7);
+    lcd.drawRightString("[ĐÃ GHIM]", 314, 4);
   } else {
     lcd.setTextColor(TFT_GREEN, hudBg);
-    lcd.drawRightString("[RANDOM]", 314, 7);
+    lcd.drawRightString("[NGẪU NHIÊN]", 314, 4);
   }
 }
 
-inline bool startRandomGif(bool forceNext = false) {
+inline bool startGifAtIndex(int idx) {
   stopGifPlayer();
-
   if (!sdCardMounted) return false;
   if (gifFileList.empty()) scanGifDirectory();
-  if (gifFileList.empty()) return false;
+  if (gifFileList.empty() || idx < 0 || idx >= (int)gifFileList.size()) return false;
 
-  int count = (int)gifFileList.size();
-  int nextIdx = 0;
-  if (count == 1) {
-    nextIdx = 0;
-  } else {
-    // Chọn ngẫu nhiên nhưng không trùng lại đúng bài vừa phát
-    do {
-      nextIdx = random(0, count);
-    } while (nextIdx == currentGifIndex && count > 1);
-  }
-  currentGifIndex = nextIdx;
-
+  currentGifIndex = idx;
   const char* path = gifFileList[currentGifIndex].c_str();
   if (gif.open(path, GIFOpenFile, GIFCloseFile, GIFReadFile, GIFSeekFile, GIFDraw)) {
     gifOffsetX = (320 - gif.getCanvasWidth()) / 2;
@@ -348,6 +344,35 @@ inline bool startRandomGif(bool forceNext = false) {
     lastHudDrawMs = 0;
     Serial.printf("[GIF] Dang phat: %s (%dx%d)\n", path, gif.getCanvasWidth(), gif.getCanvasHeight());
     return true;
+  }
+  return false;
+}
+
+inline bool startRandomGif(bool forceNext = false) {
+  (void)forceNext;
+  stopGifPlayer();
+
+  if (!sdCardMounted) return false;
+  if (gifFileList.empty()) scanGifDirectory();
+  if (gifFileList.empty()) return false;
+
+  int count = (int)gifFileList.size();
+  int nextIdx = 0;
+  if (count > 1) {
+    do {
+      nextIdx = random(0, count);
+    } while (nextIdx == currentGifIndex && count > 1);
+  }
+  return startGifAtIndex(nextIdx);
+}
+
+inline bool startSpecificGifPath(const String& targetPath) {
+  if (!sdCardMounted) return false;
+  if (gifFileList.empty()) scanGifDirectory();
+  for (int i = 0; i < (int)gifFileList.size(); i++) {
+    if (gifFileList[i] == targetPath) {
+      return startGifAtIndex(i);
+    }
   }
   return false;
 }
@@ -374,19 +399,26 @@ inline void drawFallbackStarfieldScreensaver(int hour, int min, int sec, float t
     char tStr[16];
     if (hour >= 0) snprintf(tStr, sizeof(tStr), "%02d:%02d:%02d", hour, min, sec);
     else snprintf(tStr, sizeof(tStr), "--:--:--");
-    lcd.setTextSize(3);
+    useMonoFont(3);
     lcd.setTextColor(TFT_WHITE, boxBg);
     lcd.drawCenterString(tStr, 160, 82);
 
-    lcd.setTextSize(1);
+    useVnFont();
     lcd.setTextColor(TFT_YELLOW, boxBg);
     if (!sdCardMounted) {
-      lcd.drawCenterString("Chua cam the microSD", 160, 125);
+      lcd.drawCenterString("Chưa cắm thẻ microSD", 160, 123);
     } else {
-      lcd.drawCenterString("Bo file .gif vao thu muc /gifs tren SD", 160, 125);
+      lcd.drawCenterString("Chép file .gif vào thư mục /gifs trên SD", 160, 123);
     }
-    lcd.setTextColor(TFT_CYAN, boxBg);
-    lcd.drawCenterString("<< Vuot sang TRAI de quay ve >>", 160, 148);
+    if (fftNodeOnline && lastFftTelemetry.isVisualizerActive && lastFftTelemetry.infoLine1[0] != '\0') {
+      char trackLine[44];
+      snprintf(trackLine, sizeof(trackLine), "Nhạc: %.24s", lastFftTelemetry.infoLine1);
+      lcd.setTextColor(TFT_CYAN, boxBg);
+      lcd.drawCenterString(trackLine, 160, 146);
+    } else {
+      lcd.setTextColor(TFT_CYAN, boxBg);
+      lcd.drawCenterString("<< Vuốt sang TRÁI để quay về >>", 160, 146);
+    }
   }
 }
 
