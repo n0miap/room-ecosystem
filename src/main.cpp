@@ -28,7 +28,10 @@ void sendTelemetryPacket() {
     }
     snprintf(telem.infoLine2, sizeof(telem.infoLine2), "Visualizer 16-Band Realtime");
   } else {
-    if (standbyTheme == 0) {
+    if (isNightClockModeActive()) {
+      snprintf(telem.infoLine1, sizeof(telem.infoLine1), "CHE DO DEM: DONG HO AM");
+      snprintf(telem.infoLine2, sizeof(telem.infoLine2), "Minimal Red/Amber Clock");
+    } else if (standbyTheme == 0) {
       if (topPage == 0) {
         struct tm timeinfo;
         if (getFastLocalTime(&timeinfo)) {
@@ -62,6 +65,12 @@ void sendTelemetryPacket() {
     } else if (standbyTheme == 5) {
       snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 5: BANH KEM 19");
       snprintf(telem.infoLine2, sizeof(telem.infoLine2), "19 Candles Birthday Cake");
+    } else if (standbyTheme == 6) {
+      snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 6: GIO + THOI TIET");
+      snprintf(telem.infoLine2, sizeof(telem.infoLine2), "Q.6: %dC | Mua %d%%", currentTemp, rainChance);
+    } else if (standbyTheme == 7) {
+      snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 7: SAO BANG");
+      snprintf(telem.infoLine2, sizeof(telem.infoLine2), "Meteor & Soft Snowfall");
     }
   }
 
@@ -103,6 +112,7 @@ void onEspNowDataRecv(const uint8_t *mac_addr, const uint8_t *data, int data_len
       currentPowerMode = cmd->powerMode;
       if (currentPowerMode == PWR_FORCE_ON) isScreenOffByGesture = false;
       else if (currentPowerMode == PWR_OFF) isScreenOffByGesture = true;
+      markFftNvsDirty();
       Serial.printf("[ESP-NOW] Cmd: Set PowerMode = %d\n", currentPowerMode);
       break;
 
@@ -110,30 +120,34 @@ void onEspNowDataRecv(const uint8_t *mac_addr, const uint8_t *data, int data_len
       currentLogicBrightness = cmd->manualBrightness255;
       currentPowerMode = PWR_FORCE_ON;
       isScreenOffByGesture = false;
+      markFftNvsDirty();
       Serial.printf("[ESP-NOW] Cmd: Set Brightness = %d\n", currentLogicBrightness);
       break;
 
     case CMD_SET_SPEED:
       currentSpeedPercent = constrain((int)cmd->speedPercent, 10, 200);
       speedFactor = currentSpeedPercent / 100.0f;
+      markFftNvsDirty();
       Serial.printf("[ESP-NOW] Cmd: Set Speed = %d%% (factor: %.2f)\n", currentSpeedPercent, speedFactor);
       break;
 
     case CMD_SET_THEME:
-      standbyTheme = constrain((int)cmd->themeIndex, 0, 5);
+      standbyTheme = constrain((int)cmd->themeIndex, 0, 7);
       if (currentPowerMode == PWR_OFF) {
         currentPowerMode = PWR_FORCE_ON;
         isScreenOffByGesture = false;
       }
+      markFftNvsDirty();
       Serial.printf("[ESP-NOW] Cmd: Set Theme = %d (PowerMode=%d)\n", standbyTheme, currentPowerMode);
       break;
 
     case CMD_STEP_THEME:
-      standbyTheme = (standbyTheme + cmd->themeIndex + 6) % 6;
+      standbyTheme = (standbyTheme + cmd->themeIndex + 8) % 8;
       if (currentPowerMode == PWR_OFF) {
         currentPowerMode = PWR_FORCE_ON;
         isScreenOffByGesture = false;
       }
+      markFftNvsDirty();
       Serial.printf("[ESP-NOW] Cmd: Step Theme (%+d) -> %d (PowerMode=%d)\n", cmd->themeIndex, standbyTheme, currentPowerMode);
       break;
   }
@@ -144,6 +158,7 @@ void onEspNowDataRecv(const uint8_t *mac_addr, const uint8_t *data, int data_len
 
 void setup() {
   Serial.begin(115200);
+  loadFftStateFromNVS();
 
   matrix.begin();
   matrix.setRotation(2);
@@ -199,6 +214,12 @@ void setup() {
 
 void loop() {
   ArduinoOTA.handle();
+
+  // Lưu cấu hình FFT xuống Flash NVS (debounced 2s sau thao tác cuối)
+  if (fftNvsDirty && (millis() - fftNvsDirtyAtMs >= 2000)) {
+    fftNvsDirty = false;
+    saveFftStateToNVS();
+  }
 
   // 1. Nhận gói UDP Audio FFT
   int packetSize = udp.parsePacket();

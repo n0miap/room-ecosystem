@@ -325,7 +325,250 @@ inline void renderBirthdayCakeEffect() {
   matrix.show();
 }
 
+// --- CHẾ ĐỘ ĐÊM TỐI GIẢN: ĐỒNG HỒ ĐỎ/CAM ẤM (BLUE = 0) ---
+inline void renderNightClockEffect() {
+  matrix.fillScreen(0);
+  struct tm timeinfo;
+  if (getFastLocalTime(&timeinfo)) {
+    char hhStr[4], mmStr[4];
+    snprintf(hhStr, sizeof(hhStr), "%02d", timeinfo.tm_hour);
+    snprintf(mmStr, sizeof(mmStr), "%02d", timeinfo.tm_min);
+
+    uint16_t amberCol = matrix.Color(255, 55, 0); // Đỏ cam ấm, không ánh sáng xanh
+    matrix.setTextSize(1);
+    matrix.setTextColor(amberCol);
+    matrix.setCursor(3, 4);
+    matrix.print(hhStr);
+    matrix.setCursor(18, 4);
+    matrix.print(mmStr);
+
+    // Dấu hai chấm ở giữa nhấp nháy dịu mỗi giây
+    bool colonBright = ((millis() / 1000) % 2 == 0);
+    uint16_t colonCol = colonBright ? matrix.Color(255, 65, 0) : matrix.Color(80, 12, 0);
+    matrix.drawPixel(15, 6, colonCol);
+    matrix.drawPixel(15, 10, colonCol);
+  } else {
+    matrix.drawPixel(15, 7, matrix.Color(120, 20, 0));
+    matrix.drawPixel(16, 7, matrix.Color(120, 20, 0));
+  }
+  matrix.show();
+}
+
+// --- MINI FONT 3x5 CHO THEME 6 ---
+inline void drawMini3x5Char(int x, int y, char c, uint16_t col) {
+  uint8_t rows[5] = {0, 0, 0, 0, 0}; // 3 bit thấp mỗi hàng
+  switch (c) {
+    case '0': rows[0]=7; rows[1]=5; rows[2]=5; rows[3]=5; rows[4]=7; break;
+    case '1': rows[0]=2; rows[1]=6; rows[2]=2; rows[3]=2; rows[4]=7; break;
+    case '2': rows[0]=7; rows[1]=1; rows[2]=7; rows[3]=4; rows[4]=7; break;
+    case '3': rows[0]=7; rows[1]=1; rows[2]=7; rows[3]=1; rows[4]=7; break;
+    case '4': rows[0]=5; rows[1]=5; rows[2]=7; rows[3]=1; rows[4]=1; break;
+    case '5': rows[0]=7; rows[1]=4; rows[2]=7; rows[3]=1; rows[4]=7; break;
+    case '6': rows[0]=7; rows[1]=4; rows[2]=7; rows[3]=5; rows[4]=7; break;
+    case '7': rows[0]=7; rows[1]=1; rows[2]=1; rows[3]=2; rows[4]=2; break;
+    case '8': rows[0]=7; rows[1]=5; rows[2]=7; rows[3]=5; rows[4]=7; break;
+    case '9': rows[0]=7; rows[1]=5; rows[2]=7; rows[3]=1; rows[4]=7; break;
+    case 'C': rows[0]=7; rows[1]=4; rows[2]=4; rows[3]=4; rows[4]=7; break;
+    case '-': rows[0]=0; rows[1]=0; rows[2]=7; rows[3]=0; rows[4]=0; break;
+    case '%': rows[0]=5; rows[1]=1; rows[2]=2; rows[3]=4; rows[4]=5; break;
+    case 'o': rows[0]=6; rows[1]=6; rows[2]=0; rows[3]=0; rows[4]=0; break;
+    case '.': rows[0]=0; rows[1]=0; rows[2]=0; rows[3]=0; rows[4]=4; break;
+    default: return;
+  }
+  for (int r = 0; r < 5; r++) {
+    for (int colBit = 0; colBit < 3; colBit++) {
+      if (rows[r] & (1 << (2 - colBit))) {
+        int px = x + colBit;
+        int py = y + r;
+        if (px >= 0 && px < 32 && py >= 0 && py < 16) {
+          matrix.drawPixel(px, py, col);
+        }
+      }
+    }
+  }
+}
+
+inline int mini3x5CharWidth(char c) {
+  if (c == 'o' || c == '.') return 2;
+  if (c == ' ') return 2;
+  return 3;
+}
+
+inline int mini3x5TextWidth(const char* s) {
+  int w = 0;
+  for (int i = 0; s[i] != '\0'; i++) {
+    w += mini3x5CharWidth(s[i]);
+    if (s[i + 1] != '\0') w += 1;
+  }
+  return w;
+}
+
+inline void drawMini3x5Text(int x, int y, const char* s, uint16_t col) {
+  int cx = x;
+  for (int i = 0; s[i] != '\0'; i++) {
+    if (s[i] != ' ') drawMini3x5Char(cx, y, s[i], col);
+    cx += mini3x5CharWidth(s[i]) + 1;
+  }
+}
+
+// --- THEME 6: ĐỒNG HỒ + NHIỆT ĐỘ / MƯA Q.6 TỐI GIẢN ---
+inline void renderClockWeatherMinimalEffect() {
+  matrix.fillScreen(0);
+  struct tm ti;
+  bool hasTime = getFastLocalTime(&ti);
+
+  char hhStr[4] = "--", mmStr[4] = "--";
+  if (hasTime) {
+    snprintf(hhStr, sizeof(hhStr), "%02d", ti.tm_hour);
+    snprintf(mmStr, sizeof(mmStr), "%02d", ti.tm_min);
+  }
+
+  uint16_t clockCol = matrix.Color(200, 242, 255);
+  matrix.setTextSize(1);
+  matrix.setTextColor(clockCol);
+  matrix.setCursor(3, 1);
+  matrix.print(hhStr);
+  matrix.setCursor(17, 1);
+  matrix.print(mmStr);
+
+  bool colonOn = ((millis() / 800) % 2 == 0);
+  uint16_t colonCol = colonOn ? matrix.Color(0, 220, 255) : matrix.Color(0, 65, 95);
+  matrix.drawPixel(15, 3, colonCol);
+  matrix.drawPixel(15, 5, colonCol);
+
+  char tempStr[12];
+  snprintf(tempStr, sizeof(tempStr), "%doC", currentTemp);
+  drawMini3x5Text(1, 9, tempStr, matrix.Color(255, 195, 45));
+
+  char rainStr[12];
+  snprintf(rainStr, sizeof(rainStr), "%d%%", constrain(rainChance, 0, 100));
+  int rw = mini3x5TextWidth(rainStr);
+  bool heavyRain = (rainChance >= 70);
+  uint16_t rainCol = heavyRain
+    ? (((millis() / 600) % 2 == 0) ? matrix.Color(60, 200, 255) : matrix.Color(20, 100, 200))
+    : matrix.Color(55, 175, 255);
+  drawMini3x5Text(max(16, 32 - rw), 9, rainStr, rainCol);
+
+  if (hasTime) {
+    int secPx = (ti.tm_sec * 32) / 59;
+    if (secPx > 0) matrix.drawFastHLine(0, 15, min(32, secPx), matrix.Color(0, 75, 95));
+  }
+  matrix.show();
+}
+
+// --- THEME 7: SAO BĂNG / TUYẾT RƠI DỊU MẮT ---
+struct SnowFlake {
+  float x;
+  float y;
+  float vy;
+  uint8_t bright;
+  uint8_t phase;
+};
+struct MeteorBolt {
+  bool active;
+  float x;
+  float y;
+  float vx;
+  float vy;
+  uint8_t cool;
+};
+
+inline void renderMeteorSnowEffect() {
+  static bool initialized = false;
+  static SnowFlake flakes[14];
+  static MeteorBolt meteors[2];
+  static const uint8_t starPos[4][2] = {{4, 2}, {13, 5}, {21, 1}, {28, 6}};
+
+  if (!initialized) {
+    initialized = true;
+    for (int i = 0; i < 14; i++) {
+      flakes[i].x = (float)random(0, 32);
+      flakes[i].y = (float)random(0, 16);
+      flakes[i].vy = 0.055f + (random(0, 10) / 100.0f);
+      flakes[i].bright = random(65, 150);
+      flakes[i].phase = random(0, 64);
+    }
+    for (int m = 0; m < 2; m++) {
+      meteors[m].active = false;
+      meteors[m].cool = random(15, 70);
+    }
+  }
+
+  // Nền đêm xanh thẫm cực dịu mắt
+  for (int y = 0; y < 16; y++) {
+    uint8_t bgB = (uint8_t)(4 + (y / 4));
+    uint8_t bgR = (uint8_t)(y / 8);
+    uint16_t rowCol = matrix.Color(bgR, 2, bgB);
+    matrix.drawFastHLine(0, y, 32, rowCol);
+  }
+
+  // Các ngôi sao nền lấp lánh nhẹ
+  unsigned long nowMs = millis();
+  for (int s = 0; s < 4; s++) {
+    uint8_t tw = (uint8_t)(18 + (sinf(nowMs * 0.002f + s * 1.7f) * 0.5f + 0.5f) * 35.0f);
+    matrix.drawPixel(starPos[s][0], starPos[s][1], matrix.Color(tw / 2, tw / 2, tw));
+  }
+
+  float spd = max(0.2f, min(2.0f, (float)speedFactor));
+
+  // Tuyết rơi dịu
+  for (int i = 0; i < 14; i++) {
+    flakes[i].y += flakes[i].vy * spd;
+    float sway = sinf((nowMs * 0.0015f) + flakes[i].phase) * 0.025f * spd;
+    flakes[i].x += sway;
+    if (flakes[i].x < 0) flakes[i].x += 32.0f;
+    if (flakes[i].x >= 32.0f) flakes[i].x -= 32.0f;
+    if (flakes[i].y >= 16.0f) {
+      flakes[i].y = 0.0f;
+      flakes[i].x = (float)random(0, 32);
+      flakes[i].bright = random(65, 145);
+    }
+    int fx = (int)roundf(flakes[i].x) & 31;
+    int fy = constrain((int)flakes[i].y, 0, 15);
+    uint8_t br = flakes[i].bright;
+    matrix.drawPixel(fx, fy, matrix.Color(br * 2 / 3, br * 4 / 5, br));
+  }
+
+  // Sao băng chéo nhẹ với đuôi mờ dần
+  for (int m = 0; m < 2; m++) {
+    if (!meteors[m].active) {
+      if (meteors[m].cool > 0) meteors[m].cool--;
+      else if (random(0, 100) < (int)(5 * spd + 2)) {
+        meteors[m].active = true;
+        meteors[m].x = (float)random(10, 31);
+        meteors[m].y = (float)random(0, 4);
+        meteors[m].vx = -0.42f - (random(0, 20) / 100.0f);
+        meteors[m].vy = 0.24f + (random(0, 15) / 100.0f);
+      }
+    } else {
+      for (int t = 0; t < 5; t++) {
+        int tx = (int)roundf(meteors[m].x - meteors[m].vx * t * 1.4f);
+        int ty = (int)roundf(meteors[m].y - meteors[m].vy * t * 1.4f);
+        if (tx >= 0 && tx < 32 && ty >= 0 && ty < 16) {
+          if (t == 0) {
+            matrix.drawPixel(tx, ty, matrix.Color(255, 240, 200));
+          } else {
+            uint8_t fade = (uint8_t)max(20, 190 - t * 42);
+            matrix.drawPixel(tx, ty, matrix.Color(fade / 2, fade * 3 / 4, fade));
+          }
+        }
+      }
+      meteors[m].x += meteors[m].vx * spd;
+      meteors[m].y += meteors[m].vy * spd;
+      if (meteors[m].x < -6.0f || meteors[m].y > 19.0f) {
+        meteors[m].active = false;
+        meteors[m].cool = random(40, 140);
+      }
+    }
+  }
+  matrix.show();
+}
+
 inline void renderStandbyThemeManager() {
+  if (isNightClockModeActive()) {
+    renderNightClockEffect();
+    return;
+  }
   switch (standbyTheme) {
     case 0: renderStandbyDashboard(); break; 
     case 1: renderFireEffect(); break;       
@@ -333,6 +576,8 @@ inline void renderStandbyThemeManager() {
     case 3: renderOceanWavesEffect(); break;   
     case 4: renderNyanCatEffect(); break;
     case 5: renderBirthdayCakeEffect(); break;
+    case 6: renderClockWeatherMinimalEffect(); break;
+    case 7: renderMeteorSnowEffect(); break;
   }
 }
 

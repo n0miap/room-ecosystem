@@ -16,6 +16,7 @@
 #include <Wire.h>
 #include <Gesture.h>
 #include <math.h>
+#include <Preferences.h>
 #include "EspNowLink.h"
 
 // --- WI-FI & NTP ---
@@ -80,7 +81,7 @@ inline paj7620 gestureSensor;
 
 // --- BIẾN TRẠNG THÁI DÙNG CHUNG ---
 inline volatile bool isScreenOffByGesture = false; 
-inline volatile int standbyTheme = 0; // 0: F1 Dashboard, 1: Fire, 2: Rain, 3: Ocean Waves, 4: Nyan Cat, 5: Birthday Cake 19
+inline volatile int standbyTheme = 0; // 0: F1, 1: Fire, 2: Rain, 3: Ocean Waves, 4: Nyan Cat, 5: Cake, 6: Clock+Weather, 7: Meteor/Snow
 inline bool isPajOK = false;
 
 inline String currentTrack    = "";
@@ -169,6 +170,54 @@ inline uint8_t checkAutoBrightness() {
   uint8_t hwBr = calculateHwBrightness(targetBr255, maxHw);
   matrix.setBrightness(hwBr);
   return hwBr;
+}
+
+// Kiểm tra xem bảng LED có đang ở chế độ Đồng hồ đêm tối giản hay không
+inline bool isNightClockModeActive() {
+  if (currentPowerMode != PWR_AUTO_SYNC) return false;
+  if (lastBedlightPacketMs > 0 && (millis() - lastBedlightPacketMs < 10000)) {
+    return (bedlightAutoTargetOn == 2);
+  }
+  struct tm timeinfo;
+  if (getFastLocalTime(&timeinfo)) {
+    return (timeinfo.tm_hour >= 21);
+  }
+  return false;
+}
+
+// --- LƯU / ĐỌC CẤU HÌNH FFT TRONG FLASH NVS (DEBOUNCED) ---
+inline Preferences fftPrefs;
+inline volatile bool fftNvsDirty = false;
+inline volatile unsigned long fftNvsDirtyAtMs = 0;
+
+inline void markFftNvsDirty() {
+  fftNvsDirty = true;
+  fftNvsDirtyAtMs = millis();
+}
+
+inline void loadFftStateFromNVS() {
+  fftPrefs.begin("fftcfg", true);
+  standbyTheme = constrain((int)fftPrefs.getUChar("theme", 0), 0, 7);
+  currentLogicBrightness = constrain((int)fftPrefs.getUChar("br", 180), 10, 255);
+  currentSpeedPercent = constrain((int)fftPrefs.getUChar("spd", 100), 10, 200);
+  speedFactor = currentSpeedPercent / 100.0f;
+  uint8_t savedPwr = fftPrefs.getUChar("pwr", PWR_AUTO_SYNC);
+  currentPowerMode = (savedPwr <= PWR_AUTO_SYNC) ? savedPwr : PWR_AUTO_SYNC;
+  isScreenOffByGesture = (currentPowerMode == PWR_OFF);
+  fftPrefs.end();
+  Serial.printf("[NVS] Loaded FFT: theme=%d, br=%u, spd=%u%%, pwr=%u\n",
+                standbyTheme, currentLogicBrightness, currentSpeedPercent, currentPowerMode);
+}
+
+inline void saveFftStateToNVS() {
+  fftPrefs.begin("fftcfg", false);
+  fftPrefs.putUChar("theme", (uint8_t)standbyTheme);
+  fftPrefs.putUChar("br", currentLogicBrightness);
+  fftPrefs.putUChar("spd", currentSpeedPercent);
+  fftPrefs.putUChar("pwr", currentPowerMode);
+  fftPrefs.end();
+  Serial.printf("[NVS] Saved FFT: theme=%d, br=%u, spd=%u%%, pwr=%u\n",
+                standbyTheme, currentLogicBrightness, currentSpeedPercent, currentPowerMode);
 }
 
 #endif
