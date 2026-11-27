@@ -694,6 +694,34 @@ inline void toggleFftAutoMode() {
   setFftAutoEnabled(!fftAutoEnabled);
 }
 
+inline void stepScreenTab(int dir) {
+  static const int kOrder[4] = {2, 5, 0, 3}; // Trái ngoài (GIF) <-> Thời tiết <-> Chính <-> Phải (FFT)
+  if (currentTab == 2) stopGifPlayer();
+
+  int pos = -1;
+  for (int i = 0; i < 4; i++) {
+    if (kOrder[i] == currentTab) { pos = i; break; }
+  }
+  int nextTab = 0;
+  if (pos >= 0) {
+    nextTab = kOrder[(pos + (dir < 0 ? 3 : 1)) % 4];
+  }
+
+  currentTab = nextTab;
+  wakeScreen();
+  lastUIDrawTime = 0;
+  if (nextTab == 0) {
+    resetDashboardCache();
+  } else if (nextTab == 2) {
+    startRandomGif(true);
+  } else if (nextTab == 3) {
+    fftTabDirtyRedraw = true;
+    fftCache.initialized = false;
+  } else if (nextTab == 5) {
+    weatherTabDirtyRedraw = true;
+  }
+}
+
 inline void executeAction(uint8_t actionId) {
   wakeScreen();
   switch (actionId) {
@@ -838,6 +866,14 @@ inline void executeAction(uint8_t actionId) {
 
     case ACT_ID_AUTO_TOGGLE:
       toggleAutoMode();
+      break;
+
+    case ACT_ID_SCREEN_LEFT:
+      stepScreenTab(-1);
+      break;
+
+    case ACT_ID_SCREEN_RIGHT:
+      stepScreenTab(+1);
       break;
   }
 }

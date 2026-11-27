@@ -238,9 +238,12 @@ inline bool initSDCard() {
   Serial.printf("[SD] The microSD SAN SANG! Dung luong: %llu MB\n", cardSizeMB);
 
   // Chỉ tạo thư mục nếu chưa có sẵn
-  if (!SD_MMC.exists("/gifs"))  SD_MMC.mkdir("/gifs");
-  if (!SD_MMC.exists("/icons")) SD_MMC.mkdir("/icons");
-  if (!SD_MMC.exists("/logs"))  SD_MMC.mkdir("/logs");
+  if (!SD_MMC.exists("/gifs"))      SD_MMC.mkdir("/gifs");
+  if (!SD_MMC.exists("/icons"))     SD_MMC.mkdir("/icons");
+  if (!SD_MMC.exists("/logs"))      SD_MMC.mkdir("/logs");
+  if (!SD_MMC.exists("/www"))       SD_MMC.mkdir("/www");
+  if (!SD_MMC.exists("/www/js"))    SD_MMC.mkdir("/www/js");
+  if (!SD_MMC.exists("/www/icons")) SD_MMC.mkdir("/www/icons");
 
   loadConfigFromSD();
   scanGifDirectory();

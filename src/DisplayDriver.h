@@ -421,6 +421,8 @@ inline ActionDesc getActionDesc(uint8_t id) {
     case ACT_ID_FFT_THEME_4:    return {"CHỦ ĐỀ 4", "NYAN", "T4:NYAN", 0x999B};
     case ACT_ID_FFT_THEME_5:    return {"CHỦ ĐỀ 5", "BÁNH KEM", "T5:BÁNH", 0xD1CA};
     case ACT_ID_AUTO_TOGGLE:    return {"TỰ ĐỘNG", "ĐÈN", "TĐ ĐÈN", 0x14A8};
+    case ACT_ID_SCREEN_LEFT:    return {"MÀN", "< TRÁI", "MH <", 0x2355};
+    case ACT_ID_SCREEN_RIGHT:   return {"MÀN", "PHẢI >", "MH >", 0x2355};
     default:                    return {"--", "--", "--", 0x39E7};
   }
 }
@@ -1252,7 +1254,7 @@ inline void drawRemoteSetupTab() {
     useVnFont();
     if (editorSaveBannerUntilMs > 0 && now < editorSaveBannerUntilMs) {
       lcd.setTextColor(TFT_GREEN, cardBg);
-      lcd.drawCenterString(">>> ĐÃ LƯU 25 PHÍM REMOTE VÀO FLASH! <<<", 160, 34);
+      lcd.drawCenterString(">>> ĐÃ LƯU 27 PHÍM REMOTE VÀO FLASH! <<<", 160, 34);
     } else if (irHasUnsavedChanges) {
       lcd.setTextColor(TFT_YELLOW, cardBg);
       lcd.drawCenterString("* CÓ THAY ĐỔI CHƯA LƯU! Nhớ bấm [LƯU]", 160, 34);
@@ -1269,7 +1271,7 @@ inline void drawRemoteSetupTab() {
     } else {
       lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
       if (irSubTab == 0) {
-        lcd.drawCenterString("Chọn ô Bedlight (1..10) -> Bấm Remote / [XÓA]", 160, 34);
+        lcd.drawCenterString("Chọn ô Bedlight (1..12) -> Bấm Remote / [XÓA]", 160, 34);
       } else {
         lcd.drawCenterString("Chọn ô LED FFT (1..15) -> Bấm Remote / [XÓA]", 160, 34);
       }
@@ -1277,14 +1279,14 @@ inline void drawRemoteSetupTab() {
 
     // 3. VÙNG HIỂN THỊ CÁC Ô PHÍM (Y = 52..234)
     if (irSubTab == 0) {
-      // --- SUB-TAB 1: 10 PHÍM BEDLIGHT & MÀN HÌNH (2 cột x 5 hàng) ---
-      for (int i = 0; i < 10; i++) {
-        int col = (i >= 5) ? 1 : 0;
-        int row = (i >= 5) ? (i - 5) : i;
+      // --- SUB-TAB 1: 12 PHÍM BEDLIGHT & MÀN HÌNH (2 cột x 6 hàng) ---
+      for (int i = 0; i < 12; i++) {
+        int col = (i >= 6) ? 1 : 0;
+        int row = (i >= 6) ? (i - 6) : i;
         int bx = (col == 0) ? 4 : 162;
-        int by = 53 + row * 36;
+        int by = 53 + row * 30;
         int bw = 154;
-        int bh = 33;
+        int bh = 28;
 
         bool isSelected = (i == selectedIrKeyIndex);
         bool isJustLearned = (i == lastLearnedKeyIndex && (now - lastLearnFeedbackMs < 1800));
@@ -1303,7 +1305,7 @@ inline void drawRemoteSetupTab() {
         // Dòng 1: Tên phím
         useVnFont();
         lcd.setTextColor(isSelected ? TFT_YELLOW : TFT_WHITE, boxBg);
-        lcd.drawString(irKeys[i].label, bx + 6, by + 2);
+        lcd.drawString(irKeys[i].label, bx + 6, by + 1);
 
         // Dòng 2: Mã HEX hoặc trạng thái
         char codeBuf[36];
@@ -1317,12 +1319,12 @@ inline void drawRemoteSetupTab() {
           snprintf(codeBuf, sizeof(codeBuf), "[Chưa cài đặt]");
           lcd.setTextColor(TFT_DARKGRAY, boxBg);
         }
-        lcd.drawString(codeBuf, bx + 6, by + 17);
+        lcd.drawString(codeBuf, bx + 6, by + 14);
       }
     } else {
       // --- SUB-TAB 2: 15 PHÍM LED MATRIX FFT (3 cột x 5 hàng) ---
       for (int k = 0; k < 15; k++) {
-        int i = 10 + k;
+        int i = 12 + k;
         int col = k / 5;   // 0, 1, 2
         int row = k % 5;   // 0..4
         int bx = 4 + col * 106;
@@ -1769,22 +1771,25 @@ inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = null
     }
     // Lưới các ô phím (Y = 52..234)
     if (y >= 52 && y <= 234) {
-      int row = (y - 53) / 36;
-      if (row >= 0 && row < 5) {
-        if (irSubTab == 0) {
-          // Sub-tab 0: 10 phím Bedlight & Màn hình (2 cột x 5 hàng)
+      if (irSubTab == 0) {
+        // Sub-tab 0: 12 phím Bedlight & Màn hình (2 cột x 6 hàng)
+        int row = (y - 53) / 30;
+        if (row >= 0 && row < 6) {
           int col = (x < 160) ? 0 : 1;
-          int idx = (col == 0) ? row : (5 + row);
-          if (idx >= 0 && idx < 10) {
+          int idx = (col == 0) ? row : (6 + row);
+          if (idx >= 0 && idx < 12) {
             if (outParam) *outParam = idx;
             return ACT_IR_SELECT_KEY;
           }
-        } else {
-          // Sub-tab 1: 15 phím LED Matrix FFT (3 cột x 5 hàng)
+        }
+      } else {
+        // Sub-tab 1: 15 phím LED Matrix FFT (3 cột x 5 hàng)
+        int row = (y - 53) / 36;
+        if (row >= 0 && row < 5) {
           int col = (x - 4) / 106;
           if (col >= 0 && col < 3) {
-            int idx = 10 + col * 5 + row;
-            if (idx >= 10 && idx < TOTAL_IR_KEYS) {
+            int idx = 12 + col * 5 + row;
+            if (idx >= 12 && idx < TOTAL_IR_KEYS) {
               if (outParam) *outParam = idx;
               return ACT_IR_SELECT_KEY;
             }

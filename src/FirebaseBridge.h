@@ -1,0 +1,425 @@
+#ifndef FIREBASE_BRIDGE_H
+#define FIREBASE_BRIDGE_H
+
+#include "Config.h"
+#include "Device.h"
+#include "Storage.h"
+#include "WebDashboard.h"
+
+// =============================================================================
+// --- FIREBASE REALTIME DB CLOUD BRIDGE (CHẠY TRỰC TIẾP TRÊN ESP32-S3) ---
+// Tách biệt hoàn toàn: Core 0 chỉ chạy mạng HTTPS; Core 1 build JSON & đọc SD/IR
+// =============================================================================
+inline portMUX_TYPE fbMux = portMUX_INITIALIZER_UNLOCKED;
+
+#define FB_CMD_QUEUE_SIZE 4
+inline char fbCmdSlots[FB_CMD_QUEUE_SIZE][640];
+inline int  fbCmdHead = 0;
+inline int  fbCmdTail = 0;
+
+inline String fbOutStatus   = "";
+inline String fbOutWeather  = "";
+inline String fbOutIr       = "";
+inline String fbOutGifs     = "";
+inline String fbOutLogsJson = "";
+
+inline bool fbDirtyStatus  = false;
+inline bool fbDirtyWeather = false;
+inline bool fbDirtyIr      = false;
+inline bool fbDirtyGifs    = false;
+inline bool fbDirtyLogs    = false;
+
+inline volatile unsigned long fbForceFastPollUntilMs = 0;
+
+inline bool fbEnqueueCmd(const char* rawJson) {
+  if (!rawJson || rawJson[0] != '{') return false;
+  bool pushed = false;
+  portENTER_CRITICAL(&fbMux);
+  int nextHead = (fbCmdHead + 1) % FB_CMD_QUEUE_SIZE;
+  if (nextHead != fbCmdTail) {
+    strlcpy(fbCmdSlots[fbCmdHead], rawJson, sizeof(fbCmdSlots[0]));
+    fbCmdHead = nextHead;
+    pushed = true;
+  }
+  portEXIT_CRITICAL(&fbMux);
+  return pushed;
+}
+
+inline bool fbDequeueCmd(char* outBuf, size_t bufSize) {
+  bool has = false;
+  portENTER_CRITICAL(&fbMux);
+  if (fbCmdTail != fbCmdHead) {
+    strlcpy(outBuf, fbCmdSlots[fbCmdTail], bufSize);
+    fbCmdTail = (fbCmdTail + 1) % FB_CMD_QUEUE_SIZE;
+    has = true;
+  }
+  portEXIT_CRITICAL(&fbMux);
+  return has;
+}
+
+inline void firebaseBridgeTask(void* pvParameters) {
+  (void)pvParameters;
+  WiFiClientSecure fbClient;
+  fbClient.setInsecure();
+  fbClient.setTimeout(5);
+
+  HTTPClient fbHttp;
+  fbHttp.setReuse(true);
+  fbHttp.setTimeout(5000);
+
+  String lastCmdId = "";
+  unsigned long lastCmdPollMs = 0;
+  unsigned long lastStatusPushMs = 0;
+
+  // Chờ kết nối WiFi ổn định lúc boot
+  vTaskDelay(pdMS_TO_TICKS(2500));
+
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(80));
+    if (isOtaUpdating || WiFi.status() != WL_CONNECTED) {
+      vTaskDelay(pdMS_TO_TICKS(500));
+      continue;
+    }
+
+    unsigned long now = millis();
+    bool fastWindow = ((long)(fbForceFastPollUntilMs - now) > 0);
+    unsigned long pollInterval = fastWindow ? 450UL : 1400UL;
+
+    // 1. Poll lệnh điều khiển từ Firebase: GET /cmd.json
+    if (now - lastCmdPollMs >= pollInterval) {
+      lastCmdPollMs = now;
+      String cmdUrl = String(FIREBASE_RTDB_BASE) + "/cmd.json";
+      if (fbHttp.begin(fbClient, cmdUrl)) {
+        int code = fbHttp.GET();
+        if (code == HTTP_CODE_OK) {
+          String payload = fbHttp.getString();
+          payload.trim();
+          if (payload.length() > 2 && payload != "null" && payload[0] == '{') {
+            fbHttp.end();
+            // Xóa ngay lệnh trên Firebase để tránh thực thi lặp lại / reboot loop
+            if (fbHttp.begin(fbClient, cmdUrl)) {
+              fbHttp.sendRequest("DELETE");
+              fbHttp.end();
+            }
+
+            JsonDocument cmdDoc;
+            if (!deserializeJson(cmdDoc, payload)) {
+              String idStr = String(cmdDoc["id"] | "");
+              if (idStr.length() == 0 || idStr != lastCmdId) {
+                lastCmdId = idStr;
+                fbEnqueueCmd(payload.c_str());
+                fbForceFastPollUntilMs = millis() + 20000UL;
+                Serial.printf("[FIREBASE] Nhan lenh op=%s (id=%s)\n",
+                              (const char*)(cmdDoc["op"] | "?"), idStr.c_str());
+              }
+            }
+          } else {
+            fbHttp.end();
+          }
+        } else {
+          fbHttp.end();
+        }
+      }
+    }
+
+    // 2. Lấy các gói JSON cần đẩy lên Firebase do Core 1 chuẩn bị
+    String pStatus, pWeather, pIr, pGifs, pLogs;
+    bool pushStatus = false, pushWeather = false, pushIr = false, pushGifs = false, pushLogs = false;
+
+    portENTER_CRITICAL(&fbMux);
+    if (fbOutStatus.length() > 0 && (fbDirtyStatus || (now - lastStatusPushMs >= 10000UL))) {
+      pStatus = fbOutStatus;
+      fbDirtyStatus = false;
+      pushStatus = true;
+    }
+    if (fbDirtyWeather && fbOutWeather.length() > 0) {
+      pWeather = fbOutWeather;
+      fbDirtyWeather = false;
+      pushWeather = true;
+    }
+    if (fbDirtyIr && fbOutIr.length() > 0) {
+      pIr = fbOutIr;
+      fbDirtyIr = false;
+      pushIr = true;
+    }
+    if (fbDirtyGifs && fbOutGifs.length() > 0) {
+      pGifs = fbOutGifs;
+      fbDirtyGifs = false;
+      pushGifs = true;
+    }
+    if (fbDirtyLogs && fbOutLogsJson.length() > 0) {
+      pLogs = fbOutLogsJson;
+      fbDirtyLogs = false;
+      pushLogs = true;
+    }
+    portEXIT_CRITICAL(&fbMux);
+
+    auto putJson = [&](const char* suffix, const String& body) -> bool {
+      String url = String(FIREBASE_RTDB_BASE) + suffix;
+      if (!fbHttp.begin(fbClient, url)) return false;
+      fbHttp.addHeader("Content-Type", "application/json");
+      int c = fbHttp.PUT(body);
+      fbHttp.end();
+      return (c >= 200 && c < 300);
+    };
+
+    if (pushStatus) {
+      if (putJson("/status.json", pStatus)) {
+        lastStatusPushMs = millis();
+      }
+    }
+    if (pushWeather) putJson("/weather.json", pWeather);
+    if (pushIr)      putJson("/ir.json", pIr);
+    if (pushGifs)    putJson("/gifs.json", pGifs);
+    if (pushLogs)    putJson("/logs.json", pLogs);
+  }
+}
+
+// Chạy trên Core 1 (loop) để thực thi lệnh từ Firebase an toàn 100%
+inline void processPendingFirebaseCommands() {
+  char rawBuf[640];
+  while (fbDequeueCmd(rawBuf, sizeof(rawBuf))) {
+    JsonDocument doc;
+    if (deserializeJson(doc, rawBuf)) continue;
+    const char* op = doc["op"] | "";
+    bool needReboot = false;
+
+    if (strcmp(op, "control") == 0) {
+      String fftPwr = doc["fft_power"].is<const char*>() ? String(doc["fft_power"].as<const char*>())
+                    : (doc["fft_power"].is<int>() ? String(doc["fft_power"].as<int>()) : "");
+      applyControlArgs(
+        !doc["lamp"].isNull(), doc["lamp"] | 0,
+        !doc["fan"].isNull(), doc["fan"] | 0,
+        !doc["action"].isNull(), doc["action"] | 0,
+        !doc["fft_power"].isNull() ? &fftPwr : nullptr,
+        !doc["fft_br"].isNull(), doc["fft_br"] | 180,
+        !doc["fft_spd"].isNull(), doc["fft_spd"] | 100,
+        !doc["fft_theme"].isNull(), doc["fft_theme"] | 0
+      );
+    } else if (strcmp(op, "scene") == 0) {
+      applySceneCmd(String(doc["scene"] | ""));
+    } else if (strcmp(op, "sleeptimer") == 0) {
+      setSleepTimerMinutes(constrain((int)(doc["min"] | 0), 0, 180));
+    } else if (strcmp(op, "screen") == 0) {
+      String cmd = doc["cmd"] | "";
+      int val = doc["val"] | 0;
+      needReboot = applyScreenCmd(cmd, val);
+    } else if (strcmp(op, "settings") == 0) {
+      if ((doc["reset"] | 0) != 0) {
+        resetSettingsToDefault();
+      } else {
+        if (!doc["maxDist"].isNull())   settings.radarMaxDistCm   = (uint16_t)constrain((int)doc["maxDist"], 50, 600);
+        if (!doc["offDelay"].isNull())  settings.radarOffDelaySec = (uint16_t)constrain((int)doc["offDelay"], 5, 300);
+        if (!doc["nightBr"].isNull())   settings.nightModeBr      = (uint8_t)constrain((int)doc["nightBr"], 5, 205);
+        if (!doc["eveHour"].isNull())   settings.eveningHour      = (uint8_t)constrain((int)doc["eveHour"], 15, 20);
+        if (!doc["nigHour"].isNull())   settings.nightHour        = (uint8_t)constrain((int)doc["nigHour"], 20, 23);
+        if (!doc["curHour"].isNull())   settings.curfewHour       = (uint8_t)constrain((int)doc["curHour"], 0, 4);
+        if (!doc["wakHour"].isNull())   settings.wakeHour         = (uint8_t)constrain((int)doc["wakHour"], 5, 9);
+        if (!doc["lcdBrAct"].isNull())  settings.lcdBrightActive  = (uint8_t)constrain((int)doc["lcdBrAct"], 30, 255);
+        if (!doc["lcdBrDim"].isNull())  settings.lcdBrightDimmed  = (uint8_t)constrain((int)doc["lcdBrDim"], 5, 150);
+        if (!doc["lcdDimSec"].isNull()) settings.lcdDimTimeoutSec = (uint16_t)constrain((int)doc["lcdDimSec"], 10, 600);
+      }
+      saveSettingsToNVS();
+      if (!screenBlanked) {
+        setBacklight(screenDimmed ? settings.lcdBrightDimmed : settings.lcdBrightActive);
+      }
+      settingsDirtyRedraw = true;
+      resetDashboardCache();
+    } else if (strcmp(op, "slots") == 0) {
+      const char* keys[5] = {"s0", "s1", "s2", "s3", "s4"};
+      for (int i = 0; i < 5; i++) {
+        if (!doc[keys[i]].isNull()) {
+          int v = doc[keys[i]] | 0;
+          if (v >= 1 && v <= 28) dashboardSlots[i] = (uint8_t)v;
+        }
+      }
+      saveButtonSlotsToNVS();
+      resetDashboardCache();
+    } else if (strcmp(op, "location") == 0) {
+      String lat = doc["lat"] | "";
+      String lon = doc["lon"] | "";
+      lat.trim(); lon.trim();
+      if (lat.length() > 0 && lon.length() > 0) {
+        saveLocationConfigToSD(lat, lon);
+        weatherTabDirtyRedraw = true;
+      }
+    } else if (strcmp(op, "ir_action") == 0) {
+      String irOp = doc["op2"] | "";
+      int idx = doc["idx"].isNull() ? -1 : (int)(doc["idx"] | -1);
+      if (irOp == "learn" && idx >= 0 && idx < TOTAL_IR_KEYS) {
+        webIrLearnIndex = (webIrLearnIndex == idx) ? -1 : idx;
+      } else if (irOp == "set" && idx >= 0 && idx < TOTAL_IR_KEYS && !doc["hex"].isNull()) {
+        irKeys[idx].code = (uint32_t)strtoul(doc["hex"] | "0", nullptr, 16);
+        irHasUnsavedChanges = true;
+        editorTabDirtyRedraw = true;
+      } else if (irOp == "clear" && idx >= 0 && idx < TOTAL_IR_KEYS) {
+        irKeys[idx].code = 0;
+        irHasUnsavedChanges = true;
+        editorTabDirtyRedraw = true;
+      } else if (irOp == "test" && idx >= 0 && idx < TOTAL_IR_KEYS) {
+        executeAction(irKeys[idx].actionId);
+        resetDashboardCache();
+      } else if (irOp == "save") {
+        saveIrKeysToNVS();
+        irHasUnsavedChanges = false;
+        webIrLearnIndex = -1;
+        editorTabDirtyRedraw = true;
+      } else if (irOp == "reset") {
+        resetIrKeysToDefault();
+        irHasUnsavedChanges = true;
+        webIrLearnIndex = -1;
+        editorTabDirtyRedraw = true;
+      }
+      firebaseIrDirtyFlag = true;
+    } else if (strcmp(op, "gif_play") == 0) {
+      String clean = sanitizeGifFilename(String(doc["name"] | ""));
+      if (clean.length() > 0 && sdCardMounted) {
+        currentTab = 2;
+        wakeScreen();
+        startSpecificGifPath("/gifs/" + clean);
+      }
+    } else if (strcmp(op, "logs_clear") == 0) {
+      if (sdCardMounted && SD_MMC.exists("/logs/sleep.csv")) {
+        SD_MMC.remove("/logs/sleep.csv");
+      }
+      firebaseLogsDirtyFlag = true;
+    } else if (strcmp(op, "logs_refresh") == 0) {
+      firebaseLogsDirtyFlag = true;
+    }
+
+    String snapNow = buildStatusJson();
+    portENTER_CRITICAL(&fbMux);
+    fbOutStatus = snapNow;
+    fbDirtyStatus = true;
+    portEXIT_CRITICAL(&fbMux);
+    webStatusDirty = true;
+
+    if (needReboot) {
+      delay(250);
+      ESP.restart();
+    }
+  }
+}
+
+// Chạy trên Core 1 để build JSON gửi lên Firebase khi trạng thái thay đổi
+inline void syncFirebaseOutgoingSnapshots() {
+  if (WiFi.status() != WL_CONNECTED || isOtaUpdating) return;
+  unsigned long now = millis();
+  static unsigned long lastCheckMs = 0;
+  if (now - lastCheckMs < 250) return;
+  lastCheckMs = now;
+
+  // 1. Trạng thái tổng thể (Status)
+  static int lastBr = -1, lastFan = -1, lastOcc = -1, lastCd = -99, lastTab = -1;
+  static int lastAuto = -1, lastFftAuto = -1, lastFftThm = -1, lastFftPwr = -1, lastFftOn = -1;
+  static int lastFftBr = -1, lastFftSpd = -1, lastIrIdx = -99;
+  static uint32_t lastIrCode = 0;
+  static bool lastSd = false, statusInit = false;
+  static unsigned long lastHeartPrepMs = 0;
+
+  bool stChanged = !statusInit ||
+    targetBrightness != lastBr || (int)fanState != lastFan ||
+    (int)autoModeEnabled != lastAuto || (int)fftAutoEnabled != lastFftAuto ||
+    (int)radarOccupied != lastOcc || radarCountdownSec != lastCd ||
+    currentTab != lastTab || (int)fftManualBrightness != lastFftBr ||
+    (int)fftSpeedPercent != lastFftSpd || (int)lastFftTelemetry.activeTheme != lastFftThm ||
+    (int)lastFftTelemetry.powerMode != lastFftPwr || (int)lastFftTelemetry.isMatrixOn != lastFftOn ||
+    webIrLearnIndex != lastIrIdx || lastIrAnyCode != lastIrCode ||
+    sdCardMounted != lastSd || (now - lastHeartPrepMs >= 9000UL);
+
+  if (stChanged) {
+    statusInit = true;
+    lastHeartPrepMs = now;
+    lastBr = targetBrightness;
+    lastFan = (int)fanState;
+    lastAuto = (int)autoModeEnabled;
+    lastFftAuto = (int)fftAutoEnabled;
+    lastOcc = (int)radarOccupied;
+    lastCd = radarCountdownSec;
+    lastTab = currentTab;
+    lastFftBr = fftManualBrightness;
+    lastFftSpd = fftSpeedPercent;
+    lastFftThm = lastFftTelemetry.activeTheme;
+    lastFftPwr = lastFftTelemetry.powerMode;
+    lastFftOn = lastFftTelemetry.isMatrixOn;
+    lastIrIdx = webIrLearnIndex;
+    lastIrCode = lastIrAnyCode;
+    lastSd = sdCardMounted;
+
+    String s = buildStatusJson();
+    portENTER_CRITICAL(&fbMux);
+    fbOutStatus = s;
+    fbDirtyStatus = true;
+    portEXIT_CRITICAL(&fbMux);
+  }
+
+  // 2. Thời tiết (Weather)
+  static unsigned long lastWxUpd = 0;
+  static bool wxSyncedOnce = false;
+  WeatherInfo wSnap = getWeatherSnapshot();
+  if (wSnap.valid && (!wxSyncedOnce || wSnap.lastUpdate != lastWxUpd)) {
+    wxSyncedOnce = true;
+    lastWxUpd = wSnap.lastUpdate;
+    String wJson = buildWeatherJson();
+    portENTER_CRITICAL(&fbMux);
+    fbOutWeather = wJson;
+    fbDirtyWeather = true;
+    portEXIT_CRITICAL(&fbMux);
+  }
+
+  // 3. Danh sách 27 phím IR
+  static bool irSyncedOnce = false;
+  static int lastIrLearnSent = -99;
+  static bool lastIrUnsavedSent = false;
+  static uint32_t lastIrAnySent = 0;
+  if (!irSyncedOnce || firebaseIrDirtyFlag ||
+      webIrLearnIndex != lastIrLearnSent ||
+      irHasUnsavedChanges != lastIrUnsavedSent ||
+      lastIrAnyCode != lastIrAnySent) {
+    irSyncedOnce = true;
+    firebaseIrDirtyFlag = false;
+    lastIrLearnSent = webIrLearnIndex;
+    lastIrUnsavedSent = irHasUnsavedChanges;
+    lastIrAnySent = lastIrAnyCode;
+    String irJson = buildIrListJson();
+    portENTER_CRITICAL(&fbMux);
+    fbOutIr = irJson;
+    fbDirtyIr = true;
+    portEXIT_CRITICAL(&fbMux);
+  }
+
+  // 4. Danh sách GIF trên thẻ SD
+  static bool gifsSyncedOnce = false;
+  static bool lastSdForGifs = false;
+  static size_t lastGifCount = 99999;
+  if (!gifsSyncedOnce || sdCardMounted != lastSdForGifs || gifFileList.size() != lastGifCount) {
+    gifsSyncedOnce = true;
+    lastSdForGifs = sdCardMounted;
+    lastGifCount = gifFileList.size();
+    String gJson = buildGifListJson();
+    portENTER_CRITICAL(&fbMux);
+    fbOutGifs = gJson;
+    fbDirtyGifs = true;
+    portEXIT_CRITICAL(&fbMux);
+  }
+
+  // 5. Nhật ký giấc ngủ (/logs/sleep.csv tail 8KB)
+  static bool logsSyncedOnce = false;
+  static unsigned long lastLogStampSeen = 0;
+  if ((sdCardMounted && (!logsSyncedOnce || lastSleepLogMs != lastLogStampSeen)) || firebaseLogsDirtyFlag) {
+    logsSyncedOnce = true;
+    firebaseLogsDirtyFlag = false;
+    lastLogStampSeen = lastSleepLogMs;
+    JsonDocument lDoc;
+    lDoc["updatedAt"] = (uint32_t)time(nullptr);
+    lDoc["csv"] = readSleepLogsTailText(8192);
+    String lJson;
+    serializeJson(lDoc, lJson);
+    portENTER_CRITICAL(&fbMux);
+    fbOutLogsJson = lJson;
+    fbDirtyLogs = true;
+    portEXIT_CRITICAL(&fbMux);
+  }
+}
+
+#endif

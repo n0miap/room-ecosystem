@@ -18,6 +18,14 @@ inline unsigned long lastWsBroadcastMs = 0;
 inline File webUploadFile;
 inline String webUploadPath;
 inline bool webUploadValid = false;
+inline File wwwUploadFile;
+inline String wwwUploadPath;
+inline bool wwwUploadValid = false;
+inline bool otaUploadOk = false;
+inline String otaUploadErr = "";
+inline bool otaRestartPending = false;
+inline volatile bool firebaseIrDirtyFlag = false;
+inline volatile bool firebaseLogsDirtyFlag = false;
 
 static const char WEB_INDEX_HTML[] PROGMEM = R"rawliteral(
 <!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -216,10 +224,10 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
 <!-- TAB 2: REMOTE IR -->
 <div class="pane" id="p2">
   <div class="card">
-    <h2><span>Cài đặt 25 Phím Remote IR</span><span class="pill" id="irLastBadge">Mã vừa bấm: --</span></h2>
+    <h2><span>Cài đặt 27 Phím Remote IR</span><span class="pill" id="irLastBadge">Mã vừa bấm: --</span></h2>
     <div class="row">
-      <button class="b-on" onclick="irOp('save')">Lưu 25 phím vào Flash</button>
-      <button class="b-warn" onclick="if(confirm('Khôi phục 25 phím về mặc định (chưa lưu Flash)?'))irOp('reset')">Mặc định</button>
+      <button class="b-on" onclick="irOp('save')">Lưu 27 phím vào Flash</button>
+      <button class="b-warn" onclick="if(confirm('Khôi phục 27 phím về mặc định (chưa lưu Flash)?'))irOp('reset')">Mặc định</button>
       <a class="btn b-acc" href="/api/ir/export" download="bedlight_ir_backup.json">Xuất .json</a>
       <input type="file" id="irFile" accept=".json,application/json" style="width:200px">
       <button onclick="importIr()">Khôi phục .json</button>
@@ -277,7 +285,8 @@ const ACTIONS = [
   [11,'11. Bật/Tắt Tự động FFT'],[12,'12. FFT Tăng sáng'],[13,'13. FFT Giảm sáng'],[14,'14. FFT Tăng tốc'],
   [15,'15. FFT Giảm tốc'],[16,'16. FFT Chủ đề <'],[17,'17. FFT Chủ đề >'],[18,'18. Chủ đề 0: F1'],
   [19,'19. Chủ đề 1: Lửa'],[20,'20. Chủ đề 2: Mưa'],[21,'21. Chủ đề 3: Sóng'],[22,'22. Chủ đề 4: Nyan'],
-  [23,'23. Chủ đề 5: Bánh kem'],[24,'24. Bật Quạt ON'],[25,'25. FFT Ngủ/Max'],[26,'26. Bật/Tắt Tự động Đèn']
+  [23,'23. Chủ đề 5: Bánh kem'],[24,'24. Bật Quạt ON'],[25,'25. FFT Ngủ/Max'],[26,'26. Bật/Tắt Tự động Đèn'],
+  [27,'27. Màn hình < Trái'],[28,'28. Màn hình Phải >']
 ];
 let cachedRows = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0;
 
@@ -451,7 +460,7 @@ async function saveLoc(){
 async function loadIrList(){
   const r = await fetch('/api/ir/list'); const d = await r.json();
   $('irStatusMsg').textContent = d.learnIdx>=0 ? `>>> ĐANG CHỜ BẤM REMOTE CHO PHÍM #${d.learnIdx+1} <<<` :
-    (d.unsaved ? '* CÓ THAY ĐỔI CHƯA LƯU FLASH! Nhớ bấm [Lưu 24 phím vào Flash].' : 'Sẵn sàng. Bấm [Học] hoặc sửa mã HEX rồi bấm [Lưu].');
+    (d.unsaved ? '* CÓ THAY ĐỔI CHƯA LƯU FLASH! Nhớ bấm [Lưu 27 phím vào Flash].' : 'Sẵn sàng. Bấm [Học] hoặc sửa mã HEX rồi bấm [Lưu].');
   $('irStatusMsg').style.color = (d.learnIdx>=0||d.unsaved) ? 'var(--warn)' : 'var(--mut)';
   $('irList').innerHTML = d.keys.map(k=>`<div class="ir-row"><b>${k.label}</b><input id="irh${k.index}" type="text" value="${k.codeHex}" onchange="irSet(${k.index},this.value)"><button class="${d.learnIdx===k.index?'b-warn':'b-acc'}" onclick="irOp('learn',${k.index})">${d.learnIdx===k.index?'Hủy học':'Học'}</button><button onclick="irOp('test',${k.index})">Thử</button><button class="b-off" onclick="irOp('clear',${k.index})">Xóa</button></div>`).join('');
 }
@@ -460,7 +469,7 @@ async function irSet(idx, hex){ await postForm('/api/ir/action', {op:'set',idx,h
 async function importIr(){
   const f = $('irFile').files[0]; if(!f){alert('Chọn tệp JSON sao lưu IR!');return;}
   const r = await fetch('/api/ir/import',{method:'POST',headers:{'Content-Type':'application/json'},body:await f.text()});
-  $('irStatusMsg').textContent = r.ok ? 'Đã khôi phục và lưu 24 phím IR vào Flash!' : 'Tệp JSON không hợp lệ!';
+  $('irStatusMsg').textContent = r.ok ? 'Đã khôi phục và lưu 27 phím IR vào Flash!' : 'Tệp JSON không hợp lệ!';
   loadIrList();
 }
 
@@ -610,6 +619,7 @@ inline String buildStatusJson() {
 
   JsonDocument doc;
   doc["time"] = tBuf;
+  doc["epoch"] = (uint32_t)time(nullptr);
   doc["ip"] = WiFi.localIP().toString();
   doc["host"] = OTA_HOSTNAME;
   doc["uptimeSec"] = (uint32_t)(millis() / 1000UL);
@@ -673,7 +683,7 @@ inline void handleWebStatus() {
   webServer.send(200, "application/json", buildStatusJson());
 }
 
-inline void handleWebWeather() {
+inline String buildWeatherJson() {
   WeatherInfo w = getWeatherSnapshot();
   JsonDocument doc;
   doc["valid"] = w.valid;
@@ -708,7 +718,11 @@ inline void handleWebWeather() {
 
   String out;
   serializeJson(doc, out);
-  webServer.send(200, "application/json", out);
+  return out;
+}
+
+inline void handleWebWeather() {
+  webServer.send(200, "application/json", buildWeatherJson());
 }
 
 inline void applyControlArgs(bool hasLamp, int lampVal, bool hasFan, int fanVal,
@@ -917,7 +931,7 @@ inline void handleWebSlots() {
   for (int i = 0; i < 5; i++) {
     if (webServer.hasArg(keys[i])) {
       int v = webServer.arg(keys[i]).toInt();
-      if (v >= 1 && v <= 26) dashboardSlots[i] = (uint8_t)v;
+      if (v >= 1 && v <= 28) dashboardSlots[i] = (uint8_t)v;
     }
   }
   saveButtonSlotsToNVS();
@@ -925,7 +939,7 @@ inline void handleWebSlots() {
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
-inline void handleWebIrList() {
+inline String buildIrListJson() {
   JsonDocument doc;
   doc["unsaved"] = irHasUnsavedChanges;
   doc["learnIdx"] = webIrLearnIndex;
@@ -945,7 +959,11 @@ inline void handleWebIrList() {
   }
   String out;
   serializeJson(doc, out);
-  webServer.send(200, "application/json", out);
+  return out;
+}
+
+inline void handleWebIrList() {
+  webServer.send(200, "application/json", buildIrListJson());
 }
 
 inline void handleWebIrAction() {
@@ -979,10 +997,11 @@ inline void handleWebIrAction() {
     webServer.send(400, "text/plain", "Bad IR op");
     return;
   }
+  firebaseIrDirtyFlag = true;
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
-inline void handleWebGifList() {
+inline String buildGifListJson() {
   JsonDocument doc;
   doc["mounted"] = sdCardMounted;
   JsonArray arr = doc["files"].to<JsonArray>();
@@ -1011,7 +1030,11 @@ inline void handleWebGifList() {
   }
   String out;
   serializeJson(doc, out);
-  webServer.send(200, "application/json", out);
+  return out;
+}
+
+inline void handleWebGifList() {
+  webServer.send(200, "application/json", buildGifListJson());
 }
 
 inline void handleWebGifRaw() {
@@ -1097,26 +1120,15 @@ inline void handleWebGifPlay() {
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
-inline void handleWebLogs() {
+inline String readSleepLogsTailText(size_t maxTail = 24576) {
   const char* header = "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn\n";
   if (!sdCardMounted || !SD_MMC.exists("/logs/sleep.csv")) {
-    webServer.send(200, "text/csv", header);
-    return;
+    return String(header);
   }
   File f = SD_MMC.open("/logs/sleep.csv", FILE_READ);
-  if (!f) {
-    webServer.send(200, "text/csv", header);
-    return;
-  }
-  if (webServer.hasArg("download")) {
-    webServer.sendHeader("Content-Disposition", "attachment; filename=sleep.csv");
-    webServer.streamFile(f, "text/csv");
-    f.close();
-    return;
-  }
+  if (!f) return String(header);
 
   size_t sz = f.size();
-  const size_t maxTail = 24576;
   String out;
   if (sz > maxTail) {
     f.seek(sz - maxTail);
@@ -1132,14 +1144,52 @@ inline void handleWebLogs() {
     out += chunk;
   }
   f.close();
-  webServer.send(200, "text/csv", out);
+  return out;
+}
+
+inline void handleWebLogs() {
+  const char* header = "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn\n";
+  if (!sdCardMounted || !SD_MMC.exists("/logs/sleep.csv")) {
+    webServer.send(200, "text/csv", header);
+    return;
+  }
+  if (webServer.hasArg("download")) {
+    File f = SD_MMC.open("/logs/sleep.csv", FILE_READ);
+    if (!f) {
+      webServer.send(200, "text/csv", header);
+      return;
+    }
+    webServer.sendHeader("Content-Disposition", "attachment; filename=sleep.csv");
+    webServer.streamFile(f, "text/csv");
+    f.close();
+    return;
+  }
+  webServer.send(200, "text/csv", readSleepLogsTailText(24576));
 }
 
 inline void handleWebLogsClear() {
   if (sdCardMounted && SD_MMC.exists("/logs/sleep.csv")) {
     SD_MMC.remove("/logs/sleep.csv");
   }
+  firebaseLogsDirtyFlag = true;
   webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void saveLocationConfigToSD(const String& lat, const String& lon) {
+  netCfg.weatherLat = lat;
+  netCfg.weatherLon = lon;
+  if (sdCardMounted) {
+    File wf = SD_MMC.open("/config.txt", FILE_WRITE);
+    if (wf) {
+      wf.println("# Cau hinh WiFi va Toa do Thoi tiet Open-Meteo");
+      wf.printf("ssid=%s\n", netCfg.wifiSsid.c_str());
+      wf.printf("pass=%s\n", netCfg.wifiPass.c_str());
+      wf.printf("lat=%s\n", netCfg.weatherLat.c_str());
+      wf.printf("lon=%s\n", netCfg.weatherLon.c_str());
+      wf.close();
+    }
+  }
+  weatherForceRefresh = true;
 }
 
 inline void handleWebLocation() {
@@ -1155,21 +1205,7 @@ inline void handleWebLocation() {
     webServer.send(400, "text/plain", "Empty lat/lon");
     return;
   }
-  netCfg.weatherLat = lat;
-  netCfg.weatherLon = lon;
-
-  if (sdCardMounted) {
-    File wf = SD_MMC.open("/config.txt", FILE_WRITE);
-    if (wf) {
-      wf.println("# Cau hinh WiFi va Toa do Thoi tiet Open-Meteo");
-      wf.printf("ssid=%s\n", netCfg.wifiSsid.c_str());
-      wf.printf("pass=%s\n", netCfg.wifiPass.c_str());
-      wf.printf("lat=%s\n", netCfg.weatherLat.c_str());
-      wf.printf("lon=%s\n", netCfg.weatherLon.c_str());
-      wf.close();
-    }
-  }
-  weatherForceRefresh = true;
+  saveLocationConfigToSD(lat, lon);
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
@@ -1222,6 +1258,7 @@ inline void handleWebIrImport() {
   irHasUnsavedChanges = false;
   webIrLearnIndex = -1;
   editorTabDirtyRedraw = true;
+  firebaseIrDirtyFlag = true;
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
@@ -1305,10 +1342,157 @@ inline void broadcastWebStatus() {
   }
 }
 
+inline String sanitizeWwwRelPath(String rawPath) {
+  rawPath.trim();
+  rawPath.replace('\\', '/');
+  while (rawPath.startsWith("/")) rawPath = rawPath.substring(1);
+  if (rawPath.length() == 0 || rawPath.length() > 96) return "";
+  if (rawPath.indexOf("..") >= 0) return "";
+  for (size_t i = 0; i < rawPath.length(); i++) {
+    char c = rawPath[i];
+    if (!isalnum((unsigned char)c) && c != '.' && c != '_' && c != '-' && c != '/') {
+      return "";
+    }
+  }
+  return rawPath;
+}
+
+inline void ensureParentDirsOnSD(const String& fullPath) {
+  int pos = 1;
+  while (true) {
+    int slash = fullPath.indexOf('/', pos);
+    if (slash < 0) break;
+    String sub = fullPath.substring(0, slash);
+    if (sub.length() > 0 && !SD_MMC.exists(sub)) {
+      SD_MMC.mkdir(sub);
+    }
+    pos = slash + 1;
+  }
+}
+
+inline String getMimeType(const String& path) {
+  String p = path;
+  p.toLowerCase();
+  if (p.endsWith(".html") || p.endsWith(".htm")) return "text/html; charset=utf-8";
+  if (p.endsWith(".js") || p.endsWith(".mjs"))  return "application/javascript; charset=utf-8";
+  if (p.endsWith(".css"))  return "text/css; charset=utf-8";
+  if (p.endsWith(".json")) return "application/json; charset=utf-8";
+  if (p.endsWith(".png"))  return "image/png";
+  if (p.endsWith(".jpg") || p.endsWith(".jpeg")) return "image/jpeg";
+  if (p.endsWith(".svg"))  return "image/svg+xml";
+  if (p.endsWith(".ico"))  return "image/x-icon";
+  if (p.endsWith(".csv"))  return "text/csv; charset=utf-8";
+  if (p.endsWith(".txt"))  return "text/plain; charset=utf-8";
+  return "application/octet-stream";
+}
+
+inline bool serveStaticFromSD(String uriPath) {
+  if (!sdCardMounted) return false;
+  int qIdx = uriPath.indexOf('?');
+  if (qIdx >= 0) uriPath = uriPath.substring(0, qIdx);
+  if (uriPath.indexOf("..") >= 0) return false;
+  if (uriPath == "/" || uriPath.length() == 0) uriPath = "/index.html";
+  if (!uriPath.startsWith("/")) uriPath = "/" + uriPath;
+
+  String sdPath = "/www" + uriPath;
+  if (!SD_MMC.exists(sdPath)) return false;
+
+  File f = SD_MMC.open(sdPath, FILE_READ);
+  if (!f || f.isDirectory()) {
+    if (f) f.close();
+    return false;
+  }
+
+  String mime = getMimeType(sdPath);
+  if (sdPath.endsWith(".html") || sdPath.endsWith("sw.js") || sdPath.endsWith(".js")) {
+    webServer.sendHeader("Cache-Control", "no-cache");
+  } else {
+    webServer.sendHeader("Cache-Control", "public, max-age=3600");
+  }
+  webServer.streamFile(f, mime);
+  f.close();
+  return true;
+}
+
+inline void handleWebWwwUploadData() {
+  HTTPUpload& upload = webServer.upload();
+  if (upload.status == UPLOAD_FILE_START) {
+    wwwUploadValid = false;
+    if (!sdCardMounted) return;
+    stopGifPlayer();
+    String rel = webServer.hasArg("path") ? sanitizeWwwRelPath(webServer.arg("path")) : sanitizeWwwRelPath(upload.filename);
+    if (rel.length() == 0) return;
+    wwwUploadPath = "/www/" + rel;
+    ensureParentDirsOnSD(wwwUploadPath);
+    wwwUploadFile = SD_MMC.open(wwwUploadPath, FILE_WRITE);
+    wwwUploadValid = (bool)wwwUploadFile;
+    if (wwwUploadValid) {
+      Serial.printf("[WWW] Upload SD bat dau: %s\n", wwwUploadPath.c_str());
+    }
+  } else if (upload.status == UPLOAD_FILE_WRITE) {
+    if (wwwUploadValid && wwwUploadFile) {
+      wwwUploadFile.write(upload.buf, upload.currentSize);
+      esp_task_wdt_reset();
+    }
+  } else if (upload.status == UPLOAD_FILE_END || upload.status == UPLOAD_FILE_ABORTED) {
+    if (wwwUploadFile) {
+      wwwUploadFile.close();
+      Serial.printf("[WWW] Upload SD xong: %s (%u bytes)\n", wwwUploadPath.c_str(), (unsigned int)upload.totalSize);
+    }
+  }
+}
+
+inline void handleWebOtaUploadData() {
+  HTTPUpload& upload = webServer.upload();
+  if (upload.status == UPLOAD_FILE_START) {
+    otaUploadOk = false;
+    otaUploadErr = "";
+    otaRestartPending = false;
+    stopGifPlayer();
+    isOtaUpdating = true;
+    WiFi.setSleep(false);
+    wakeScreen();
+    Serial.printf("[WEB OTA] Bat dau nap: %s\n", upload.filename.c_str());
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+      otaUploadErr = Update.errorString();
+      isOtaUpdating = false;
+    }
+  } else if (upload.status == UPLOAD_FILE_WRITE) {
+    if (otaUploadErr.length() == 0) {
+      if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
+        otaUploadErr = Update.errorString();
+      }
+      esp_task_wdt_reset();
+    }
+  } else if (upload.status == UPLOAD_FILE_END) {
+    if (otaUploadErr.length() == 0) {
+      if (Update.end(true)) {
+        otaUploadOk = true;
+        otaRestartPending = true;
+        Serial.printf("[WEB OTA] Thanh cong (%u bytes)!\n", (unsigned int)upload.totalSize);
+      } else {
+        otaUploadErr = Update.errorString();
+      }
+    }
+    if (!otaUploadOk) isOtaUpdating = false;
+  } else if (upload.status == UPLOAD_FILE_ABORTED) {
+    Update.abort();
+    otaUploadErr = "Upload aborted";
+    isOtaUpdating = false;
+  }
+}
+
 inline void initWebDashboard() {
   if (webServerStarted) return;
 
+  webServer.enableCORS(true);
+
   webServer.on("/", HTTP_GET, []() {
+    if (!serveStaticFromSD("/index.html")) {
+      webServer.send_P(200, "text/html; charset=utf-8", WEB_INDEX_HTML);
+    }
+  });
+  webServer.on("/lite", HTTP_GET, []() {
     webServer.send_P(200, "text/html; charset=utf-8", WEB_INDEX_HTML);
   });
   webServer.on("/api/status", HTTP_GET, handleWebStatus);
@@ -1333,6 +1517,35 @@ inline void initWebDashboard() {
   webServer.on("/api/location", HTTP_POST, handleWebLocation);
   webServer.on("/api/ir/export", HTTP_GET, handleWebIrExport);
   webServer.on("/api/ir/import", HTTP_POST, handleWebIrImport);
+  webServer.on("/api/www/upload", HTTP_POST, []() {
+    if (wwwUploadValid) {
+      String res = "{\"ok\":true,\"path\":\"" + wwwUploadPath + "\"}";
+      webServer.send(200, "application/json", res);
+    } else {
+      webServer.send(400, "application/json", "{\"ok\":false,\"error\":\"SD upload failed\"}");
+    }
+  }, handleWebWwwUploadData);
+  webServer.on("/api/ota/firmware", HTTP_POST, []() {
+    if (otaUploadOk) {
+      webServer.send(200, "application/json", "{\"ok\":true,\"message\":\"OTA Thanh cong! Dang khoi dong lai ESP32...\"}");
+      delay(300);
+      ESP.restart();
+    } else {
+      String msg = otaUploadErr.length() ? otaUploadErr : "OTA failed";
+      webServer.send(500, "application/json", "{\"ok\":false,\"error\":\"" + msg + "\"}");
+    }
+  }, handleWebOtaUploadData);
+
+  webServer.onNotFound([]() {
+    if (webServer.method() == HTTP_OPTIONS) {
+      webServer.send(204);
+      return;
+    }
+    if (webServer.method() == HTTP_GET && serveStaticFromSD(webServer.uri())) {
+      return;
+    }
+    webServer.send(404, "text/plain", "Not found");
+  });
 
   MDNS.addService("http", "tcp", 80);
   webServer.begin();

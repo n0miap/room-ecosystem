@@ -3,6 +3,7 @@
 #include "Storage.h"
 #include "Device.h"
 #include "WebDashboard.h"
+#include "FirebaseBridge.h"
 #include <esp_task_wdt.h>
 
 bool curfewExecuted = false;
@@ -10,7 +11,6 @@ unsigned long lastTouchProcessed = 0;
 unsigned long lastIrProcessed = 0;
 unsigned long rstHoldStartMs = 0;
 uint8_t lastRstHoldPct = 0;
-bool isOtaUpdating = false;
 bool otaInitialized = false;
 
 // Callback nhận Telemetry ESP-NOW từ ESP32-S3 FFT
@@ -267,6 +267,16 @@ void setup() {
     0
   );
 
+  xTaskCreatePinnedToCore(
+    firebaseBridgeTask,
+    "FbBridge",
+    10240,
+    NULL,
+    1,
+    NULL,
+    0
+  );
+
   updateRgbIndicator();
   delay(400);
   resetDashboardCache();
@@ -296,6 +306,8 @@ void loop() {
       webSocket.loop();
       broadcastWebStatus();
     }
+    processPendingFirebaseCommands();
+    syncFirebaseOutgoingSnapshots();
   }
 
   struct tm timeinfo;
@@ -640,14 +652,14 @@ void loop() {
 
             case ACT_IR_SUBTAB_BEDLIGHT:
               irSubTab = 0;
-              if (selectedIrKeyIndex >= 10) selectedIrKeyIndex = 0;
+              if (selectedIrKeyIndex >= 12) selectedIrKeyIndex = 0;
               editorTabDirtyRedraw = true;
               drawRemoteSetupTab();
               break;
 
             case ACT_IR_SUBTAB_FFT:
               irSubTab = 1;
-              if (selectedIrKeyIndex < 10) selectedIrKeyIndex = 10;
+              if (selectedIrKeyIndex < 12) selectedIrKeyIndex = 12;
               editorTabDirtyRedraw = true;
               drawRemoteSetupTab();
               break;
@@ -688,7 +700,7 @@ void loop() {
             case ACT_IR_SELECT_KEY:
               if (param >= 0 && param < TOTAL_IR_KEYS) {
                 selectedIrKeyIndex = param;
-                irSubTab = (param < 10) ? 0 : 1;
+                irSubTab = (param < 12) ? 0 : 1;
                 editorTabDirtyRedraw = true;
                 drawRemoteSetupTab();
               }
@@ -775,9 +787,9 @@ void loop() {
 
         // Tự động chuyển con trỏ sang phím tiếp theo trong cùng Sub-tab để học liên tục cực nhanh
         if (irSubTab == 0) {
-          selectedIrKeyIndex = (selectedIrKeyIndex < 9) ? (selectedIrKeyIndex + 1) : 0;
+          selectedIrKeyIndex = (selectedIrKeyIndex < 11) ? (selectedIrKeyIndex + 1) : 0;
         } else {
-          selectedIrKeyIndex = (selectedIrKeyIndex < 24) ? (selectedIrKeyIndex + 1) : 10;
+          selectedIrKeyIndex = (selectedIrKeyIndex < TOTAL_IR_KEYS - 1) ? (selectedIrKeyIndex + 1) : 12;
         }
         editorTabDirtyRedraw = true;
         drawRemoteSetupTab();
