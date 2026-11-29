@@ -235,23 +235,59 @@ inline void adjustSettingRow(int row, int dir) {
 }
 
 // =============================================================================
-// --- 4. HÀM TÍNH BÙ GAMMA (8-BIT 0..255 -> 10-BIT 18..1023) ---
+// --- 4. HÀM TÍNH BÙ GAMMA CHUẨN CIE 1931 L* (8-BIT 0..255 -> 10-BIT 18..1023) ---
 // =============================================================================
+inline float cieLstarToLuminance(float p255) {
+  float c = constrain(p255, 0.0f, (float)MAX_BRIGHTNESS);
+  float L = (c * 100.0f) / (float)MAX_BRIGHTNESS;
+  if (L <= 8.0f) return L / 903.3f;
+  float f = (L + 16.0f) / 116.0f;
+  return f * f * f;
+}
+
+inline int ciePerceptualToDuty10(float p255) {
+  if (p255 <= 0.0f) return 0;
+  if (p255 >= (float)MAX_BRIGHTNESS) return PWM_MAX_DUTY;
+  float y = cieLstarToLuminance(p255);
+  int span = PWM_MAX_DUTY - PWM_MIN_DUTY;
+  int duty = PWM_MIN_DUTY + (int)roundf(y * (float)span);
+  return constrain(duty, PWM_MIN_DUTY, PWM_MAX_DUTY);
+}
+
+inline const uint16_t* getCieDutyLut() {
+  static uint16_t lut[256];
+  static bool ready = false;
+  if (!ready) {
+    lut[0] = 0;
+    for (int i = 1; i <= MAX_BRIGHTNESS; i++) {
+      lut[i] = (uint16_t)ciePerceptualToDuty10((float)i);
+    }
+    ready = true;
+  }
+  return lut;
+}
+
 inline int logicalToGammaDuty(int br255) {
   if (br255 <= 0) return 0;
   if (br255 >= MAX_BRIGHTNESS) return PWM_MAX_DUTY;
-  float norm = (float)br255 / (float)MAX_BRIGHTNESS;
-  int span = PWM_MAX_DUTY - PWM_MIN_DUTY;
-  int duty = PWM_MIN_DUTY + (int)roundf(powf(norm, GAMMA_VALUE) * (float)span);
-  return constrain(duty, PWM_MIN_DUTY, PWM_MAX_DUTY);
+  return (int)getCieDutyLut()[br255];
 }
 
 inline int gammaDutyToLogical(int duty10) {
   if (duty10 <= 0) return 0;
   if (duty10 <= PWM_MIN_DUTY) return 1;
   if (duty10 >= PWM_MAX_DUTY) return MAX_BRIGHTNESS;
-  float norm = (float)(duty10 - PWM_MIN_DUTY) / (float)(PWM_MAX_DUTY - PWM_MIN_DUTY);
-  return constrain((int)roundf(powf(norm, 1.0f / GAMMA_VALUE) * (float)MAX_BRIGHTNESS), 1, MAX_BRIGHTNESS);
+  const uint16_t* lut = getCieDutyLut();
+  int lo = 1, hi = MAX_BRIGHTNESS;
+  while (lo < hi) {
+    int mid = (lo + hi + 1) >> 1;
+    if ((int)lut[mid] <= duty10) lo = mid;
+    else hi = mid - 1;
+  }
+  if (lo < MAX_BRIGHTNESS && abs((int)lut[lo + 1] - duty10) < abs(duty10 - (int)lut[lo])) {
+    return lo + 1;
+  }
+  return lo;
 }
 
 // =============================================================================
@@ -511,28 +547,50 @@ inline void changeBrightness(int amount) {
   setTargetBrightness(newBr, true);
 }
 
+inline float currentPerceptualBr = 0.0f;
+
 inline void updateLightFade() {
-  if (currentPwmDuty != targetPwmDuty) {
-    unsigned long now = millis();
-    if (now - lastFadeTime >= FADE_INTERVAL_MS) {
-      lastFadeTime = now;
-      int diff = abs(targetPwmDuty - currentPwmDuty);
-      int step = (diff > 30) ? max(1, diff / 35) : 1;
+  static bool fadeActive = false;
+  float targetF = (float)targetBrightness;
 
-      if (targetPwmDuty > currentPwmDuty) {
-        currentPwmDuty = min(currentPwmDuty + step, targetPwmDuty);
-      } else {
-        currentPwmDuty = max(currentPwmDuty - step, targetPwmDuty);
-      }
+  if (currentPwmDuty == targetPwmDuty && fabsf(currentPerceptualBr - targetF) <= 0.15f) {
+    fadeActive = false;
+    return;
+  }
 
+  unsigned long now = millis();
+  if (!fadeActive) {
+    currentPerceptualBr = (currentPwmDuty <= 0) ? 0.0f : (float)gammaDutyToLogical(currentPwmDuty);
+    fadeActive = true;
+    lastFadeTime = now;
+  }
+
+  if (now - lastFadeTime >= FADE_INTERVAL_MS) {
+    float dtSec = constrain((float)(now - lastFadeTime) / 1000.0f, 0.004f, 0.040f);
+    lastFadeTime = now;
+
+    // Fade trực tiếp trong không gian cảm nhận CIE 1931 L* -> mắt người thấy mượt đều từ 1%..100%
+    float diff = targetF - currentPerceptualBr;
+    float alpha = 1.0f - expf(-dtSec / 0.16f);
+    float step = diff * alpha;
+    float minStep = 35.0f * dtSec;
+    if (fabsf(step) < minStep) step = copysignf(minStep, diff);
+
+    if (fabsf(step) >= fabsf(diff) || fabsf(diff - step) <= 0.15f) {
+      currentPerceptualBr = targetF;
+      currentPwmDuty = targetPwmDuty;
       ledcWrite(PWM_CHANNEL, currentPwmDuty);
-      currentBrightness = (currentPwmDuty == targetPwmDuty)
-                          ? targetBrightness
-                          : gammaDutyToLogical(currentPwmDuty);
-
-      if (currentPwmDuty == targetPwmDuty) {
-        updateRgbIndicator();
+      currentBrightness = targetBrightness;
+      fadeActive = false;
+      updateRgbIndicator();
+    } else {
+      currentPerceptualBr += step;
+      int nextDuty = ciePerceptualToDuty10(currentPerceptualBr);
+      if (nextDuty != currentPwmDuty) {
+        currentPwmDuty = nextDuty;
+        ledcWrite(PWM_CHANNEL, currentPwmDuty);
       }
+      currentBrightness = constrain((int)roundf(currentPerceptualBr), 0, MAX_BRIGHTNESS);
     }
   }
 }

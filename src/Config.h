@@ -71,7 +71,7 @@ inline const char* pass = "apua2007";
 #define PWM_RESOLUTION      10     // 10-bit (0..1023): Hợp lệ ở 24kHz trên ESP32-S3
 #define PWM_MAX_DUTY        1023
 #define PWM_MIN_DUTY        18     // Mức sàn (~730ns) đủ nạp tụ Gate IRLB3034 ở 24kHz
-#define GAMMA_VALUE         1.85f  // Đường cong dịu cho LED dây qua MOSFET 3.3V
+#define GAMMA_VALUE         1.85f  // Tham chiếu; chuyển đổi thực tế dùng đường cong chuẩn CIE 1931 L* LUT 10-bit
 
 // Mức độ sáng logic hiển thị & điều khiển (0..255)
 #define MAX_BRIGHTNESS      255
