@@ -593,7 +593,7 @@ inline void clearHealthLogsAll() {
     SD_MMC.remove("/logs/health.csv");
   }
   firebaseHealthDirtyFlag = true;
-  healthTabDirtyRedraw = true;
+  healthTabDataDirty = true;
 }
 
 // =============================================================================

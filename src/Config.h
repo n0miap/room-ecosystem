@@ -210,6 +210,7 @@ inline int healthSdTail = 0;
 inline SemaphoreHandle_t healthMutex = nullptr;
 inline volatile bool firebaseHealthDirtyFlag = false;
 inline volatile bool healthTabDirtyRedraw = true;
+inline volatile bool healthTabDataDirty = true;
 
 inline const char* getResetReasonName(uint8_t r) {
   switch (r) {
@@ -266,7 +267,7 @@ inline void appendHealthEvent(const char* dev, const char* lvl, const char* msg)
     pushIntoBuffers();
   }
   firebaseHealthDirtyFlag = true;
-  healthTabDirtyRedraw = true;
+  healthTabDataDirty = true;
   Serial.printf("[HEALTH][%s][%s] %s\n", e.dev, e.lvl, e.msg);
 }
 

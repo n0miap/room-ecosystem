@@ -1600,15 +1600,66 @@ inline void drawWeatherForecastTab(const WeatherInfo& w) {
 }
 
 // -----------------------------------------------------------------------------
-// VẼ TAB 6: GIÁM SÁT SỨC KHỎE, NGUỒN & NHẬT KÝ SỰ CỐ 2 ESP32
+// VẼ TAB 6: GIÁM SÁT SỨC KHỎE, NGUỒN & NHẬT KÝ SỰ CỐ 2 ESP32 (ZERO-FLICKER)
 // -----------------------------------------------------------------------------
 inline void drawHealthMonitorTab() {
   const uint16_t topBg  = lcd.color565(14, 20, 32);
   const uint16_t cardBg = lcd.color565(18, 22, 28);
   const uint16_t border = lcd.color565(60, 70, 85);
 
+  static LGFX_Sprite rowSpr(&lcd);
+  static bool sprReady = false;
+  if (!sprReady) {
+    rowSpr.setColorDepth(16);
+    sprReady = rowSpr.createSprite(304, 15);
+  }
+
+  static char prevBed[5][44] = {};
+  static uint16_t prevBedCol[5] = {};
+  static char prevFftTitle[28] = {};
+  static uint16_t prevFftTitleCol = 0;
+  static char prevFft[5][44] = {};
+  static uint16_t prevFftCol[5] = {};
+  static char prevLog[5][72] = {};
+  static uint16_t prevLogCol[5] = {};
+
+  bool full = healthTabDirtyRedraw;
+  healthTabDirtyRedraw = false;
+  healthTabDataDirty = false;
+
+  auto drawRowFast = [&](int x, int y, int w, const char* txt, uint16_t col, char* cacheTxt, size_t cacheSz, uint16_t& cacheCol) {
+    if (!full && cacheCol == col && strcmp(cacheTxt, txt) == 0) return;
+    strlcpy(cacheTxt, txt, cacheSz);
+    cacheCol = col;
+    if (sprReady) {
+      rowSpr.fillSprite(cardBg);
+      if (vnFontReady) {
+        rowSpr.setFont(&vnFont);
+        rowSpr.setTextSize(1);
+      } else {
+        rowSpr.setFont(&lgfx::fonts::Font0);
+        rowSpr.setTextSize(1);
+      }
+      rowSpr.setTextColor(col, cardBg);
+      rowSpr.drawString(txt, 0, 0);
+      lcd.setClipRect(x, y, w, 15);
+      rowSpr.pushSprite(x, y);
+      lcd.clearClipRect();
+    } else {
+      lcd.fillRect(x, y, w, 15, cardBg);
+      useVnFont();
+      lcd.setTextColor(col, cardBg);
+      lcd.drawString(txt, x, y);
+    }
+  };
+
   lcd.startWrite();
-  if (healthTabDirtyRedraw) {
+  if (full) {
+    memset(prevBed, 0, sizeof(prevBed));
+    memset(prevFftTitle, 0, sizeof(prevFftTitle));
+    memset(prevFft, 0, sizeof(prevFft));
+    memset(prevLog, 0, sizeof(prevLog));
+
     lcd.fillScreen(TFT_BLACK);
     lcd.fillRect(0, 0, 320, 30, topBg);
     lcd.drawFastHLine(0, 30, 320, TFT_CYAN);
@@ -1633,75 +1684,63 @@ inline void drawHealthMonitorTab() {
     lcd.drawRoundRect(162, 34, 154, 96, 5, border);
     lcd.fillRoundRect(4, 134, 312, 102, 5, cardBg);
     lcd.drawRoundRect(4, 134, 312, 102, 5, border);
-    healthTabDirtyRedraw = false;
+
+    // Tiêu đề tĩnh chỉ vẽ 1 lần
+    lcd.setTextColor(TFT_CYAN, cardBg);
+    lcd.drawString("1. BEDLIGHT (CHÍNH)", 10, 38);
+    lcd.setTextColor(TFT_YELLOW, cardBg);
+    lcd.drawString("NHẬT KÝ SỰ CỐ / REBOOT (2 ESP32):", 10, 138);
   }
 
-  // --- CARD TRÁI: BEDLIGHT ---
-  lcd.fillRect(6, 36, 150, 92, cardBg);
-  useVnFont();
-  lcd.setTextColor(TFT_CYAN, cardBg);
-  lcd.drawString("1. BEDLIGHT (CHÍNH)", 10, 38);
-
-  bool bedCrash = isCrashResetCode(bedResetReason);
+  // --- CARD TRÁI: BEDLIGHT (cập nhật từng dòng không xóa nền) ---
   char bBuf[44];
+  bool bedCrash = isCrashResetCode(bedResetReason);
   snprintf(bBuf, sizeof(bBuf), "Boot #%lu | %s", (unsigned long)bedBootCount, getResetReasonName(bedResetReason));
-  lcd.setTextColor(bedCrash ? TFT_RED : TFT_GREEN, cardBg);
-  lcd.drawString(bBuf, 10, 53);
+  drawRowFast(10, 53, 144, bBuf, bedCrash ? TFT_RED : TFT_GREEN, prevBed[0], sizeof(prevBed[0]), prevBedCol[0]);
 
   uint32_t bedUp = (uint32_t)(millis() / 1000UL);
   snprintf(bBuf, sizeof(bBuf), "Up: %lug%lup | %.1fC", (unsigned long)(bedUp / 3600), (unsigned long)((bedUp % 3600) / 60), temperatureRead());
-  lcd.setTextColor(TFT_WHITE, cardBg);
-  lcd.drawString(bBuf, 10, 68);
+  drawRowFast(10, 68, 144, bBuf, TFT_WHITE, prevBed[1], sizeof(prevBed[1]), prevBedCol[1]);
 
   snprintf(bBuf, sizeof(bBuf), "RAM: %u/%u KB", (unsigned int)(ESP.getFreeHeap() / 1024U), (unsigned int)(ESP.getMinFreeHeap() / 1024U));
-  lcd.setTextColor(lcd.color565(175, 200, 225), cardBg);
-  lcd.drawString(bBuf, 10, 83);
+  drawRowFast(10, 83, 144, bBuf, lcd.color565(175, 200, 225), prevBed[2], sizeof(prevBed[2]), prevBedCol[2]);
 
   snprintf(bBuf, sizeof(bBuf), "WF:%ddBm | Drop:%u/%u", WiFi.RSSI(), bedWifiDrops, bedFbFails);
-  lcd.setTextColor(lcd.color565(140, 165, 190), cardBg);
-  lcd.drawString(bBuf, 10, 98);
+  drawRowFast(10, 98, 144, bBuf, lcd.color565(140, 165, 190), prevBed[3], sizeof(prevBed[3]), prevBedCol[3]);
 
   snprintf(bBuf, sizeof(bBuf), "ESP-NOW Err: %u | SD:%s", bedEspNowFails, sdCardMounted ? "OK" : "NO");
-  lcd.setTextColor(sdCardMounted ? TFT_GREEN : TFT_ORANGE, cardBg);
-  lcd.drawString(bBuf, 10, 113);
+  drawRowFast(10, 113, 144, bBuf, sdCardMounted ? TFT_GREEN : TFT_ORANGE, prevBed[4], sizeof(prevBed[4]), prevBedCol[4]);
 
   // --- CARD PHẢI: FFT MATRIX ---
-  lcd.fillRect(164, 36, 150, 92, cardBg);
   bool fftOn = fftHealthOnline && (millis() - lastFftHealthMs < 6000);
-  lcd.setTextColor(fftOn ? TFT_GREEN : TFT_ORANGE, cardBg);
-  lcd.drawString(fftOn ? "2. FFT 32x16 [ONLINE]" : "2. FFT 32x16 [CHỜ]", 168, 38);
+  drawRowFast(168, 38, 144, fftOn ? "2. FFT 32x16 [ONLINE]" : "2. FFT 32x16 [CHỜ]",
+              fftOn ? TFT_GREEN : TFT_ORANGE, prevFftTitle, sizeof(prevFftTitle), prevFftTitleCol);
 
   if (lastFftHealth.bootCount > 0) {
     bool fftCrash = isCrashResetCode(lastFftHealth.resetReason);
     snprintf(bBuf, sizeof(bBuf), "Boot #%lu | %s", (unsigned long)lastFftHealth.bootCount, getResetReasonName(lastFftHealth.resetReason));
-    lcd.setTextColor(fftCrash ? TFT_RED : TFT_GREEN, cardBg);
-    lcd.drawString(bBuf, 168, 53);
+    drawRowFast(168, 53, 144, bBuf, fftCrash ? TFT_RED : TFT_GREEN, prevFft[0], sizeof(prevFft[0]), prevFftCol[0]);
 
     snprintf(bBuf, sizeof(bBuf), "Up:%lug%lup | %.1fC", (unsigned long)(lastFftHealth.uptimeSec / 3600), (unsigned long)((lastFftHealth.uptimeSec % 3600) / 60), lastFftHealth.chipTempX10 / 10.0f);
-    lcd.setTextColor(TFT_WHITE, cardBg);
-    lcd.drawString(bBuf, 168, 68);
+    drawRowFast(168, 68, 144, bBuf, TFT_WHITE, prevFft[1], sizeof(prevFft[1]), prevFftCol[1]);
 
     snprintf(bBuf, sizeof(bBuf), "RAM: %u/%u KB", lastFftHealth.freeHeapKb, lastFftHealth.minFreeHeapKb);
-    lcd.setTextColor(lcd.color565(175, 200, 225), cardBg);
-    lcd.drawString(bBuf, 168, 83);
+    drawRowFast(168, 83, 144, bBuf, lcd.color565(175, 200, 225), prevFft[2], sizeof(prevFft[2]), prevFftCol[2]);
 
     snprintf(bBuf, sizeof(bBuf), "LED:%umA (%u%%) %ums", lastFftHealth.estCurrentMa, lastFftHealth.powerScalePct, lastFftHealth.maxFrameMs);
-    lcd.setTextColor((lastFftHealth.powerScalePct < 90) ? TFT_YELLOW : TFT_CYAN, cardBg);
-    lcd.drawString(bBuf, 168, 98);
+    drawRowFast(168, 98, 144, bBuf, (lastFftHealth.powerScalePct < 90) ? TFT_YELLOW : TFT_CYAN, prevFft[3], sizeof(prevFft[3]), prevFftCol[3]);
 
     snprintf(bBuf, sizeof(bBuf), "Drop WF:%u NOW:%u I2C:%u", lastFftHealth.wifiDrops, lastFftHealth.espNowFails, lastFftHealth.i2cRecoveries);
-    lcd.setTextColor(lcd.color565(140, 165, 190), cardBg);
-    lcd.drawString(bBuf, 168, 113);
+    drawRowFast(168, 113, 144, bBuf, lcd.color565(140, 165, 190), prevFft[4], sizeof(prevFft[4]), prevFftCol[4]);
   } else {
-    lcd.setTextColor(TFT_DARKGRAY, cardBg);
-    lcd.drawString("Chưa nhận gói Health FFT", 168, 68);
+    drawRowFast(168, 53, 144, "", cardBg, prevFft[0], sizeof(prevFft[0]), prevFftCol[0]);
+    drawRowFast(168, 68, 144, "Chưa nhận gói Health FFT", TFT_DARKGRAY, prevFft[1], sizeof(prevFft[1]), prevFftCol[1]);
+    drawRowFast(168, 83, 144, "", cardBg, prevFft[2], sizeof(prevFft[2]), prevFftCol[2]);
+    drawRowFast(168, 98, 144, "", cardBg, prevFft[3], sizeof(prevFft[3]), prevFftCol[3]);
+    drawRowFast(168, 113, 144, "", cardBg, prevFft[4], sizeof(prevFft[4]), prevFftCol[4]);
   }
 
   // --- KHUNG DƯỚI: 5 DÒNG NHẬT KÝ SỰ KIỆN MỚI NHẤT ---
-  lcd.fillRect(6, 136, 308, 98, cardBg);
-  lcd.setTextColor(TFT_YELLOW, cardBg);
-  lcd.drawString("NHẬT KÝ SỰ CỐ / REBOOT (2 ESP32):", 10, 138);
-
   HealthLogEntry snap[5] = {};
   int nShow = 0;
   auto grabRecent = [&]() {
@@ -1719,18 +1758,22 @@ inline void drawHealthMonitorTab() {
     grabRecent();
   }
 
-  if (nShow == 0) {
-    lcd.setTextColor(TFT_DARKGRAY, cardBg);
-    lcd.drawString("Chưa có sự cố nào được ghi nhận.", 10, 160);
-  } else {
-    for (int i = 0; i < nShow; i++) {
-      int ly = 154 + i * 16;
+  for (int i = 0; i < 5; i++) {
+    int ly = 154 + i * 16;
+    if (nShow == 0) {
+      if (i == 0) {
+        drawRowFast(10, ly, 300, "Chưa có sự cố nào được ghi nhận.", TFT_DARKGRAY, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
+      } else {
+        drawRowFast(10, ly, 300, "", cardBg, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
+      }
+    } else if (i < nShow) {
       uint16_t col = (strcmp(snap[i].lvl, "CRIT") == 0) ? TFT_RED
                    : ((strcmp(snap[i].lvl, "WARN") == 0) ? TFT_YELLOW : lcd.color565(175, 200, 220));
       char line[72];
       snprintf(line, sizeof(line), "%s [%s] %.36s", snap[i].ts, snap[i].dev, snap[i].msg);
-      lcd.setTextColor(col, cardBg);
-      lcd.drawString(line, 10, ly);
+      drawRowFast(10, ly, 300, line, col, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
+    } else {
+      drawRowFast(10, ly, 300, "", cardBg, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
     }
   }
 

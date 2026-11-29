@@ -162,7 +162,7 @@ void processPendingFftTelemetry() {
       lastFftHealth = hp;
       lastFftHealthMs = now;
       fftHealthOnline = true;
-      healthTabDirtyRedraw = true;
+      healthTabDataDirty = true;
     }
   }
 }
@@ -432,7 +432,7 @@ void loop() {
   }
   if (fftHealthOnline && (now - lastFftHealthMs > 6000)) {
     fftHealthOnline = false;
-    healthTabDirtyRedraw = true;
+    healthTabDataDirty = true;
   }
 
   // Gửi Heartbeat đồng bộ định kỳ 1000ms sang Node FFT
@@ -1063,8 +1063,8 @@ void loop() {
       drawWeatherForecastTab(weatherSnap);
     }
   } else if (currentTab == 6) {
-    // Tab 6: Giám sát sức khỏe & log 2 ESP32
-    if (healthTabDirtyRedraw || (now - lastUIDrawTime >= 500)) {
+    // Tab 6: Giám sát sức khỏe & log 2 ESP32 (chỉ vẽ dòng thay đổi, chống giật)
+    if (healthTabDirtyRedraw || healthTabDataDirty || (now - lastUIDrawTime >= 1000)) {
       lastUIDrawTime = now;
       drawHealthMonitorTab();
     }
