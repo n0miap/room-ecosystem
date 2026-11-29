@@ -114,7 +114,9 @@ inline void loadIrCodesFromPrefsSafely() {
 }
 
 inline void loadSettingsFromNVS() {
-  prefs.begin("bedlight_cfg", true);
+  prefs.begin("bedlight_cfg", false);
+  bedBootCount = prefs.getULong("boots", 0) + 1;
+  prefs.putULong("boots", bedBootCount);
   settings.radarMaxDistCm   = prefs.getUShort("maxDist", DEFAULT_RADAR_MAX_DIST_CM);
   settings.radarOffDelaySec = prefs.getUShort("offDelay", DEFAULT_RADAR_OFF_DELAY_SEC);
   settings.nightModeBr      = prefs.getUChar("nightBr", DEFAULT_NIGHT_MODE_BR);
@@ -680,13 +682,16 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param) {
 
   const uint8_t* targetMac = fftPeerAdded ? fftMac : ESPNOW_BROADCAST_MAC;
   esp_err_t err = esp_now_send(targetMac, (const uint8_t*)&cmd, sizeof(cmd));
-  if (err != ESP_OK && fftPeerAdded) {
-    esp_now_peer_info_t peerInfo = {};
-    memcpy(peerInfo.peer_addr, fftMac, 6);
-    peerInfo.channel = 0;
-    peerInfo.encrypt = false;
-    if (esp_now_is_peer_exist(fftMac)) esp_now_del_peer(fftMac);
-    esp_now_add_peer(&peerInfo);
+  if (err != ESP_OK) {
+    bedEspNowFails++;
+    if (fftPeerAdded) {
+      esp_now_peer_info_t peerInfo = {};
+      memcpy(peerInfo.peer_addr, fftMac, 6);
+      peerInfo.channel = 0;
+      peerInfo.encrypt = false;
+      if (esp_now_is_peer_exist(fftMac)) esp_now_del_peer(fftMac);
+      esp_now_add_peer(&peerInfo);
+    }
   }
   sendFftConfigSyncPacket(cmdType != CMD_SYNC_HEARTBEAT);
 }

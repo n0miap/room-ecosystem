@@ -11,6 +11,7 @@
 #define ESPNOW_CMD_MAGIC    0xB3D1
 #define ESPNOW_TELEM_MAGIC  0xF770
 #define ESPNOW_CFG_MAGIC    0xCF60
+#define ESPNOW_HEALTH_MAGIC 0x48E10001UL
 
 // Loại lệnh điều khiển
 enum EspNowCmdType : uint8_t {
@@ -69,6 +70,28 @@ struct EspNowConfigPacket {
   uint8_t  reserved;
 };
 
+// 4. Gói Sức khỏe & Giám sát Nguồn từ ESP32-S3 FFT -> Bedlight (32 bytes)
+struct EspNowHealthPacket {
+  uint32_t magic;               // 0x48E10001
+  uint32_t bootCount;           // Số lần khởi động (NVS)
+  uint32_t uptimeSec;           // Thời gian chạy (giây)
+  uint16_t freeHeapKb;          // RAM trống hiện tại (KB)
+  uint16_t minFreeHeapKb;       // Đáy RAM thấp nhất từng chạm (KB)
+  int16_t  chipTempX10;         // Nhiệt độ chip * 10 (°C)
+  int8_t   rssi;                // Wi-Fi RSSI (dBm)
+  uint8_t  resetReason;         // esp_reset_reason_t
+  uint8_t  powerScalePct;       // Auto Power Limiter scale (25..100%)
+  uint16_t estCurrentMa;        // Ước lượng dòng 512 LED hiện tại (mA)
+  uint16_t wifiDrops;           // Số lần rớt Wi-Fi
+  uint16_t espNowFails;         // Số lần gửi ESP-NOW lỗi
+  uint16_t i2cRecoveries;       // Số lần PAJ7620 lỗi / phục hồi I2C
+  uint16_t maxFrameMs;          // Thời gian render frame lâu nhất (ms)
+  uint8_t  activeTheme;         // Theme hiện tại (0..7)
+  uint8_t  hwBrightness;        // Độ sáng phần cứng (0..80)
+  uint8_t  pajOk;               // 1 = PAJ7620 OK
+  uint8_t  reserved;
+};
+
 #pragma pack(pop)
 
 inline const uint8_t ESPNOW_BROADCAST_MAC[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
@@ -84,5 +107,8 @@ inline uint8_t fftManualBrightness = 180;
 inline uint8_t fftSpeedPercent = 100;
 inline int8_t fftThemeIndex = 0;
 inline unsigned long lastFftHeartbeatMs = 0;
+inline EspNowHealthPacket lastFftHealth = {};
+inline unsigned long lastFftHealthMs = 0;
+inline bool fftHealthOnline = false;
 
 #endif // ESP_NOW_LINK_H

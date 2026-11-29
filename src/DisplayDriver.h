@@ -592,9 +592,11 @@ inline void drawDashboard(
   // 1. TOP BAR: WiFi, Đồng hồ, Trạng thái Radar
   if (firstDraw || wifiOk != uiCache.wifiOk) {
     lcd.fillRect(2, 5, 25, 20, topBg);
-    lcd.fillCircle(7, 14, 3, wifiOk ? TFT_GREEN : TFT_RED);
+    bool anyCrash = isCrashResetCode(bedResetReason) || (fftHealthOnline && isCrashResetCode(lastFftHealth.resetReason));
+    uint16_t wfCol = anyCrash ? TFT_ORANGE : (wifiOk ? TFT_GREEN : TFT_RED);
+    lcd.fillCircle(7, 14, 3, wfCol);
     useVnFont();
-    lcd.setTextColor(wifiOk ? TFT_GREEN : TFT_RED, topBg);
+    lcd.setTextColor(wfCol, topBg);
     lcd.drawString("WF", 13, 8);
     uiCache.wifiOk = wifiOk;
   }
@@ -1597,6 +1599,144 @@ inline void drawWeatherForecastTab(const WeatherInfo& w) {
   lcd.endWrite();
 }
 
+// -----------------------------------------------------------------------------
+// VẼ TAB 6: GIÁM SÁT SỨC KHỎE, NGUỒN & NHẬT KÝ SỰ CỐ 2 ESP32
+// -----------------------------------------------------------------------------
+inline void drawHealthMonitorTab() {
+  const uint16_t topBg  = lcd.color565(14, 20, 32);
+  const uint16_t cardBg = lcd.color565(18, 22, 28);
+  const uint16_t border = lcd.color565(60, 70, 85);
+
+  lcd.startWrite();
+  if (healthTabDirtyRedraw) {
+    lcd.fillScreen(TFT_BLACK);
+    lcd.fillRect(0, 0, 320, 30, topBg);
+    lcd.drawFastHLine(0, 30, 320, TFT_CYAN);
+
+    lcd.fillRoundRect(4, 3, 62, 24, 4, lcd.color565(35, 85, 140));
+    lcd.drawRoundRect(4, 3, 62, 24, 4, TFT_CYAN);
+    useVnFont();
+    lcd.setTextColor(TFT_WHITE);
+    lcd.drawCenterString("< CHÍNH", 35, 8);
+
+    lcd.setTextColor(TFT_CYAN);
+    lcd.drawCenterString("GIÁM SÁT 2 ESP32", 158, 8);
+
+    lcd.fillRoundRect(250, 3, 66, 24, 4, lcd.color565(135, 38, 38));
+    lcd.drawRoundRect(250, 3, 66, 24, 4, TFT_ORANGE);
+    lcd.setTextColor(TFT_WHITE);
+    lcd.drawCenterString("XÓA LOG", 283, 8);
+
+    lcd.fillRoundRect(4, 34, 154, 96, 5, cardBg);
+    lcd.drawRoundRect(4, 34, 154, 96, 5, border);
+    lcd.fillRoundRect(162, 34, 154, 96, 5, cardBg);
+    lcd.drawRoundRect(162, 34, 154, 96, 5, border);
+    lcd.fillRoundRect(4, 134, 312, 102, 5, cardBg);
+    lcd.drawRoundRect(4, 134, 312, 102, 5, border);
+    healthTabDirtyRedraw = false;
+  }
+
+  // --- CARD TRÁI: BEDLIGHT ---
+  lcd.fillRect(6, 36, 150, 92, cardBg);
+  useVnFont();
+  lcd.setTextColor(TFT_CYAN, cardBg);
+  lcd.drawString("1. BEDLIGHT (CHÍNH)", 10, 38);
+
+  bool bedCrash = isCrashResetCode(bedResetReason);
+  char bBuf[44];
+  snprintf(bBuf, sizeof(bBuf), "Boot #%lu | %s", (unsigned long)bedBootCount, getResetReasonName(bedResetReason));
+  lcd.setTextColor(bedCrash ? TFT_RED : TFT_GREEN, cardBg);
+  lcd.drawString(bBuf, 10, 53);
+
+  uint32_t bedUp = (uint32_t)(millis() / 1000UL);
+  snprintf(bBuf, sizeof(bBuf), "Up: %lug%lup | %.1fC", (unsigned long)(bedUp / 3600), (unsigned long)((bedUp % 3600) / 60), temperatureRead());
+  lcd.setTextColor(TFT_WHITE, cardBg);
+  lcd.drawString(bBuf, 10, 68);
+
+  snprintf(bBuf, sizeof(bBuf), "RAM: %u/%u KB", (unsigned int)(ESP.getFreeHeap() / 1024U), (unsigned int)(ESP.getMinFreeHeap() / 1024U));
+  lcd.setTextColor(lcd.color565(175, 200, 225), cardBg);
+  lcd.drawString(bBuf, 10, 83);
+
+  snprintf(bBuf, sizeof(bBuf), "WF:%ddBm | Drop:%u/%u", WiFi.RSSI(), bedWifiDrops, bedFbFails);
+  lcd.setTextColor(lcd.color565(140, 165, 190), cardBg);
+  lcd.drawString(bBuf, 10, 98);
+
+  snprintf(bBuf, sizeof(bBuf), "ESP-NOW Err: %u | SD:%s", bedEspNowFails, sdCardMounted ? "OK" : "NO");
+  lcd.setTextColor(sdCardMounted ? TFT_GREEN : TFT_ORANGE, cardBg);
+  lcd.drawString(bBuf, 10, 113);
+
+  // --- CARD PHẢI: FFT MATRIX ---
+  lcd.fillRect(164, 36, 150, 92, cardBg);
+  bool fftOn = fftHealthOnline && (millis() - lastFftHealthMs < 6000);
+  lcd.setTextColor(fftOn ? TFT_GREEN : TFT_ORANGE, cardBg);
+  lcd.drawString(fftOn ? "2. FFT 32x16 [ONLINE]" : "2. FFT 32x16 [CHỜ]", 168, 38);
+
+  if (lastFftHealth.bootCount > 0) {
+    bool fftCrash = isCrashResetCode(lastFftHealth.resetReason);
+    snprintf(bBuf, sizeof(bBuf), "Boot #%lu | %s", (unsigned long)lastFftHealth.bootCount, getResetReasonName(lastFftHealth.resetReason));
+    lcd.setTextColor(fftCrash ? TFT_RED : TFT_GREEN, cardBg);
+    lcd.drawString(bBuf, 168, 53);
+
+    snprintf(bBuf, sizeof(bBuf), "Up:%lug%lup | %.1fC", (unsigned long)(lastFftHealth.uptimeSec / 3600), (unsigned long)((lastFftHealth.uptimeSec % 3600) / 60), lastFftHealth.chipTempX10 / 10.0f);
+    lcd.setTextColor(TFT_WHITE, cardBg);
+    lcd.drawString(bBuf, 168, 68);
+
+    snprintf(bBuf, sizeof(bBuf), "RAM: %u/%u KB", lastFftHealth.freeHeapKb, lastFftHealth.minFreeHeapKb);
+    lcd.setTextColor(lcd.color565(175, 200, 225), cardBg);
+    lcd.drawString(bBuf, 168, 83);
+
+    snprintf(bBuf, sizeof(bBuf), "LED:%umA (%u%%) %ums", lastFftHealth.estCurrentMa, lastFftHealth.powerScalePct, lastFftHealth.maxFrameMs);
+    lcd.setTextColor((lastFftHealth.powerScalePct < 90) ? TFT_YELLOW : TFT_CYAN, cardBg);
+    lcd.drawString(bBuf, 168, 98);
+
+    snprintf(bBuf, sizeof(bBuf), "Drop WF:%u NOW:%u I2C:%u", lastFftHealth.wifiDrops, lastFftHealth.espNowFails, lastFftHealth.i2cRecoveries);
+    lcd.setTextColor(lcd.color565(140, 165, 190), cardBg);
+    lcd.drawString(bBuf, 168, 113);
+  } else {
+    lcd.setTextColor(TFT_DARKGRAY, cardBg);
+    lcd.drawString("Chưa nhận gói Health FFT", 168, 68);
+  }
+
+  // --- KHUNG DƯỚI: 5 DÒNG NHẬT KÝ SỰ KIỆN MỚI NHẤT ---
+  lcd.fillRect(6, 136, 308, 98, cardBg);
+  lcd.setTextColor(TFT_YELLOW, cardBg);
+  lcd.drawString("NHẬT KÝ SỰ CỐ / REBOOT (2 ESP32):", 10, 138);
+
+  HealthLogEntry snap[5] = {};
+  int nShow = 0;
+  auto grabRecent = [&]() {
+    int total = healthLogCount;
+    nShow = min(5, total);
+    for (int i = 0; i < nShow; i++) {
+      int idx = (healthLogHead - 1 - i + HEALTH_LOG_CAP) % HEALTH_LOG_CAP;
+      snap[i] = healthLogBuf[idx];
+    }
+  };
+  if (healthMutex && xSemaphoreTake(healthMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+    grabRecent();
+    xSemaphoreGive(healthMutex);
+  } else {
+    grabRecent();
+  }
+
+  if (nShow == 0) {
+    lcd.setTextColor(TFT_DARKGRAY, cardBg);
+    lcd.drawString("Chưa có sự cố nào được ghi nhận.", 10, 160);
+  } else {
+    for (int i = 0; i < nShow; i++) {
+      int ly = 154 + i * 16;
+      uint16_t col = (strcmp(snap[i].lvl, "CRIT") == 0) ? TFT_RED
+                   : ((strcmp(snap[i].lvl, "WARN") == 0) ? TFT_YELLOW : lcd.color565(175, 200, 220));
+      char line[72];
+      snprintf(line, sizeof(line), "%s [%s] %.36s", snap[i].ts, snap[i].dev, snap[i].msg);
+      lcd.setTextColor(col, cardBg);
+      lcd.drawString(line, 10, ly);
+    }
+  }
+
+  lcd.endWrite();
+}
+
 // =============================================================================
 // --- 6. NHẬN DIỆN VÙNG CHẠM CHO CÁC TAB GIAO DIỆN ---
 // =============================================================================
@@ -1659,13 +1799,19 @@ enum TouchAction {
   // Tab 5: Dự báo Thời tiết (Trong ngày & Trong tuần)
   ACT_OPEN_WEATHER_TAB   = 60,
   ACT_WEATHER_BACK       = 61,
-  ACT_WEATHER_REFRESH    = 62
+  ACT_WEATHER_REFRESH    = 62,
+
+  // Tab 6: Giám sát Sức khỏe, Nguồn & Log 2 ESP32
+  ACT_OPEN_HEALTH_TAB    = 63,
+  ACT_HEALTH_BACK        = 64,
+  ACT_HEALTH_CLEAR       = 65
 };
 
 inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = nullptr) {
   if (currentTab == 0) {
     // Top Bar (Y <= 32)
     if (y <= 32) {
+      if (x <= 176) return ACT_OPEN_HEALTH_TAB;
       if (x >= 180 && x <= 226) return ACT_OPEN_BUTTON_EDITOR;
       if (x >= 230 && x <= 280) return ACT_OPEN_SETTINGS;
       if (x >= 284 && x <= 318) return ACT_HARD_RESET;
@@ -1804,6 +1950,12 @@ inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = null
     if (y <= 28) {
       if (x >= 250) return ACT_WEATHER_BACK;
       if (x >= 186 && x < 250) return ACT_WEATHER_REFRESH;
+    }
+  } else if (currentTab == 6) {
+    // TAB 6: GIÁM SÁT 2 ESP32 & LOG SỰ CỐ
+    if (y <= 32) {
+      if (x <= 70) return ACT_HEALTH_BACK;
+      if (x >= 246) return ACT_HEALTH_CLEAR;
     }
   }
   return ACT_NONE;

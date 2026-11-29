@@ -532,6 +532,70 @@ inline void logSleepAndEnvironmentCSV(
   Serial.printf("[SD-LOG] Da ghi 1 dong vao /logs/sleep.csv (%s)\n", timeBuf);
 }
 
+inline void processPendingHealthLogWrites() {
+  if (!sdCardMounted || isOtaUpdating) return;
+  while (true) {
+    HealthLogEntry item = {};
+    bool hasItem = false;
+    if (healthMutex && xSemaphoreTake(healthMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+      if (healthSdTail != healthSdHead) {
+        item = healthSdQueue[healthSdTail];
+        healthSdTail = (healthSdTail + 1) % HEALTH_SD_Q_CAP;
+        hasItem = true;
+      }
+      xSemaphoreGive(healthMutex);
+    } else if (healthSdTail != healthSdHead) {
+      item = healthSdQueue[healthSdTail];
+      healthSdTail = (healthSdTail + 1) % HEALTH_SD_Q_CAP;
+      hasItem = true;
+    }
+    if (!hasItem) break;
+
+    if (!SD_MMC.exists("/logs")) SD_MMC.mkdir("/logs");
+    // Giữ kích thước file dưới 128 KB để không đầy thẻ
+    if (SD_MMC.exists("/logs/health.csv")) {
+      File chk = SD_MMC.open("/logs/health.csv", FILE_READ);
+      if (chk) {
+        size_t sz = chk.size();
+        chk.close();
+        if (sz > 131072UL) {
+          if (SD_MMC.exists("/logs/health_prev.csv")) SD_MMC.remove("/logs/health_prev.csv");
+          SD_MMC.rename("/logs/health.csv", "/logs/health_prev.csv");
+        }
+      }
+    }
+    bool writeHdr = !SD_MMC.exists("/logs/health.csv");
+    File hf = SD_MMC.open("/logs/health.csv", FILE_APPEND);
+    if (hf) {
+      if (writeHdr) hf.println("Time,Device,Level,Message");
+      String safeMsg(item.msg);
+      safeMsg.replace(",", ";");
+      hf.printf("%s,%s,%s,%s\n", item.ts, item.dev, item.lvl, safeMsg.c_str());
+      hf.close();
+    }
+  }
+}
+
+inline void clearHealthLogsAll() {
+  if (healthMutex && xSemaphoreTake(healthMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    healthLogCount = 0;
+    healthLogHead = 0;
+    healthSdHead = 0;
+    healthSdTail = 0;
+    xSemaphoreGive(healthMutex);
+  } else {
+    healthLogCount = 0;
+    healthLogHead = 0;
+    healthSdHead = 0;
+    healthSdTail = 0;
+  }
+  if (sdCardMounted && SD_MMC.exists("/logs/health.csv")) {
+    SD_MMC.remove("/logs/health.csv");
+  }
+  firebaseHealthDirtyFlag = true;
+  healthTabDirtyRedraw = true;
+}
+
 // =============================================================================
 // --- 6. HỆ THỐNG SAO LƯU KHO XOAY VÒNG 7 KHUNG GIỜ TRÊN THẺ SD (/backups/) ---
 // =============================================================================

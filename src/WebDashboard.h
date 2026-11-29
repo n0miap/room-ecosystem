@@ -689,6 +689,69 @@ inline String buildStatusJson() {
   return out;
 }
 
+inline String buildHealthJson() {
+  JsonDocument doc;
+  doc["updatedAt"] = (uint32_t)time(nullptr);
+
+  JsonObject b = doc["bedlight"].to<JsonObject>();
+  b["bootCount"] = bedBootCount;
+  b["uptimeSec"] = (uint32_t)(millis() / 1000UL);
+  b["resetCode"] = bedResetReason;
+  b["resetReason"] = getResetReasonName(bedResetReason);
+  b["freeHeapKb"] = (uint32_t)(ESP.getFreeHeap() / 1024U);
+  b["minFreeHeapKb"] = (uint32_t)(ESP.getMinFreeHeap() / 1024U);
+  b["chipTemp"] = roundf(temperatureRead() * 10.0f) / 10.0f;
+  b["rssi"] = WiFi.RSSI();
+  b["wifiDrops"] = bedWifiDrops;
+  b["fbFails"] = bedFbFails;
+  b["espNowFails"] = bedEspNowFails;
+  b["sdMounted"] = sdCardMounted;
+
+  JsonObject f = doc["fft"].to<JsonObject>();
+  bool fftOn = fftHealthOnline && (lastFftHealthMs > 0 && (millis() - lastFftHealthMs < 6000));
+  f["online"] = fftOn;
+  f["bootCount"] = lastFftHealth.bootCount;
+  f["uptimeSec"] = lastFftHealth.uptimeSec;
+  f["resetCode"] = lastFftHealth.resetReason;
+  f["resetReason"] = getResetReasonName(lastFftHealth.resetReason);
+  f["freeHeapKb"] = lastFftHealth.freeHeapKb;
+  f["minFreeHeapKb"] = lastFftHealth.minFreeHeapKb;
+  f["chipTemp"] = lastFftHealth.chipTempX10 / 10.0f;
+  f["rssi"] = lastFftHealth.rssi;
+  f["powerScalePct"] = lastFftHealth.powerScalePct;
+  f["estCurrentMa"] = lastFftHealth.estCurrentMa;
+  f["maxLedMa"] = 1800;
+  f["wifiDrops"] = lastFftHealth.wifiDrops;
+  f["espNowFails"] = lastFftHealth.espNowFails;
+  f["i2cRecoveries"] = lastFftHealth.i2cRecoveries;
+  f["maxFrameMs"] = lastFftHealth.maxFrameMs;
+  f["activeTheme"] = lastFftHealth.activeTheme;
+  f["hwBrightness"] = lastFftHealth.hwBrightness;
+  f["pajOk"] = (lastFftHealth.pajOk != 0);
+
+  JsonArray evArr = doc["events"].to<JsonArray>();
+  auto fillEvents = [&]() {
+    for (int i = 0; i < healthLogCount; i++) {
+      int idx = (healthLogHead - 1 - i + HEALTH_LOG_CAP) % HEALTH_LOG_CAP;
+      JsonObject eo = evArr.add<JsonObject>();
+      eo["ts"] = healthLogBuf[idx].ts;
+      eo["dev"] = healthLogBuf[idx].dev;
+      eo["lvl"] = healthLogBuf[idx].lvl;
+      eo["msg"] = healthLogBuf[idx].msg;
+    }
+  };
+  if (healthMutex && xSemaphoreTake(healthMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    fillEvents();
+    xSemaphoreGive(healthMutex);
+  } else {
+    fillEvents();
+  }
+
+  String out;
+  serializeJson(doc, out);
+  return out;
+}
+
 inline void handleWebStatus() {
   webServer.send(200, "application/json", buildStatusJson());
 }
@@ -848,7 +911,7 @@ inline void handleWebSleepTimer() {
 
 inline bool applyScreenCmd(const String& c, int val) {
   if (c == "tab") {
-    int t = constrain(val, 0, 5);
+    int t = constrain(val, 0, 6);
     if (currentTab == 2 && t != 2) stopGifPlayer();
     if (currentTab == 4 && t != 4 && irHasUnsavedChanges) {
       reloadIrKeysFromNVS();
@@ -862,6 +925,7 @@ inline bool applyScreenCmd(const String& c, int val) {
     else if (t == 3) fftTabDirtyRedraw = true;
     else if (t == 4) editorTabDirtyRedraw = true;
     else if (t == 5) weatherTabDirtyRedraw = true;
+    else if (t == 6) healthTabDirtyRedraw = true;
     lastUIDrawTime = 0;
   } else if (c == "wake") {
     wakeScreen();
@@ -1662,6 +1726,13 @@ inline void initWebDashboard() {
   webServer.on("/api/gifs/play", HTTP_POST, handleWebGifPlay);
   webServer.on("/api/logs", HTTP_GET, handleWebLogs);
   webServer.on("/api/logs/clear", HTTP_POST, handleWebLogsClear);
+  webServer.on("/api/health", HTTP_GET, []() {
+    webServer.send(200, "application/json", buildHealthJson());
+  });
+  webServer.on("/api/health/clear", HTTP_POST, []() {
+    clearHealthLogsAll();
+    webServer.send(200, "application/json", "{\"ok\":true}");
+  });
   webServer.on("/api/backup/list", HTTP_GET, handleWebBackupList);
   webServer.on("/api/backup/run-cloud", HTTP_POST, handleWebBackupRunCloud);
   webServer.on("/api/backup/download", HTTP_GET, handleWebBackupDownload);

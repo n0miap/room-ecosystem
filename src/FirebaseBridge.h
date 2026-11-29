@@ -33,6 +33,7 @@ inline String fbOutIr       = "";
 inline String fbOutGifs     = "";
 inline String fbOutLogsJson = "";
 inline String fbOutBackups  = "";
+inline String fbOutHealth   = "";
 
 inline bool fbDirtyStatus  = false;
 inline bool fbDirtyWeather = false;
@@ -40,6 +41,7 @@ inline bool fbDirtyIr      = false;
 inline bool fbDirtyGifs    = false;
 inline bool fbDirtyLogs    = false;
 inline bool fbDirtyBackups = false;
+inline bool fbDirtyHealth  = false;
 
 inline volatile unsigned long fbForceFastPollUntilMs = 0;
 
@@ -276,6 +278,7 @@ inline void firebaseBridgeTask(void* pvParameters) {
   String lastCmdId = "";
   unsigned long lastCmdPollMs = 0;
   unsigned long lastStatusPushMs = 0;
+  unsigned long lastHealthPushMs = 0;
 
   // Chờ kết nối WiFi ổn định lúc boot
   vTaskDelay(pdMS_TO_TICKS(2500));
@@ -330,8 +333,11 @@ inline void firebaseBridgeTask(void* pvParameters) {
             }
           }
         } else {
+          if (code != HTTP_CODE_NOT_FOUND) bedFbFails++;
           fbHttp.end();
         }
+      } else {
+        bedFbFails++;
       }
 
       // 1B. Tương thích ngược với /cmd.json đơn lẻ (client cũ)
@@ -363,14 +369,17 @@ inline void firebaseBridgeTask(void* pvParameters) {
             fbHttp.end();
           }
         } else {
+          if (code != HTTP_CODE_NOT_FOUND) bedFbFails++;
           fbHttp.end();
         }
+      } else {
+        bedFbFails++;
       }
     }
 
     // 2. Lấy các gói JSON cần đẩy lên Firebase do Core 1 chuẩn bị
-    String pStatus, pWeather, pIr, pGifs, pLogs, pBackups;
-    bool pushStatus = false, pushWeather = false, pushIr = false, pushGifs = false, pushLogs = false, pushBackups = false;
+    String pStatus, pWeather, pIr, pGifs, pLogs, pBackups, pHealth;
+    bool pushStatus = false, pushWeather = false, pushIr = false, pushGifs = false, pushLogs = false, pushBackups = false, pushHealth = false;
 
     if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
       if (fbOutStatus.length() > 0 && (fbDirtyStatus || (now - lastStatusPushMs >= 10000UL))) {
@@ -403,16 +412,23 @@ inline void firebaseBridgeTask(void* pvParameters) {
         fbDirtyBackups = false;
         pushBackups = true;
       }
+      if (fbOutHealth.length() > 0 && (fbDirtyHealth || (now - lastHealthPushMs >= 10000UL))) {
+        pHealth = fbOutHealth;
+        fbDirtyHealth = false;
+        pushHealth = true;
+      }
       xSemaphoreGive(fbMutex);
     }
 
     auto putJson = [&](const char* suffix, const String& body) -> bool {
       String url = String(FIREBASE_RTDB_BASE) + suffix;
-      if (!fbHttp.begin(fbClient, url)) return false;
+      if (!fbHttp.begin(fbClient, url)) { bedFbFails++; return false; }
       fbHttp.addHeader("Content-Type", "application/json");
       int c = fbHttp.PUT(body);
       fbHttp.end();
-      return (c >= 200 && c < 300);
+      bool ok = (c >= 200 && c < 300);
+      if (!ok) bedFbFails++;
+      return ok;
     };
 
     if (pushStatus) {
@@ -425,6 +441,11 @@ inline void firebaseBridgeTask(void* pvParameters) {
     if (pushGifs)    putJson("/gifs.json", pGifs);
     if (pushLogs)    putJson("/logs.json", pLogs);
     if (pushBackups) putJson("/backups.json", pBackups);
+    if (pushHealth) {
+      if (putJson("/health.json", pHealth)) {
+        lastHealthPushMs = millis();
+      }
+    }
 
     // 3. Kéo bản sao lưu Cloud vào PSRAM theo lệnh từ Core 1 (chạy hoàn toàn trên Core 0, không đụng SD_MMC)
     if (cloudBackupRequestNow && sdCardMounted && !pendingCloudBackupReady && !cloudBackupInProgress) {
@@ -548,6 +569,8 @@ inline void processPendingFirebaseCommands() {
       firebaseBackupsDirtyFlag = true;
     } else if (strcmp(op, "backup_refresh") == 0) {
       firebaseBackupsDirtyFlag = true;
+    } else if (strcmp(op, "health_clear") == 0) {
+      clearHealthLogsAll();
     }
 
     String snapNow = buildStatusJson();
@@ -701,6 +724,19 @@ inline void syncFirebaseOutgoingSnapshots() {
     if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
       fbOutBackups = bJson;
       fbDirtyBackups = true;
+      xSemaphoreGive(fbMutex);
+    }
+  }
+
+  // 7. Tình trạng sức khỏe & sự kiện của cả 2 ESP32
+  static unsigned long lastHealthPrepMs = 0;
+  if (firebaseHealthDirtyFlag || (now - lastHealthPrepMs >= 9000UL)) {
+    firebaseHealthDirtyFlag = false;
+    lastHealthPrepMs = now;
+    String hJson = buildHealthJson();
+    if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      fbOutHealth = hJson;
+      fbDirtyHealth = true;
       xSemaphoreGive(fbMutex);
     }
   }

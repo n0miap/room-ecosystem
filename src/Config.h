@@ -13,6 +13,7 @@
 #include <Update.h>
 #include <time.h>
 #include <math.h>
+#include <esp_system.h>
 #include <IRremote.hpp>
 #include <DFRobot_DF2301Q.h>
 #pragma pack() // BẮT BUỘC: Vá lỗi thư viện DFRobot_DF2301Q để sót #pragma pack(1)
@@ -183,6 +184,91 @@ inline RuntimeNetConfig netCfg;
 inline SemaphoreHandle_t netCfgMutex = nullptr;
 inline bool sdCardMounted = false;
 inline volatile bool isOtaUpdating = false;
+
+// --- GIÁM SÁT SỨC KHỎE & NHẬT KÝ SỰ CỐ 2 ESP32 ---
+inline uint32_t bedBootCount = 0;
+inline uint8_t  bedResetReason = 0;
+inline volatile uint16_t bedWifiDrops = 0;
+inline volatile uint16_t bedFbFails = 0;
+inline volatile uint16_t bedEspNowFails = 0;
+inline volatile uint16_t bedVoiceErrors = 0;
+
+#define HEALTH_LOG_CAP 24
+#define HEALTH_SD_Q_CAP 8
+struct HealthLogEntry {
+  char ts[20];
+  char dev[5];
+  char lvl[5];
+  char msg[64];
+};
+inline HealthLogEntry healthLogBuf[HEALTH_LOG_CAP] = {};
+inline int healthLogCount = 0;
+inline int healthLogHead = 0;
+inline HealthLogEntry healthSdQueue[HEALTH_SD_Q_CAP] = {};
+inline int healthSdHead = 0;
+inline int healthSdTail = 0;
+inline SemaphoreHandle_t healthMutex = nullptr;
+inline volatile bool firebaseHealthDirtyFlag = false;
+inline volatile bool healthTabDirtyRedraw = true;
+
+inline const char* getResetReasonName(uint8_t r) {
+  switch (r) {
+    case 1:  return "POWERON";
+    case 3:  return "SW";
+    case 4:  return "PANIC";
+    case 5:  return "INT_WDT";
+    case 6:  return "TASK_WDT";
+    case 7:  return "WDT";
+    case 8:  return "DEEPSLEEP";
+    case 9:  return "BROWNOUT";
+    case 10: return "SDIO";
+    default: return "OTHER";
+  }
+}
+
+inline bool isCrashResetCode(uint8_t r) {
+  return (r == 4 || r == 5 || r == 6 || r == 7 || r == 9);
+}
+
+inline void appendHealthEvent(const char* dev, const char* lvl, const char* msg) {
+  if (!dev || !lvl || !msg) return;
+  HealthLogEntry e = {};
+  struct tm ti;
+  time_t nowT = time(nullptr);
+  localtime_r(&nowT, &ti);
+  if (ti.tm_year + 1900 >= 2020) {
+    snprintf(e.ts, sizeof(e.ts), "%02d/%02d %02d:%02d:%02d",
+             ti.tm_mday, ti.tm_mon + 1, ti.tm_hour, ti.tm_min, ti.tm_sec);
+  } else {
+    snprintf(e.ts, sizeof(e.ts), "+%lus", millis() / 1000UL);
+  }
+  strlcpy(e.dev, dev, sizeof(e.dev));
+  strlcpy(e.lvl, lvl, sizeof(e.lvl));
+  strlcpy(e.msg, msg, sizeof(e.msg));
+
+  auto pushIntoBuffers = [&]() {
+    int idx = healthLogHead;
+    healthLogBuf[idx] = e;
+    healthLogHead = (healthLogHead + 1) % HEALTH_LOG_CAP;
+    if (healthLogCount < HEALTH_LOG_CAP) healthLogCount++;
+
+    int nextSd = (healthSdHead + 1) % HEALTH_SD_Q_CAP;
+    if (nextSd != healthSdTail) {
+      healthSdQueue[healthSdHead] = e;
+      healthSdHead = nextSd;
+    }
+  };
+
+  if (healthMutex && xSemaphoreTake(healthMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    pushIntoBuffers();
+    xSemaphoreGive(healthMutex);
+  } else {
+    pushIntoBuffers();
+  }
+  firebaseHealthDirtyFlag = true;
+  healthTabDirtyRedraw = true;
+  Serial.printf("[HEALTH][%s][%s] %s\n", e.dev, e.lvl, e.msg);
+}
 
 #define FIREBASE_RTDB_BASE "https://nomiap-fe6e5-default-rtdb.asia-southeast1.firebasedatabase.app/ee_lab_v2/bedlight"
 #define FIREBASE_INVENTORY_ROOT "https://nomiap-fe6e5-default-rtdb.asia-southeast1.firebasedatabase.app/ee_lab_v2"

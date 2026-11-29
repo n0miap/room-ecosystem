@@ -17,35 +17,33 @@ inline portMUX_TYPE fftRxMux = portMUX_INITIALIZER_UNLOCKED;
 inline volatile bool fftRxPending = false;
 inline EspNowTelemetryPacket fftRxStage = {};
 inline uint8_t fftRxMac[6] = {0};
+inline volatile bool fftHealthRxPending = false;
+inline EspNowHealthPacket fftHealthStage = {};
+inline uint8_t fftHealthRxMac[6] = {0};
+inline bool fftEverOnline = false;
 
-// Callback nhận Telemetry ESP-NOW từ ESP32-S3 FFT (chỉ copy POD vào staging buffer)
+// Callback nhận Telemetry & Health ESP-NOW từ ESP32-S3 FFT (chỉ copy POD vào staging buffer)
 void onFftTelemetryRecv(const uint8_t* mac_addr, const uint8_t* data, int data_len) {
-  if (!mac_addr || !data || data_len < (int)sizeof(EspNowTelemetryPacket)) return;
-  const EspNowTelemetryPacket* telem = (const EspNowTelemetryPacket*)data;
-  if (telem->magic != ESPNOW_TELEM_MAGIC) return;
+  if (!mac_addr || !data || data_len < 4) return;
+  uint32_t magic = 0;
+  memcpy(&magic, data, sizeof(magic));
 
-  portENTER_CRITICAL(&fftRxMux);
-  memcpy(fftRxMac, mac_addr, 6);
-  memcpy(&fftRxStage, telem, sizeof(EspNowTelemetryPacket));
-  fftRxPending = true;
-  portEXIT_CRITICAL(&fftRxMux);
+  if (magic == ESPNOW_TELEM_MAGIC && data_len >= (int)sizeof(EspNowTelemetryPacket)) {
+    portENTER_CRITICAL(&fftRxMux);
+    memcpy(fftRxMac, mac_addr, 6);
+    memcpy(&fftRxStage, data, sizeof(EspNowTelemetryPacket));
+    fftRxPending = true;
+    portEXIT_CRITICAL(&fftRxMux);
+  } else if (magic == ESPNOW_HEALTH_MAGIC && data_len >= (int)sizeof(EspNowHealthPacket)) {
+    portENTER_CRITICAL(&fftRxMux);
+    memcpy(fftHealthRxMac, mac_addr, 6);
+    memcpy(&fftHealthStage, data, sizeof(EspNowHealthPacket));
+    fftHealthRxPending = true;
+    portEXIT_CRITICAL(&fftRxMux);
+  }
 }
 
-void processPendingFftTelemetry() {
-  if (!fftRxPending) return;
-  EspNowTelemetryPacket telemCopy;
-  uint8_t macCopy[6];
-  portENTER_CRITICAL(&fftRxMux);
-  if (!fftRxPending) {
-    portEXIT_CRITICAL(&fftRxMux);
-    return;
-  }
-  memcpy(macCopy, fftRxMac, 6);
-  memcpy(&telemCopy, &fftRxStage, sizeof(EspNowTelemetryPacket));
-  fftRxPending = false;
-  portEXIT_CRITICAL(&fftRxMux);
-
-  // Auto-pairing: nếu chưa ghép nối hoặc địa chỉ MAC khác (chạy an toàn trên Core 1)
+inline void ensureFftPeerPaired(const uint8_t* macCopy) {
   if (!fftPeerAdded || memcmp(fftMac, macCopy, 6) != 0) {
     memcpy(fftMac, macCopy, 6);
     esp_now_peer_info_t peerInfo = {};
@@ -62,28 +60,109 @@ void processPendingFftTelemetry() {
                     macCopy[0], macCopy[1], macCopy[2], macCopy[3], macCopy[4], macCopy[5]);
     }
   }
+}
 
-  bool wasOffline = !fftNodeOnline;
-  bool prevAutoEn = fftAutoEnabled;
-  lastFftTelemetry = telemCopy;
-  lastFftTelemetryMs = millis();
-  fftNodeOnline = true;
-
-  // Đồng bộ trạng thái khi mới kết nối lại hoặc khi FFT đổi chế độ bằng cử chỉ PAJ7620
-  bool canSyncFromNode = wasOffline || (lastFftCmdSentMs == 0) || (millis() - lastFftCmdSentMs > 1500UL);
-  if (canSyncFromNode) {
-    fftPowerMode = telemCopy.powerMode;
-    fftAutoEnabled = (telemCopy.powerMode == PWR_AUTO_SYNC);
-    if (!fftAutoEnabled) fftAutoActive = false;
-    fftThemeIndex = (int8_t)telemCopy.activeTheme;
-    fftSpeedPercent = constrain((int)telemCopy.speedPercent, 10, 200);
-    if (telemCopy.brightness255 > FFT_NIGHT_LOGIC_BR || telemCopy.powerMode != PWR_AUTO_SYNC) {
-      fftManualBrightness = constrain((int)telemCopy.brightness255, 10, 255);
+void processPendingFftTelemetry() {
+  if (fftRxPending) {
+    EspNowTelemetryPacket telemCopy;
+    uint8_t macCopy[6];
+    portENTER_CRITICAL(&fftRxMux);
+    bool hasTelem = fftRxPending;
+    if (hasTelem) {
+      memcpy(macCopy, fftRxMac, 6);
+      memcpy(&telemCopy, &fftRxStage, sizeof(EspNowTelemetryPacket));
+      fftRxPending = false;
     }
-    if (!wasOffline && prevAutoEn != fftAutoEnabled) {
-      saveAutoModeToNVS();
-      webStatusDirty = true;
-      resetDashboardCache();
+    portEXIT_CRITICAL(&fftRxMux);
+
+    if (hasTelem) {
+      ensureFftPeerPaired(macCopy);
+      bool wasOffline = !fftNodeOnline;
+      bool prevAutoEn = fftAutoEnabled;
+      lastFftTelemetry = telemCopy;
+      lastFftTelemetryMs = millis();
+      fftNodeOnline = true;
+      if (wasOffline && fftEverOnline) {
+        appendHealthEvent("FFT", "INFO", "FFT ket noi lai ESP-NOW");
+      }
+      fftEverOnline = true;
+
+      // Đồng bộ trạng thái khi mới kết nối lại hoặc khi FFT đổi chế độ bằng cử chỉ PAJ7620
+      bool canSyncFromNode = wasOffline || (lastFftCmdSentMs == 0) || (millis() - lastFftCmdSentMs > 1500UL);
+      if (canSyncFromNode) {
+        fftPowerMode = telemCopy.powerMode;
+        fftAutoEnabled = (telemCopy.powerMode == PWR_AUTO_SYNC);
+        if (!fftAutoEnabled) fftAutoActive = false;
+        fftThemeIndex = (int8_t)telemCopy.activeTheme;
+        fftSpeedPercent = constrain((int)telemCopy.speedPercent, 10, 200);
+        if (telemCopy.brightness255 > FFT_NIGHT_LOGIC_BR || telemCopy.powerMode != PWR_AUTO_SYNC) {
+          fftManualBrightness = constrain((int)telemCopy.brightness255, 10, 255);
+        }
+        if (!wasOffline && prevAutoEn != fftAutoEnabled) {
+          saveAutoModeToNVS();
+          webStatusDirty = true;
+          resetDashboardCache();
+        }
+      }
+    }
+  }
+
+  if (fftHealthRxPending) {
+    EspNowHealthPacket hp;
+    uint8_t hMac[6];
+    portENTER_CRITICAL(&fftRxMux);
+    bool hasHealth = fftHealthRxPending;
+    if (hasHealth) {
+      memcpy(hMac, fftHealthRxMac, 6);
+      memcpy(&hp, &fftHealthStage, sizeof(EspNowHealthPacket));
+      fftHealthRxPending = false;
+    }
+    portEXIT_CRITICAL(&fftRxMux);
+
+    if (hasHealth) {
+      ensureFftPeerPaired(hMac);
+      static uint32_t lastSeenFftBoot = 0;
+      static uint32_t lastSeenFftWifiDrops = 0;
+      static uint32_t lastSeenFftI2cRec = 0;
+      static unsigned long lastPowWarnMs = 0;
+      unsigned long now = millis();
+      char evMsg[64];
+
+      if (lastSeenFftBoot == 0) {
+        snprintf(evMsg, sizeof(evMsg), "Ket noi FFT (%s, boot #%lu)",
+                 getResetReasonName(hp.resetReason), (unsigned long)hp.bootCount);
+        appendHealthEvent("FFT", isCrashResetCode(hp.resetReason) ? "CRIT" : "INFO", evMsg);
+        lastSeenFftWifiDrops = hp.wifiDrops;
+        lastSeenFftI2cRec = hp.i2cRecoveries;
+      } else {
+        if (hp.bootCount != lastSeenFftBoot) {
+          snprintf(evMsg, sizeof(evMsg), "FFT vua khoi dong lai (%s, boot #%lu)",
+                   getResetReasonName(hp.resetReason), (unsigned long)hp.bootCount);
+          appendHealthEvent("FFT", isCrashResetCode(hp.resetReason) ? "CRIT" : "WARN", evMsg);
+        }
+        if (hp.wifiDrops > lastSeenFftWifiDrops) {
+          snprintf(evMsg, sizeof(evMsg), "FFT rot Wi-Fi (tong %lu lan)", (unsigned long)hp.wifiDrops);
+          appendHealthEvent("FFT", "WARN", evMsg);
+        }
+        if (hp.i2cRecoveries > lastSeenFftI2cRec) {
+          snprintf(evMsg, sizeof(evMsg), "PAJ7620 reset I2C (%lu lan)", (unsigned long)hp.i2cRecoveries);
+          appendHealthEvent("FFT", "WARN", evMsg);
+        }
+        lastSeenFftWifiDrops = hp.wifiDrops;
+        lastSeenFftI2cRec = hp.i2cRecoveries;
+      }
+      lastSeenFftBoot = hp.bootCount;
+
+      if (hp.powerScalePct > 0 && hp.powerScalePct < 85 && (now - lastPowWarnMs >= 30000UL || lastPowWarnMs == 0)) {
+        lastPowWarnMs = now;
+        snprintf(evMsg, sizeof(evMsg), "Gioi han dong LED: %u%% (%umA)", hp.powerScalePct, hp.estCurrentMa);
+        appendHealthEvent("FFT", "WARN", evMsg);
+      }
+
+      lastFftHealth = hp;
+      lastFftHealthMs = now;
+      fftHealthOnline = true;
+      healthTabDirtyRedraw = true;
     }
   }
 }
@@ -147,6 +226,7 @@ void setupOTA() {
 void networkBackgroundWorker(void* pvParameters) {
   unsigned long lastWeatherCheck = millis();
   unsigned long lastWifiCheck = millis();
+  bool wasWifiUp = (WiFi.status() == WL_CONNECTED);
 
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(500));
@@ -154,6 +234,9 @@ void networkBackgroundWorker(void* pvParameters) {
     unsigned long now = millis();
 
     if (WiFi.status() == WL_CONNECTED) {
+      if (!wasWifiUp) {
+        wasWifiUp = true;
+      }
       if (!ntpSynced) {
         syncNTPTime();
       }
@@ -164,11 +247,18 @@ void networkBackgroundWorker(void* pvParameters) {
         weatherRefreshingBadge = false;
         weatherTabDirtyRedraw = true;
       }
-    } else if (now - lastWifiCheck >= WIFI_RETRY_MS) {
-      lastWifiCheck = now;
-      Serial.println("[WIFI] Mat ket noi -> Dang thu ket noi lai ngam...");
-      WiFi.disconnect();
-      WiFi.reconnect();
+    } else {
+      if (wasWifiUp) {
+        wasWifiUp = false;
+        bedWifiDrops++;
+        appendHealthEvent("BED", "WARN", "Mat ket noi Wi-Fi -> Dang reconnect");
+      }
+      if (now - lastWifiCheck >= WIFI_RETRY_MS) {
+        lastWifiCheck = now;
+        Serial.println("[WIFI] Mat ket noi -> Dang thu ket noi lai ngam...");
+        WiFi.disconnect();
+        WiFi.reconnect();
+      }
     }
   }
 }
@@ -189,6 +279,8 @@ void setup() {
   fbMutex = xSemaphoreCreateMutex();
   backupHandoffMutex = xSemaphoreCreateMutex();
   netCfgMutex = xSemaphoreCreateMutex();
+  healthMutex = xSemaphoreCreateMutex();
+  bedResetReason = (uint8_t)esp_reset_reason();
   randomSeed(esp_random());
 
   // 1. Tải cấu hình từ NVS Flash
@@ -207,6 +299,13 @@ void setup() {
   // 4. Khởi tạo thẻ nhớ microSD (đọc /config.txt và quét /gifs, /icons)
   initSDCard();
   esp_task_wdt_reset();
+
+  {
+    char bootMsg[64];
+    snprintf(bootMsg, sizeof(bootMsg), "Bedlight khoi dong (%s, boot #%lu)",
+             getResetReasonName(bedResetReason), (unsigned long)bedBootCount);
+    appendHealthEvent("BED", isCrashResetCode(bedResetReason) ? "CRIT" : "INFO", bootMsg);
+  }
 
   lcd.fillScreen(TFT_BLACK);
   lcd.setTextColor(TFT_CYAN, TFT_BLACK);
@@ -329,6 +428,11 @@ void loop() {
   // Kiểm tra timeout kết nối ESP-NOW Node FFT (3500ms không có telemetry -> offline)
   if (fftNodeOnline && (now - lastFftTelemetryMs > 3500)) {
     fftNodeOnline = false;
+    appendHealthEvent("FFT", "WARN", "Mat tin hieu ESP-NOW (>3.5s)");
+  }
+  if (fftHealthOnline && (now - lastFftHealthMs > 6000)) {
+    fftHealthOnline = false;
+    healthTabDirtyRedraw = true;
   }
 
   // Gửi Heartbeat đồng bộ định kỳ 1000ms sang Node FFT
@@ -348,7 +452,10 @@ void loop() {
     }
     processPendingFirebaseCommands();
     processPendingCloudBackupWrite();
+    processPendingHealthLogWrites();
     syncFirebaseOutgoingSnapshots();
+  } else {
+    processPendingHealthLogWrites();
   }
 
   struct tm timeinfo;
@@ -746,6 +853,23 @@ void loop() {
               weatherTabDirtyRedraw = true;
               break;
 
+            // --- TAB 6: GIÁM SÁT 2 ESP32 ---
+            case ACT_OPEN_HEALTH_TAB:
+              currentTab = 6;
+              healthTabDirtyRedraw = true;
+              break;
+
+            case ACT_HEALTH_BACK:
+              currentTab = 0;
+              resetDashboardCache();
+              lastUIDrawTime = 0;
+              break;
+
+            case ACT_HEALTH_CLEAR:
+              clearHealthLogsAll();
+              drawHealthMonitorTab();
+              break;
+
             default:
               break;
           }
@@ -937,6 +1061,12 @@ void loop() {
       lastUIDrawTime = now;
       WeatherInfo weatherSnap = getWeatherSnapshot();
       drawWeatherForecastTab(weatherSnap);
+    }
+  } else if (currentTab == 6) {
+    // Tab 6: Giám sát sức khỏe & log 2 ESP32
+    if (healthTabDirtyRedraw || (now - lastUIDrawTime >= 500)) {
+      lastUIDrawTime = now;
+      drawHealthMonitorTab();
     }
   } else if (now - lastUIDrawTime >= 150) {
     lastUIDrawTime = now;
