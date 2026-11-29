@@ -341,6 +341,7 @@ inline void drawWeatherConditionIcon(int x, int y, int wmoCode, uint16_t bgCol) 
 struct DashboardCache {
   bool initialized = false;
   bool wifiOk = false;
+  bool anyCrash = false;
   bool radarPresent = false;
   uint16_t radarDistCm = 0xFFFF;
   int countdownSec = -99;
@@ -376,13 +377,13 @@ inline volatile bool weatherRefreshingBadge = false;
 inline unsigned long saveBannerUntilMs = 0;
 inline unsigned long editorSaveBannerUntilMs = 0;
 
-inline int selectedIrKeyIndex = 0;       // 0..23 (Phím Remote đang chọn để học mã HEX)
+inline int selectedIrKeyIndex = 0;       // 0..28 (Phím Remote đang chọn để học mã HEX)
 inline uint32_t lastLearnedCode = 0;     // Mã vừa học được
 inline int lastLearnedKeyIndex = -1;     // Vị trí vừa học
 inline unsigned long lastLearnFeedbackMs = 0;
 inline bool irHasUnsavedChanges = false; // Cờ kiểm tra có thay đổi mã IR chưa lưu Flash
 
-inline int irSubTab = 0;            // 0: 1. BEDLIGHT (0..8), 1: 2. LED FFT (9..23)
+inline int irSubTab = 0;            // 0: 1. BEDLIGHT (0..11), 1: 2. LED FFT (12..28)
 inline int editorSubTab = 0;        // alias tương thích
 inline int selectedEditorSlot = 0;  // 0..4 (dự phòng)
 
@@ -590,15 +591,16 @@ inline void drawDashboard(
   }
 
   // 1. TOP BAR: WiFi, Đồng hồ, Trạng thái Radar
-  if (firstDraw || wifiOk != uiCache.wifiOk) {
+  bool anyCrash = isCrashResetCode(bedResetReason) || (fftHealthOnline && isCrashResetCode(lastFftHealth.resetReason));
+  if (firstDraw || wifiOk != uiCache.wifiOk || anyCrash != uiCache.anyCrash) {
     lcd.fillRect(2, 5, 25, 20, topBg);
-    bool anyCrash = isCrashResetCode(bedResetReason) || (fftHealthOnline && isCrashResetCode(lastFftHealth.resetReason));
     uint16_t wfCol = anyCrash ? TFT_ORANGE : (wifiOk ? TFT_GREEN : TFT_RED);
     lcd.fillCircle(7, 14, 3, wfCol);
     useVnFont();
     lcd.setTextColor(wfCol, topBg);
     lcd.drawString("WF", 13, 8);
     uiCache.wifiOk = wifiOk;
+    uiCache.anyCrash = anyCrash;
   }
 
   if (firstDraw || hour != uiCache.hour || min != uiCache.min || sec != uiCache.sec) {
@@ -1644,6 +1646,7 @@ inline void drawHealthMonitorTab() {
       rowSpr.drawString(txt, 0, 0);
       lcd.setClipRect(x, y, w, 15);
       rowSpr.pushSprite(x, y);
+      lcd.waitDMA();
       lcd.clearClipRect();
     } else {
       lcd.fillRect(x, y, w, 15, cardBg);
@@ -1656,9 +1659,13 @@ inline void drawHealthMonitorTab() {
   lcd.startWrite();
   if (full) {
     memset(prevBed, 0, sizeof(prevBed));
+    memset(prevBedCol, 0, sizeof(prevBedCol));
     memset(prevFftTitle, 0, sizeof(prevFftTitle));
+    prevFftTitleCol = 0;
     memset(prevFft, 0, sizeof(prevFft));
+    memset(prevFftCol, 0, sizeof(prevFftCol));
     memset(prevLog, 0, sizeof(prevLog));
+    memset(prevLogCol, 0, sizeof(prevLogCol));
 
     lcd.fillScreen(TFT_BLACK);
     lcd.fillRect(0, 0, 320, 30, topBg);
@@ -1830,7 +1837,7 @@ enum TouchAction {
   ACT_IR_CLEAR_KEY       = 53, // Xóa mã phím đang chọn về 0x00000000
   ACT_IR_RESET           = 54, // Khôi phục mặc định
   ACT_IR_SAVE            = 55, // Lưu Flash
-  ACT_IR_SELECT_KEY      = 56, // param: keyIndex (0..24)
+  ACT_IR_SELECT_KEY      = 56, // param: keyIndex (0..28)
   // Alias giữ tương thích mã nguồn cũ
   ACT_ED_SUBTAB_BEDLIGHT = 51,
   ACT_ED_SUBTAB_FFT      = 52,

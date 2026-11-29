@@ -543,6 +543,7 @@ inline void setTargetBrightness(int target, bool isManual = false, bool wakeLcd 
 }
 
 inline void changeBrightness(int amount) {
+  if (amount < 0 && targetBrightness <= 0) return;
   int newBr = constrain(targetBrightness + amount, 5, MAX_BRIGHTNESS);
   setTargetBrightness(newBr, true);
 }
@@ -687,14 +688,7 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param) {
   bool isCurfew = isDeepSleepTime(h); // Trả về false nếu h < 0 (chưa đồng bộ NTP)
 
   // 2. Từ đêm tới giờ tắt: CHẾ ĐỘ ĐÊM (ánh sáng ngủ dịu mắt)
-  bool isNight = false;
-  if (h >= 0) {
-    if (settings.curfewHour == 0) {
-      isNight = (h >= settings.nightHour);
-    } else {
-      isNight = (h >= settings.nightHour || h < settings.curfewHour);
-    }
-  }
+  bool isNight = isNightTime(h);
 
   // 3. Trạng thái BẬT/TẮT tự động đồng bộ y chang Quạt theo HLK & giờ giấc
   if (isCurfew || !fftAutoActive || manualSleep) {
@@ -1049,7 +1043,8 @@ inline void pollRadarUART() {
     } else {
       rxBuf[idx++] = b;
       if (idx >= 23) {
-        if (rxBuf[7] == 0xAA) {
+        if (rxBuf[7] == 0xAA && rxBuf[17] == 0x55 &&
+            rxBuf[19] == 0xF8 && rxBuf[20] == 0xF7 && rxBuf[21] == 0xF6 && rxBuf[22] == 0xF5) {
           uint8_t state = rxBuf[8] & 0x03;
           uint16_t moveDist   = rxBuf[9]  | (rxBuf[10] << 8);
           uint16_t statDist   = rxBuf[12] | (rxBuf[13] << 8);
@@ -1128,7 +1123,7 @@ inline void processRadarPresenceAndCountdown(int currentHour) {
       if (elapsedSec >= settings.radarOffDelaySec) {
         Serial.println("[RADAR] Het thoi gian countdown -> Tu dong TAT!");
         if (bedNeedsOff) {
-          systemTurnOFF(false);
+          systemTurnOFF(false, false);
           manualSleep = false;
           manualOverride = false;
           manualFanOverride = false;

@@ -95,7 +95,7 @@ void processPendingFftTelemetry() {
         if (!fftAutoEnabled) fftAutoActive = false;
         fftThemeIndex = (int8_t)telemCopy.activeTheme;
         fftSpeedPercent = constrain((int)telemCopy.speedPercent, 10, 200);
-        if (telemCopy.brightness255 > FFT_NIGHT_LOGIC_BR || telemCopy.powerMode != PWR_AUTO_SYNC) {
+        if (telemCopy.brightness255 >= 10) {
           fftManualBrightness = constrain((int)telemCopy.brightness255, 10, 255);
         }
         if (!wasOffline && prevAutoEn != fftAutoEnabled) {
@@ -414,6 +414,7 @@ void setup() {
   );
 
   updateRgbIndicator();
+  lastFftHeartbeatMs = millis();
   delay(400);
   resetDashboardCache();
   Serial.println("--- HE THONG DA SAN SANG HOAT DONG ---\n");
@@ -442,11 +443,17 @@ void loop() {
   }
 
   if (WiFi.status() == WL_CONNECTED) {
+    wifiConnected = true;
     if (!otaInitialized) setupOTA();
     ArduinoOTA.handle();
-    if (isOtaUpdating) return;
     if (webServerStarted) {
       webServer.handleClient();
+    }
+    if (isOtaUpdating) {
+      delay(5);
+      return;
+    }
+    if (webServerStarted) {
       webSocket.loop();
       broadcastWebStatus();
     }
@@ -455,6 +462,7 @@ void loop() {
     processPendingHealthLogWrites();
     syncFirebaseOutgoingSnapshots();
   } else {
+    wifiConnected = false;
     processPendingHealthLogWrites();
   }
 
@@ -544,6 +552,13 @@ void loop() {
           resetDashboardCache();
           lastUIDrawTime = 0;
         }
+      } else if (currentTab == 6) {
+        if (dx > 0) {
+          // VUỐT SANG PHẢI (---->) : Quay về Dashboard từ Tab 6 Giám sát
+          currentTab = 0;
+          resetDashboardCache();
+          lastUIDrawTime = 0;
+        }
       }
     }
 
@@ -605,6 +620,7 @@ void loop() {
             fftManualBrightness = (uint8_t)param;
             lastFftTelemetry.brightness255 = fftManualBrightness;
             lastFftTelemetry.powerMode = PWR_FORCE_ON;
+            lastFftTelemetry.isMatrixOn = true;
             sendFftCommand(CMD_SET_BRIGHTNESS, param);
             drawFftControlTab(fftAutoEnabled);
           }
@@ -706,9 +722,10 @@ void loop() {
               fftAutoEnabled = false;
               fftAutoActive = false;
               saveAutoModeToNVS();
-              fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness - 20, 0, 255);
+              fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness - 20, 10, 255);
               lastFftTelemetry.brightness255 = fftManualBrightness;
               lastFftTelemetry.powerMode = PWR_FORCE_ON;
+              lastFftTelemetry.isMatrixOn = true;
               sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
               drawFftControlTab(fftAutoEnabled);
               break;
@@ -717,9 +734,10 @@ void loop() {
               fftAutoEnabled = false;
               fftAutoActive = false;
               saveAutoModeToNVS();
-              fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness + 20, 0, 255);
+              fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness + 20, 10, 255);
               lastFftTelemetry.brightness255 = fftManualBrightness;
               lastFftTelemetry.powerMode = PWR_FORCE_ON;
+              lastFftTelemetry.isMatrixOn = true;
               sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
               drawFftControlTab(fftAutoEnabled);
               break;
@@ -765,6 +783,7 @@ void loop() {
               fftThemeIndex = (int8_t)param;
               lastFftTelemetry.activeTheme = (uint8_t)param;
               lastFftTelemetry.powerMode = PWR_FORCE_ON;
+              lastFftTelemetry.isMatrixOn = true;
               sendFftCommand(CMD_SET_THEME, param);
               drawFftControlTab(fftAutoEnabled);
               break;
@@ -898,9 +917,12 @@ void loop() {
 
   // 3. Xử lý Remote IR (Học mã khi ở Tab 4, Thực thi hành động khi ở các Tab khác)
   if (IrReceiver.decode()) {
+    static uint32_t lastValidIrCode = 0;
     unsigned long irCode = IrReceiver.decodedIRData.decodedRawData;
+    bool isRepeat = (IrReceiver.decodedIRData.flags & IRDATA_FLAGS_IS_REPEAT) != 0;
     if (irCode > 0 && (now - lastIrProcessed > 150)) {
       lastIrProcessed = now;
+      lastValidIrCode = (uint32_t)irCode;
       lastIrAnyCode = (uint32_t)irCode;
       lastIrAnyMs = now;
       wakeScreen();
@@ -972,12 +994,32 @@ void loop() {
           }
         }
       }
+    } else if (isRepeat && lastValidIrCode != 0 && webIrLearnIndex < 0 && currentTab != 4 && (now - lastIrProcessed > 140)) {
+      uint8_t repAct = ACT_ID_NONE;
+      for (int i = 0; i < TOTAL_IR_KEYS; i++) {
+        if (irKeys[i].code != 0 && irKeys[i].code == lastValidIrCode) {
+          repAct = irKeys[i].actionId;
+          break;
+        }
+      }
+      if (repAct == ACT_ID_NONE) {
+        if (lastValidIrCode == CODE_TANG) repAct = ACT_ID_LAMP_PLUS;
+        else if (lastValidIrCode == CODE_GIAM) repAct = ACT_ID_LAMP_MINUS;
+      }
+      if (repAct == ACT_ID_LAMP_PLUS || repAct == ACT_ID_LAMP_MINUS ||
+          repAct == ACT_ID_FFT_BR_UP || repAct == ACT_ID_FFT_BR_DOWN ||
+          repAct == ACT_ID_FFT_SPD_UP || repAct == ACT_ID_FFT_SPD_DOWN) {
+        lastIrProcessed = now;
+        executeAction(repAct);
+      }
     }
     IrReceiver.resume();
   }
 
-  // 4. Xử lý Cảm biến giọng nói SEN0539-EN (DF2301Q) qua I2C
-  if (voiceReady) {
+  // 4. Xử lý Cảm biến giọng nói SEN0539-EN (DF2301Q) qua I2C (giãn 40ms tránh nghẽn bus chung với Touch)
+  static unsigned long lastVoicePollMs = 0;
+  if (voiceReady && (now - lastVoicePollMs >= 40)) {
+    lastVoicePollMs = now;
     uint8_t CMDID = asr.getCMDID();
     if (CMDID != 0) {
       wakeScreen();
@@ -1018,23 +1060,24 @@ void loop() {
   // 5. Đọc UART Radar HLK-LD2410C, kiểm tra ngưỡng khoảng cách và chạy Countdown tắt
   processRadarPresenceAndCountdown(currentHour);
 
-  // 6. Kiểm tra Giờ giới nghiêm tự động tắt (độc lập giữa Đèn ngủ & LED FFT)
-  if (hasTime && settings.curfewHour != settings.wakeHour && currentHour == settings.curfewHour) {
-    if (!curfewExecuted && currentMin == 0) {
-      if (autoModeEnabled && (systemActive || targetBrightness > 0 || fanState)) {
-        systemTurnOFF(false, false);
-        manualOverride = false;
-        manualFanOverride = false;
-      }
-      if (fftAutoEnabled) {
-        fftAutoActive = false;
-        sendFftCommand(CMD_SYNC_HEARTBEAT);
-      }
-      curfewExecuted = true;
+  // 6. Kiểm tra Giờ giới nghiêm tự động tắt (kích hoạt khi bước vào khung ngủ sâu, không phụ thuộc phút :00)
+  static bool wasInCurfew = false;
+  bool inCurfewNow = hasTime && isDeepSleepTime(currentHour);
+  if (inCurfewNow && !wasInCurfew) {
+    if (autoModeEnabled && (systemActive || targetBrightness > 0 || fanState)) {
+      systemTurnOFF(false, false);
+      manualOverride = false;
+      manualFanOverride = false;
     }
-  } else {
+    if (fftAutoEnabled) {
+      fftAutoActive = false;
+      sendFftCommand(CMD_SYNC_HEARTBEAT);
+    }
+    curfewExecuted = true;
+  } else if (!inCurfewNow) {
     curfewExecuted = false;
   }
+  wasInCurfew = inCurfewNow;
 
   // 7. Cập nhật Màn hình theo Tab hiện tại
   if (currentTab == 2) {

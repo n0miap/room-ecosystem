@@ -140,9 +140,11 @@ inline void scanGifDirectory() {
   while (entry) {
     if (!entry.isDirectory()) {
       String name = String(entry.name());
-      String lower = name;
+      int sl = name.lastIndexOf('/');
+      String base = (sl >= 0) ? name.substring(sl + 1) : name;
+      String lower = base;
       lower.toLowerCase();
-      if (lower.endsWith(".gif")) {
+      if (!base.startsWith(".") && lower.endsWith(".gif")) {
         if (!name.startsWith("/")) name = "/gifs/" + name;
         else if (!name.startsWith("/gifs/")) name = "/gifs" + name;
         gifFileList.push_back(name);
@@ -268,6 +270,10 @@ inline void stopGifPlayer() {
 
 // Ngắt kết nối thẻ microSD an toàn để rút nóng không cần tắt nguồn
 inline void ejectSDCard() {
+  if (cloudBackupInProgress || sdBusyTransfer) {
+    Serial.println("[SD] Dang truyen du lieu, tam hoan thao the!");
+    return;
+  }
   stopGifPlayer();
   gifFileList.clear();
   currentGifIndex = -1;
@@ -452,11 +458,18 @@ inline void updateGifScreen(int hour, int min, int sec, const WeatherInfo& w) {
     drawGifHudOverlay(hour, min, w.temp, w.valid, rainAlert);
   }
 
+  static unsigned long lastGifFailMs = 0;
   if (!gifIsPlaying) {
-    if (!startRandomGif()) {
+    if (lastGifFailMs != 0 && (now - lastGifFailMs < 3000UL)) {
       drawFallbackStarfieldScreensaver(hour, min, sec, w.temp, w.valid);
       return;
     }
+    if (!startRandomGif()) {
+      lastGifFailMs = now;
+      drawFallbackStarfieldScreensaver(hour, min, sec, w.temp, w.valid);
+      return;
+    }
+    lastGifFailMs = 0;
     drawGifHudOverlay(hour, min, w.temp, w.valid, rainAlert);
   }
 
@@ -504,6 +517,18 @@ inline void logSleepAndEnvironmentCSV(
   if (lastSleepLogMs != 0 && (now - lastSleepLogMs < SLEEP_LOG_INTERVAL_MS)) return;
   lastSleepLogMs = now;
 
+  if (!SD_MMC.exists("/logs")) SD_MMC.mkdir("/logs");
+  if (SD_MMC.exists("/logs/sleep.csv")) {
+    File chk = SD_MMC.open("/logs/sleep.csv", FILE_READ);
+    if (chk) {
+      size_t sz = chk.size();
+      chk.close();
+      if (sz > 524288UL) {
+        if (SD_MMC.exists("/logs/sleep_prev.csv")) SD_MMC.remove("/logs/sleep_prev.csv");
+        SD_MMC.rename("/logs/sleep.csv", "/logs/sleep_prev.csv");
+      }
+    }
+  }
   bool writeHeader = !SD_MMC.exists("/logs/sleep.csv");
   File f = SD_MMC.open("/logs/sleep.csv", FILE_APPEND);
   if (!f) return;
@@ -608,7 +633,6 @@ inline String   pendingCloudBackupIso = "";
 inline uint32_t pendingCloudBackupEpoch = 0;
 inline volatile bool pendingCloudBackupReady = false;
 inline volatile bool cloudBackupRequestNow = false;
-inline volatile bool cloudBackupInProgress = false;
 inline String   cloudBackupLastStatus = "Chưa chạy";
 inline String   lastAutoCloudSlotStamp = "";
 

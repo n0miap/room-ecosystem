@@ -159,7 +159,7 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
       <div class="row">
         <button onclick="scr('tab',0)">Chính</button><button onclick="scr('tab',5)">Thời tiết</button>
         <button onclick="scr('tab',2)">GIF</button><button onclick="scr('tab',3)">FFT</button>
-        <button onclick="scr('tab',1)">Cài đặt</button><button onclick="scr('tab',4)">Học IR</button>
+        <button onclick="scr('tab',1)">Cài đặt</button><button onclick="scr('tab',4)">Học IR</button><button onclick="scr('tab',6)">Giám sát</button>
       </div>
       <div class="row">
         <button class="b-on" onclick="scr('wake')">Sáng LCD</button>
@@ -232,10 +232,10 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
 <!-- TAB 2: REMOTE IR -->
 <div class="pane" id="p2">
   <div class="card">
-    <h2><span>Cài đặt 27 Phím Remote IR</span><span class="pill" id="irLastBadge">Mã vừa bấm: --</span></h2>
+    <h2><span>Cài đặt 29 Phím Remote IR</span><span class="pill" id="irLastBadge">Mã vừa bấm: --</span></h2>
     <div class="row">
-      <button class="b-on" onclick="irOp('save')">Lưu 27 phím vào Flash</button>
-      <button class="b-warn" onclick="if(confirm('Khôi phục 27 phím về mặc định (chưa lưu Flash)?'))irOp('reset')">Mặc định</button>
+      <button class="b-on" onclick="irOp('save')">Lưu 29 phím vào Flash</button>
+      <button class="b-warn" onclick="if(confirm('Khôi phục 29 phím về mặc định (chưa lưu Flash)?'))irOp('reset')">Mặc định</button>
       <a class="btn b-acc" href="/api/ir/export" download="bedlight_ir_backup.json">Xuất .json</a>
       <input type="file" id="irFile" accept=".json,application/json" style="width:200px">
       <button onclick="importIr()">Khôi phục .json</button>
@@ -357,7 +357,7 @@ function applyStatus(d){
   $('radarBadge').textContent = d.radar ? `CÓ NGƯỜI (${d.dist}cm)` : (d.cd>=0?`TẮT SAU ${d.cd}s`:'PHÒNG TRỐNG');
   $('radarBadge').style.color = d.radar ? 'var(--ok)' : 'var(--mut)';
   $('cfgLiveDist').textContent = `Radar: ${d.radar?d.dist+'cm':'Trống'}`;
-  const maxD = Math.max(50, d.settings?.maxDist || 250);
+  const maxD = Math.max(0, Number(d.settings?.maxDist ?? 250));
   $('rFill').style.width = Math.min(100, (d.dist*100)/600) + '%';
   $('rMark').style.left = Math.min(100, (maxD*100)/600) + '%';
   $('rDistTxt').textContent = `Khoảng cách: ${d.dist} cm / Ngưỡng cài: ${maxD} cm`;
@@ -468,7 +468,7 @@ async function saveLoc(){
 async function loadIrList(){
   const r = await fetch('/api/ir/list'); const d = await r.json();
   $('irStatusMsg').textContent = d.learnIdx>=0 ? `>>> ĐANG CHỜ BẤM REMOTE CHO PHÍM #${d.learnIdx+1} <<<` :
-    (d.unsaved ? '* CÓ THAY ĐỔI CHƯA LƯU FLASH! Nhớ bấm [Lưu 27 phím vào Flash].' : 'Sẵn sàng. Bấm [Học] hoặc sửa mã HEX rồi bấm [Lưu].');
+    (d.unsaved ? '* CÓ THAY ĐỔI CHƯA LƯU FLASH! Nhớ bấm [Lưu 29 phím vào Flash].' : 'Sẵn sàng. Bấm [Học] hoặc sửa mã HEX rồi bấm [Lưu].');
   $('irStatusMsg').style.color = (d.learnIdx>=0||d.unsaved) ? 'var(--warn)' : 'var(--mut)';
   $('irList').innerHTML = d.keys.map(k=>`<div class="ir-row"><b>${k.label}</b><input id="irh${k.index}" type="text" value="${k.codeHex}" onchange="irSet(${k.index},this.value)"><button class="${d.learnIdx===k.index?'b-warn':'b-acc'}" onclick="irOp('learn',${k.index})">${d.learnIdx===k.index?'Hủy học':'Học'}</button><button onclick="irOp('test',${k.index})">Thử</button><button class="b-off" onclick="irOp('clear',${k.index})">Xóa</button></div>`).join('');
 }
@@ -477,7 +477,7 @@ async function irSet(idx, hex){ await postForm('/api/ir/action', {op:'set',idx,h
 async function importIr(){
   const f = $('irFile').files[0]; if(!f){alert('Chọn tệp JSON sao lưu IR!');return;}
   const r = await fetch('/api/ir/import',{method:'POST',headers:{'Content-Type':'application/json'},body:await f.text()});
-  $('irStatusMsg').textContent = r.ok ? 'Đã khôi phục và lưu 27 phím IR vào Flash!' : 'Tệp JSON không hợp lệ!';
+  $('irStatusMsg').textContent = r.ok ? 'Đã khôi phục và lưu 29 phím IR vào Flash!' : 'Tệp JSON không hợp lệ!';
   loadIrList();
 }
 
@@ -594,7 +594,7 @@ inline String sanitizeGifFilename(String rawName) {
   int slash = max(rawName.lastIndexOf('/'), rawName.lastIndexOf('\\'));
   if (slash >= 0) rawName = rawName.substring(slash + 1);
   String clean = "";
-  for (size_t i = 0; i < rawName.length() && clean.length() < 48; i++) {
+  for (size_t i = 0; i < rawName.length() && clean.length() < 96; i++) {
     char c = rawName[i];
     if (isalnum((unsigned char)c) || c == '.' || c == '_' || c == '-') {
       clean += c;
@@ -605,6 +605,9 @@ inline String sanitizeGifFilename(String rawName) {
   String lower = clean;
   lower.toLowerCase();
   if (!lower.endsWith(".gif") || clean.startsWith(".")) return "";
+  if (clean.length() > 48) {
+    clean = clean.substring(0, 44) + clean.substring(clean.length() - 4);
+  }
   return clean;
 }
 
@@ -1091,7 +1094,7 @@ inline String buildGifListJson() {
           if (sl >= 0) nm = nm.substring(sl + 1);
           String lower = nm;
           lower.toLowerCase();
-          if (lower.endsWith(".gif")) {
+          if (!nm.startsWith(".") && lower.endsWith(".gif")) {
             JsonObject o = arr.add<JsonObject>();
             o["name"] = nm;
             o["size"] = (uint32_t)entry.size();
@@ -1147,10 +1150,13 @@ inline void handleWebGifUploadData() {
     if (SD_MMC.exists(tmpPath)) SD_MMC.remove(tmpPath);
     webUploadFile = SD_MMC.open(tmpPath, FILE_WRITE);
     webUploadValid = (bool)webUploadFile;
+    if (webUploadValid) sdBusyTransfer = true;
     Serial.printf("[WEB] Upload GIF bat dau: %s\n", webUploadPath.c_str());
   } else if (upload.status == UPLOAD_FILE_WRITE) {
     if (webUploadValid && webUploadFile) {
-      webUploadFile.write(upload.buf, upload.currentSize);
+      if (webUploadFile.write(upload.buf, upload.currentSize) != upload.currentSize) {
+        webUploadValid = false;
+      }
       esp_task_wdt_reset();
     }
   } else if (upload.status == UPLOAD_FILE_END) {
@@ -1166,9 +1172,11 @@ inline void handleWebGifUploadData() {
         SD_MMC.remove(tmpPath);
       }
     }
+    sdBusyTransfer = false;
   } else if (upload.status == UPLOAD_FILE_ABORTED) {
     if (webUploadFile) webUploadFile.close();
     webUploadValid = false;
+    sdBusyTransfer = false;
     if (webUploadPath.length() > 0) SD_MMC.remove(webUploadPath + ".tmp");
   }
 }
@@ -1328,6 +1336,7 @@ inline void handleWebBackupUploadData() {
 
     backupUploadFile = SD_MMC.open(backupUploadTmpPath, FILE_WRITE);
     backupUploadValid = (bool)backupUploadFile;
+    if (backupUploadValid) sdBusyTransfer = true;
   } else if (upload.status == UPLOAD_FILE_WRITE) {
     if (backupUploadValid && backupUploadFile) {
       size_t w = backupUploadFile.write(upload.buf, upload.currentSize);
@@ -1356,9 +1365,11 @@ inline void handleWebBackupUploadData() {
       backupUploadValid = false;
       SD_MMC.remove(backupUploadTmpPath);
     }
+    sdBusyTransfer = false;
   } else if (upload.status == UPLOAD_FILE_ABORTED) {
     if (backupUploadFile) backupUploadFile.close();
     backupUploadValid = false;
+    sdBusyTransfer = false;
     if (backupUploadTmpPath.length() > 0) SD_MMC.remove(backupUploadTmpPath);
   }
 }
@@ -1623,11 +1634,14 @@ inline void handleWebWwwUploadData() {
     wwwUploadFile = SD_MMC.open(tmpPath, FILE_WRITE);
     wwwUploadValid = (bool)wwwUploadFile;
     if (wwwUploadValid) {
+      sdBusyTransfer = true;
       Serial.printf("[WWW] Upload SD bat dau: %s\n", wwwUploadPath.c_str());
     }
   } else if (upload.status == UPLOAD_FILE_WRITE) {
     if (wwwUploadValid && wwwUploadFile) {
-      wwwUploadFile.write(upload.buf, upload.currentSize);
+      if (wwwUploadFile.write(upload.buf, upload.currentSize) != upload.currentSize) {
+        wwwUploadValid = false;
+      }
       esp_task_wdt_reset();
     }
   } else if (upload.status == UPLOAD_FILE_END) {
@@ -1641,9 +1655,11 @@ inline void handleWebWwwUploadData() {
         SD_MMC.remove(tmpPath);
       }
     }
+    sdBusyTransfer = false;
   } else if (upload.status == UPLOAD_FILE_ABORTED) {
     if (wwwUploadFile) wwwUploadFile.close();
     wwwUploadValid = false;
+    sdBusyTransfer = false;
     if (wwwUploadPath.length() > 0) SD_MMC.remove(wwwUploadPath + ".tmp");
   }
 }
@@ -1760,8 +1776,12 @@ inline void initWebDashboard() {
       delay(300);
       ESP.restart();
     } else {
-      String msg = otaUploadErr.length() ? otaUploadErr : "OTA failed";
-      webServer.send(500, "application/json", "{\"ok\":false,\"error\":\"" + msg + "\"}");
+      JsonDocument errDoc;
+      errDoc["ok"] = false;
+      errDoc["error"] = otaUploadErr.length() ? otaUploadErr : String("OTA failed");
+      String out;
+      serializeJson(errDoc, out);
+      webServer.send(500, "application/json", out);
     }
   }, handleWebOtaUploadData);
 

@@ -155,15 +155,67 @@ inline void performCloudBackupToPsram(WiFiClientSecure& fbClient, HTTPClient& fb
 
   int contentLen = fbHttp.getSize();
   const size_t maxCap = 4194304UL; // Giới hạn an toàn 4 MB trong PSRAM 8MB
-  size_t cap = (contentLen > 0) ? (size_t)contentLen + 4096 : 2621440UL;
-  if (cap > maxCap) cap = maxCap;
+  size_t initCap = (contentLen > 0) ? (size_t)contentLen + 4096 : 2621440UL;
+  if (initCap > maxCap) initCap = maxCap;
 
-  uint8_t* buf = (uint8_t*)ps_malloc(cap);
-  if (!buf) {
+  struct PsramWriteStream : public Stream {
+    uint8_t* buf = nullptr;
+    size_t cap = 0;
+    size_t used = 0;
+    size_t maxCap = 4194304UL;
+    bool overflow = false;
+    uint32_t chunks = 0;
+
+    bool ensure(size_t extra) {
+      if (overflow) return false;
+      if (used + extra + 8 <= cap) return true;
+      size_t step = (extra + 65536UL > 524288UL) ? (extra + 65536UL) : 524288UL;
+      size_t newCap = cap + step;
+      if (newCap > maxCap) newCap = maxCap;
+      if (used + extra + 8 > newCap) {
+        overflow = true;
+        return false;
+      }
+      uint8_t* grown = (uint8_t*)ps_realloc(buf, newCap);
+      if (!grown) {
+        overflow = true;
+        return false;
+      }
+      buf = grown;
+      cap = newCap;
+      return true;
+    }
+
+    size_t write(uint8_t b) override {
+      if (!ensure(1)) return 0;
+      buf[used++] = b;
+      return 1;
+    }
+
+    size_t write(const uint8_t* data, size_t len) override {
+      if (!data || len == 0) return 0;
+      if (!ensure(len)) return 0;
+      memcpy(buf + used, data, len);
+      used += len;
+      if ((++chunks & 0x0F) == 0) vTaskDelay(1);
+      return len;
+    }
+
+    int available() override { return 0; }
+    int read() override { return -1; }
+    int peek() override { return -1; }
+    void flush() override {}
+  };
+
+  PsramWriteStream psStream;
+  psStream.maxCap = maxCap;
+  psStream.buf = (uint8_t*)ps_malloc(initCap);
+  if (!psStream.buf) {
     fbHttp.end();
     failBackup("Không đủ PSRAM để đệm Cloud vault");
     return;
   }
+  psStream.cap = initCap;
 
   JsonDocument hdrDoc;
   hdrDoc["version"] = 3;
@@ -178,67 +230,34 @@ inline void performCloudBackupToPsram(WiFiClientSecure& fbClient, HTTPClient& fb
   if (hdrPrefix.endsWith("}")) hdrPrefix.remove(hdrPrefix.length() - 1);
   hdrPrefix += ",\"account\":" + accountJson + ",\"vault\":";
 
-  size_t used = 0;
-  if (hdrPrefix.length() + 16 >= cap) {
-    free(buf);
+  if (hdrPrefix.length() + 16 >= psStream.cap) {
+    free(psStream.buf);
     fbHttp.end();
     failBackup("Header vượt kích thước đệm");
     return;
   }
-  memcpy(buf, hdrPrefix.c_str(), hdrPrefix.length());
-  used = hdrPrefix.length();
+  memcpy(psStream.buf, hdrPrefix.c_str(), hdrPrefix.length());
+  psStream.used = hdrPrefix.length();
 
-  WiFiClient* stream = fbHttp.getStreamPtr();
-  unsigned long lastDataMs = millis();
-  size_t vaultBytes = 0;
-  bool overflow = false;
-
-  while (fbHttp.connected() && (contentLen < 0 || (int)vaultBytes < contentLen)) {
-    int avail = stream->available();
-    if (avail > 0) {
-      size_t want = (size_t)avail;
-      if (want > 2048) want = 2048;
-      if (used + want + 8 >= cap) {
-        size_t newCap = cap + 524288UL;
-        if (newCap > maxCap) {
-          overflow = true;
-          break;
-        }
-        uint8_t* grown = (uint8_t*)ps_realloc(buf, newCap);
-        if (!grown) {
-          overflow = true;
-          break;
-        }
-        buf = grown;
-        cap = newCap;
-      }
-      int got = stream->readBytes(buf + used, want);
-      if (got > 0) {
-        used += (size_t)got;
-        vaultBytes += (size_t)got;
-        lastDataMs = millis();
-      }
-    } else {
-      if (!fbHttp.connected()) break;
-      if (millis() - lastDataMs > 12000UL) break;
-      vTaskDelay(pdMS_TO_TICKS(5));
-    }
-    vTaskDelay(1);
-  }
+  // writeToStream() tự động giải mã cả Transfer-Encoding: chunked lẫn Content-Length
+  int writtenRes = fbHttp.writeToStream(&psStream);
   fbHttp.end();
   fbHttp.setTimeout(5000);
   fbHttp.setReuse(true);
 
-  // Cắt bỏ khoảng trắng cuối nếu chunked transfer và kiểm tra JSON kết thúc bằng '}'
+  uint8_t* buf = psStream.buf;
+  size_t used = psStream.used;
+  size_t vaultBytes = (used >= hdrPrefix.length()) ? (used - hdrPrefix.length()) : 0;
+
   while (used > hdrPrefix.length() &&
          (buf[used - 1] == '\n' || buf[used - 1] == '\r' || buf[used - 1] == ' ' || buf[used - 1] == '\t')) {
     used--;
   }
   bool jsonLooksComplete = (used > hdrPrefix.length() + 10) && (buf[used - 1] == '}');
 
-  if (overflow || vaultBytes < 20 || (contentLen > 0 && (int)vaultBytes < contentLen) || !jsonLooksComplete) {
+  if (psStream.overflow || writtenRes < 20 || vaultBytes < 20 || (contentLen > 0 && (int)vaultBytes < contentLen) || !jsonLooksComplete) {
     free(buf);
-    failBackup(overflow ? "Vault > 4MB" : "Tải vault bị gián đoạn");
+    failBackup(psStream.overflow ? "Vault > 4MB" : "Tải vault bị gián đoạn");
     return;
   }
 
@@ -275,8 +294,23 @@ inline void firebaseBridgeTask(void* pvParameters) {
   fbHttp.setReuse(true);
   fbHttp.setTimeout(5000);
 
-  String lastCmdId = "";
+  String recentCmdIds[8];
+  int recentCmdPos = 0;
+  auto seenCmdId = [&](const String& id) -> bool {
+    if (id.length() == 0) return false;
+    for (int i = 0; i < 8; i++) {
+      if (recentCmdIds[i] == id) return true;
+    }
+    return false;
+  };
+  auto rememberCmdId = [&](const String& id) {
+    if (id.length() == 0) return;
+    recentCmdIds[recentCmdPos] = id;
+    recentCmdPos = (recentCmdPos + 1) % 8;
+  };
+
   unsigned long lastCmdPollMs = 0;
+  unsigned long lastLegacyCmdPollMs = 0;
   unsigned long lastStatusPushMs = 0;
   unsigned long lastHealthPushMs = 0;
 
@@ -315,8 +349,8 @@ inline void firebaseBridgeTask(void* pvParameters) {
                   serializeJson(kv.value(), itemJson);
                   JsonObject itemObj = kv.value().as<JsonObject>();
                   String idStr = String(itemObj["id"] | "");
-                  if (idStr.length() == 0 || idStr != lastCmdId) {
-                    lastCmdId = idStr;
+                  if (!seenCmdId(idStr)) {
+                    rememberCmdId(idStr);
                     fbEnqueueCmd(itemJson.c_str());
                     fbForceFastPollUntilMs = millis() + 20000UL;
                     Serial.printf("[FIREBASE] Queue cmd op=%s (key=%s)\n",
@@ -340,40 +374,43 @@ inline void firebaseBridgeTask(void* pvParameters) {
         bedFbFails++;
       }
 
-      // 1B. Tương thích ngược với /cmd.json đơn lẻ (client cũ)
-      String cmdUrl = String(FIREBASE_RTDB_BASE) + "/cmd.json";
-      if (fbHttp.begin(fbClient, cmdUrl)) {
-        int code = fbHttp.GET();
-        if (code == HTTP_CODE_OK) {
-          String payload = fbHttp.getString();
-          payload.trim();
-          if (payload.length() > 2 && payload != "null" && payload[0] == '{') {
-            fbHttp.end();
-            if (fbHttp.begin(fbClient, cmdUrl)) {
-              fbHttp.sendRequest("DELETE");
+      // 1B. Tương thích ngược với /cmd.json đơn lẻ (giãn 12s để giảm nửa số request HTTPS)
+      if (now - lastLegacyCmdPollMs >= 12000UL) {
+        lastLegacyCmdPollMs = now;
+        String cmdUrl = String(FIREBASE_RTDB_BASE) + "/cmd.json";
+        if (fbHttp.begin(fbClient, cmdUrl)) {
+          int code = fbHttp.GET();
+          if (code == HTTP_CODE_OK) {
+            String payload = fbHttp.getString();
+            payload.trim();
+            if (payload.length() > 2 && payload != "null" && payload[0] == '{') {
+              fbHttp.end();
+              if (fbHttp.begin(fbClient, cmdUrl)) {
+                fbHttp.sendRequest("DELETE");
+                fbHttp.end();
+              }
+
+              JsonDocument cmdDoc;
+              if (!deserializeJson(cmdDoc, payload)) {
+                String idStr = String(cmdDoc["id"] | "");
+                if (!seenCmdId(idStr)) {
+                  rememberCmdId(idStr);
+                  fbEnqueueCmd(payload.c_str());
+                  fbForceFastPollUntilMs = millis() + 20000UL;
+                  Serial.printf("[FIREBASE] Nhan lenh op=%s (id=%s)\n",
+                                (const char*)(cmdDoc["op"] | "?"), idStr.c_str());
+                }
+              }
+            } else {
               fbHttp.end();
             }
-
-            JsonDocument cmdDoc;
-            if (!deserializeJson(cmdDoc, payload)) {
-              String idStr = String(cmdDoc["id"] | "");
-              if (idStr.length() == 0 || idStr != lastCmdId) {
-                lastCmdId = idStr;
-                fbEnqueueCmd(payload.c_str());
-                fbForceFastPollUntilMs = millis() + 20000UL;
-                Serial.printf("[FIREBASE] Nhan lenh op=%s (id=%s)\n",
-                              (const char*)(cmdDoc["op"] | "?"), idStr.c_str());
-              }
-            }
           } else {
+            if (code != HTTP_CODE_NOT_FOUND) bedFbFails++;
             fbHttp.end();
           }
         } else {
-          if (code != HTTP_CODE_NOT_FOUND) bedFbFails++;
-          fbHttp.end();
+          bedFbFails++;
         }
-      } else {
-        bedFbFails++;
       }
     }
 

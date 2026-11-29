@@ -184,6 +184,8 @@ inline RuntimeNetConfig netCfg;
 inline SemaphoreHandle_t netCfgMutex = nullptr;
 inline bool sdCardMounted = false;
 inline volatile bool isOtaUpdating = false;
+inline volatile bool sdBusyTransfer = false;
+inline volatile bool cloudBackupInProgress = false;
 
 // --- GIÁM SÁT SỨC KHỎE & NHẬT KÝ SỰ CỐ 2 ESP32 ---
 inline uint32_t bedBootCount = 0;
@@ -325,7 +327,7 @@ inline uint8_t dashboardSlots[5] = {
 };
 
 // =============================================================================
-// --- 8. CẤU HÌNH BẢNG PHÍM REMOTE IR HỌC MÃ (27 PHÍM: 12 BEDLIGHT + 15 FFT) ---
+// --- 8. CẤU HÌNH BẢNG PHÍM REMOTE IR HỌC MÃ (29 PHÍM: 12 BEDLIGHT + 17 FFT) ---
 // =============================================================================
 #define TOTAL_IR_KEYS 29
 
