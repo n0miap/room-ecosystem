@@ -57,6 +57,8 @@ inline uint16_t fftEspNowTotalFails = 0;
 inline volatile uint16_t fftI2cRecoveries = 0;
 inline uint16_t fftMaxFrameMs = 0;
 inline uint8_t  fftLastHwBr = 0;
+inline float    fftFadePerceptualBr = 0.0f;
+inline unsigned long fftLastFadeTimeMs = 0;
 inline uint8_t  fftPowerScalePct = 100;
 inline uint16_t fftEstCurrentMa = 100;
 
@@ -215,6 +217,22 @@ inline uint8_t calculateHwBrightness(uint8_t br255, uint8_t maxHwLimit) {
   return (uint8_t)constrain((int)roundf(gammaDuty), (int)minHw, (int)maxHwLimit);
 }
 
+// Ánh xạ CIE 1931 L* mượt liên tục trong quá trình fade (kể cả vùng 0..10 để tắt/bật êm như đèn chính)
+inline uint8_t calculateFadedHwBrightness(float br255f, uint8_t maxHwLimit) {
+  if (br255f <= 0.4f || maxHwLimit == 0) return 0;
+  float clamped = constrain(br255f, 0.0f, 255.0f);
+  uint8_t minHw = (maxHwLimit >= 3) ? 3 : 1;
+  if (clamped < 10.0f) {
+    float subDuty = (clamped / 10.0f) * (float)minHw;
+    int rounded = (int)roundf(subDuty);
+    return (uint8_t)constrain(rounded, 0, (int)minHw);
+  }
+  float L = (clamped * 100.0f) / 255.0f;
+  float y = (L <= 8.0f) ? (L / 903.3f) : powf((L + 16.0f) / 116.0f, 3.0f);
+  float gammaDuty = (float)minHw + y * (float)(maxHwLimit - minHw);
+  return (uint8_t)constrain((int)roundf(gammaDuty), (int)minHw, (int)maxHwLimit);
+}
+
 inline bool isFftHourInRange(int h, uint8_t startH, uint8_t endH) {
   if (h < 0 || h > 23) return false;
   if (startH == endH) return false;
@@ -272,12 +290,36 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
     }
   }
 
-  uint8_t hwBr = calculateHwBrightness(targetBr255, maxHw);
-  fftLastHwBr = hwBr;
-  if (applyMatrix) {
-    // Giữ buffer của matrix ở mức full 8-bit; việc bù Gamma 2.2 + độ sáng CIE L* + Power Limiter được thực hiện đồng bộ trong showMatrixSafe()
-    matrix.setBrightness(255);
+  if (!applyMatrix) {
+    return calculateHwBrightness(targetBr255, maxHw);
   }
+
+  // Fade mượt trực tiếp trong không gian cảm nhận CIE 1931 L* (giống đèn chính Bedlight)
+  unsigned long nowMs = millis();
+  if (fftLastFadeTimeMs == 0) fftLastFadeTimeMs = nowMs;
+  float dtSec = constrain((float)(nowMs - fftLastFadeTimeMs) / 1000.0f, 0.004f, 0.060f);
+  fftLastFadeTimeMs = nowMs;
+
+  float targetF = (float)targetBr255;
+  float diff = targetF - fftFadePerceptualBr;
+  if (fabsf(diff) <= 0.35f) {
+    fftFadePerceptualBr = targetF;
+  } else {
+    float alpha = 1.0f - expf(-dtSec / 0.16f);
+    float step = diff * alpha;
+    float minStep = 35.0f * dtSec;
+    if (fabsf(step) < minStep) step = copysignf(minStep, diff);
+    if (fabsf(step) >= fabsf(diff) || fabsf(diff - step) <= 0.35f) {
+      fftFadePerceptualBr = targetF;
+    } else {
+      fftFadePerceptualBr += step;
+    }
+  }
+
+  uint8_t hwBr = calculateFadedHwBrightness(fftFadePerceptualBr, maxHw);
+  fftLastHwBr = hwBr;
+  // Giữ buffer của matrix ở mức full 8-bit; việc bù Gamma 2.2 + độ sáng CIE L* + Power Limiter được thực hiện đồng bộ trong showMatrixSafe()
+  matrix.setBrightness(255);
   return hwBr;
 }
 

@@ -588,7 +588,7 @@ void loop() {
     unsigned long frameT0 = millis();
     uint8_t currentHwBr = checkAutoBrightness(true);
 
-    if (currentHwBr == 0 || currentPowerMode == PWR_OFF) {
+    if (currentHwBr == 0) {
       if (!wasMatrixOff) {
         matrix.fillScreen(0);
         matrix.show();
