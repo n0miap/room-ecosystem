@@ -535,7 +535,7 @@ void loop() {
           if (amp > maxAmp) maxAmp = amp;
         }
       }
-      if (maxAmp > 0.005f) {
+      if (maxAmp > 0.003f) {
         newAudioFrame = true;
         hasAudioSignal = true;
         lastAudioTime = millis();

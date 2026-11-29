@@ -188,12 +188,28 @@ inline bool getFastLocalTime(struct tm * timeinfo) {
   return false;
 }
 
-// Ánh xạ phi tuyến Gamma 1.85 từ thang logic 0..255 sang phần cứng an toàn (tránh mất màu ở mức thấp)
+// Bảng tra cứu Gamma 2.2 cho từng kênh màu R/G/B của LED WS2812B (giữ chuẩn màu & chuyển sắc mượt)
+inline const uint8_t* getWs2812GammaLut() {
+  static uint8_t lut[256];
+  static bool ready = false;
+  if (!ready) {
+    lut[0] = 0;
+    for (int i = 1; i < 256; i++) {
+      int v = (int)roundf(255.0f * powf((float)i / 255.0f, 2.2f));
+      lut[i] = (uint8_t)constrain(v, 1, 255);
+    }
+    ready = true;
+  }
+  return lut;
+}
+
+// Ánh xạ phi tuyến chuẩn CIE 1931 L* từ thang logic 0..255 sang giới hạn dòng an toàn
 inline uint8_t calculateHwBrightness(uint8_t br255, uint8_t maxHwLimit) {
   if (br255 == 0 || maxHwLimit == 0) return 0;
-  float norm = (float)br255 / 255.0f;
+  float L = ((float)br255 * 100.0f) / 255.0f;
+  float y = (L <= 8.0f) ? (L / 903.3f) : powf((L + 16.0f) / 116.0f, 3.0f);
   uint8_t minHw = (maxHwLimit >= 3) ? 3 : 1;
-  float gammaDuty = (float)minHw + powf(norm, FFT_GAMMA_VALUE) * (float)(maxHwLimit - minHw);
+  float gammaDuty = (float)minHw + y * (float)(maxHwLimit - minHw);
   return (uint8_t)constrain((int)roundf(gammaDuty), (int)minHw, (int)maxHwLimit);
 }
 
@@ -257,25 +273,36 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
   uint8_t hwBr = calculateHwBrightness(targetBr255, maxHw);
   fftLastHwBr = hwBr;
   if (applyMatrix) {
-    static uint8_t lastAppliedHwBr = 255;
-    if (hwBr != lastAppliedHwBr) {
-      matrix.setBrightness(hwBr);
-      lastAppliedHwBr = hwBr;
-    }
+    // Giữ buffer của matrix ở mức full 8-bit; việc bù Gamma 2.2 + độ sáng CIE L* + Power Limiter được thực hiện đồng bộ trong showMatrixSafe()
+    matrix.setBrightness(255);
   }
   return hwBr;
 }
 
-// Bộ giới hạn dòng thông minh (Auto Power Limiter) trước khi đẩy dữ liệu ra 512 LED WS2812B
+// Bù Gamma 2.2 từng kênh + Độ sáng CIE L* + Giới hạn dòng tuyến tính (bảo toàn tông màu) trước khi đẩy ra 512 LED
 inline void showMatrixSafe() {
   uint8_t* px = matrix.getPixels();
   uint16_t nBytes = matrix.numPixels() * 3;
   uint32_t sumRgb = 0;
+  uint8_t hwBr = fftLastHwBr;
+  const uint8_t* gLut = getWs2812GammaLut();
+
   if (px && nBytes > 0) {
-    for (uint16_t i = 0; i < nBytes; i++) {
-      sumRgb += px[i];
+    if (hwBr == 0) {
+      memset(px, 0, nBytes);
+    } else {
+      for (uint16_t i = 0; i < nBytes; i++) {
+        uint8_t orig = px[i];
+        if (orig == 0) continue;
+        uint32_t g = gLut[orig];
+        uint32_t v = (g * (uint32_t)hwBr + 127UL) / 255UL;
+        if (v == 0 && orig >= 12) v = 1;
+        px[i] = (uint8_t)v;
+        sumRgb += v;
+      }
     }
   }
+
   uint32_t estMa = 100UL + (sumRgb * 20UL) / 255UL;
   if (estMa > FFT_MAX_LED_MA && sumRgb > 0) {
     uint32_t budgetMa = FFT_MAX_LED_MA - 100UL;
