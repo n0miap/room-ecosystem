@@ -97,6 +97,7 @@ inline paj7620 gestureSensor;
 // --- ĐỒNG BỘ ĐA NHÂN & HÀNG ĐỢI ESP-NOW ---
 inline SemaphoreHandle_t f1TextMutex = nullptr;
 inline portMUX_TYPE fftRxMux = portMUX_INITIALIZER_UNLOCKED;
+inline portMUX_TYPE fftStateMux = portMUX_INITIALIZER_UNLOCKED;
 
 #define FFT_CMD_Q_SIZE 8
 struct FftQueuedCmd {
@@ -111,6 +112,7 @@ inline EspNowConfigPacket pendingCfgPkt = {};
 inline volatile bool pendingCfgReady = false;
 inline volatile bool fftTelemetryImmediate = false;
 inline volatile bool isOtaUpdating = false;
+inline volatile bool ntpConfigured = false;
 
 // Lịch & thời tiết đồng bộ từ Bedlight
 inline volatile bool bedlightWxValid = false;

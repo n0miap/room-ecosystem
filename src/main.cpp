@@ -228,45 +228,55 @@ void processPendingEspNow() {
         break;
 
       case CMD_SET_POWER_MODE:
+        portENTER_CRITICAL(&fftStateMux);
         currentPowerMode = (item.pkt.powerMode <= PWR_AUTO_SYNC) ? item.pkt.powerMode : PWR_AUTO_SYNC;
         if (currentPowerMode == PWR_FORCE_ON) isScreenOffByGesture = false;
         else if (currentPowerMode == PWR_OFF) isScreenOffByGesture = true;
         markFftNvsDirty();
+        portEXIT_CRITICAL(&fftStateMux);
         Serial.printf("[ESP-NOW] Cmd: Set PowerMode = %d\n", currentPowerMode);
         break;
 
       case CMD_SET_BRIGHTNESS:
+        portENTER_CRITICAL(&fftStateMux);
         currentLogicBrightness = constrain((int)item.pkt.manualBrightness255, 10, 255);
         currentPowerMode = PWR_FORCE_ON;
         isScreenOffByGesture = false;
         markFftNvsDirty();
+        portEXIT_CRITICAL(&fftStateMux);
         Serial.printf("[ESP-NOW] Cmd: Set Brightness = %d\n", currentLogicBrightness);
         break;
 
       case CMD_SET_SPEED:
+        portENTER_CRITICAL(&fftStateMux);
         currentSpeedPercent = constrain((int)item.pkt.speedPercent, 10, 200);
         speedFactor = currentSpeedPercent / 100.0f;
         markFftNvsDirty();
+        portEXIT_CRITICAL(&fftStateMux);
         Serial.printf("[ESP-NOW] Cmd: Set Speed = %d%% (factor: %.2f)\n", currentSpeedPercent, speedFactor);
         break;
 
       case CMD_SET_THEME:
+        portENTER_CRITICAL(&fftStateMux);
         standbyTheme = constrain((int)item.pkt.themeIndex, 0, 7);
         if (currentPowerMode == PWR_OFF) {
           currentPowerMode = PWR_FORCE_ON;
           isScreenOffByGesture = false;
         }
         markFftNvsDirty();
+        portEXIT_CRITICAL(&fftStateMux);
         Serial.printf("[ESP-NOW] Cmd: Set Theme = %d (PowerMode=%d)\n", standbyTheme, currentPowerMode);
         break;
 
       case CMD_STEP_THEME:
+        portENTER_CRITICAL(&fftStateMux);
         standbyTheme = (standbyTheme + item.pkt.themeIndex + 8) % 8;
         if (currentPowerMode == PWR_OFF) {
           currentPowerMode = PWR_FORCE_ON;
           isScreenOffByGesture = false;
         }
         markFftNvsDirty();
+        portEXIT_CRITICAL(&fftStateMux);
         Serial.printf("[ESP-NOW] Cmd: Step Theme (%+d) -> %d (PowerMode=%d)\n", item.pkt.themeIndex, standbyTheme, currentPowerMode);
         break;
     }
@@ -406,6 +416,7 @@ void setup() {
     prevWifiConnected = true;
     Serial.print("ESP32 IP: "); Serial.println(WiFi.localIP());
     configTime(gmtOffset_sec, daylightOffset_sec, ntpServer, "time.nist.gov");
+    ntpConfigured = true;
   } else {
     Serial.println("⚠️ WiFi timeout at boot -> Running offline + ESP-NOW mode");
   }
@@ -471,7 +482,7 @@ void setup() {
   initFftWebServer();
 
   // KHỞI TẠO CÁC TASK CHẠY NGẦM TRÊN CORE 0
-  xTaskCreatePinnedToCore(f1FetchTask, "F1FetchTask", 8192, NULL, 1, NULL, 0);
+  xTaskCreatePinnedToCore(f1FetchTask, "F1FetchTask", 12288, NULL, 1, NULL, 0);
   xTaskCreatePinnedToCore(gestureTask, "GestureTask", 4096, NULL, 1, NULL, 0);
 
   sendTelemetryPacket();
@@ -488,14 +499,19 @@ void loop() {
 
   unsigned long now = millis();
 
-  // Theo dõi sự kiện mất/có lại Wi-Fi & tự reconnect
+  // Theo dõi sự kiện mất/có lại Wi-Fi & tự reconnect + đồng bộ NTP nếu mất lúc boot
   bool wifiNow = (WiFi.status() == WL_CONNECTED);
+  if (wifiNow && !ntpConfigured) {
+    configTime(gmtOffset_sec, daylightOffset_sec, ntpServer, "time.nist.gov");
+    ntpConfigured = true;
+  }
   if (prevWifiConnected && !wifiNow) {
     fftWifiDrops++;
   }
   prevWifiConnected = wifiNow;
   if (!wifiNow && (now - lastWifiReconnectMs >= 30000)) {
     lastWifiReconnectMs = now;
+    WiFi.disconnect();
     WiFi.reconnect();
   }
 
@@ -520,8 +536,10 @@ void loop() {
       if (extraBytes > 0 && extraBytes < 256) {
         char buf[256];
         int readLen = udp.read(buf, extraBytes);
-        buf[readLen] = '\0';
-        currentTrack = String(buf);
+        if (readLen >= 0) {
+          buf[readLen] = '\0';
+          currentTrack = String(buf);
+        }
       } else {
         if (extraBytes == 0) currentTrack = "";
         while (udp.available() > 0) udp.read();
@@ -578,14 +596,13 @@ void loop() {
       }
       fftEstCurrentMa = 100;
       fftPowerScalePct = 100;
-      return;
+    } else {
+      wasMatrixOff = false;
+      if (currentState == STATE_VISUALIZER) renderVisualizerFrame();
+      else renderStandbyThemeManager();
+
+      unsigned long fMs = millis() - frameT0;
+      if (fMs > fftMaxFrameMs && fMs < 60000) fftMaxFrameMs = (uint16_t)fMs;
     }
-
-    wasMatrixOff = false;
-    if (currentState == STATE_VISUALIZER) renderVisualizerFrame();
-    else renderStandbyThemeManager();
-
-    unsigned long fMs = millis() - frameT0;
-    if (fMs > fftMaxFrameMs && fMs < 60000) fftMaxFrameMs = (uint16_t)fMs;
   }
 }

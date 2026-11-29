@@ -51,7 +51,9 @@ inline void renderStandbyDashboard() {
               timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_mday, timeinfo.tm_mon + 1, timeinfo.tm_year + 1900, currentTemp, rainChance);
       currentText = String(tBuf);
     } else {
-      currentText = "12:34 - 26/07/2026 - 28C (Mua 0%)";
+      char fbBuf[48];
+      snprintf(fbBuf, sizeof(fbBuf), "--:-- - %dC (Mua %d%%)", (int)currentTemp, (int)rainChance);
+      currentText = String(fbBuf);
     }
   } 
   else if (topPage == 1) { textColor = matrix.Color(150, 255, 0); currentText = getF1Line(1); }

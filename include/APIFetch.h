@@ -51,8 +51,11 @@ inline void fetchF1DataFromWeb() {
 
   if (http.begin(client, baseUrl + "/last/results.json")) {
     if (http.GET() == HTTP_CODE_OK) {
+      JsonDocument filter;
+      filter["MRData"]["RaceTable"]["Races"][0]["raceName"] = true;
+      filter["MRData"]["RaceTable"]["Races"][0]["Results"][0]["Driver"]["code"] = true;
       JsonDocument doc;
-      if (!deserializeJson(doc, http.getString())) {
+      if (!deserializeJson(doc, http.getString(), DeserializationOption::Filter(filter))) {
         JsonArray races = doc["MRData"]["RaceTable"]["Races"].as<JsonArray>();
         if (races.size() > 0) {
           JsonObject race = races[0];
@@ -76,8 +79,12 @@ inline void fetchF1DataFromWeb() {
 
   if (http.begin(client, baseUrl + "/next.json")) {
     if (http.GET() == HTTP_CODE_OK) {
+      JsonDocument filter;
+      filter["MRData"]["RaceTable"]["Races"][0]["raceName"] = true;
+      filter["MRData"]["RaceTable"]["Races"][0]["date"] = true;
+      filter["MRData"]["RaceTable"]["Races"][0]["time"] = true;
       JsonDocument doc;
-      if (!deserializeJson(doc, http.getString())) {
+      if (!deserializeJson(doc, http.getString(), DeserializationOption::Filter(filter))) {
         JsonArray races = doc["MRData"]["RaceTable"]["Races"].as<JsonArray>();
         if (races.size() > 0) {
           JsonObject race = races[0];
@@ -115,8 +122,11 @@ inline void fetchF1DataFromWeb() {
 
   if (http.begin(client, baseUrl + "/driverStandings.json")) {
     if (http.GET() == HTTP_CODE_OK) {
+      JsonDocument filter;
+      filter["MRData"]["StandingsTable"]["StandingsLists"][0]["DriverStandings"][0]["points"] = true;
+      filter["MRData"]["StandingsTable"]["StandingsLists"][0]["DriverStandings"][0]["Driver"]["code"] = true;
       JsonDocument doc;
-      if (!deserializeJson(doc, http.getString())) {
+      if (!deserializeJson(doc, http.getString(), DeserializationOption::Filter(filter))) {
         JsonArray lists = doc["MRData"]["StandingsTable"]["StandingsLists"].as<JsonArray>();
         if (lists.size() > 0) {
           JsonArray standings = lists[0]["DriverStandings"].as<JsonArray>();
@@ -136,8 +146,12 @@ inline void fetchF1DataFromWeb() {
 
   if (http.begin(client, baseUrl + "/constructorStandings.json")) {
     if (http.GET() == HTTP_CODE_OK) {
+      JsonDocument filter;
+      filter["MRData"]["StandingsTable"]["StandingsLists"][0]["ConstructorStandings"][0]["points"] = true;
+      filter["MRData"]["StandingsTable"]["StandingsLists"][0]["ConstructorStandings"][0]["Constructor"]["constructorId"] = true;
+      filter["MRData"]["StandingsTable"]["StandingsLists"][0]["ConstructorStandings"][0]["Constructor"]["name"] = true;
       JsonDocument doc;
-      if (!deserializeJson(doc, http.getString())) {
+      if (!deserializeJson(doc, http.getString(), DeserializationOption::Filter(filter))) {
         JsonArray lists = doc["MRData"]["StandingsTable"]["StandingsLists"].as<JsonArray>();
         if (lists.size() > 0) {
           JsonArray cStandings = lists[0]["ConstructorStandings"].as<JsonArray>();
