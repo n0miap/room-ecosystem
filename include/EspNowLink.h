@@ -10,6 +10,7 @@
 
 #define ESPNOW_CMD_MAGIC    0xB3D1
 #define ESPNOW_TELEM_MAGIC  0xF770
+#define ESPNOW_CFG_MAGIC    0xCF60
 
 // Loại lệnh điều khiển
 enum EspNowCmdType : uint8_t {
@@ -17,7 +18,7 @@ enum EspNowCmdType : uint8_t {
   CMD_SET_POWER_MODE  = 1, // Đặt chế độ nguồn: 0=OFF, 1=FORCE_ON, 2=AUTO_SYNC
   CMD_SET_BRIGHTNESS  = 2, // Đặt độ sáng logic (0..255)
   CMD_SET_SPEED       = 3, // Đặt tốc độ hiệu ứng (10..200%)
-  CMD_SET_THEME       = 4, // Chọn trực tiếp Theme (0..5)
+  CMD_SET_THEME       = 4, // Chọn trực tiếp Theme (0..7)
   CMD_STEP_THEME      = 5  // Nhảy theme (-1: trước, +1: sau)
 };
 
@@ -39,7 +40,7 @@ struct EspNowCommandPacket {
   uint8_t  autoBrightness255;   // Độ sáng Bedlight gợi ý cho Auto
   uint8_t  manualBrightness255; // Độ sáng do người dùng chỉnh trên Slider (0..255)
   uint8_t  speedPercent;        // Tốc độ hiệu ứng (10..200, mặc định 100)
-  int8_t   themeIndex;          // Theme chỉ định (0..5) hoặc bước nhảy (-1 / +1)
+  int8_t   themeIndex;          // Theme chỉ định (0..7) hoặc bước nhảy (-1 / +1)
 };
 
 // 2. Gói Phản hồi Telemetry từ ESP32-S3 FFT -> Bedlight (Kích thước ~ 140 bytes)
@@ -49,11 +50,23 @@ struct EspNowTelemetryPacket {
   uint8_t  powerMode;           // 0: OFF, 1: FORCE_ON, 2: AUTO_SYNC
   uint8_t  brightness255;       // Độ sáng logic hiện tại (0..255)
   uint8_t  speedPercent;        // Tốc độ hiện tại (10..200%)
-  uint8_t  activeTheme;         // Theme đang chạy (0..5)
+  uint8_t  activeTheme;         // Theme đang chạy (0..7)
   bool     isVisualizerActive;  // true: Đang nhảy nhạc UDP, false: Standby Theme
   uint8_t  f1Page;              // Trang thông tin của Theme 0 (0..4)
   char     infoLine1[64];       // Dòng thông tin 1 (Bài hát hoặc F1/Thời tiết)
   char     infoLine2[64];       // Dòng thông tin 2 (F1 chi tiết / Phụ đề)
+};
+
+// 3. Gói Đồng bộ Thời tiết & Lịch ngủ từ Bedlight -> ESP32-S3 FFT (12 bytes)
+struct EspNowConfigPacket {
+  uint32_t magic;               // 0xCF60
+  int16_t  tempC;               // Nhiệt độ làm tròn (°C)
+  uint8_t  rainProb;            // Xác suất mưa lớn nhất (%)
+  uint8_t  wxValid;             // 1 nếu thời tiết trên Bedlight hợp lệ
+  uint8_t  nightHour;           // Giờ bắt đầu chế độ đêm (mặc định 21)
+  uint8_t  curfewHour;          // Giờ giới nghiêm (mặc định 0)
+  uint8_t  wakeHour;            // Giờ thức dậy (mặc định 6)
+  uint8_t  reserved;
 };
 
 #pragma pack(pop)

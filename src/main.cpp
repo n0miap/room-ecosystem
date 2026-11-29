@@ -5,13 +5,20 @@
 #include "Effects.h"
 #include <esp_now.h>
 
+WebServer fftWebServer(80);
+bool fftWebOtaOk = false;
+String fftWebOtaErr = "";
+bool fftWebOtaRebootPending = false;
 unsigned long lastTelemetrySendMs = 0;
+unsigned long lastWifiReconnectMs = 0;
+uint8_t espNowFailCount = 0;
+bool wasMatrixOff = false;
 
 void sendTelemetryPacket() {
   EspNowTelemetryPacket telem = {};
   telem.magic = ESPNOW_TELEM_MAGIC;
-  
-  uint8_t curHwBr = checkAutoBrightness();
+
+  uint8_t curHwBr = checkAutoBrightness(false);
   telem.isMatrixOn = (curHwBr > 0 && currentPowerMode != PWR_OFF);
   telem.powerMode = currentPowerMode;
   telem.brightness255 = currentLogicBrightness;
@@ -35,21 +42,17 @@ void sendTelemetryPacket() {
       if (topPage == 0) {
         struct tm timeinfo;
         if (getFastLocalTime(&timeinfo)) {
-          snprintf(telem.infoLine1, sizeof(telem.infoLine1), "%02d:%02d - %dC (Mua %d%%)", 
+          snprintf(telem.infoLine1, sizeof(telem.infoLine1), "%02d:%02d - %dC (Mua %d%%)",
                    timeinfo.tm_hour, timeinfo.tm_min, currentTemp, rainChance);
         } else {
           snprintf(telem.infoLine1, sizeof(telem.infoLine1), "F1 & Thoi tiet Live");
         }
-      } else if (topPage == 1) {
-        snprintf(telem.infoLine1, sizeof(telem.infoLine1), "%s", f1LastWinText.c_str());
-      } else if (topPage == 2) {
-        snprintf(telem.infoLine1, sizeof(telem.infoLine1), "%s", f1CountdownText.c_str());
-      } else if (topPage == 3) {
-        snprintf(telem.infoLine1, sizeof(telem.infoLine1), "%s", f1WdcText.c_str());
       } else {
-        snprintf(telem.infoLine1, sizeof(telem.infoLine1), "%s", f1WccText.c_str());
+        String f1Txt = getF1Line(topPage);
+        snprintf(telem.infoLine1, sizeof(telem.infoLine1), "%s", f1Txt.c_str());
       }
-      snprintf(telem.infoLine2, sizeof(telem.infoLine2), "%s", f1CountdownText.c_str());
+      String cdTxt = getF1Line(2);
+      snprintf(telem.infoLine2, sizeof(telem.infoLine2), "%s", cdTxt.c_str());
     } else if (standbyTheme == 1) {
       snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 1: HIEU UNG LUA");
       snprintf(telem.infoLine2, sizeof(telem.infoLine2), "Fireplace Heat Matrix");
@@ -75,112 +78,277 @@ void sendTelemetryPacket() {
   }
 
   const uint8_t* targetMac = bedlightPeerAdded ? bedlightMac : ESPNOW_BROADCAST_MAC;
-  esp_now_send(targetMac, (const uint8_t*)&telem, sizeof(telem));
+  esp_err_t err = esp_now_send(targetMac, (const uint8_t*)&telem, sizeof(telem));
+  if (err != ESP_OK) {
+    espNowFailCount++;
+    if (bedlightPeerAdded && espNowFailCount >= 5) {
+      espNowFailCount = 0;
+      esp_now_peer_info_t peerInfo = {};
+      memcpy(peerInfo.peer_addr, bedlightMac, 6);
+      peerInfo.channel = 0;
+      peerInfo.encrypt = false;
+      if (esp_now_is_peer_exist(bedlightMac)) esp_now_del_peer(bedlightMac);
+      esp_now_add_peer(&peerInfo);
+    }
+  } else {
+    espNowFailCount = 0;
+  }
 }
 
 void onEspNowDataRecv(const uint8_t *mac_addr, const uint8_t *data, int data_len) {
-  if (data_len < (int)sizeof(EspNowCommandPacket)) return;
-  const EspNowCommandPacket* cmd = (const EspNowCommandPacket*)data;
-  if (cmd->magic != ESPNOW_CMD_MAGIC) return;
-
-  // Auto-Pairing: Tự động lưu MAC của Bedlight nếu chưa có hoặc thay đổi
-  if (!bedlightPeerAdded || memcmp(bedlightMac, mac_addr, 6) != 0) {
-    memcpy(bedlightMac, mac_addr, 6);
-    esp_now_peer_info_t peerInfo = {};
-    memcpy(peerInfo.peer_addr, mac_addr, 6);
-    peerInfo.channel = 0;
-    peerInfo.encrypt = false;
-    if (esp_now_is_peer_exist(mac_addr)) {
-      esp_now_del_peer(mac_addr);
+  if (!mac_addr || !data) return;
+  if (data_len >= (int)sizeof(EspNowCommandPacket)) {
+    const EspNowCommandPacket* cmd = (const EspNowCommandPacket*)data;
+    if (cmd->magic == ESPNOW_CMD_MAGIC) {
+      portENTER_CRITICAL(&fftRxMux);
+      int nextHead = (fftCmdHead + 1) % FFT_CMD_Q_SIZE;
+      if (nextHead != fftCmdTail) {
+        memcpy(fftCmdQueue[fftCmdHead].mac, mac_addr, 6);
+        memcpy(&fftCmdQueue[fftCmdHead].pkt, cmd, sizeof(EspNowCommandPacket));
+        fftCmdHead = nextHead;
+      }
+      portEXIT_CRITICAL(&fftRxMux);
+      return;
     }
-    esp_now_add_peer(&peerInfo);
-    bedlightPeerAdded = true;
-    Serial.printf("✨ [ESP-NOW] Auto-Paired voi Bedlight MAC: %02X:%02X:%02X:%02X:%02X:%02X\n",
-                  mac_addr[0], mac_addr[1], mac_addr[2], mac_addr[3], mac_addr[4], mac_addr[5]);
+  }
+  if (data_len >= (int)sizeof(EspNowConfigPacket)) {
+    const EspNowConfigPacket* cfg = (const EspNowConfigPacket*)data;
+    if (cfg->magic == ESPNOW_CFG_MAGIC) {
+      portENTER_CRITICAL(&fftRxMux);
+      memcpy(&pendingCfgPkt, cfg, sizeof(EspNowConfigPacket));
+      pendingCfgReady = true;
+      portEXIT_CRITICAL(&fftRxMux);
+    }
+  }
+}
+
+void processPendingEspNow() {
+  // 1. Xử lý gói đồng bộ thời tiết & lịch ngủ từ Bedlight
+  EspNowConfigPacket cfgCopy = {};
+  bool hasCfg = false;
+  portENTER_CRITICAL(&fftRxMux);
+  if (pendingCfgReady) {
+    memcpy(&cfgCopy, &pendingCfgPkt, sizeof(EspNowConfigPacket));
+    pendingCfgReady = false;
+    hasCfg = true;
+  }
+  portEXIT_CRITICAL(&fftRxMux);
+
+  if (hasCfg) {
+    if (cfgCopy.wxValid) {
+      currentTemp = cfgCopy.tempC;
+      rainChance = constrain((int)cfgCopy.rainProb, 0, 100);
+      bedlightWxValid = true;
+      bedlightWxLastMs = millis();
+    }
+    if (cfgCopy.nightHour >= 15 && cfgCopy.nightHour <= 23) bedlightNightHour = cfgCopy.nightHour;
+    if (cfgCopy.curfewHour <= 4) bedlightCurfewHour = cfgCopy.curfewHour;
+    if (cfgCopy.wakeHour >= 5 && cfgCopy.wakeHour <= 9) bedlightWakeHour = cfgCopy.wakeHour;
   }
 
-  lastBedlightPacketMs = millis();
-  bedlightAutoTargetOn = cmd->autoTargetOn;
-  bedlightAutoBrightness255 = cmd->autoBrightness255;
+  // 2. Xử lý hàng đợi lệnh điều khiển từ Bedlight trên Core 1
+  while (true) {
+    FftQueuedCmd item;
+    bool hasCmd = false;
+    portENTER_CRITICAL(&fftRxMux);
+    if (fftCmdTail != fftCmdHead) {
+      memcpy(&item, &fftCmdQueue[fftCmdTail], sizeof(FftQueuedCmd));
+      fftCmdTail = (fftCmdTail + 1) % FFT_CMD_Q_SIZE;
+      hasCmd = true;
+    }
+    portEXIT_CRITICAL(&fftRxMux);
+    if (!hasCmd) break;
 
-  switch (cmd->cmdType) {
-    case CMD_SYNC_HEARTBEAT:
-      // Nhịp tim định kỳ, không thay đổi powerMode thủ công
-      break;
+    if (!bedlightPeerAdded || memcmp(bedlightMac, item.mac, 6) != 0) {
+      memcpy(bedlightMac, item.mac, 6);
+      esp_now_peer_info_t peerInfo = {};
+      memcpy(peerInfo.peer_addr, item.mac, 6);
+      peerInfo.channel = 0;
+      peerInfo.encrypt = false;
+      if (esp_now_is_peer_exist(item.mac)) esp_now_del_peer(item.mac);
+      if (esp_now_add_peer(&peerInfo) == ESP_OK) {
+        bedlightPeerAdded = true;
+        Serial.printf("✨ [ESP-NOW] Auto-Paired voi Bedlight MAC: %02X:%02X:%02X:%02X:%02X:%02X\n",
+                      item.mac[0], item.mac[1], item.mac[2], item.mac[3], item.mac[4], item.mac[5]);
+      }
+    }
 
-    case CMD_SET_POWER_MODE:
-      currentPowerMode = cmd->powerMode;
-      if (currentPowerMode == PWR_FORCE_ON) isScreenOffByGesture = false;
-      else if (currentPowerMode == PWR_OFF) isScreenOffByGesture = true;
-      markFftNvsDirty();
-      Serial.printf("[ESP-NOW] Cmd: Set PowerMode = %d\n", currentPowerMode);
-      break;
+    lastBedlightPacketMs = millis();
+    bedlightAutoTargetOn = item.pkt.autoTargetOn;
+    bedlightAutoBrightness255 = item.pkt.autoBrightness255;
 
-    case CMD_SET_BRIGHTNESS:
-      currentLogicBrightness = cmd->manualBrightness255;
-      currentPowerMode = PWR_FORCE_ON;
-      isScreenOffByGesture = false;
-      markFftNvsDirty();
-      Serial.printf("[ESP-NOW] Cmd: Set Brightness = %d\n", currentLogicBrightness);
-      break;
+    bool shouldReply = (item.pkt.cmdType != CMD_SYNC_HEARTBEAT);
 
-    case CMD_SET_SPEED:
-      currentSpeedPercent = constrain((int)cmd->speedPercent, 10, 200);
-      speedFactor = currentSpeedPercent / 100.0f;
-      markFftNvsDirty();
-      Serial.printf("[ESP-NOW] Cmd: Set Speed = %d%% (factor: %.2f)\n", currentSpeedPercent, speedFactor);
-      break;
+    switch (item.pkt.cmdType) {
+      case CMD_SYNC_HEARTBEAT:
+        break;
 
-    case CMD_SET_THEME:
-      standbyTheme = constrain((int)cmd->themeIndex, 0, 7);
-      if (currentPowerMode == PWR_OFF) {
+      case CMD_SET_POWER_MODE:
+        currentPowerMode = (item.pkt.powerMode <= PWR_AUTO_SYNC) ? item.pkt.powerMode : PWR_AUTO_SYNC;
+        if (currentPowerMode == PWR_FORCE_ON) isScreenOffByGesture = false;
+        else if (currentPowerMode == PWR_OFF) isScreenOffByGesture = true;
+        markFftNvsDirty();
+        Serial.printf("[ESP-NOW] Cmd: Set PowerMode = %d\n", currentPowerMode);
+        break;
+
+      case CMD_SET_BRIGHTNESS:
+        currentLogicBrightness = constrain((int)item.pkt.manualBrightness255, 10, 255);
         currentPowerMode = PWR_FORCE_ON;
         isScreenOffByGesture = false;
-      }
-      markFftNvsDirty();
-      Serial.printf("[ESP-NOW] Cmd: Set Theme = %d (PowerMode=%d)\n", standbyTheme, currentPowerMode);
-      break;
+        markFftNvsDirty();
+        Serial.printf("[ESP-NOW] Cmd: Set Brightness = %d\n", currentLogicBrightness);
+        break;
 
-    case CMD_STEP_THEME:
-      standbyTheme = (standbyTheme + cmd->themeIndex + 8) % 8;
-      if (currentPowerMode == PWR_OFF) {
-        currentPowerMode = PWR_FORCE_ON;
-        isScreenOffByGesture = false;
-      }
-      markFftNvsDirty();
-      Serial.printf("[ESP-NOW] Cmd: Step Theme (%+d) -> %d (PowerMode=%d)\n", cmd->themeIndex, standbyTheme, currentPowerMode);
-      break;
+      case CMD_SET_SPEED:
+        currentSpeedPercent = constrain((int)item.pkt.speedPercent, 10, 200);
+        speedFactor = currentSpeedPercent / 100.0f;
+        markFftNvsDirty();
+        Serial.printf("[ESP-NOW] Cmd: Set Speed = %d%% (factor: %.2f)\n", currentSpeedPercent, speedFactor);
+        break;
+
+      case CMD_SET_THEME:
+        standbyTheme = constrain((int)item.pkt.themeIndex, 0, 7);
+        if (currentPowerMode == PWR_OFF) {
+          currentPowerMode = PWR_FORCE_ON;
+          isScreenOffByGesture = false;
+        }
+        markFftNvsDirty();
+        Serial.printf("[ESP-NOW] Cmd: Set Theme = %d (PowerMode=%d)\n", standbyTheme, currentPowerMode);
+        break;
+
+      case CMD_STEP_THEME:
+        standbyTheme = (standbyTheme + item.pkt.themeIndex + 8) % 8;
+        if (currentPowerMode == PWR_OFF) {
+          currentPowerMode = PWR_FORCE_ON;
+          isScreenOffByGesture = false;
+        }
+        markFftNvsDirty();
+        Serial.printf("[ESP-NOW] Cmd: Step Theme (%+d) -> %d (PowerMode=%d)\n", item.pkt.themeIndex, standbyTheme, currentPowerMode);
+        break;
+    }
+
+    if (shouldReply) fftTelemetryImmediate = true;
   }
+}
 
-  // Phản hồi Telemetry ngay
-  sendTelemetryPacket();
+void initFftWebServer() {
+  fftWebServer.enableCORS(true);
+
+  fftWebServer.on("/api/status", HTTP_GET, []() {
+    JsonDocument doc;
+    doc["host"] = "ESP32-LED-Dashboard";
+    doc["ip"] = WiFi.localIP().toString();
+    doc["uptimeSec"] = (uint32_t)(millis() / 1000UL);
+    doc["freeHeapKb"] = (uint32_t)(ESP.getFreeHeap() / 1024UL);
+    doc["rssi"] = WiFi.RSSI();
+    doc["powerMode"] = (uint8_t)currentPowerMode;
+    doc["brightness"] = (uint8_t)currentLogicBrightness;
+    doc["speed"] = (uint8_t)currentSpeedPercent;
+    doc["theme"] = (int)standbyTheme;
+    doc["pajOk"] = (bool)isPajOK;
+    doc["bedlightLinked"] = (bool)(lastBedlightPacketMs > 0 && (millis() - lastBedlightPacketMs < 10000));
+    doc["tempC"] = (int)currentTemp;
+    doc["rainProb"] = (int)rainChance;
+    String out;
+    serializeJson(doc, out);
+    fftWebServer.send(200, "application/json", out);
+  });
+
+  fftWebServer.on("/api/ota/firmware", HTTP_POST, []() {
+    if (fftWebOtaOk) {
+      fftWebServer.send(200, "application/json", "{\"ok\":true,\"msg\":\"OTA OK! Rebooting...\"}");
+    } else {
+      JsonDocument errDoc;
+      errDoc["ok"] = false;
+      errDoc["error"] = fftWebOtaErr.length() ? fftWebOtaErr : String("OTA failed");
+      String out;
+      serializeJson(errDoc, out);
+      fftWebServer.send(400, "application/json", out);
+    }
+    if (fftWebOtaRebootPending) {
+      delay(350);
+      ESP.restart();
+    }
+  }, []() {
+    HTTPUpload& upload = fftWebServer.upload();
+    if (upload.status == UPLOAD_FILE_START) {
+      fftWebOtaOk = false;
+      fftWebOtaErr = "";
+      fftWebOtaRebootPending = false;
+      String fn = upload.filename;
+      fn.toLowerCase();
+      if (!fn.endsWith(".bin")) {
+        fftWebOtaErr = "Only .bin firmware files are allowed";
+        return;
+      }
+      isOtaUpdating = true;
+      WiFi.setSleep(false);
+      if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+        fftWebOtaErr = Update.errorString();
+        isOtaUpdating = false;
+      }
+    } else if (upload.status == UPLOAD_FILE_WRITE) {
+      if (fftWebOtaErr.length() == 0 && isOtaUpdating) {
+        if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
+          fftWebOtaErr = Update.errorString();
+        }
+      }
+    } else if (upload.status == UPLOAD_FILE_END) {
+      if (fftWebOtaErr.length() == 0 && isOtaUpdating) {
+        if (Update.end(true)) {
+          fftWebOtaOk = true;
+          fftWebOtaRebootPending = true;
+        } else {
+          fftWebOtaErr = Update.errorString();
+        }
+      }
+      if (!fftWebOtaOk) isOtaUpdating = false;
+    } else if (upload.status == UPLOAD_FILE_ABORTED) {
+      Update.abort();
+      fftWebOtaErr = "Upload aborted";
+      isOtaUpdating = false;
+    }
+  });
+
+  fftWebServer.begin();
 }
 
 void setup() {
   Serial.begin(115200);
+  randomSeed(esp_random());
+  f1TextMutex = xSemaphoreCreateMutex();
   loadFftStateFromNVS();
 
   matrix.begin();
   matrix.setRotation(2);
   matrix.setTextWrap(false);
-  matrix.setBrightness(30); 
+  matrix.setBrightness(30);
   matrix.fillScreen(0);
 
-  matrix.setCursor(0, 0); 
-  matrix.setTextColor(matrix.Color(0, 255, 255)); 
-  matrix.print("WiFi"); 
+  matrix.setCursor(0, 0);
+  matrix.setTextColor(matrix.Color(0, 255, 255));
+  matrix.print("WiFi");
   matrix.show();
 
-  // Ép ESP32 dùng IP Tĩnh 192.168.100.145 TRƯỚC KHI kết nối
   if (!WiFi.config(local_IP, gateway, subnet, primaryDNS, secondaryDNS)) {
     Serial.println("❌ Static IP Failed!");
   }
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.setAutoReconnect(true);
+  WiFi.persistent(false);
   WiFi.begin(ssid, password);
-  while (WiFi.status() != WL_CONNECTED) { delay(300); }
-  Serial.print("ESP32 IP: "); Serial.println(WiFi.localIP());
 
-  configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
+  unsigned long wifiStart = millis();
+  while (WiFi.status() != WL_CONNECTED && (millis() - wifiStart < 8000)) {
+    delay(250);
+  }
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.print("ESP32 IP: "); Serial.println(WiFi.localIP());
+    configTime(gmtOffset_sec, daylightOffset_sec, ntpServer, "time.nist.gov");
+  } else {
+    Serial.println("⚠️ WiFi timeout at boot -> Running offline + ESP-NOW mode");
+  }
 
   // Khởi tạo ESP-NOW song song WiFi
   if (esp_now_init() == ESP_OK) {
@@ -196,16 +364,51 @@ void setup() {
     Serial.println("❌ [ESP-NOW] Khoi tao that bai!");
   }
 
-  matrix.fillScreen(0); 
-  matrix.setCursor(0, 4); 
-  matrix.setTextColor(matrix.Color(0, 255, 0)); 
-  matrix.print("OK!"); 
+  matrix.fillScreen(0);
+  matrix.setCursor(0, 4);
+  matrix.setTextColor(WiFi.status() == WL_CONNECTED ? matrix.Color(0, 255, 0) : matrix.Color(255, 180, 0));
+  matrix.print(WiFi.status() == WL_CONNECTED ? "OK!" : "NOW");
   matrix.show();
-  delay(800);
+  delay(600);
 
   udp.begin(localPort);
   ArduinoOTA.setHostname("ESP32-LED-Dashboard");
+  ArduinoOTA.onStart([]() {
+    isOtaUpdating = true;
+    WiFi.setSleep(false);
+    matrix.setBrightness(20);
+    matrix.fillScreen(0);
+    matrix.setCursor(1, 0);
+    matrix.setTextColor(matrix.Color(0, 220, 255));
+    matrix.print("OTA..");
+    matrix.show();
+  });
+  ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
+    static int lastW = -1;
+    if (total == 0) return;
+    int w = (int)((progress * 32ULL) / total);
+    if (w != lastW) {
+      lastW = w;
+      matrix.fillRect(0, 12, 32, 4, matrix.Color(15, 25, 40));
+      if (w > 0) matrix.fillRect(0, 12, min(32, w), 4, matrix.Color(0, 255, 120));
+      matrix.show();
+    }
+  });
+  ArduinoOTA.onEnd([]() {
+    isOtaUpdating = false;
+    matrix.fillScreen(0);
+    matrix.setCursor(2, 4);
+    matrix.setTextColor(matrix.Color(0, 255, 0));
+    matrix.print("DONE!");
+    matrix.show();
+  });
+  ArduinoOTA.onError([](ota_error_t error) {
+    (void)error;
+    isOtaUpdating = false;
+    wasMatrixOff = false;
+  });
   ArduinoOTA.begin();
+  initFftWebServer();
 
   // KHỞI TẠO CÁC TASK CHẠY NGẦM TRÊN CORE 0
   xTaskCreatePinnedToCore(f1FetchTask, "F1FetchTask", 8192, NULL, 1, NULL, 0);
@@ -214,50 +417,77 @@ void setup() {
 
 void loop() {
   ArduinoOTA.handle();
+  fftWebServer.handleClient();
+  if (isOtaUpdating) {
+    delay(5);
+    return;
+  }
+
+  unsigned long now = millis();
+
+  // Tự động reconnect WiFi nếu rớt mạng giữa chừng
+  if (WiFi.status() != WL_CONNECTED && (now - lastWifiReconnectMs >= 30000)) {
+    lastWifiReconnectMs = now;
+    WiFi.reconnect();
+  }
+
+  // Xử lý toàn bộ gói ESP-NOW nhận được trên Core 1 (thread-safe)
+  processPendingEspNow();
 
   // Lưu cấu hình FFT xuống Flash NVS (debounced 2s sau thao tác cuối)
-  if (fftNvsDirty && (millis() - fftNvsDirtyAtMs >= 2000)) {
+  if (fftNvsDirty && (now - fftNvsDirtyAtMs >= 2000)) {
     fftNvsDirty = false;
     saveFftStateToNVS();
   }
 
-  // 1. Nhận gói UDP Audio FFT
-  int packetSize = udp.parsePacket();
+  // 1. Xả hết hàng đợi UDP Audio FFT để luôn lấy frame mới nhất (chống trễ nhịp)
   bool newAudioFrame = false;
+  int packetSize = 0;
+  int drained = 0;
+  while (drained < 8 && (packetSize = udp.parsePacket()) > 0) {
+    drained++;
+    if (packetSize >= (int)(SAMPLES * sizeof(float))) {
+      udp.read((char*)vReal, SAMPLES * sizeof(float));
+      int extraBytes = packetSize - (int)(SAMPLES * sizeof(float));
+      if (extraBytes > 0 && extraBytes < 256) {
+        char buf[256];
+        int readLen = udp.read(buf, extraBytes);
+        buf[readLen] = '\0';
+        currentTrack = String(buf);
+      } else {
+        if (extraBytes == 0) currentTrack = "";
+        while (udp.available() > 0) udp.read();
+      }
 
-  if (packetSize >= SAMPLES * sizeof(float)) {
-    udp.read((char*)vReal, SAMPLES * sizeof(float));
-    int extraBytes = packetSize - (SAMPLES * sizeof(float));
-    if (extraBytes > 0 && extraBytes < 256) {
-      char buf[256]; 
-      int readLen = udp.read(buf, extraBytes); 
-      buf[readLen] = '\0'; 
-      currentTrack = String(buf);
-    } else { 
-      while (udp.available() > 0) udp.read(); 
-    }
-
-    float maxAmp = 0;
-    for (int i = 0; i < SAMPLES; i++) { 
-      float amp = fabs(vReal[i]); 
-      if (amp > maxAmp) maxAmp = amp; 
-    }
-    if (maxAmp > 0.005f) { 
-      newAudioFrame = true; 
-      lastAudioTime = millis(); 
+      float maxAmp = 0.0f;
+      for (int i = 0; i < SAMPLES; i++) {
+        float v = vReal[i];
+        if (isfinite(v)) {
+          float amp = fabsf(v);
+          if (amp > maxAmp) maxAmp = amp;
+        }
+      }
+      if (maxAmp > 0.005f) {
+        newAudioFrame = true;
+        hasAudioSignal = true;
+        lastAudioTime = millis();
+      }
+    } else {
+      while (udp.available() > 0) udp.read();
     }
   }
 
-  if (millis() - lastAudioTime <= IDLE_TIMEOUT_MS) {
+  if (hasAudioSignal && (millis() - lastAudioTime <= IDLE_TIMEOUT_MS)) {
     currentState = STATE_VISUALIZER;
     if (newAudioFrame) processAudioFFT();
   } else {
     currentState = STATE_STANDBY;
   }
 
-  // 2. Gửi gói Telemetry định kỳ mỗi 500ms
-  unsigned long now = millis();
-  if (now - lastTelemetrySendMs >= 500) {
+  // 2. Gửi gói Telemetry định kỳ mỗi 500ms hoặc ngay lập tức khi có thao tác/lệnh
+  now = millis();
+  if (fftTelemetryImmediate || (now - lastTelemetrySendMs >= 500)) {
+    fftTelemetryImmediate = false;
     lastTelemetrySendMs = now;
     sendTelemetryPacket();
   }
@@ -265,15 +495,18 @@ void loop() {
   // 3. Render hiệu ứng hiển thị
   if (now - lastRenderTime >= FRAME_INTERVAL) {
     lastRenderTime = now;
-    uint8_t currentHwBr = checkAutoBrightness();
+    uint8_t currentHwBr = checkAutoBrightness(true);
 
-    // Nếu màn hình đang tắt (độ sáng = 0)
     if (currentHwBr == 0 || currentPowerMode == PWR_OFF) {
-      matrix.fillScreen(0);
-      matrix.show();
+      if (!wasMatrixOff) {
+        matrix.fillScreen(0);
+        matrix.show();
+        wasMatrixOff = true;
+      }
       return;
     }
 
+    wasMatrixOff = false;
     if (currentState == STATE_VISUALIZER) renderVisualizerFrame();
     else renderStandbyThemeManager();
   }

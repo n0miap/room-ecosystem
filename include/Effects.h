@@ -54,10 +54,10 @@ inline void renderStandbyDashboard() {
       currentText = "12:34 - 26/07/2026 - 28C (Mua 0%)";
     }
   } 
-  else if (topPage == 1) { textColor = matrix.Color(150, 255, 0); currentText = f1LastWinText; }
-  else if (topPage == 2) { textColor = matrix.Color(255, 50, 50); currentText = f1CountdownText; } 
-  else if (topPage == 3) { textColor = matrix.Color(255, 215, 0); currentText = f1WdcText; }
-  else if (topPage == 4) { textColor = matrix.Color(0, 150, 255); currentText = f1WccText; }
+  else if (topPage == 1) { textColor = matrix.Color(150, 255, 0); currentText = getF1Line(1); }
+  else if (topPage == 2) { textColor = matrix.Color(255, 50, 50); currentText = getF1Line(2); } 
+  else if (topPage == 3) { textColor = matrix.Color(255, 215, 0); currentText = getF1Line(3); }
+  else if (topPage == 4) { textColor = matrix.Color(0, 150, 255); currentText = getF1Line(4); }
 
   int textWidth = currentText.length() * 6;
   unsigned long scrollDelay = (unsigned long)max(5.0f, (float)TOP_SCROLL_SPEED / max(0.1f, (float)speedFactor));
@@ -86,7 +86,8 @@ inline void renderFireEffect() {
   float cooling = 3.1f / max(0.5f, min(2.0f, (float)speedFactor));
   for (int x = 0; x < 32; x++) for (int y = 0; y < 15; y++) {
     heat[x][y] = (heat[x][y + 1] + heat[(x + 1) % 32][y + 1] + heat[(x - 1 + 32) % 32][y + 1]) / cooling;
-    if (heat[x][y] > 2) heat[x][y] -= random(0, max(2, (int)round(3.0f * speedFactor)));
+    int dec = random(0, max(2, (int)round(3.0f * speedFactor)));
+    heat[x][y] = (heat[x][y] > dec) ? (uint8_t)(heat[x][y] - dec) : 0;
   }
   int spawnProb = (int)constrain(60.0f * speedFactor, 30.0f, 95.0f);
   for (int x = 0; x < 32; x++) if (random(0, 100) < spawnProb) heat[x][15] = random(180, 255);

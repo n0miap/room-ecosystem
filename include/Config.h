@@ -4,6 +4,8 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
+#include <WebServer.h>
+#include <Update.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
@@ -79,10 +81,35 @@ inline WiFiUDP udp;
 inline const unsigned int localPort = 12345;
 inline paj7620 gestureSensor;
 
+// --- ĐỒNG BỘ ĐA NHÂN & HÀNG ĐỢI ESP-NOW ---
+inline SemaphoreHandle_t f1TextMutex = nullptr;
+inline portMUX_TYPE fftRxMux = portMUX_INITIALIZER_UNLOCKED;
+
+#define FFT_CMD_Q_SIZE 8
+struct FftQueuedCmd {
+  uint8_t mac[6];
+  EspNowCommandPacket pkt;
+};
+inline FftQueuedCmd fftCmdQueue[FFT_CMD_Q_SIZE];
+inline volatile int fftCmdHead = 0;
+inline volatile int fftCmdTail = 0;
+
+inline EspNowConfigPacket pendingCfgPkt = {};
+inline volatile bool pendingCfgReady = false;
+inline volatile bool fftTelemetryImmediate = false;
+inline volatile bool isOtaUpdating = false;
+
+// Lịch & thời tiết đồng bộ từ Bedlight
+inline volatile bool bedlightWxValid = false;
+inline volatile unsigned long bedlightWxLastMs = 0;
+inline volatile uint8_t bedlightNightHour = 21;
+inline volatile uint8_t bedlightCurfewHour = 0;
+inline volatile uint8_t bedlightWakeHour = 6;
+
 // --- BIẾN TRẠNG THÁI DÙNG CHUNG ---
 inline volatile bool isScreenOffByGesture = false; 
 inline volatile int standbyTheme = 0; // 0: F1, 1: Fire, 2: Rain, 3: Ocean Waves, 4: Nyan Cat, 5: Cake, 6: Clock+Weather, 7: Meteor/Snow
-inline bool isPajOK = false;
+inline volatile bool isPajOK = false;
 
 inline String currentTrack    = "";
 inline String f1LastWinText   = "LAST: FETCHING...";
@@ -90,17 +117,52 @@ inline String f1CountdownText = "NEXT: FETCHING...";
 inline String f1WdcText       = "WDC: FETCHING...";
 inline String f1WccText       = "WCC: FETCHING...";
 
-inline int currentTemp = 28;
-inline int rainChance  = 0;
+inline volatile int currentTemp = 28;
+inline volatile int rainChance  = 0;
 
 enum AppState { STATE_VISUALIZER, STATE_STANDBY };
 inline AppState currentState = STATE_STANDBY;
 
 inline unsigned long lastAudioTime = 0;
+inline bool hasAudioSignal = false;
 inline const unsigned long IDLE_TIMEOUT_MS = 2500; 
 inline const int TARGET_FPS = 45; 
 inline const unsigned long FRAME_INTERVAL = 1000 / TARGET_FPS;
 inline unsigned long lastRenderTime = 0;
+
+inline void setF1Texts(const String* lastWin, const String* countdown, const String* wdc, const String* wcc) {
+  if (f1TextMutex && xSemaphoreTake(f1TextMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    if (lastWin)   f1LastWinText   = *lastWin;
+    if (countdown) f1CountdownText = *countdown;
+    if (wdc)       f1WdcText       = *wdc;
+    if (wcc)       f1WccText       = *wcc;
+    xSemaphoreGive(f1TextMutex);
+  } else {
+    if (lastWin)   f1LastWinText   = *lastWin;
+    if (countdown) f1CountdownText = *countdown;
+    if (wdc)       f1WdcText       = *wdc;
+    if (wcc)       f1WccText       = *wcc;
+  }
+}
+
+inline String getF1Line(int page) {
+  String out = "";
+  if (f1TextMutex && xSemaphoreTake(f1TextMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+    if (page == 1) out = f1LastWinText;
+    else if (page == 2) out = f1CountdownText;
+    else if (page == 3) out = f1WdcText;
+    else if (page == 4) out = f1WccText;
+    xSemaphoreGive(f1TextMutex);
+  } else {
+    if (page == 1) out = f1LastWinText;
+    else if (page == 2) out = f1CountdownText;
+    else if (page == 3) out = f1WdcText;
+    else if (page == 4) out = f1WccText;
+  }
+  return out;
+}
+
+inline void markFftNvsDirty();
 
 // --- HÀM THỜI GIAN NHANH ---
 inline bool getFastLocalTime(struct tm * timeinfo) {
@@ -122,21 +184,27 @@ inline uint8_t calculateHwBrightness(uint8_t br255, uint8_t maxHwLimit) {
   return (uint8_t)constrain((int)roundf(gammaDuty), (int)minHw, (int)maxHwLimit);
 }
 
-// Cập nhật độ sáng ma trận LED theo chế độ nguồn & thời gian
-inline uint8_t checkAutoBrightness() {
+// Cập nhật độ sáng ma trận LED theo chế độ nguồn & thời gian (chỉ gọi từ Core 1)
+inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
   struct tm timeinfo;
   bool hasTime = getFastLocalTime(&timeinfo);
   int hour = hasTime ? timeinfo.tm_hour : 12;
-  bool isNight = (hour >= 21 || hour < 6);
-  // Một đường cong Gamma duy nhất 0..255 -> 0..80 (không nhân giảm 2 lần làm tối đen chữ)
+  uint8_t nigH = bedlightNightHour;
+  uint8_t curH = bedlightCurfewHour;
+  uint8_t wakH = bedlightWakeHour;
+
+  bool isCurfew = hasTime && (hour >= curH && hour < wakH);
+  bool isNight = hasTime && !isCurfew && (curH == 0 ? (hour >= nigH) : (hour >= nigH || hour < curH));
   uint8_t maxHw = FFT_MAX_HW_BRIGHTNESS_DAY;
 
-  // Tự động trở về AUTO_SYNC vào lúc 6h sáng nếu trước đó bị force thủ công
+  // Tự động trở về AUTO_SYNC vào giờ thức dậy (mặc định 06:00) nếu chuyển sang giờ đó
   static int lastHour = -1;
-  if (hour != lastHour) {
-    if (hour == 6) {
+  if (hasTime && hour != lastHour) {
+    if (lastHour >= 0 && hour == wakH && currentPowerMode != PWR_AUTO_SYNC) {
       currentPowerMode = PWR_AUTO_SYNC;
       isScreenOffByGesture = false;
+      markFftNvsDirty();
+      fftTelemetryImmediate = true;
     }
     lastHour = hour;
   }
@@ -149,7 +217,6 @@ inline uint8_t checkAutoBrightness() {
     targetBr255 = currentLogicBrightness;
   } else { // PWR_AUTO_SYNC
     if (lastBedlightPacketMs > 0 && (millis() - lastBedlightPacketMs < 10000)) {
-      // Có kết nối từ Bedlight trong 10s: Đi theo trạng thái của Bedlight
       if (bedlightAutoTargetOn == 0) {
         targetBr255 = 0;
       } else {
@@ -157,7 +224,7 @@ inline uint8_t checkAutoBrightness() {
       }
     } else {
       // Fallback khi Bedlight chưa bật hoặc mất kết nối
-      if (hour >= 0 && hour < 6) {
+      if (isCurfew) {
         targetBr255 = 0;
       } else if (isNight) {
         targetBr255 = 60; // Sáng ngủ dịu mắt (~hwBr 8)
@@ -168,7 +235,13 @@ inline uint8_t checkAutoBrightness() {
   }
 
   uint8_t hwBr = calculateHwBrightness(targetBr255, maxHw);
-  matrix.setBrightness(hwBr);
+  if (applyMatrix) {
+    static uint8_t lastAppliedHwBr = 255;
+    if (hwBr != lastAppliedHwBr) {
+      matrix.setBrightness(hwBr);
+      lastAppliedHwBr = hwBr;
+    }
+  }
   return hwBr;
 }
 
@@ -180,7 +253,9 @@ inline bool isNightClockModeActive() {
   }
   struct tm timeinfo;
   if (getFastLocalTime(&timeinfo)) {
-    return (timeinfo.tm_hour >= 21);
+    int h = timeinfo.tm_hour;
+    if (h >= bedlightCurfewHour && h < bedlightWakeHour) return false;
+    return (bedlightCurfewHour == 0) ? (h >= bedlightNightHour) : (h >= bedlightNightHour || h < bedlightCurfewHour);
   }
   return false;
 }
