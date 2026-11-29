@@ -800,14 +800,14 @@ void loop() {
 
             case ACT_IR_SUBTAB_BEDLIGHT:
               irSubTab = 0;
-              if (selectedIrKeyIndex >= 12) selectedIrKeyIndex = 0;
+              if (selectedIrKeyIndex >= 13) selectedIrKeyIndex = 0;
               editorTabDirtyRedraw = true;
               drawRemoteSetupTab();
               break;
 
             case ACT_IR_SUBTAB_FFT:
               irSubTab = 1;
-              if (selectedIrKeyIndex < 12) selectedIrKeyIndex = 12;
+              if (selectedIrKeyIndex < 13) selectedIrKeyIndex = 13;
               editorTabDirtyRedraw = true;
               drawRemoteSetupTab();
               break;
@@ -848,7 +848,7 @@ void loop() {
             case ACT_IR_SELECT_KEY:
               if (param >= 0 && param < TOTAL_IR_KEYS) {
                 selectedIrKeyIndex = param;
-                irSubTab = (param < 12) ? 0 : 1;
+                irSubTab = (param < 13) ? 0 : 1;
                 editorTabDirtyRedraw = true;
                 drawRemoteSetupTab();
               }
@@ -955,9 +955,9 @@ void loop() {
 
         // Tự động chuyển con trỏ sang phím tiếp theo trong cùng Sub-tab để học liên tục cực nhanh
         if (irSubTab == 0) {
-          selectedIrKeyIndex = (selectedIrKeyIndex < 11) ? (selectedIrKeyIndex + 1) : 0;
+          selectedIrKeyIndex = (selectedIrKeyIndex < 12) ? (selectedIrKeyIndex + 1) : 0;
         } else {
-          selectedIrKeyIndex = (selectedIrKeyIndex < TOTAL_IR_KEYS - 1) ? (selectedIrKeyIndex + 1) : 12;
+          selectedIrKeyIndex = (selectedIrKeyIndex < TOTAL_IR_KEYS - 1) ? (selectedIrKeyIndex + 1) : 13;
         }
         editorTabDirtyRedraw = true;
         drawRemoteSetupTab();

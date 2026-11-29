@@ -232,10 +232,10 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
 <!-- TAB 2: REMOTE IR -->
 <div class="pane" id="p2">
   <div class="card">
-    <h2><span>Cài đặt 29 Phím Remote IR</span><span class="pill" id="irLastBadge">Mã vừa bấm: --</span></h2>
+    <h2><span>Cài đặt 30 Phím Remote IR</span><span class="pill" id="irLastBadge">Mã vừa bấm: --</span></h2>
     <div class="row">
-      <button class="b-on" onclick="irOp('save')">Lưu 29 phím vào Flash</button>
-      <button class="b-warn" onclick="if(confirm('Khôi phục 29 phím về mặc định (chưa lưu Flash)?'))irOp('reset')">Mặc định</button>
+      <button class="b-on" onclick="irOp('save')">Lưu 30 phím vào Flash</button>
+      <button class="b-warn" onclick="if(confirm('Khôi phục 30 phím về mặc định (chưa lưu Flash)?'))irOp('reset')">Mặc định</button>
       <a class="btn b-acc" href="/api/ir/export" download="bedlight_ir_backup.json">Xuất .json</a>
       <input type="file" id="irFile" accept=".json,application/json" style="width:200px">
       <button onclick="importIr()">Khôi phục .json</button>
@@ -294,7 +294,8 @@ const ACTIONS = [
   [15,'15. FFT Giảm tốc'],[16,'16. FFT Chủ đề <'],[17,'17. FFT Chủ đề >'],[18,'18. Chủ đề 0: F1'],
   [19,'19. Chủ đề 1: Lửa'],[20,'20. Chủ đề 2: Mưa'],[21,'21. Chủ đề 3: Sóng'],[22,'22. Chủ đề 4: Nyan'],
   [23,'23. Chủ đề 5: Bánh kem'],[24,'24. Bật Quạt ON'],[25,'25. FFT Ngủ/Max'],[26,'26. Bật/Tắt Tự động Đèn'],
-  [27,'27. Màn hình < Trái'],[28,'28. Màn hình Phải >'],[29,'29. Chủ đề 6: Giờ + Thời tiết'],[30,'30. Chủ đề 7: Sao băng']
+  [27,'27. Màn hình < Trái'],[28,'28. Màn hình Phải >'],[29,'29. Chủ đề 6: Giờ + Thời tiết'],[30,'30. Chủ đề 7: Sao băng'],
+  [31,'31. Bảng Trạng thái']
 ];
 let cachedRows = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0;
 
@@ -468,7 +469,7 @@ async function saveLoc(){
 async function loadIrList(){
   const r = await fetch('/api/ir/list'); const d = await r.json();
   $('irStatusMsg').textContent = d.learnIdx>=0 ? `>>> ĐANG CHỜ BẤM REMOTE CHO PHÍM #${d.learnIdx+1} <<<` :
-    (d.unsaved ? '* CÓ THAY ĐỔI CHƯA LƯU FLASH! Nhớ bấm [Lưu 29 phím vào Flash].' : 'Sẵn sàng. Bấm [Học] hoặc sửa mã HEX rồi bấm [Lưu].');
+    (d.unsaved ? '* CÓ THAY ĐỔI CHƯA LƯU FLASH! Nhớ bấm [Lưu 30 phím vào Flash].' : 'Sẵn sàng. Bấm [Học] hoặc sửa mã HEX rồi bấm [Lưu].');
   $('irStatusMsg').style.color = (d.learnIdx>=0||d.unsaved) ? 'var(--warn)' : 'var(--mut)';
   $('irList').innerHTML = d.keys.map(k=>`<div class="ir-row"><b>${k.label}</b><input id="irh${k.index}" type="text" value="${k.codeHex}" onchange="irSet(${k.index},this.value)"><button class="${d.learnIdx===k.index?'b-warn':'b-acc'}" onclick="irOp('learn',${k.index})">${d.learnIdx===k.index?'Hủy học':'Học'}</button><button onclick="irOp('test',${k.index})">Thử</button><button class="b-off" onclick="irOp('clear',${k.index})">Xóa</button></div>`).join('');
 }
@@ -477,7 +478,7 @@ async function irSet(idx, hex){ await postForm('/api/ir/action', {op:'set',idx,h
 async function importIr(){
   const f = $('irFile').files[0]; if(!f){alert('Chọn tệp JSON sao lưu IR!');return;}
   const r = await fetch('/api/ir/import',{method:'POST',headers:{'Content-Type':'application/json'},body:await f.text()});
-  $('irStatusMsg').textContent = r.ok ? 'Đã khôi phục và lưu 29 phím IR vào Flash!' : 'Tệp JSON không hợp lệ!';
+  $('irStatusMsg').textContent = r.ok ? 'Đã khôi phục và lưu 30 phím IR vào Flash!' : 'Tệp JSON không hợp lệ!';
   loadIrList();
 }
 

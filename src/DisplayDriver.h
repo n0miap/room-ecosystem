@@ -383,7 +383,7 @@ inline int lastLearnedKeyIndex = -1;     // Vị trí vừa học
 inline unsigned long lastLearnFeedbackMs = 0;
 inline bool irHasUnsavedChanges = false; // Cờ kiểm tra có thay đổi mã IR chưa lưu Flash
 
-inline int irSubTab = 0;            // 0: 1. BEDLIGHT (0..11), 1: 2. LED FFT (12..28)
+inline int irSubTab = 0;            // 0: 1. BEDLIGHT (0..12), 1: 2. LED FFT (13..29)
 inline int editorSubTab = 0;        // alias tương thích
 inline int selectedEditorSlot = 0;  // 0..4 (dự phòng)
 
@@ -426,6 +426,7 @@ inline ActionDesc getActionDesc(uint8_t id) {
     case ACT_ID_AUTO_TOGGLE:    return {"TỰ ĐỘNG", "ĐÈN", "TĐ ĐÈN", 0x14A8};
     case ACT_ID_SCREEN_LEFT:    return {"MÀN", "< TRÁI", "MH <", 0x2355};
     case ACT_ID_SCREEN_RIGHT:   return {"MÀN", "PHẢI >", "MH >", 0x2355};
+    case ACT_ID_TOGGLE_HEALTH:  return {"BẢNG", "TRẠNG THÁI", "TR.THÁI", 0x04D4};
     default:                    return {"--", "--", "--", 0x39E7};
   }
 }
@@ -1260,7 +1261,7 @@ inline void drawRemoteSetupTab() {
     useVnFont();
     if (editorSaveBannerUntilMs > 0 && now < editorSaveBannerUntilMs) {
       lcd.setTextColor(TFT_GREEN, cardBg);
-      lcd.drawCenterString(">>> ĐÃ LƯU 29 PHÍM REMOTE VÀO FLASH! <<<", 160, 34);
+      lcd.drawCenterString(">>> ĐÃ LƯU 30 PHÍM REMOTE VÀO FLASH! <<<", 160, 34);
     } else if (irHasUnsavedChanges) {
       lcd.setTextColor(TFT_YELLOW, cardBg);
       lcd.drawCenterString("* CÓ THAY ĐỔI CHƯA LƯU! Nhớ bấm [LƯU]", 160, 34);
@@ -1277,7 +1278,7 @@ inline void drawRemoteSetupTab() {
     } else {
       lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
       if (irSubTab == 0) {
-        lcd.drawCenterString("Chọn ô Bedlight (1..12) -> Bấm Remote / [XÓA]", 160, 34);
+        lcd.drawCenterString("Chọn ô Bedlight (1..13) -> Bấm Remote / [XÓA]", 160, 34);
       } else {
         lcd.drawCenterString("Chọn ô LED FFT (1..17) -> Bấm Remote / [XÓA]", 160, 34);
       }
@@ -1285,14 +1286,14 @@ inline void drawRemoteSetupTab() {
 
     // 3. VÙNG HIỂN THỊ CÁC Ô PHÍM (Y = 52..234)
     if (irSubTab == 0) {
-      // --- SUB-TAB 1: 12 PHÍM BEDLIGHT & MÀN HÌNH (2 cột x 6 hàng) ---
-      for (int i = 0; i < 12; i++) {
-        int col = (i >= 6) ? 1 : 0;
-        int row = (i >= 6) ? (i - 6) : i;
-        int bx = (col == 0) ? 4 : 162;
-        int by = 53 + row * 30;
-        int bw = 154;
-        int bh = 28;
+      // --- SUB-TAB 1: 13 PHÍM BEDLIGHT & MÀN HÌNH (3 cột x 5 hàng) ---
+      for (int i = 0; i < 13; i++) {
+        int col = i / 5;   // 0, 1, 2
+        int row = i % 5;   // 0..4
+        int bx = 4 + col * 106;
+        int by = 53 + row * 36;
+        int bw = 100;
+        int bh = 33;
 
         bool isSelected = (i == selectedIrKeyIndex);
         bool isJustLearned = (i == lastLearnedKeyIndex && (now - lastLearnFeedbackMs < 1800));
@@ -1311,26 +1312,26 @@ inline void drawRemoteSetupTab() {
         // Dòng 1: Tên phím
         useVnFont();
         lcd.setTextColor(isSelected ? TFT_YELLOW : TFT_WHITE, boxBg);
-        lcd.drawString(irKeys[i].label, bx + 6, by + 1);
+        lcd.drawString(irKeys[i].label, bx + 4, by + 2);
 
         // Dòng 2: Mã HEX hoặc trạng thái
-        char codeBuf[36];
+        char codeBuf[28];
         if (isSelected) {
-          snprintf(codeBuf, sizeof(codeBuf), "0x%08X [HỌC...]", (unsigned int)irKeys[i].code);
+          snprintf(codeBuf, sizeof(codeBuf), "[ĐANG HỌC]");
           lcd.setTextColor(TFT_CYAN, boxBg);
         } else if (irKeys[i].code != 0) {
-          snprintf(codeBuf, sizeof(codeBuf), "HEX: 0x%08X", (unsigned int)irKeys[i].code);
+          snprintf(codeBuf, sizeof(codeBuf), "0x%08X", (unsigned int)irKeys[i].code);
           lcd.setTextColor(lcd.color565(175, 195, 215), boxBg);
         } else {
           snprintf(codeBuf, sizeof(codeBuf), "[Chưa cài đặt]");
           lcd.setTextColor(TFT_DARKGRAY, boxBg);
         }
-        lcd.drawString(codeBuf, bx + 6, by + 14);
+        lcd.drawString(codeBuf, bx + 4, by + 16);
       }
     } else {
       // --- SUB-TAB 2: 17 PHÍM LED MATRIX FFT (3 cột x 6 hàng) ---
-      for (int k = 0; k < (TOTAL_IR_KEYS - 12); k++) {
-        int i = 12 + k;
+      for (int k = 0; k < (TOTAL_IR_KEYS - 13); k++) {
+        int i = 13 + k;
         int col = k / 6;   // 0, 1, 2
         int row = k % 6;   // 0..5
         int bx = 4 + col * 106;
@@ -1970,14 +1971,16 @@ inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = null
     // Lưới các ô phím (Y = 52..234)
     if (y >= 52 && y <= 234) {
       if (irSubTab == 0) {
-        // Sub-tab 0: 12 phím Bedlight & Màn hình (2 cột x 6 hàng)
-        int row = (y - 53) / 30;
-        if (row >= 0 && row < 6) {
-          int col = (x < 160) ? 0 : 1;
-          int idx = (col == 0) ? row : (6 + row);
-          if (idx >= 0 && idx < 12) {
-            if (outParam) *outParam = idx;
-            return ACT_IR_SELECT_KEY;
+        // Sub-tab 0: 13 phím Bedlight & Màn hình (3 cột x 5 hàng)
+        int row = (y - 53) / 36;
+        if (row >= 0 && row < 5) {
+          int col = (x - 4) / 106;
+          if (col >= 0 && col < 3) {
+            int idx = col * 5 + row;
+            if (idx >= 0 && idx < 13) {
+              if (outParam) *outParam = idx;
+              return ACT_IR_SELECT_KEY;
+            }
           }
         }
       } else {
@@ -1986,8 +1989,8 @@ inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = null
         if (row >= 0 && row < 6) {
           int col = (x - 4) / 106;
           if (col >= 0 && col < 3) {
-            int idx = 12 + col * 6 + row;
-            if (idx >= 12 && idx < TOTAL_IR_KEYS) {
+            int idx = 13 + col * 6 + row;
+            if (idx >= 13 && idx < TOTAL_IR_KEYS) {
               if (outParam) *outParam = idx;
               return ACT_IR_SELECT_KEY;
             }

@@ -84,12 +84,22 @@ inline void loadIrCodesFromPrefsSafely() {
       for (int i = 0; i < TOTAL_IR_KEYS; i++) irKeys[i].code = loadedIrCodes[i];
       Serial.printf("[NVS] Da tai bang ma %d phim Remote IR tu Flash!\n", TOTAL_IR_KEYS);
     }
+  } else if (storedLen == 29 * sizeof(uint32_t)) {
+    uint32_t oldCodes[29] = {0};
+    if (prefs.getBytes("irCodes", oldCodes, sizeof(oldCodes)) == sizeof(oldCodes)) {
+      for (int i = 0; i < 12; i++) irKeys[i].code = oldCodes[i];
+      irKeys[12].code = 0;
+      for (int i = 12; i < 29; i++) irKeys[i + 1].code = oldCodes[i];
+      Serial.println("[NVS] Da migrate bang ma 29 -> 30 phim Remote IR!");
+    }
   } else if (storedLen == 27 * sizeof(uint32_t)) {
     uint32_t oldCodes[27] = {0};
     if (prefs.getBytes("irCodes", oldCodes, sizeof(oldCodes)) == sizeof(oldCodes)) {
-      for (int i = 0; i < 27; i++) irKeys[i].code = oldCodes[i];
-      for (int i = 27; i < TOTAL_IR_KEYS; i++) irKeys[i].code = 0;
-      Serial.println("[NVS] Da migrate bang ma 27 -> 29 phim Remote IR!");
+      for (int i = 0; i < 12; i++) irKeys[i].code = oldCodes[i];
+      irKeys[12].code = 0;
+      for (int i = 12; i < 27; i++) irKeys[i + 1].code = oldCodes[i];
+      for (int i = 28; i < TOTAL_IR_KEYS; i++) irKeys[i].code = 0;
+      Serial.println("[NVS] Da migrate bang ma 27 -> 30 phim Remote IR!");
     }
   } else if (storedLen == 25 * sizeof(uint32_t)) {
     uint32_t oldCodes[25] = {0};
@@ -97,8 +107,10 @@ inline void loadIrCodesFromPrefsSafely() {
       for (int i = 0; i < 10; i++) irKeys[i].code = oldCodes[i];
       irKeys[10].code = 0;
       irKeys[11].code = 0;
-      for (int i = 10; i < 25; i++) irKeys[i + 2].code = oldCodes[i];
-      Serial.println("[NVS] Da migrate bang ma 25 -> 27 phim Remote IR!");
+      irKeys[12].code = 0;
+      for (int i = 10; i < 25; i++) irKeys[i + 3].code = oldCodes[i];
+      for (int i = 28; i < TOTAL_IR_KEYS; i++) irKeys[i].code = 0;
+      Serial.println("[NVS] Da migrate bang ma 25 -> 30 phim Remote IR!");
     }
   } else if (storedLen == 24 * sizeof(uint32_t)) {
     uint32_t oldCodes[24] = {0};
@@ -107,8 +119,10 @@ inline void loadIrCodesFromPrefsSafely() {
       irKeys[9].code = 0;
       irKeys[10].code = 0;
       irKeys[11].code = 0;
-      for (int i = 9; i < 24; i++) irKeys[i + 3].code = oldCodes[i];
-      Serial.println("[NVS] Da migrate bang ma 24 -> 27 phim Remote IR!");
+      irKeys[12].code = 0;
+      for (int i = 9; i < 24; i++) irKeys[i + 4].code = oldCodes[i];
+      for (int i = 28; i < TOTAL_IR_KEYS; i++) irKeys[i].code = 0;
+      Serial.println("[NVS] Da migrate bang ma 24 -> 30 phim Remote IR!");
     }
   }
 }
@@ -134,7 +148,7 @@ inline void loadSettingsFromNVS() {
   if (prefs.getBytes("btnSlots", loadedSlots, 5) == 5) {
     bool valid = true;
     for (int i = 0; i < 5; i++) {
-      if (loadedSlots[i] == 0 || loadedSlots[i] > 30) { valid = false; break; }
+      if (loadedSlots[i] == 0 || loadedSlots[i] > 31) { valid = false; break; }
     }
     if (valid) memcpy(dashboardSlots, loadedSlots, 5);
   }
@@ -1015,6 +1029,19 @@ inline void executeAction(uint8_t actionId) {
 
     case ACT_ID_SCREEN_RIGHT:
       stepScreenTab(+1);
+      break;
+
+    case ACT_ID_TOGGLE_HEALTH:
+      if (currentTab == 6) {
+        currentTab = 0;
+        resetDashboardCache();
+        lastUIDrawTime = 0;
+      } else {
+        if (currentTab == 2) stopGifPlayer();
+        currentTab = 6;
+        healthTabDirtyRedraw = true;
+        lastUIDrawTime = 0;
+      }
       break;
   }
 }

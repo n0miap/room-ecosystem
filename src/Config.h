@@ -314,7 +314,8 @@ enum ButtonActionId : uint8_t {
   ACT_ID_SCREEN_LEFT    = 27, // Chuyển màn hình sang TRÁI
   ACT_ID_SCREEN_RIGHT   = 28, // Chuyển màn hình sang PHẢI
   ACT_ID_FFT_THEME_6    = 29, // Bật Theme 6: Giờ + Thời tiết
-  ACT_ID_FFT_THEME_7    = 30  // Bật Theme 7: Sao băng
+  ACT_ID_FFT_THEME_7    = 30, // Bật Theme 7: Sao băng
+  ACT_ID_TOGGLE_HEALTH  = 31  // Mở / Đóng Bảng Trạng thái (Giám sát 2 ESP32)
 };
 
 // 5 Ô Nút Bấm tùy biến ở đáy màn hình chính Dashboard (Mặc định: ĐÈN, QUẠT, ĐÊM, -, +)
@@ -327,9 +328,9 @@ inline uint8_t dashboardSlots[5] = {
 };
 
 // =============================================================================
-// --- 8. CẤU HÌNH BẢNG PHÍM REMOTE IR HỌC MÃ (29 PHÍM: 12 BEDLIGHT + 17 FFT) ---
+// --- 8. CẤU HÌNH BẢNG PHÍM REMOTE IR HỌC MÃ (30 PHÍM: 13 BEDLIGHT + 17 FFT) ---
 // =============================================================================
-#define TOTAL_IR_KEYS 29
+#define TOTAL_IR_KEYS 30
 
 struct IrKeyItem {
   char label[32];
@@ -339,7 +340,7 @@ struct IrKeyItem {
 };
 
 inline IrKeyItem irKeys[TOTAL_IR_KEYS] = {
-  // --- NHÓM 1: CÁC PHÍM ĐIỀU KHIỂN BEDLIGHT & MÀN HÌNH (INDEX 0..11) ---
+  // --- NHÓM 1: CÁC PHÍM ĐIỀU KHIỂN BEDLIGHT & MÀN HÌNH (INDEX 0..12) ---
   {"1. Bật/Tắt Đèn",      CODE_POWER_BTN, CODE_POWER_BTN, ACT_ID_LAMP_TOGGLE},
   {"2. Tăng Sáng (+)",    CODE_TANG,      CODE_TANG,      ACT_ID_LAMP_PLUS},
   {"3. Giảm Sáng (-)",    CODE_GIAM,      CODE_GIAM,      ACT_ID_LAMP_MINUS},
@@ -350,10 +351,11 @@ inline IrKeyItem irKeys[TOTAL_IR_KEYS] = {
   {"8. Màn Hình GIF",     0x00000000,     0x00000000,     ACT_ID_OPEN_GIF},
   {"9. Thẻ Nhớ SD",       0x00000000,     0x00000000,     ACT_ID_SD_TOGGLE},
   {"10. Tự Động Đèn",     0x00000000,     0x00000000,     ACT_ID_AUTO_TOGGLE},
-  {"11. Màn Hình < Trái", 0x00000000,     0x00000000,     ACT_ID_SCREEN_LEFT},
-  {"12. Màn Hình Phải >", 0x00000000,     0x00000000,     ACT_ID_SCREEN_RIGHT},
+  {"11. Màn Hình <",      0x00000000,     0x00000000,     ACT_ID_SCREEN_LEFT},
+  {"12. Màn Hình >",      0x00000000,     0x00000000,     ACT_ID_SCREEN_RIGHT},
+  {"13. Trạng Thái",      0x00000000,     0x00000000,     ACT_ID_TOGGLE_HEALTH},
 
-  // --- NHÓM 2: CÁC PHÍM ĐIỀU KHIỂN BẢNG LED MATRIX FFT (INDEX 12..28) ---
+  // --- NHÓM 2: CÁC PHÍM ĐIỀU KHIỂN BẢNG LED MATRIX FFT (INDEX 13..29) ---
   {"FFT Bật/Tắt",       0x00000000,     0x00000000,     ACT_ID_FFT_POWER},
   {"FFT Tự Động",       0x00000000,     0x00000000,     ACT_ID_FFT_AUTO},
   {"FFT Ngủ/Max Tog",   0x00000000,     0x00000000,     ACT_ID_FFT_NIGHT},
