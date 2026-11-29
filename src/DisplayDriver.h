@@ -370,9 +370,9 @@ inline int selectedSettingRow = 0;  // Dòng đang chọn trên Tab Cài đặt 
 inline bool settingsDirtyRedraw = true;
 inline bool fftTabDirtyRedraw = true;
 inline bool editorTabDirtyRedraw = true;
-inline bool weatherTabDirtyRedraw = true;
+inline volatile bool weatherTabDirtyRedraw = true;
 inline unsigned long lastWeatherTabDrawUpdateMs = 0;
-inline bool weatherRefreshingBadge = false;
+inline volatile bool weatherRefreshingBadge = false;
 inline unsigned long saveBannerUntilMs = 0;
 inline unsigned long editorSaveBannerUntilMs = 0;
 
@@ -420,6 +420,8 @@ inline ActionDesc getActionDesc(uint8_t id) {
     case ACT_ID_FFT_THEME_3:    return {"CHỦ ĐỀ 3", "SÓNG", "T3:SÓNG", 0x037B};
     case ACT_ID_FFT_THEME_4:    return {"CHỦ ĐỀ 4", "NYAN", "T4:NYAN", 0x999B};
     case ACT_ID_FFT_THEME_5:    return {"CHỦ ĐỀ 5", "BÁNH KEM", "T5:BÁNH", 0xD1CA};
+    case ACT_ID_FFT_THEME_6:    return {"CHỦ ĐỀ 6", "GIỜ+TT", "T6:GIỜ", 0x0394};
+    case ACT_ID_FFT_THEME_7:    return {"CHỦ ĐỀ 7", "SAO BĂNG", "T7:SB", 0x41B3};
     case ACT_ID_AUTO_TOGGLE:    return {"TỰ ĐỘNG", "ĐÈN", "TĐ ĐÈN", 0x14A8};
     case ACT_ID_SCREEN_LEFT:    return {"MÀN", "< TRÁI", "MH <", 0x2355};
     case ACT_ID_SCREEN_RIGHT:   return {"MÀN", "PHẢI >", "MH >", 0x2355};
@@ -958,7 +960,7 @@ inline void drawFftControlTab(bool fftAutoEn) {
   const uint16_t cardBg = lcd.color565(18, 22, 28);
   const uint16_t border = lcd.color565(60, 70, 85);
 
-  bool online = (millis() - lastFftTelemetryMs < 3000);
+  bool online = (lastFftTelemetryMs > 0 && (millis() - lastFftTelemetryMs < 3000));
   bool fullRedraw = fftTabDirtyRedraw || !fftCache.initialized;
 
   char l1[40], l2[40];
@@ -1167,7 +1169,7 @@ inline void drawFftControlTab(bool fftAutoEn) {
       lcd.fillRoundRect(tx, ty, 74, 21, 4, bg);
       lcd.drawRoundRect(tx, ty, 74, 21, 4, sel ? TFT_YELLOW : TFT_WHITE);
       if (sel) {
-        lcd.drawRoundRect(tx + 1, ty + 1, 72, 19, TFT_YELLOW);
+        lcd.drawRoundRect(tx + 1, ty + 1, 72, 19, 3, TFT_YELLOW);
       }
       useVnFont();
       lcd.setTextColor(TFT_WHITE, bg);
@@ -1254,7 +1256,7 @@ inline void drawRemoteSetupTab() {
     useVnFont();
     if (editorSaveBannerUntilMs > 0 && now < editorSaveBannerUntilMs) {
       lcd.setTextColor(TFT_GREEN, cardBg);
-      lcd.drawCenterString(">>> ĐÃ LƯU 27 PHÍM REMOTE VÀO FLASH! <<<", 160, 34);
+      lcd.drawCenterString(">>> ĐÃ LƯU 29 PHÍM REMOTE VÀO FLASH! <<<", 160, 34);
     } else if (irHasUnsavedChanges) {
       lcd.setTextColor(TFT_YELLOW, cardBg);
       lcd.drawCenterString("* CÓ THAY ĐỔI CHƯA LƯU! Nhớ bấm [LƯU]", 160, 34);
@@ -1273,7 +1275,7 @@ inline void drawRemoteSetupTab() {
       if (irSubTab == 0) {
         lcd.drawCenterString("Chọn ô Bedlight (1..12) -> Bấm Remote / [XÓA]", 160, 34);
       } else {
-        lcd.drawCenterString("Chọn ô LED FFT (1..15) -> Bấm Remote / [XÓA]", 160, 34);
+        lcd.drawCenterString("Chọn ô LED FFT (1..17) -> Bấm Remote / [XÓA]", 160, 34);
       }
     }
 
@@ -1299,7 +1301,7 @@ inline void drawRemoteSetupTab() {
         lcd.fillRoundRect(bx, by, bw, bh, 4, boxBg);
         lcd.drawRoundRect(bx, by, bw, bh, 4, boxBorder);
         if (isSelected || isJustLearned) {
-          lcd.drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, boxBorder);
+          lcd.drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 3, boxBorder);
         }
 
         // Dòng 1: Tên phím
@@ -1322,15 +1324,15 @@ inline void drawRemoteSetupTab() {
         lcd.drawString(codeBuf, bx + 6, by + 14);
       }
     } else {
-      // --- SUB-TAB 2: 15 PHÍM LED MATRIX FFT (3 cột x 5 hàng) ---
-      for (int k = 0; k < 15; k++) {
+      // --- SUB-TAB 2: 17 PHÍM LED MATRIX FFT (3 cột x 6 hàng) ---
+      for (int k = 0; k < (TOTAL_IR_KEYS - 12); k++) {
         int i = 12 + k;
-        int col = k / 5;   // 0, 1, 2
-        int row = k % 5;   // 0..4
+        int col = k / 6;   // 0, 1, 2
+        int row = k % 6;   // 0..5
         int bx = 4 + col * 106;
-        int by = 53 + row * 36;
+        int by = 53 + row * 30;
         int bw = 100;
-        int bh = 33;
+        int bh = 28;
 
         bool isSelected = (i == selectedIrKeyIndex);
         bool isJustLearned = (i == lastLearnedKeyIndex && (now - lastLearnFeedbackMs < 1800));
@@ -1343,12 +1345,12 @@ inline void drawRemoteSetupTab() {
         lcd.fillRoundRect(bx, by, bw, bh, 4, boxBg);
         lcd.drawRoundRect(bx, by, bw, bh, 4, boxBorder);
         if (isSelected || isJustLearned) {
-          lcd.drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, boxBorder);
+          lcd.drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 3, boxBorder);
         }
 
         useVnFont();
         lcd.setTextColor(isSelected ? TFT_YELLOW : TFT_WHITE, boxBg);
-        lcd.drawString(irKeys[i].label, bx + 4, by + 2);
+        lcd.drawString(irKeys[i].label, bx + 4, by + 1);
 
         char codeBuf[28];
         if (isSelected) {
@@ -1361,7 +1363,7 @@ inline void drawRemoteSetupTab() {
           snprintf(codeBuf, sizeof(codeBuf), "--");
           lcd.setTextColor(TFT_DARKGRAY, boxBg);
         }
-        lcd.drawString(codeBuf, bx + 4, by + 17);
+        lcd.drawString(codeBuf, bx + 4, by + 14);
       }
     }
 
@@ -1729,7 +1731,7 @@ inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = null
       if (x <= 36) return ACT_FFT_BTN_BR_MINUS;
       if (x >= 280) return ACT_FFT_BTN_BR_PLUS;
       if (outParam) {
-        *outParam = map(constrain((int)x, 40, 276), 40, 276, 0, 255);
+        *outParam = map(constrain((int)x, 40, 276), 40, 276, 10, 255);
       }
       return ACT_FFT_SLIDER_BRIGHTNESS;
     }
@@ -1783,12 +1785,12 @@ inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = null
           }
         }
       } else {
-        // Sub-tab 1: 15 phím LED Matrix FFT (3 cột x 5 hàng)
-        int row = (y - 53) / 36;
-        if (row >= 0 && row < 5) {
+        // Sub-tab 1: 17 phím LED Matrix FFT (3 cột x 6 hàng)
+        int row = (y - 53) / 30;
+        if (row >= 0 && row < 6) {
           int col = (x - 4) / 106;
           if (col >= 0 && col < 3) {
-            int idx = 12 + col * 5 + row;
+            int idx = 12 + col * 6 + row;
             if (idx >= 12 && idx < TOTAL_IR_KEYS) {
               if (outParam) *outParam = idx;
               return ACT_IR_SELECT_KEY;

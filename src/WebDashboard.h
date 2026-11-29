@@ -294,7 +294,7 @@ const ACTIONS = [
   [15,'15. FFT Giảm tốc'],[16,'16. FFT Chủ đề <'],[17,'17. FFT Chủ đề >'],[18,'18. Chủ đề 0: F1'],
   [19,'19. Chủ đề 1: Lửa'],[20,'20. Chủ đề 2: Mưa'],[21,'21. Chủ đề 3: Sóng'],[22,'22. Chủ đề 4: Nyan'],
   [23,'23. Chủ đề 5: Bánh kem'],[24,'24. Bật Quạt ON'],[25,'25. FFT Ngủ/Max'],[26,'26. Bật/Tắt Tự động Đèn'],
-  [27,'27. Màn hình < Trái'],[28,'28. Màn hình Phải >']
+  [27,'27. Màn hình < Trái'],[28,'28. Màn hình Phải >'],[29,'29. Chủ đề 6: Giờ + Thời tiết'],[30,'30. Chủ đề 7: Sao băng']
 ];
 let cachedRows = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0;
 
@@ -513,7 +513,9 @@ async function loadLogs(){
   const r = await fetch('/api/logs'); const txt = await r.text();
   cachedRows = txt.trim().split('\n').slice(1).filter(Boolean).map(l=>{
     const p=l.split(',');
-    return {ts:p[0],t:parseFloat(p[1])||0,h:parseFloat(p[2])||0,occ:(parseInt(p[4])||0)>0,lampBr:(parseInt(p[6])||0),lamp:(parseInt(p[6])||0)>0,fan:(parseInt(p[7])||0)>0};
+    const rs=(p[4]||'').trim();
+    const occ=(rs!=='' && rs!=='NONE' && rs!=='0');
+    return {ts:p[0],t:parseFloat(p[1])||0,h:parseFloat(p[2])||0,occ,lampBr:(parseInt(p[6])||0),lamp:(parseInt(p[6])||0)>0,fan:(parseInt(p[7])||0)>0};
   });
   drawLogs();
 }
@@ -761,6 +763,7 @@ inline void applyControlArgs(bool hasLamp, int lampVal, bool hasFan, int fanVal,
     uint8_t br = (uint8_t)constrain(fftBrVal, 10, 255);
     fftAutoEnabled = false;
     fftAutoActive = false;
+    saveAutoModeToNVS();
     fftManualBrightness = br;
     lastFftTelemetry.brightness255 = br;
     lastFftTelemetry.powerMode = PWR_FORCE_ON;
@@ -939,7 +942,7 @@ inline void handleWebSlots() {
   for (int i = 0; i < 5; i++) {
     if (webServer.hasArg(keys[i])) {
       int v = webServer.arg(keys[i]).toInt();
-      if (v >= 1 && v <= 28) dashboardSlots[i] = (uint8_t)v;
+      if (v >= 1 && v <= 30) dashboardSlots[i] = (uint8_t)v;
     }
   }
   saveButtonSlotsToNVS();
@@ -1076,7 +1079,9 @@ inline void handleWebGifUploadData() {
     if (clean.length() == 0) return;
     if (!SD_MMC.exists("/gifs")) SD_MMC.mkdir("/gifs");
     webUploadPath = "/gifs/" + clean;
-    webUploadFile = SD_MMC.open(webUploadPath, FILE_WRITE);
+    String tmpPath = webUploadPath + ".tmp";
+    if (SD_MMC.exists(tmpPath)) SD_MMC.remove(tmpPath);
+    webUploadFile = SD_MMC.open(tmpPath, FILE_WRITE);
     webUploadValid = (bool)webUploadFile;
     Serial.printf("[WEB] Upload GIF bat dau: %s\n", webUploadPath.c_str());
   } else if (upload.status == UPLOAD_FILE_WRITE) {
@@ -1084,13 +1089,23 @@ inline void handleWebGifUploadData() {
       webUploadFile.write(upload.buf, upload.currentSize);
       esp_task_wdt_reset();
     }
-  } else if (upload.status == UPLOAD_FILE_END || upload.status == UPLOAD_FILE_ABORTED) {
+  } else if (upload.status == UPLOAD_FILE_END) {
     if (webUploadFile) {
       webUploadFile.close();
-      scanGifDirectory();
-      resetDashboardCache();
-      Serial.printf("[WEB] Upload GIF ket thuc (%u bytes)\n", (unsigned int)upload.totalSize);
+      String tmpPath = webUploadPath + ".tmp";
+      if (webUploadValid && upload.totalSize > 0 && atomicRenameOnSD(tmpPath, webUploadPath)) {
+        scanGifDirectory();
+        resetDashboardCache();
+        Serial.printf("[WEB] Upload GIF thanh cong (%u bytes)\n", (unsigned int)upload.totalSize);
+      } else {
+        webUploadValid = false;
+        SD_MMC.remove(tmpPath);
+      }
     }
+  } else if (upload.status == UPLOAD_FILE_ABORTED) {
+    if (webUploadFile) webUploadFile.close();
+    webUploadValid = false;
+    if (webUploadPath.length() > 0) SD_MMC.remove(webUploadPath + ".tmp");
   }
 }
 
@@ -1285,16 +1300,22 @@ inline void handleWebBackupUploadData() {
 }
 
 inline void saveLocationConfigToSD(const String& lat, const String& lon) {
-  netCfg.weatherLat = lat;
-  netCfg.weatherLon = lon;
+  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    netCfg.weatherLat = lat;
+    netCfg.weatherLon = lon;
+    xSemaphoreGive(netCfgMutex);
+  } else {
+    netCfg.weatherLat = lat;
+    netCfg.weatherLon = lon;
+  }
   if (sdCardMounted) {
     File wf = SD_MMC.open("/config.txt", FILE_WRITE);
     if (wf) {
       wf.println("# Cau hinh WiFi va Toa do Thoi tiet Open-Meteo");
       wf.printf("ssid=%s\n", netCfg.wifiSsid.c_str());
       wf.printf("pass=%s\n", netCfg.wifiPass.c_str());
-      wf.printf("lat=%s\n", netCfg.weatherLat.c_str());
-      wf.printf("lon=%s\n", netCfg.weatherLon.c_str());
+      wf.printf("lat=%s\n", lat.c_str());
+      wf.printf("lon=%s\n", lon.c_str());
       wf.close();
     }
   }
@@ -1533,7 +1554,9 @@ inline void handleWebWwwUploadData() {
     if (rel.length() == 0) return;
     wwwUploadPath = "/www/" + rel;
     ensureParentDirsOnSD(wwwUploadPath);
-    wwwUploadFile = SD_MMC.open(wwwUploadPath, FILE_WRITE);
+    String tmpPath = wwwUploadPath + ".tmp";
+    if (SD_MMC.exists(tmpPath)) SD_MMC.remove(tmpPath);
+    wwwUploadFile = SD_MMC.open(tmpPath, FILE_WRITE);
     wwwUploadValid = (bool)wwwUploadFile;
     if (wwwUploadValid) {
       Serial.printf("[WWW] Upload SD bat dau: %s\n", wwwUploadPath.c_str());
@@ -1543,11 +1566,21 @@ inline void handleWebWwwUploadData() {
       wwwUploadFile.write(upload.buf, upload.currentSize);
       esp_task_wdt_reset();
     }
-  } else if (upload.status == UPLOAD_FILE_END || upload.status == UPLOAD_FILE_ABORTED) {
+  } else if (upload.status == UPLOAD_FILE_END) {
     if (wwwUploadFile) {
       wwwUploadFile.close();
-      Serial.printf("[WWW] Upload SD xong: %s (%u bytes)\n", wwwUploadPath.c_str(), (unsigned int)upload.totalSize);
+      String tmpPath = wwwUploadPath + ".tmp";
+      if (wwwUploadValid && upload.totalSize > 0 && atomicRenameOnSD(tmpPath, wwwUploadPath)) {
+        Serial.printf("[WWW] Upload SD xong: %s (%u bytes)\n", wwwUploadPath.c_str(), (unsigned int)upload.totalSize);
+      } else {
+        wwwUploadValid = false;
+        SD_MMC.remove(tmpPath);
+      }
     }
+  } else if (upload.status == UPLOAD_FILE_ABORTED) {
+    if (wwwUploadFile) wwwUploadFile.close();
+    wwwUploadValid = false;
+    if (wwwUploadPath.length() > 0) SD_MMC.remove(wwwUploadPath + ".tmp");
   }
 }
 
@@ -1557,6 +1590,12 @@ inline void handleWebOtaUploadData() {
     otaUploadOk = false;
     otaUploadErr = "";
     otaRestartPending = false;
+    String fn = upload.filename;
+    fn.toLowerCase();
+    if (!fn.endsWith(".bin")) {
+      otaUploadErr = "Only .bin firmware files are allowed";
+      return;
+    }
     stopGifPlayer();
     isOtaUpdating = true;
     WiFi.setSleep(false);

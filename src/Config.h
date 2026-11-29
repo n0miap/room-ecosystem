@@ -180,8 +180,9 @@ struct RuntimeNetConfig {
 };
 
 inline RuntimeNetConfig netCfg;
+inline SemaphoreHandle_t netCfgMutex = nullptr;
 inline bool sdCardMounted = false;
-inline bool isOtaUpdating = false;
+inline volatile bool isOtaUpdating = false;
 
 #define FIREBASE_RTDB_BASE "https://nomiap-fe6e5-default-rtdb.asia-southeast1.firebasedatabase.app/ee_lab_v2/bedlight"
 #define FIREBASE_INVENTORY_ROOT "https://nomiap-fe6e5-default-rtdb.asia-southeast1.firebasedatabase.app/ee_lab_v2"
@@ -220,9 +221,11 @@ enum ButtonActionId : uint8_t {
   ACT_ID_FFT_THEME_5    = 23, // Bật Theme 5: Birthday Cake 19
   ACT_ID_FAN_ON         = 24, // Bật Quạt ON
   ACT_ID_FFT_NIGHT      = 25, // Toggle Độ sáng ngủ <-> Max FFT
-  ACT_ID_AUTO_TOGGLE    = 26, // Bật / Tắt Tự động (Đèn ngủ + LED Matrix FFT)
+  ACT_ID_AUTO_TOGGLE    = 26, // Bật / Tắt Tự động (Đèn ngủ & Quạt)
   ACT_ID_SCREEN_LEFT    = 27, // Chuyển màn hình sang TRÁI
-  ACT_ID_SCREEN_RIGHT   = 28  // Chuyển màn hình sang PHẢI
+  ACT_ID_SCREEN_RIGHT   = 28, // Chuyển màn hình sang PHẢI
+  ACT_ID_FFT_THEME_6    = 29, // Bật Theme 6: Giờ + Thời tiết
+  ACT_ID_FFT_THEME_7    = 30  // Bật Theme 7: Sao băng
 };
 
 // 5 Ô Nút Bấm tùy biến ở đáy màn hình chính Dashboard (Mặc định: ĐÈN, QUẠT, ĐÊM, -, +)
@@ -237,7 +240,7 @@ inline uint8_t dashboardSlots[5] = {
 // =============================================================================
 // --- 8. CẤU HÌNH BẢNG PHÍM REMOTE IR HỌC MÃ (27 PHÍM: 12 BEDLIGHT + 15 FFT) ---
 // =============================================================================
-#define TOTAL_IR_KEYS 27
+#define TOTAL_IR_KEYS 29
 
 struct IrKeyItem {
   char label[32];
@@ -261,7 +264,7 @@ inline IrKeyItem irKeys[TOTAL_IR_KEYS] = {
   {"11. Màn Hình < Trái", 0x00000000,     0x00000000,     ACT_ID_SCREEN_LEFT},
   {"12. Màn Hình Phải >", 0x00000000,     0x00000000,     ACT_ID_SCREEN_RIGHT},
 
-  // --- NHÓM 2: CÁC PHÍM ĐIỀU KHIỂN BẢNG LED MATRIX FFT (INDEX 12..26) ---
+  // --- NHÓM 2: CÁC PHÍM ĐIỀU KHIỂN BẢNG LED MATRIX FFT (INDEX 12..28) ---
   {"FFT Bật/Tắt",       0x00000000,     0x00000000,     ACT_ID_FFT_POWER},
   {"FFT Tự Động",       0x00000000,     0x00000000,     ACT_ID_FFT_AUTO},
   {"FFT Ngủ/Max Tog",   0x00000000,     0x00000000,     ACT_ID_FFT_NIGHT},
@@ -276,7 +279,9 @@ inline IrKeyItem irKeys[TOTAL_IR_KEYS] = {
   {"Theme 2: Mưa",      0x00000000,     0x00000000,     ACT_ID_FFT_THEME_2},
   {"Theme 3: Sóng",     0x00000000,     0x00000000,     ACT_ID_FFT_THEME_3},
   {"Theme 4: Nyan",     0x00000000,     0x00000000,     ACT_ID_FFT_THEME_4},
-  {"Theme 5: Bánh Kem", 0x00000000,     0x00000000,     ACT_ID_FFT_THEME_5}
+  {"Theme 5: Bánh Kem", 0x00000000,     0x00000000,     ACT_ID_FFT_THEME_5},
+  {"Theme 6: Giờ+TT",   0x00000000,     0x00000000,     ACT_ID_FFT_THEME_6},
+  {"Theme 7: Sao Băng", 0x00000000,     0x00000000,     ACT_ID_FFT_THEME_7}
 };
 
 #endif

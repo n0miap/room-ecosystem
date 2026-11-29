@@ -13,43 +13,77 @@ unsigned long rstHoldStartMs = 0;
 uint8_t lastRstHoldPct = 0;
 bool otaInitialized = false;
 
-// Callback nhận Telemetry ESP-NOW từ ESP32-S3 FFT
+inline portMUX_TYPE fftRxMux = portMUX_INITIALIZER_UNLOCKED;
+inline volatile bool fftRxPending = false;
+inline EspNowTelemetryPacket fftRxStage = {};
+inline uint8_t fftRxMac[6] = {0};
+
+// Callback nhận Telemetry ESP-NOW từ ESP32-S3 FFT (chỉ copy POD vào staging buffer)
 void onFftTelemetryRecv(const uint8_t* mac_addr, const uint8_t* data, int data_len) {
-  if (data_len < (int)sizeof(EspNowTelemetryPacket)) return;
+  if (!mac_addr || !data || data_len < (int)sizeof(EspNowTelemetryPacket)) return;
   const EspNowTelemetryPacket* telem = (const EspNowTelemetryPacket*)data;
   if (telem->magic != ESPNOW_TELEM_MAGIC) return;
 
-  // Auto-pairing: nếu chưa ghép nối hoặc địa chỉ MAC khác
-  if (!fftPeerAdded || memcmp(fftMac, mac_addr, 6) != 0) {
-    memcpy(fftMac, mac_addr, 6);
+  portENTER_CRITICAL(&fftRxMux);
+  memcpy(fftRxMac, mac_addr, 6);
+  memcpy(&fftRxStage, telem, sizeof(EspNowTelemetryPacket));
+  fftRxPending = true;
+  portEXIT_CRITICAL(&fftRxMux);
+}
+
+void processPendingFftTelemetry() {
+  if (!fftRxPending) return;
+  EspNowTelemetryPacket telemCopy;
+  uint8_t macCopy[6];
+  portENTER_CRITICAL(&fftRxMux);
+  if (!fftRxPending) {
+    portEXIT_CRITICAL(&fftRxMux);
+    return;
+  }
+  memcpy(macCopy, fftRxMac, 6);
+  memcpy(&telemCopy, &fftRxStage, sizeof(EspNowTelemetryPacket));
+  fftRxPending = false;
+  portEXIT_CRITICAL(&fftRxMux);
+
+  // Auto-pairing: nếu chưa ghép nối hoặc địa chỉ MAC khác (chạy an toàn trên Core 1)
+  if (!fftPeerAdded || memcmp(fftMac, macCopy, 6) != 0) {
+    memcpy(fftMac, macCopy, 6);
     esp_now_peer_info_t peerInfo = {};
-    memcpy(peerInfo.peer_addr, mac_addr, 6);
+    memcpy(peerInfo.peer_addr, macCopy, 6);
     peerInfo.channel = 0;
     peerInfo.encrypt = false;
-    
-    if (esp_now_is_peer_exist(mac_addr)) {
-      esp_now_del_peer(mac_addr);
+
+    if (esp_now_is_peer_exist(macCopy)) {
+      esp_now_del_peer(macCopy);
     }
     if (esp_now_add_peer(&peerInfo) == ESP_OK) {
       fftPeerAdded = true;
       Serial.printf("[ESP-NOW] Da tu dong ket noi Node FFT: %02X:%02X:%02X:%02X:%02X:%02X\n",
-                    mac_addr[0], mac_addr[1], mac_addr[2], mac_addr[3], mac_addr[4], mac_addr[5]);
+                    macCopy[0], macCopy[1], macCopy[2], macCopy[3], macCopy[4], macCopy[5]);
     }
   }
 
   bool wasOffline = !fftNodeOnline;
-  lastFftTelemetry = *telem;
+  bool prevAutoEn = fftAutoEnabled;
+  lastFftTelemetry = telemCopy;
   lastFftTelemetryMs = millis();
   fftNodeOnline = true;
 
-  // Khi mới kết nối lại sau reboot, đồng bộ trạng thái NVS của FFT lên Bedlight
-  if (wasOffline) {
-    fftPowerMode = telem->powerMode;
-    fftAutoEnabled = (telem->powerMode == PWR_AUTO_SYNC);
-    fftThemeIndex = (int8_t)telem->activeTheme;
-    fftSpeedPercent = constrain((int)telem->speedPercent, 10, 200);
-    if (telem->brightness255 > FFT_NIGHT_LOGIC_BR || telem->powerMode != PWR_AUTO_SYNC) {
-      fftManualBrightness = constrain((int)telem->brightness255, 10, 255);
+  // Đồng bộ trạng thái khi mới kết nối lại hoặc khi FFT đổi chế độ bằng cử chỉ PAJ7620
+  bool canSyncFromNode = wasOffline || (lastFftCmdSentMs == 0) || (millis() - lastFftCmdSentMs > 1500UL);
+  if (canSyncFromNode) {
+    fftPowerMode = telemCopy.powerMode;
+    fftAutoEnabled = (telemCopy.powerMode == PWR_AUTO_SYNC);
+    if (!fftAutoEnabled) fftAutoActive = false;
+    fftThemeIndex = (int8_t)telemCopy.activeTheme;
+    fftSpeedPercent = constrain((int)telemCopy.speedPercent, 10, 200);
+    if (telemCopy.brightness255 > FFT_NIGHT_LOGIC_BR || telemCopy.powerMode != PWR_AUTO_SYNC) {
+      fftManualBrightness = constrain((int)telemCopy.brightness255, 10, 255);
+    }
+    if (!wasOffline && prevAutoEn != fftAutoEnabled) {
+      saveAutoModeToNVS();
+      webStatusDirty = true;
+      resetDashboardCache();
     }
   }
 }
@@ -123,7 +157,7 @@ void networkBackgroundWorker(void* pvParameters) {
       if (!ntpSynced) {
         syncNTPTime();
       }
-      if (!weather.valid || weatherForceRefresh || (now - lastWeatherCheck >= WEATHER_INTERVAL_MS)) {
+      if (!getWeatherSnapshot().valid || weatherForceRefresh || (now - lastWeatherCheck >= WEATHER_INTERVAL_MS)) {
         weatherForceRefresh = false;
         lastWeatherCheck = now;
         fetchWeather();
@@ -152,6 +186,9 @@ void setup() {
   Serial.println("=======================================================");
 
   weatherMutex = xSemaphoreCreateMutex();
+  fbMutex = xSemaphoreCreateMutex();
+  backupHandoffMutex = xSemaphoreCreateMutex();
+  netCfgMutex = xSemaphoreCreateMutex();
   randomSeed(esp_random());
 
   // 1. Tải cấu hình từ NVS Flash
@@ -285,6 +322,9 @@ void setup() {
 
 void loop() {
   unsigned long now = millis();
+
+  // Xử lý gói Telemetry ESP-NOW trên Core 1 (thread-safe)
+  processPendingFftTelemetry();
 
   // Kiểm tra timeout kết nối ESP-NOW Node FFT (3500ms không có telemetry -> offline)
   if (fftNodeOnline && (now - lastFftTelemetryMs > 3500)) {
@@ -451,8 +491,10 @@ void loop() {
         } else if (act == ACT_FFT_SLIDER_BRIGHTNESS) {
           if (now - lastTouchProcessed > 30) {
             lastTouchProcessed = now;
+            bool needSaveAuto = fftAutoEnabled;
             fftAutoEnabled = false;
             fftAutoActive = false;
+            if (needSaveAuto) saveAutoModeToNVS();
             fftManualBrightness = (uint8_t)param;
             lastFftTelemetry.brightness255 = fftManualBrightness;
             lastFftTelemetry.powerMode = PWR_FORCE_ON;
@@ -473,27 +515,6 @@ void loop() {
           setRgb(0, 40, 0);
 
           switch (act) {
-            case ACT_BTN_LAMP:
-              if (targetBrightness > 0) setTargetBrightness(0, true);
-              else turnOnLightOnly(true);
-              break;
-
-            case ACT_BTN_FAN:
-              toggleFan(true);
-              break;
-
-            case ACT_BTN_NIGHT:
-              setTargetBrightness(settings.nightModeBr, true);
-              break;
-
-            case ACT_BTN_MINUS:
-              changeBrightness(-STEP_IR);
-              break;
-
-            case ACT_BTN_PLUS:
-              changeBrightness(STEP_IR);
-              break;
-
             case ACT_OPEN_SETTINGS:
               currentTab = 1;
               settingsDirtyRedraw = true;
@@ -875,9 +896,11 @@ void loop() {
 
   // 6. Kiểm tra Giờ giới nghiêm tự động tắt (độc lập giữa Đèn ngủ & LED FFT)
   if (hasTime && currentHour == settings.curfewHour) {
-    if (!curfewExecuted && currentMin == 0 && currentSec < 5) {
-      if (autoModeEnabled && systemActive && !manualOverride && !manualFanOverride) {
-        systemTurnOFF(false);
+    if (!curfewExecuted && currentMin == 0) {
+      if (autoModeEnabled && (systemActive || targetBrightness > 0 || fanState)) {
+        systemTurnOFF(false, false);
+        manualOverride = false;
+        manualFanOverride = false;
       }
       if (fftAutoEnabled) {
         fftAutoActive = false;

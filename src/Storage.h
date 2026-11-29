@@ -22,7 +22,8 @@ inline unsigned long nextGifFrameDueMs = 0;
 inline int gifOffsetX = 0;
 inline int gifOffsetY = 0;
 inline unsigned long lastHudDrawMs = 0;
-inline unsigned long lastSleepLogMs = 15000;
+inline unsigned long lastSleepLogMs = 0;
+inline bool fallbackStarfieldNeedClear = true;
 
 // =============================================================================
 // --- 2. CALLBACKS ĐỌC FILE & VẼ SCANLINE CHO THƯ VIỆN ANIMATEDGIF ---
@@ -47,7 +48,7 @@ inline int32_t GIFReadFile(GIFFILE* pFile, uint8_t* pBuf, int32_t iLen) {
   int32_t iBytesRead = iLen;
   File* f = static_cast<File*>(pFile->fHandle);
   if ((pFile->iSize - pFile->iPos) < iLen) {
-    iBytesRead = pFile->iSize - pFile->iPos - 1;
+    iBytesRead = pFile->iSize - pFile->iPos;
   }
   if (iBytesRead <= 0) return 0;
   iBytesRead = (int32_t)f->read(pBuf, iBytesRead);
@@ -100,7 +101,7 @@ inline void GIFDraw(GIFDRAW* pDraw) {
       uint8_t c = s[i];
       if (c != ucTransparent) {
         if (runStart < 0) runStart = sx;
-        lineBuf[runLen++] = pal[c];
+        if (runLen < 320) lineBuf[runLen++] = pal[c];
       } else if (runLen > 0) {
         lcd.pushImage(runStart, y, runLen, 1, lineBuf);
         runStart = -1;
@@ -363,6 +364,7 @@ inline bool startGifAtIndex(int idx) {
 inline bool startRandomGif(bool forceNext = false) {
   (void)forceNext;
   stopGifPlayer();
+  fallbackStarfieldNeedClear = true;
 
   if (!sdCardMounted) return false;
   if (gifFileList.empty()) scanGifDirectory();
@@ -391,9 +393,14 @@ inline bool startSpecificGifPath(const String& targetPath) {
 
 // Chạy hiệu ứng bầu trời sao động nếu thẻ nhớ chưa có file .gif nào
 inline void drawFallbackStarfieldScreensaver(int hour, int min, int sec, float tempC, bool validW) {
-  static bool bgCleared = false;
   static unsigned long lastStarMs = 0;
   unsigned long now = millis();
+
+  if (!gifIsPlaying && fallbackStarfieldNeedClear) {
+    lcd.fillScreen(TFT_BLACK);
+    fallbackStarfieldNeedClear = false;
+    lastStarMs = 0;
+  }
 
   if (!gifIsPlaying && (now - lastStarMs > 180)) {
     lastStarMs = now;
@@ -493,6 +500,7 @@ inline void logSleepAndEnvironmentCSV(
 {
   if (!sdCardMounted) return;
   unsigned long now = millis();
+  if (now < 15000UL) return; // Chờ cảm biến / NTP / thời tiết ổn định sau boot
   if (lastSleepLogMs != 0 && (now - lastSleepLogMs < SLEEP_LOG_INTERVAL_MS)) return;
   lastSleepLogMs = now;
 
@@ -528,7 +536,7 @@ inline void logSleepAndEnvironmentCSV(
 // --- 6. HỆ THỐNG SAO LƯU KHO XOAY VÒNG 7 KHUNG GIỜ TRÊN THẺ SD (/backups/) ---
 // =============================================================================
 inline volatile bool firebaseBackupsDirtyFlag = false;
-inline portMUX_TYPE backupHandoffMux = portMUX_INITIALIZER_UNLOCKED;
+inline SemaphoreHandle_t backupHandoffMutex = nullptr;
 inline uint8_t* pendingCloudBackupBuf = nullptr;
 inline size_t   pendingCloudBackupLen = 0;
 inline String   pendingCloudBackupSlot = "";
@@ -539,6 +547,26 @@ inline volatile bool cloudBackupRequestNow = false;
 inline volatile bool cloudBackupInProgress = false;
 inline String   cloudBackupLastStatus = "Chưa chạy";
 inline String   lastAutoCloudSlotStamp = "";
+
+inline void setCloudBackupStatus(const String& status) {
+  if (backupHandoffMutex && xSemaphoreTake(backupHandoffMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    cloudBackupLastStatus = status;
+    xSemaphoreGive(backupHandoffMutex);
+  } else {
+    cloudBackupLastStatus = status;
+  }
+}
+
+inline String getCloudBackupStatus() {
+  String out;
+  if (backupHandoffMutex && xSemaphoreTake(backupHandoffMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    out = cloudBackupLastStatus;
+    xSemaphoreGive(backupHandoffMutex);
+  } else {
+    out = cloudBackupLastStatus;
+  }
+  return out;
+}
 
 inline String getBackupSlotForHour(int hour) {
   if (hour >= 6 && hour < 12)  return "slot_sang";
@@ -744,7 +772,7 @@ inline String buildBackupListJson() {
   out["epoch"] = epNow;
   out["currentSlot"] = hasTm ? getBackupSlotForHour(tiNow.tm_hour) : "slot_sang";
   out["cloudInProgress"] = (bool)cloudBackupInProgress;
-  out["lastCloudStatus"] = cloudBackupLastStatus;
+  out["lastCloudStatus"] = getCloudBackupStatus();
 
   const char* slotNames[7] = {"slot_sang", "slot_trua", "slot_toi", "slot_dem", "daily_chan", "daily_le", "weekly"};
   const char* typeNames[2] = {"plain", "cloud"};
@@ -825,8 +853,19 @@ inline void processPendingCloudBackupWrite() {
   String slot, isoStr;
   uint32_t epoch = 0;
 
-  portENTER_CRITICAL(&backupHandoffMux);
-  if (pendingCloudBackupReady) {
+  if (backupHandoffMutex && xSemaphoreTake(backupHandoffMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+    if (pendingCloudBackupReady) {
+      buf = pendingCloudBackupBuf;
+      len = pendingCloudBackupLen;
+      slot = pendingCloudBackupSlot;
+      isoStr = pendingCloudBackupIso;
+      epoch = pendingCloudBackupEpoch;
+      pendingCloudBackupBuf = nullptr;
+      pendingCloudBackupLen = 0;
+      pendingCloudBackupReady = false;
+    }
+    xSemaphoreGive(backupHandoffMutex);
+  } else if (pendingCloudBackupReady) {
     buf = pendingCloudBackupBuf;
     len = pendingCloudBackupLen;
     slot = pendingCloudBackupSlot;
@@ -836,11 +875,10 @@ inline void processPendingCloudBackupWrite() {
     pendingCloudBackupLen = 0;
     pendingCloudBackupReady = false;
   }
-  portEXIT_CRITICAL(&backupHandoffMux);
 
   if (!buf || len == 0 || !sdCardMounted) {
     if (buf) free(buf);
-    cloudBackupLastStatus = "Lỗi: Thẻ SD không sẵn sàng";
+    setCloudBackupStatus("Lỗi: Thẻ SD không sẵn sàng");
     cloudBackupInProgress = false;
     firebaseBackupsDirtyFlag = true;
     return;
@@ -886,11 +924,11 @@ inline void processPendingCloudBackupWrite() {
     if (isoStr.length() >= 10) {
       lastAutoCloudSlotStamp = isoStr.substring(0, 10) + "_" + slot;
     }
-    cloudBackupLastStatus = "OK (" + slot + ", " + String((unsigned long)(len / 1024)) + " KB)";
+    setCloudBackupStatus("OK (" + slot + ", " + String((unsigned long)(len / 1024)) + " KB)");
     Serial.printf("[SD-BACKUP] Da luu Cloud backup %s (%u bytes)\n", finalPath.c_str(), (unsigned int)len);
   } else {
     SD_MMC.remove(tmpPath);
-    cloudBackupLastStatus = "Lỗi ghi thẻ SD";
+    setCloudBackupStatus("Lỗi ghi thẻ SD");
     Serial.println("[SD-BACKUP] Loi ghi file Cloud backup vao SD!");
   }
 

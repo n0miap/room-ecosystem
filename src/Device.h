@@ -82,7 +82,14 @@ inline void loadIrCodesFromPrefsSafely() {
     uint32_t loadedIrCodes[TOTAL_IR_KEYS] = {0};
     if (prefs.getBytes("irCodes", loadedIrCodes, sizeof(loadedIrCodes)) == sizeof(loadedIrCodes)) {
       for (int i = 0; i < TOTAL_IR_KEYS; i++) irKeys[i].code = loadedIrCodes[i];
-      Serial.println("[NVS] Da tai bang ma 27 phim Remote IR tu Flash!");
+      Serial.printf("[NVS] Da tai bang ma %d phim Remote IR tu Flash!\n", TOTAL_IR_KEYS);
+    }
+  } else if (storedLen == 27 * sizeof(uint32_t)) {
+    uint32_t oldCodes[27] = {0};
+    if (prefs.getBytes("irCodes", oldCodes, sizeof(oldCodes)) == sizeof(oldCodes)) {
+      for (int i = 0; i < 27; i++) irKeys[i].code = oldCodes[i];
+      for (int i = 27; i < TOTAL_IR_KEYS; i++) irKeys[i].code = 0;
+      Serial.println("[NVS] Da migrate bang ma 27 -> 29 phim Remote IR!");
     }
   } else if (storedLen == 25 * sizeof(uint32_t)) {
     uint32_t oldCodes[25] = {0};
@@ -125,7 +132,7 @@ inline void loadSettingsFromNVS() {
   if (prefs.getBytes("btnSlots", loadedSlots, 5) == 5) {
     bool valid = true;
     for (int i = 0; i < 5; i++) {
-      if (loadedSlots[i] == 0 || loadedSlots[i] > 28) { valid = false; break; }
+      if (loadedSlots[i] == 0 || loadedSlots[i] > 30) { valid = false; break; }
     }
     if (valid) memcpy(dashboardSlots, loadedSlots, 5);
   }
@@ -269,10 +276,10 @@ inline void updateRgbIndicator() {
 // =============================================================================
 // --- 6. ĐIỀU KHIỂN QUẠT (ON / OFF) ---
 // =============================================================================
-inline void setFan(bool on, bool isManual = false) {
+inline void setFan(bool on, bool isManual = false, bool wakeLcd = true) {
   fanState = on;
   digitalWrite(FAN_PIN, on ? RELAY_ON : RELAY_OFF);
-  wakeScreen();
+  if (wakeLcd) wakeScreen();
   updateRgbIndicator();
   if (on) {
     systemActive = true;
@@ -304,9 +311,20 @@ inline uint8_t calcDayOfWeek(int y, int m, int d) {
 inline void fetchWeather() {
   if (WiFi.status() != WL_CONNECTED) return;
 
+  String latCopy = WEATHER_LAT;
+  String lonCopy = WEATHER_LON;
+  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    latCopy = netCfg.weatherLat;
+    lonCopy = netCfg.weatherLon;
+    xSemaphoreGive(netCfgMutex);
+  } else {
+    latCopy = netCfg.weatherLat;
+    lonCopy = netCfg.weatherLon;
+  }
+
   HTTPClient http;
-  String url = String("http://api.open-meteo.com/v1/forecast?latitude=") + netCfg.weatherLat +
-               "&longitude=" + netCfg.weatherLon +
+  String url = String("http://api.open-meteo.com/v1/forecast?latitude=") + latCopy +
+               "&longitude=" + lonCopy +
                "&current=temperature_2m,relative_humidity_2m,rain,weather_code"
                "&hourly=temperature_2m,precipitation_probability,weather_code&forecast_hours=16"
                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7"
@@ -446,12 +464,12 @@ inline const char* getActiveModeName(int h = -2) {
 // =============================================================================
 // --- 9. ĐIỀU KHIỂN ĐÈN 10-BIT 24kHz GAMMA FADE NON-BLOCKING ---
 // =============================================================================
-inline void setTargetBrightness(int target, bool isManual = false) {
+inline void setTargetBrightness(int target, bool isManual = false, bool wakeLcd = true) {
   target = constrain(target, 0, MAX_BRIGHTNESS);
   targetBrightness = target;
   targetPwmDuty = logicalToGammaDuty(target);
 
-  wakeScreen();
+  if (wakeLcd) wakeScreen();
 
   if (isManual) {
     if (target > 0) {
@@ -545,9 +563,9 @@ inline void systemTurnON(bool isManual = false) {
   systemActive = true;
 }
 
-inline void systemTurnOFF(bool isManual = false) {
-  setTargetBrightness(0, isManual);
-  setFan(false, isManual);
+inline void systemTurnOFF(bool isManual = false, bool wakeLcd = true) {
+  setTargetBrightness(0, isManual, wakeLcd);
+  setFan(false, isManual, wakeLcd);
 
   systemActive = false;
   radarAbsentStartMs = 0;
@@ -568,6 +586,29 @@ inline void systemTurnOFF(bool isManual = false) {
 // =============================================================================
 // --- 10B. GỬI LỆNH ESP-NOW SANG ESP32-S3 FFT & THỰC THI 23 HÀNH ĐỘNG NÚT BẤM ---
 // =============================================================================
+inline unsigned long lastFftCmdSentMs = 0;
+inline unsigned long lastFftCfgSyncMs = 0;
+
+inline void sendFftConfigSyncPacket(bool force = false) {
+  unsigned long now = millis();
+  if (!force && lastFftCfgSyncMs != 0 && (now - lastFftCfgSyncMs < 15000UL)) return;
+  lastFftCfgSyncMs = now;
+
+  WeatherInfo wSnap = getWeatherSnapshot();
+  EspNowConfigPacket cfg = {};
+  cfg.magic = ESPNOW_CFG_MAGIC;
+  cfg.tempC = (int16_t)roundf(wSnap.temp);
+  int maxR = max(wSnap.rainProb, (int)getUpcomingRainAlertPct(wSnap));
+  cfg.rainProb = (uint8_t)constrain(maxR, 0, 100);
+  cfg.wxValid = wSnap.valid ? 1 : 0;
+  cfg.nightHour = settings.nightHour;
+  cfg.curfewHour = settings.curfewHour;
+  cfg.wakeHour = settings.wakeHour;
+
+  const uint8_t* targetMac = fftPeerAdded ? fftMac : ESPNOW_BROADCAST_MAC;
+  esp_now_send(targetMac, (const uint8_t*)&cfg, sizeof(cfg));
+}
+
 inline void sendFftCommand(uint8_t cmdType, int8_t param) {
   EspNowCommandPacket cmd = {};
   cmd.magic = ESPNOW_CMD_MAGIC;
@@ -633,8 +674,21 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param) {
     }
   }
 
+  if (cmdType != CMD_SYNC_HEARTBEAT) {
+    lastFftCmdSentMs = millis();
+  }
+
   const uint8_t* targetMac = fftPeerAdded ? fftMac : ESPNOW_BROADCAST_MAC;
-  esp_now_send(targetMac, (const uint8_t*)&cmd, sizeof(cmd));
+  esp_err_t err = esp_now_send(targetMac, (const uint8_t*)&cmd, sizeof(cmd));
+  if (err != ESP_OK && fftPeerAdded) {
+    esp_now_peer_info_t peerInfo = {};
+    memcpy(peerInfo.peer_addr, fftMac, 6);
+    peerInfo.channel = 0;
+    peerInfo.encrypt = false;
+    if (esp_now_is_peer_exist(fftMac)) esp_now_del_peer(fftMac);
+    esp_now_add_peer(&peerInfo);
+  }
+  sendFftConfigSyncPacket(cmdType != CMD_SYNC_HEARTBEAT);
 }
 
 inline void setAutoModeEnabled(bool enabled) {
@@ -761,6 +815,12 @@ inline void executeAction(uint8_t actionId) {
 
     case ACT_ID_OFF_ALL:
       systemTurnOFF(true);
+      fftAutoEnabled = false;
+      fftAutoActive = false;
+      fftPowerMode = PWR_OFF;
+      lastFftTelemetry.powerMode = PWR_OFF;
+      saveAutoModeToNVS();
+      sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
       break;
 
     case ACT_ID_OPEN_GIF:
@@ -770,10 +830,9 @@ inline void executeAction(uint8_t actionId) {
 
     case ACT_ID_SD_TOGGLE:
       if (sdCardMounted) {
-        SD_MMC.end();
-        sdCardMounted = false;
+        ejectSDCard();
       } else {
-        initSDCard();
+        remountSDCard();
       }
       resetDashboardCache();
       break;
@@ -800,14 +859,20 @@ inline void executeAction(uint8_t actionId) {
     case ACT_ID_FFT_BR_UP:
       fftAutoEnabled = false;
       fftAutoActive = false;
+      saveAutoModeToNVS();
       fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness + 25, 10, 255);
+      lastFftTelemetry.brightness255 = fftManualBrightness;
+      lastFftTelemetry.powerMode = PWR_FORCE_ON;
       sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
       break;
 
     case ACT_ID_FFT_BR_DOWN:
       fftAutoEnabled = false;
       fftAutoActive = false;
+      saveAutoModeToNVS();
       fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness - 25, 10, 255);
+      lastFftTelemetry.brightness255 = fftManualBrightness;
+      lastFftTelemetry.powerMode = PWR_FORCE_ON;
       sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
       break;
 
@@ -853,14 +918,27 @@ inline void executeAction(uint8_t actionId) {
       sendFftCommand(CMD_SET_THEME, 5);
       break;
 
+    case ACT_ID_FFT_THEME_6:
+      sendFftCommand(CMD_SET_THEME, 6);
+      break;
+
+    case ACT_ID_FFT_THEME_7:
+      sendFftCommand(CMD_SET_THEME, 7);
+      break;
+
     case ACT_ID_FFT_NIGHT:
       // Toggle giữa Độ sáng ngủ đêm (FFT_NIGHT_LOGIC_BR) và Max sáng (255) cho FFT
+      fftAutoEnabled = false;
+      fftAutoActive = false;
+      saveAutoModeToNVS();
       if (fftManualBrightness >= 220) {
         fftManualBrightness = FFT_NIGHT_LOGIC_BR;
       } else {
         fftManualBrightness = 255;
       }
+      fftPowerMode = PWR_FORCE_ON;
       lastFftTelemetry.brightness255 = fftManualBrightness;
+      lastFftTelemetry.powerMode = PWR_FORCE_ON;
       sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
       break;
 
@@ -924,7 +1002,7 @@ inline void pollRadarUART() {
   }
 
   unsigned long now = millis();
-  if (now - lastRadarFrameMs < 3000) {
+  if (lastRadarFrameMs > 0 && (now - lastRadarFrameMs < 3000)) {
     radarOccupied = (radarTargetType != 0) &&
                     (radarLiveDistCm > 0) &&
                     (radarLiveDistCm <= settings.radarMaxDistCm);
@@ -1023,9 +1101,13 @@ inline void processSleepTimer() {
     sleepTimerEndMs = 0;
     sleepTimerFadeStartBr = 0;
     Serial.println("[SLEEP TIMER] Het gio -> Tat den, quat va bang LED FFT!");
-    systemTurnOFF(true);
+    systemTurnOFF(true, false);
+    fftAutoEnabled = false;
     fftAutoActive = false;
-    sendFftCommand(CMD_SYNC_HEARTBEAT);
+    fftPowerMode = PWR_OFF;
+    lastFftTelemetry.powerMode = PWR_OFF;
+    saveAutoModeToNVS();
+    sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
     return;
   }
   unsigned long remMs = sleepTimerEndMs - now;
@@ -1033,7 +1115,7 @@ inline void processSleepTimer() {
     lastSleepFadeStepMs = now;
     int fadedBr = (int)((uint64_t)sleepTimerFadeStartBr * remMs / 60000UL);
     if (fadedBr < targetBrightness) {
-      setTargetBrightness(max(1, fadedBr), false);
+      setTargetBrightness(max(1, fadedBr), false, false);
     }
   }
 }
