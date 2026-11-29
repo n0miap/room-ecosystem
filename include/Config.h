@@ -19,6 +19,7 @@
 #include <Gesture.h>
 #include <math.h>
 #include <Preferences.h>
+#include <esp_system.h>
 #include "EspNowLink.h"
 
 // --- WI-FI & NTP ---
@@ -46,6 +47,18 @@ inline IPAddress secondaryDNS(1, 1, 1, 1);   // DNS Cloudflare
 #define FFT_MAX_HW_BRIGHTNESS_DAY   80   // Giới hạn an toàn dòng điện ban ngày (~15-30% LED duty)
 #define FFT_MAX_HW_BRIGHTNESS_NIGHT 18   // Sáng dịu ban đêm tránh chói mắt và tiết kiệm điện
 #define FFT_GAMMA_VALUE             1.85f
+#define FFT_MAX_LED_MA              1800 // Ngân sách dòng tối đa (mA) chống sụt áp/nhiễu xung khi bật full 512 LED (Theme Lửa)
+
+// Bộ đếm sức khỏe & giám sát nguồn FFT
+inline uint32_t fftBootCount = 0;
+inline uint8_t  fftResetReason = 0;
+inline uint16_t fftWifiDrops = 0;
+inline uint16_t fftEspNowTotalFails = 0;
+inline volatile uint16_t fftI2cRecoveries = 0;
+inline uint16_t fftMaxFrameMs = 0;
+inline uint8_t  fftLastHwBr = 0;
+inline uint8_t  fftPowerScalePct = 100;
+inline uint16_t fftEstCurrentMa = 100;
 
 // Quản lý nguồn & chế độ
 inline volatile uint8_t currentPowerMode = PWR_AUTO_SYNC; // 0: OFF, 1: FORCE_ON, 2: AUTO_SYNC
@@ -235,6 +248,7 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
   }
 
   uint8_t hwBr = calculateHwBrightness(targetBr255, maxHw);
+  fftLastHwBr = hwBr;
   if (applyMatrix) {
     static uint8_t lastAppliedHwBr = 255;
     if (hwBr != lastAppliedHwBr) {
@@ -243,6 +257,35 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
     }
   }
   return hwBr;
+}
+
+// Bộ giới hạn dòng thông minh (Auto Power Limiter) trước khi đẩy dữ liệu ra 512 LED WS2812B
+inline void showMatrixSafe() {
+  uint8_t* px = matrix.getPixels();
+  uint16_t nBytes = matrix.numPixels() * 3;
+  uint32_t sumRgb = 0;
+  if (px && nBytes > 0) {
+    for (uint16_t i = 0; i < nBytes; i++) {
+      sumRgb += px[i];
+    }
+  }
+  uint32_t estMa = 100UL + (sumRgb * 20UL) / 255UL;
+  if (estMa > FFT_MAX_LED_MA && sumRgb > 0) {
+    uint32_t budgetMa = FFT_MAX_LED_MA - 100UL;
+    uint32_t rawMa = estMa - 100UL;
+    uint32_t scale256 = (budgetMa * 256UL) / rawMa;
+    if (scale256 < 64UL) scale256 = 64UL;
+    if (scale256 > 256UL) scale256 = 256UL;
+    for (uint16_t i = 0; i < nBytes; i++) {
+      px[i] = (uint8_t)(((uint32_t)px[i] * scale256) >> 8);
+    }
+    fftPowerScalePct = (uint8_t)constrain((int)((scale256 * 100UL) / 256UL), 25, 100);
+    fftEstCurrentMa = (uint16_t)(100UL + ((rawMa * scale256) >> 8));
+  } else {
+    fftPowerScalePct = 100;
+    fftEstCurrentMa = (uint16_t)min((uint32_t)65535UL, estMa);
+  }
+  matrix.show();
 }
 
 // Kiểm tra xem bảng LED có đang ở chế độ Đồng hồ đêm tối giản hay không
@@ -271,7 +314,7 @@ inline void markFftNvsDirty() {
 }
 
 inline void loadFftStateFromNVS() {
-  fftPrefs.begin("fftcfg", true);
+  fftPrefs.begin("fftcfg", false);
   standbyTheme = constrain((int)fftPrefs.getUChar("theme", 0), 0, 7);
   currentLogicBrightness = constrain((int)fftPrefs.getUChar("br", 180), 10, 255);
   currentSpeedPercent = constrain((int)fftPrefs.getUChar("spd", 100), 10, 200);
@@ -279,9 +322,11 @@ inline void loadFftStateFromNVS() {
   uint8_t savedPwr = fftPrefs.getUChar("pwr", PWR_AUTO_SYNC);
   currentPowerMode = (savedPwr <= PWR_AUTO_SYNC) ? savedPwr : PWR_AUTO_SYNC;
   isScreenOffByGesture = (currentPowerMode == PWR_OFF);
+  fftBootCount = fftPrefs.getULong("boots", 0) + 1;
+  fftPrefs.putULong("boots", fftBootCount);
   fftPrefs.end();
-  Serial.printf("[NVS] Loaded FFT: theme=%d, br=%u, spd=%u%%, pwr=%u\n",
-                standbyTheme, currentLogicBrightness, currentSpeedPercent, currentPowerMode);
+  Serial.printf("[NVS] Loaded FFT (boot #%lu): theme=%d, br=%u, spd=%u%%, pwr=%u\n",
+                (unsigned long)fftBootCount, standbyTheme, currentLogicBrightness, currentSpeedPercent, currentPowerMode);
 }
 
 inline void saveFftStateToNVS() {

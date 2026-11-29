@@ -155,7 +155,7 @@ inline void renderVisualizerFrame() {
       else matrix.drawPixel((int)pX[i], (int)pY[i], pColor[i]);
     }
   }
-  matrix.show();
+  showMatrixSafe();
 }
 
 #endif

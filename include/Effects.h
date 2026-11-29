@@ -77,29 +77,33 @@ inline void renderStandbyDashboard() {
   matrix.setCursor(topScrollX, 0); 
   matrix.setTextColor(textColor); 
   matrix.print(currentText);
-  matrix.show();
+  showMatrixSafe();
 }
 
 // --- THEME 1: LỬA ---
 inline uint8_t heat[32][16];
 inline void renderFireEffect() {
-  float cooling = 3.1f / max(0.5f, min(2.0f, (float)speedFactor));
+  float clampedSpd = max(0.75f, min(1.55f, (float)speedFactor));
+  float cooling = 3.35f / clampedSpd;
   for (int x = 0; x < 32; x++) for (int y = 0; y < 15; y++) {
     heat[x][y] = (heat[x][y + 1] + heat[(x + 1) % 32][y + 1] + heat[(x - 1 + 32) % 32][y + 1]) / cooling;
-    int dec = random(0, max(2, (int)round(3.0f * speedFactor)));
+    int dec = random(0, max(2, (int)round(3.2f * speedFactor)));
     heat[x][y] = (heat[x][y] > dec) ? (uint8_t)(heat[x][y] - dec) : 0;
   }
-  int spawnProb = (int)constrain(60.0f * speedFactor, 30.0f, 95.0f);
-  for (int x = 0; x < 32; x++) if (random(0, 100) < spawnProb) heat[x][15] = random(180, 255);
+  int spawnProb = (int)constrain(55.0f * min(1.5f, (float)speedFactor), 30.0f, 82.0f);
+  for (int x = 0; x < 32; x++) {
+    if (random(0, 100) < spawnProb) heat[x][15] = random(170, 240);
+    else if (heat[x][15] > 18) heat[x][15] -= 18;
+  }
   for (int x = 0; x < 32; x++) for (int y = 0; y < 16; y++) {
     uint8_t h = heat[x][y]; 
     uint16_t c = 0;
-    if (h > 180) c = matrix.Color(255, 255, h - 180);
-    else if (h > 80) c = matrix.Color(255, (h - 80) * 2, 0);
-    else if (h > 10) c = matrix.Color(h * 2, 0, 0);
+    if (h > 185) c = matrix.Color(255, 210, (h - 185) / 2);
+    else if (h > 85) c = matrix.Color(255, (h - 85) * 2, 0);
+    else if (h > 12) c = matrix.Color(h * 2, 0, 0);
     matrix.drawPixel(x, y, c);
   }
-  matrix.show();
+  showMatrixSafe();
 }
 
 // --- THEME 2: MƯA ---
@@ -126,7 +130,7 @@ inline void renderRainEffect() {
       if (y - 2 >= 0 && y - 2 < 16) matrix.drawPixel(x, y - 2, matrix.Color(0, 100, 40));
     }
   }
-  matrix.show();
+  showMatrixSafe();
 }
 
 // --- THEME 3: SÓNG BIỂN (OCEAN WAVES) ---
@@ -142,7 +146,7 @@ inline void renderOceanWavesEffect() {
     matrix.drawFastVLine(x, y2, 16 - y2, matrix.Color(0, 150, 255)); 
     matrix.drawPixel(x, y2, 0xFFFF);
   }
-  matrix.show();
+  showMatrixSafe();
 }
 
 // --- THEME 4: NYAN CAT ---
@@ -164,7 +168,7 @@ inline void renderNyanCatEffect() {
     }
   }
   drawBitmask8x8(12, 4 + ((int)(tf / 150.0f)) % 2, bmp_nyan_cat, matrix.Color(255, 200, 200));
-  matrix.show();
+  showMatrixSafe();
 }
 
 // --- THEME 5: BÁNH SINH NHẬT 19 NẾN (BIRTHDAY CAKE 19 CANDLES) ---
@@ -323,7 +327,7 @@ inline void renderBirthdayCakeEffect() {
     }
   }
 
-  matrix.show();
+  showMatrixSafe();
 }
 
 // --- CHẾ ĐỘ ĐÊM TỐI GIẢN: ĐỒNG HỒ ĐỎ/CAM ẤM (BLUE = 0) ---
@@ -352,7 +356,7 @@ inline void renderNightClockEffect() {
     matrix.drawPixel(15, 7, matrix.Color(120, 20, 0));
     matrix.drawPixel(16, 7, matrix.Color(120, 20, 0));
   }
-  matrix.show();
+  showMatrixSafe();
 }
 
 // --- MINI FONT 3x5 CHO THEME 6 ---
@@ -454,7 +458,7 @@ inline void renderClockWeatherMinimalEffect() {
     int secPx = (ti.tm_sec * 32) / 59;
     if (secPx > 0) matrix.drawFastHLine(0, 15, min(32, secPx), matrix.Color(0, 75, 95));
   }
-  matrix.show();
+  showMatrixSafe();
 }
 
 // --- THEME 7: SAO BĂNG / TUYẾT RƠI DỊU MẮT ---
@@ -562,7 +566,7 @@ inline void renderMeteorSnowEffect() {
       }
     }
   }
-  matrix.show();
+  showMatrixSafe();
 }
 
 inline void renderStandbyThemeManager() {

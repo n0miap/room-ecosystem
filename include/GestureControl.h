@@ -56,6 +56,7 @@ inline void gestureTask(void * pvParameters) {
     if (Wire.endTransmission() != 0) {
       errorCount++;
       if (errorCount >= MAX_I2C_ERRORS) {
+        fftI2cRecoveries++;
         Serial.println("⚠️ [PAJ7620] Lỗi I2C tạm thời -> chuyển sang chờ phục hồi.");
         isPajOK = false;
         lastReprobeMs = millis();

@@ -10,9 +10,52 @@ bool fftWebOtaOk = false;
 String fftWebOtaErr = "";
 bool fftWebOtaRebootPending = false;
 unsigned long lastTelemetrySendMs = 0;
+unsigned long lastHealthSendMs = 0;
 unsigned long lastWifiReconnectMs = 0;
+bool prevWifiConnected = false;
 uint8_t espNowFailCount = 0;
 bool wasMatrixOff = false;
+
+const char* getFftResetReasonName(uint8_t r) {
+  switch (r) {
+    case 1:  return "POWERON";
+    case 3:  return "SW";
+    case 4:  return "PANIC";
+    case 5:  return "INT_WDT";
+    case 6:  return "TASK_WDT";
+    case 7:  return "WDT";
+    case 8:  return "DEEPSLEEP";
+    case 9:  return "BROWNOUT";
+    case 10: return "SDIO";
+    default: return "OTHER";
+  }
+}
+
+void sendHealthPacket() {
+  EspNowHealthPacket hp = {};
+  hp.magic = ESPNOW_HEALTH_MAGIC;
+  hp.bootCount = fftBootCount;
+  hp.uptimeSec = (uint32_t)(millis() / 1000UL);
+  hp.freeHeapKb = (uint16_t)(ESP.getFreeHeap() / 1024UL);
+  hp.minFreeHeapKb = (uint16_t)(ESP.getMinFreeHeap() / 1024UL);
+  hp.chipTempX10 = (int16_t)roundf(temperatureRead() * 10.0f);
+  hp.rssi = (WiFi.status() == WL_CONNECTED) ? (int8_t)constrain((int)WiFi.RSSI(), -127, 0) : -127;
+  hp.resetReason = fftResetReason;
+  hp.powerScalePct = fftPowerScalePct;
+  hp.estCurrentMa = fftEstCurrentMa;
+  hp.wifiDrops = fftWifiDrops;
+  hp.espNowFails = fftEspNowTotalFails;
+  hp.i2cRecoveries = fftI2cRecoveries;
+  hp.maxFrameMs = fftMaxFrameMs;
+  hp.activeTheme = (uint8_t)standbyTheme;
+  hp.hwBrightness = fftLastHwBr;
+  hp.pajOk = isPajOK ? 1 : 0;
+
+  const uint8_t* targetMac = bedlightPeerAdded ? bedlightMac : ESPNOW_BROADCAST_MAC;
+  if (esp_now_send(targetMac, (const uint8_t*)&hp, sizeof(hp)) != ESP_OK) {
+    fftEspNowTotalFails++;
+  }
+}
 
 void sendTelemetryPacket() {
   EspNowTelemetryPacket telem = {};
@@ -80,6 +123,7 @@ void sendTelemetryPacket() {
   const uint8_t* targetMac = bedlightPeerAdded ? bedlightMac : ESPNOW_BROADCAST_MAC;
   esp_err_t err = esp_now_send(targetMac, (const uint8_t*)&telem, sizeof(telem));
   if (err != ESP_OK) {
+    fftEspNowTotalFails++;
     espNowFailCount++;
     if (bedlightPeerAdded && espNowFailCount >= 5) {
       espNowFailCount = 0;
@@ -238,11 +282,24 @@ void initFftWebServer() {
     JsonDocument doc;
     doc["host"] = "ESP32-LED-Dashboard";
     doc["ip"] = WiFi.localIP().toString();
+    doc["bootCount"] = fftBootCount;
+    doc["resetCode"] = fftResetReason;
+    doc["resetReason"] = getFftResetReasonName(fftResetReason);
     doc["uptimeSec"] = (uint32_t)(millis() / 1000UL);
     doc["freeHeapKb"] = (uint32_t)(ESP.getFreeHeap() / 1024UL);
+    doc["minFreeHeapKb"] = (uint32_t)(ESP.getMinFreeHeap() / 1024UL);
+    doc["chipTemp"] = roundf(temperatureRead() * 10.0f) / 10.0f;
     doc["rssi"] = WiFi.RSSI();
     doc["powerMode"] = (uint8_t)currentPowerMode;
     doc["brightness"] = (uint8_t)currentLogicBrightness;
+    doc["hwBrightness"] = fftLastHwBr;
+    doc["powerScalePct"] = fftPowerScalePct;
+    doc["estCurrentMa"] = fftEstCurrentMa;
+    doc["maxLedMa"] = FFT_MAX_LED_MA;
+    doc["wifiDrops"] = fftWifiDrops;
+    doc["espNowFails"] = fftEspNowTotalFails;
+    doc["i2cRecoveries"] = fftI2cRecoveries;
+    doc["maxFrameMs"] = fftMaxFrameMs;
     doc["speed"] = (uint8_t)currentSpeedPercent;
     doc["theme"] = (int)standbyTheme;
     doc["pajOk"] = (bool)isPajOK;
@@ -316,8 +373,10 @@ void initFftWebServer() {
 void setup() {
   Serial.begin(115200);
   randomSeed(esp_random());
+  fftResetReason = (uint8_t)esp_reset_reason();
   f1TextMutex = xSemaphoreCreateMutex();
   loadFftStateFromNVS();
+  Serial.printf("[BOOT] Reset reason: %u (%s)\n", fftResetReason, getFftResetReasonName(fftResetReason));
 
   matrix.begin();
   matrix.setRotation(2);
@@ -344,6 +403,7 @@ void setup() {
     delay(250);
   }
   if (WiFi.status() == WL_CONNECTED) {
+    prevWifiConnected = true;
     Serial.print("ESP32 IP: "); Serial.println(WiFi.localIP());
     configTime(gmtOffset_sec, daylightOffset_sec, ntpServer, "time.nist.gov");
   } else {
@@ -413,6 +473,9 @@ void setup() {
   // KHỞI TẠO CÁC TASK CHẠY NGẦM TRÊN CORE 0
   xTaskCreatePinnedToCore(f1FetchTask, "F1FetchTask", 8192, NULL, 1, NULL, 0);
   xTaskCreatePinnedToCore(gestureTask, "GestureTask", 4096, NULL, 1, NULL, 0);
+
+  sendTelemetryPacket();
+  sendHealthPacket();
 }
 
 void loop() {
@@ -425,8 +488,13 @@ void loop() {
 
   unsigned long now = millis();
 
-  // Tự động reconnect WiFi nếu rớt mạng giữa chừng
-  if (WiFi.status() != WL_CONNECTED && (now - lastWifiReconnectMs >= 30000)) {
+  // Theo dõi sự kiện mất/có lại Wi-Fi & tự reconnect
+  bool wifiNow = (WiFi.status() == WL_CONNECTED);
+  if (prevWifiConnected && !wifiNow) {
+    fftWifiDrops++;
+  }
+  prevWifiConnected = wifiNow;
+  if (!wifiNow && (now - lastWifiReconnectMs >= 30000)) {
     lastWifiReconnectMs = now;
     WiFi.reconnect();
   }
@@ -484,17 +552,22 @@ void loop() {
     currentState = STATE_STANDBY;
   }
 
-  // 2. Gửi gói Telemetry định kỳ mỗi 500ms hoặc ngay lập tức khi có thao tác/lệnh
+  // 2. Gửi gói Telemetry (500ms) & gói Health (2000ms)
   now = millis();
   if (fftTelemetryImmediate || (now - lastTelemetrySendMs >= 500)) {
     fftTelemetryImmediate = false;
     lastTelemetrySendMs = now;
     sendTelemetryPacket();
   }
+  if (now - lastHealthSendMs >= 2000) {
+    lastHealthSendMs = now;
+    sendHealthPacket();
+  }
 
-  // 3. Render hiệu ứng hiển thị
+  // 3. Render hiệu ứng hiển thị + đo thời gian frame
   if (now - lastRenderTime >= FRAME_INTERVAL) {
     lastRenderTime = now;
+    unsigned long frameT0 = millis();
     uint8_t currentHwBr = checkAutoBrightness(true);
 
     if (currentHwBr == 0 || currentPowerMode == PWR_OFF) {
@@ -503,11 +576,16 @@ void loop() {
         matrix.show();
         wasMatrixOff = true;
       }
+      fftEstCurrentMa = 100;
+      fftPowerScalePct = 100;
       return;
     }
 
     wasMatrixOff = false;
     if (currentState == STATE_VISUALIZER) renderVisualizerFrame();
     else renderStandbyThemeManager();
+
+    unsigned long fMs = millis() - frameT0;
+    if (fMs > fftMaxFrameMs && fMs < 60000) fftMaxFrameMs = (uint16_t)fMs;
   }
 }
