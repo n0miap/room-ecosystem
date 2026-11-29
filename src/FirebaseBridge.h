@@ -487,16 +487,16 @@ inline void processPendingFirebaseCommands() {
       if (fbJsonInt(doc["reset"], 0) != 0) {
         resetSettingsToDefault();
       } else {
-        if (!doc["maxDist"].isNull())   settings.radarMaxDistCm   = (uint16_t)constrain(fbJsonInt(doc["maxDist"], 250), 50, 600);
-        if (!doc["offDelay"].isNull())  settings.radarOffDelaySec = (uint16_t)constrain(fbJsonInt(doc["offDelay"], 30), 5, 300);
-        if (!doc["nightBr"].isNull())   settings.nightModeBr      = (uint8_t)constrain(fbJsonInt(doc["nightBr"], 25), 5, 205);
-        if (!doc["eveHour"].isNull())   settings.eveningHour      = (uint8_t)constrain(fbJsonInt(doc["eveHour"], 17), 15, 20);
-        if (!doc["nigHour"].isNull())   settings.nightHour        = (uint8_t)constrain(fbJsonInt(doc["nigHour"], 21), 20, 23);
-        if (!doc["curHour"].isNull())   settings.curfewHour       = (uint8_t)constrain(fbJsonInt(doc["curHour"], 0), 0, 4);
-        if (!doc["wakHour"].isNull())   settings.wakeHour         = (uint8_t)constrain(fbJsonInt(doc["wakHour"], 6), 5, 9);
-        if (!doc["lcdBrAct"].isNull())  settings.lcdBrightActive  = (uint8_t)constrain(fbJsonInt(doc["lcdBrAct"], 220), 30, 255);
-        if (!doc["lcdBrDim"].isNull())  settings.lcdBrightDimmed  = (uint8_t)constrain(fbJsonInt(doc["lcdBrDim"], 15), 5, 150);
-        if (!doc["lcdDimSec"].isNull()) settings.lcdDimTimeoutSec = (uint16_t)constrain(fbJsonInt(doc["lcdDimSec"], 25), 10, 600);
+        if (!doc["maxDist"].isNull())   settings.radarMaxDistCm   = (uint16_t)constrain(fbJsonInt(doc["maxDist"], 250), 0, 1000);
+        if (!doc["offDelay"].isNull())  settings.radarOffDelaySec = (uint16_t)constrain(fbJsonInt(doc["offDelay"], 30), 0, 3600);
+        if (!doc["nightBr"].isNull())   settings.nightModeBr      = (uint8_t)constrain(fbJsonInt(doc["nightBr"], 25), 0, 255);
+        if (!doc["eveHour"].isNull())   settings.eveningHour      = (uint8_t)constrain(fbJsonInt(doc["eveHour"], 17), 0, 23);
+        if (!doc["nigHour"].isNull())   settings.nightHour        = (uint8_t)constrain(fbJsonInt(doc["nigHour"], 21), 0, 23);
+        if (!doc["curHour"].isNull())   settings.curfewHour       = (uint8_t)constrain(fbJsonInt(doc["curHour"], 0), 0, 23);
+        if (!doc["wakHour"].isNull())   settings.wakeHour         = (uint8_t)constrain(fbJsonInt(doc["wakHour"], 6), 0, 23);
+        if (!doc["lcdBrAct"].isNull())  settings.lcdBrightActive  = (uint8_t)constrain(fbJsonInt(doc["lcdBrAct"], 220), 0, 255);
+        if (!doc["lcdBrDim"].isNull())  settings.lcdBrightDimmed  = (uint8_t)constrain(fbJsonInt(doc["lcdBrDim"], 15), 0, 255);
+        if (!doc["lcdDimSec"].isNull()) settings.lcdDimTimeoutSec = (uint16_t)constrain(fbJsonInt(doc["lcdDimSec"], 25), 0, 3600);
       }
       saveSettingsToNVS();
       if (!screenBlanked) {

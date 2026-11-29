@@ -186,16 +186,16 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
     <div class="card">
       <h2><span>Cấu hình Hệ thống (NVS Flash)</span><span class="pill" id="cfgLiveDist">Radar: --</span></h2>
       <div class="kv">
-        <div>Ngưỡng Radar (cm)<br><input id="cMaxDist" type="number" min="50" max="600" style="width:100%"></div>
-        <div>Trễ tắt Radar (giây)<br><input id="cOffDelay" type="number" min="5" max="300" style="width:100%"></div>
-        <div>Sáng đèn ngủ (5..205)<br><input id="cNightBr" type="number" min="5" max="205" style="width:100%"></div>
-        <div>Giờ tối (15..20h)<br><input id="cEveH" type="number" min="15" max="20" style="width:100%"></div>
-        <div>Giờ đêm (20..23h)<br><input id="cNigH" type="number" min="20" max="23" style="width:100%"></div>
-        <div>Giờ tắt hẳn (0..4h)<br><input id="cCurH" type="number" min="0" max="4" style="width:100%"></div>
-        <div>Giờ thức dậy (5..9h)<br><input id="cWakH" type="number" min="5" max="9" style="width:100%"></div>
-        <div>Sáng LCD ngày (30..255)<br><input id="cLcdBrAct" type="number" min="30" max="255" style="width:100%"></div>
-        <div>Sáng LCD đêm/mờ (5..150)<br><input id="cLcdBrDim" type="number" min="5" max="150" style="width:100%"></div>
-        <div>Tự mờ LCD sau (10..600s)<br><input id="cLcdDimSec" type="number" min="10" max="600" style="width:100%"></div>
+        <div>Ngưỡng Radar (cm)<br><input id="cMaxDist" type="number" min="0" max="1000" step="1" style="width:100%"></div>
+        <div>Trễ tắt Radar (giây)<br><input id="cOffDelay" type="number" min="0" max="3600" step="1" style="width:100%"></div>
+        <div>Sáng đèn ngủ (0..255)<br><input id="cNightBr" type="number" min="0" max="255" step="1" style="width:100%"></div>
+        <div>Giờ tối (0..23h)<br><input id="cEveH" type="number" min="0" max="23" step="1" style="width:100%"></div>
+        <div>Giờ đêm (0..23h)<br><input id="cNigH" type="number" min="0" max="23" step="1" style="width:100%"></div>
+        <div>Giờ tắt hẳn (0..23h)<br><input id="cCurH" type="number" min="0" max="23" step="1" style="width:100%"></div>
+        <div>Giờ thức dậy (0..23h)<br><input id="cWakH" type="number" min="0" max="23" step="1" style="width:100%"></div>
+        <div>Sáng LCD ngày (0..255)<br><input id="cLcdBrAct" type="number" min="0" max="255" step="1" style="width:100%"></div>
+        <div>Sáng LCD đêm/mờ (0..255)<br><input id="cLcdBrDim" type="number" min="0" max="255" step="1" style="width:100%"></div>
+        <div>Tự mờ LCD (0=Tắt, s)<br><input id="cLcdDimSec" type="number" min="0" max="3600" step="1" style="width:100%"></div>
       </div>
       <div class="row">
         <button class="b-on" onclick="saveSettings(false)">Lưu vào Flash</button>
@@ -981,16 +981,16 @@ inline void handleWebSettings() {
   if (webServer.hasArg("reset")) {
     resetSettingsToDefault();
   } else {
-    if (webServer.hasArg("maxDist"))  settings.radarMaxDistCm = (uint16_t)constrain(webServer.arg("maxDist").toInt(), 50, 600);
-    if (webServer.hasArg("offDelay")) settings.radarOffDelaySec = (uint16_t)constrain(webServer.arg("offDelay").toInt(), 5, 300);
-    if (webServer.hasArg("nightBr"))  settings.nightModeBr = (uint8_t)constrain(webServer.arg("nightBr").toInt(), 5, 205);
-    if (webServer.hasArg("eveHour"))  settings.eveningHour = (uint8_t)constrain(webServer.arg("eveHour").toInt(), 15, 20);
-    if (webServer.hasArg("nigHour"))  settings.nightHour = (uint8_t)constrain(webServer.arg("nigHour").toInt(), 20, 23);
-    if (webServer.hasArg("curHour"))   settings.curfewHour = (uint8_t)constrain(webServer.arg("curHour").toInt(), 0, 4);
-    if (webServer.hasArg("wakHour"))   settings.wakeHour = (uint8_t)constrain(webServer.arg("wakHour").toInt(), 5, 9);
-    if (webServer.hasArg("lcdBrAct"))  settings.lcdBrightActive = (uint8_t)constrain(webServer.arg("lcdBrAct").toInt(), 30, 255);
-    if (webServer.hasArg("lcdBrDim"))  settings.lcdBrightDimmed = (uint8_t)constrain(webServer.arg("lcdBrDim").toInt(), 5, 150);
-    if (webServer.hasArg("lcdDimSec")) settings.lcdDimTimeoutSec = (uint16_t)constrain(webServer.arg("lcdDimSec").toInt(), 10, 600);
+    if (webServer.hasArg("maxDist"))  settings.radarMaxDistCm = (uint16_t)constrain(webServer.arg("maxDist").toInt(), 0, 1000);
+    if (webServer.hasArg("offDelay")) settings.radarOffDelaySec = (uint16_t)constrain(webServer.arg("offDelay").toInt(), 0, 3600);
+    if (webServer.hasArg("nightBr"))  settings.nightModeBr = (uint8_t)constrain(webServer.arg("nightBr").toInt(), 0, 255);
+    if (webServer.hasArg("eveHour"))  settings.eveningHour = (uint8_t)constrain(webServer.arg("eveHour").toInt(), 0, 23);
+    if (webServer.hasArg("nigHour"))  settings.nightHour = (uint8_t)constrain(webServer.arg("nigHour").toInt(), 0, 23);
+    if (webServer.hasArg("curHour"))   settings.curfewHour = (uint8_t)constrain(webServer.arg("curHour").toInt(), 0, 23);
+    if (webServer.hasArg("wakHour"))   settings.wakeHour = (uint8_t)constrain(webServer.arg("wakHour").toInt(), 0, 23);
+    if (webServer.hasArg("lcdBrAct"))  settings.lcdBrightActive = (uint8_t)constrain(webServer.arg("lcdBrAct").toInt(), 0, 255);
+    if (webServer.hasArg("lcdBrDim"))  settings.lcdBrightDimmed = (uint8_t)constrain(webServer.arg("lcdBrDim").toInt(), 0, 255);
+    if (webServer.hasArg("lcdDimSec")) settings.lcdDimTimeoutSec = (uint16_t)constrain(webServer.arg("lcdDimSec").toInt(), 0, 3600);
   }
   saveSettingsToNVS();
   if (!screenBlanked) {

@@ -117,16 +117,16 @@ inline void loadSettingsFromNVS() {
   prefs.begin("bedlight_cfg", false);
   bedBootCount = prefs.getULong("boots", 0) + 1;
   prefs.putULong("boots", bedBootCount);
-  settings.radarMaxDistCm   = prefs.getUShort("maxDist", DEFAULT_RADAR_MAX_DIST_CM);
-  settings.radarOffDelaySec = prefs.getUShort("offDelay", DEFAULT_RADAR_OFF_DELAY_SEC);
+  settings.radarMaxDistCm   = (uint16_t)constrain((int)prefs.getUShort("maxDist", DEFAULT_RADAR_MAX_DIST_CM), 0, 1000);
+  settings.radarOffDelaySec = (uint16_t)constrain((int)prefs.getUShort("offDelay", DEFAULT_RADAR_OFF_DELAY_SEC), 0, 3600);
   settings.nightModeBr      = prefs.getUChar("nightBr", DEFAULT_NIGHT_MODE_BR);
-  settings.eveningHour      = prefs.getUChar("eveHour", DEFAULT_GIO_BAT_DEN_TOI);
-  settings.nightHour        = prefs.getUChar("nigHour", DEFAULT_GIO_BAT_DEN_NGU);
-  settings.curfewHour       = prefs.getUChar("curHour", DEFAULT_GIO_TAT_HET);
-  settings.wakeHour         = prefs.getUChar("wakHour", DEFAULT_GIO_THUC_DAY);
-  settings.lcdBrightActive  = (uint8_t)constrain((int)prefs.getUChar("lcdBrAct", LCD_BRIGHT_ACTIVE), 30, 255);
-  settings.lcdBrightDimmed  = (uint8_t)constrain((int)prefs.getUChar("lcdBrDim", LCD_BRIGHT_DIMMED), 5, 150);
-  settings.lcdDimTimeoutSec = (uint16_t)constrain((int)prefs.getUShort("lcdDimS", (LCD_DIM_TIMEOUT_MS / 1000UL)), 10, 600);
+  settings.eveningHour      = (uint8_t)constrain((int)prefs.getUChar("eveHour", DEFAULT_GIO_BAT_DEN_TOI), 0, 23);
+  settings.nightHour        = (uint8_t)constrain((int)prefs.getUChar("nigHour", DEFAULT_GIO_BAT_DEN_NGU), 0, 23);
+  settings.curfewHour       = (uint8_t)constrain((int)prefs.getUChar("curHour", DEFAULT_GIO_TAT_HET), 0, 23);
+  settings.wakeHour         = (uint8_t)constrain((int)prefs.getUChar("wakHour", DEFAULT_GIO_THUC_DAY), 0, 23);
+  settings.lcdBrightActive  = prefs.getUChar("lcdBrAct", LCD_BRIGHT_ACTIVE);
+  settings.lcdBrightDimmed  = prefs.getUChar("lcdBrDim", LCD_BRIGHT_DIMMED);
+  settings.lcdDimTimeoutSec = (uint16_t)constrain((int)prefs.getUShort("lcdDimS", (LCD_DIM_TIMEOUT_MS / 1000UL)), 0, 3600);
   autoModeEnabled           = prefs.getBool("autoEn", true);
   fftAutoEnabled            = prefs.getBool("fftAutoEn", true);
 
@@ -208,26 +208,26 @@ inline void resetSettingsToDefault() {
 inline void adjustSettingRow(int row, int dir) {
   switch (row) {
     case 0:
-      settings.radarMaxDistCm = constrain((int)settings.radarMaxDistCm + dir * 25, 50, 600);
+      settings.radarMaxDistCm = constrain((int)settings.radarMaxDistCm + dir * 5, 0, 1000);
       break;
     case 1:
-      settings.radarOffDelaySec = constrain((int)settings.radarOffDelaySec + dir * 5, 5, 300);
+      settings.radarOffDelaySec = constrain((int)settings.radarOffDelaySec + dir * 1, 0, 3600);
       break;
     case 2:
-      settings.nightModeBr = constrain((int)settings.nightModeBr + dir * 12, 5, 205);
+      settings.nightModeBr = constrain((int)settings.nightModeBr + dir * 5, 0, 255);
       break;
     case 3:
       if (dir < 0) {
-        settings.eveningHour = (settings.eveningHour >= 20) ? 15 : (settings.eveningHour + 1);
+        settings.eveningHour = (settings.eveningHour + 1) % 24;
       } else {
-        settings.nightHour = (settings.nightHour >= 23) ? 20 : (settings.nightHour + 1);
+        settings.nightHour = (settings.nightHour + 1) % 24;
       }
       break;
     case 4:
       if (dir < 0) {
-        settings.curfewHour = (settings.curfewHour + 1) % 5;
+        settings.curfewHour = (settings.curfewHour + 1) % 24;
       } else {
-        settings.wakeHour = (settings.wakeHour >= 9) ? 5 : (settings.wakeHour + 1);
+        settings.wakeHour = (settings.wakeHour + 1) % 24;
       }
       break;
   }
@@ -436,22 +436,28 @@ inline int getHour() {
   return timeinfo.tm_hour;
 }
 
-inline bool isEveningTime(int h = -2) {
+inline bool isHourInRange(int h, uint8_t startH, uint8_t endH) {
+  if (h < 0 || h > 23) return false;
+  if (startH == endH) return false;
+  if (startH < endH) return (h >= startH && h < endH);
+  return (h >= startH || h < endH);
+}
+
+inline bool isDeepSleepTime(int h = -2) {
   if (h == -2) h = getHour();
-  if (h < 0) return false;
-  return (h >= settings.eveningHour && h < settings.nightHour);
+  return isHourInRange(h, settings.curfewHour, settings.wakeHour);
 }
 
 inline bool isNightTime(int h = -2) {
   if (h == -2) h = getHour();
   if (h < 0) return false;
-  return (h >= settings.nightHour && h <= 23);
+  return !isDeepSleepTime(h) && isHourInRange(h, settings.nightHour, settings.curfewHour);
 }
 
-inline bool isDeepSleepTime(int h = -2) {
+inline bool isEveningTime(int h = -2) {
   if (h == -2) h = getHour();
   if (h < 0) return false;
-  return (h >= settings.curfewHour && h < settings.wakeHour);
+  return !isDeepSleepTime(h) && !isNightTime(h) && isHourInRange(h, settings.eveningHour, settings.nightHour);
 }
 
 inline const char* getActiveModeName(int h = -2) {
@@ -1138,8 +1144,17 @@ inline void updateScreenBrightness(int currentHour = -2) {
     return;
   }
 
+  if (settings.lcdDimTimeoutSec == 0) {
+    if (!screenBlanked && (screenDimmed || lastTargetBl != settings.lcdBrightActive)) {
+      setBacklight(settings.lcdBrightActive);
+      screenDimmed = false;
+      lastTargetBl = settings.lcdBrightActive;
+    }
+    return;
+  }
+
   unsigned long now = millis();
-  unsigned long dimTimeoutMs = (unsigned long)constrain((int)settings.lcdDimTimeoutSec, 10, 600) * 1000UL;
+  unsigned long dimTimeoutMs = (unsigned long)constrain((int)settings.lcdDimTimeoutSec, 1, 3600) * 1000UL;
   if (now - lastTouchOrActivity <= dimTimeoutMs) {
     if (!screenDimmed && !screenBlanked && lastTargetBl != settings.lcdBrightActive) {
       setBacklight(settings.lcdBrightActive);

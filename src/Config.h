@@ -99,16 +99,16 @@ inline const char* pass = "apua2007";
 #define DEFAULT_GIO_THUC_DAY        6   // 06h: Sáng thức dậy, mở khóa radar
 
 struct SystemSettings {
-  uint16_t radarMaxDistCm   = DEFAULT_RADAR_MAX_DIST_CM;   // 50 .. 600 cm
-  uint16_t radarOffDelaySec = DEFAULT_RADAR_OFF_DELAY_SEC; // 5 .. 300 giây
-  uint8_t  nightModeBr      = DEFAULT_NIGHT_MODE_BR;       // 5 .. 200 (0..255)
-  uint8_t  eveningHour      = DEFAULT_GIO_BAT_DEN_TOI;     // 15 .. 20h
-  uint8_t  nightHour        = DEFAULT_GIO_BAT_DEN_NGU;     // 20 .. 23h
-  uint8_t  curfewHour       = DEFAULT_GIO_TAT_HET;         // 0 .. 4h
-  uint8_t  wakeHour         = DEFAULT_GIO_THUC_DAY;        // 5 .. 9h
-  uint8_t  lcdBrightActive  = LCD_BRIGHT_ACTIVE;           // 30 .. 255
-  uint8_t  lcdBrightDimmed  = LCD_BRIGHT_DIMMED;           // 5 .. 150
-  uint16_t lcdDimTimeoutSec = (LCD_DIM_TIMEOUT_MS / 1000UL); // 10 .. 600 giây
+  uint16_t radarMaxDistCm   = DEFAULT_RADAR_MAX_DIST_CM;   // 0 .. 1000 cm
+  uint16_t radarOffDelaySec = DEFAULT_RADAR_OFF_DELAY_SEC; // 0 .. 3600 giây
+  uint8_t  nightModeBr      = DEFAULT_NIGHT_MODE_BR;       // 0 .. 255
+  uint8_t  eveningHour      = DEFAULT_GIO_BAT_DEN_TOI;     // 0 .. 23h
+  uint8_t  nightHour        = DEFAULT_GIO_BAT_DEN_NGU;     // 0 .. 23h
+  uint8_t  curfewHour       = DEFAULT_GIO_TAT_HET;         // 0 .. 23h
+  uint8_t  wakeHour         = DEFAULT_GIO_THUC_DAY;        // 0 .. 23h
+  uint8_t  lcdBrightActive  = LCD_BRIGHT_ACTIVE;           // 0 .. 255
+  uint8_t  lcdBrightDimmed  = LCD_BRIGHT_DIMMED;           // 0 .. 255
+  uint16_t lcdDimTimeoutSec = (LCD_DIM_TIMEOUT_MS / 1000UL); // 0 .. 3600 giây (0 = tắt tự mờ)
 };
 
 // =============================================================================

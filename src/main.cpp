@@ -1019,7 +1019,7 @@ void loop() {
   processRadarPresenceAndCountdown(currentHour);
 
   // 6. Kiểm tra Giờ giới nghiêm tự động tắt (độc lập giữa Đèn ngủ & LED FFT)
-  if (hasTime && currentHour == settings.curfewHour) {
+  if (hasTime && settings.curfewHour != settings.wakeHour && currentHour == settings.curfewHour) {
     if (!curfewExecuted && currentMin == 0) {
       if (autoModeEnabled && (systemActive || targetBrightness > 0 || fanState)) {
         systemTurnOFF(false, false);
