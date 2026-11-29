@@ -185,9 +185,9 @@ void processPendingEspNow() {
       bedlightWxValid = true;
       bedlightWxLastMs = millis();
     }
-    if (cfgCopy.nightHour >= 15 && cfgCopy.nightHour <= 23) bedlightNightHour = cfgCopy.nightHour;
-    if (cfgCopy.curfewHour <= 4) bedlightCurfewHour = cfgCopy.curfewHour;
-    if (cfgCopy.wakeHour >= 5 && cfgCopy.wakeHour <= 9) bedlightWakeHour = cfgCopy.wakeHour;
+    if (cfgCopy.nightHour <= 23) bedlightNightHour = cfgCopy.nightHour;
+    if (cfgCopy.curfewHour <= 23) bedlightCurfewHour = cfgCopy.curfewHour;
+    if (cfgCopy.wakeHour <= 23) bedlightWakeHour = cfgCopy.wakeHour;
   }
 
   // 2. Xử lý hàng đợi lệnh điều khiển từ Bedlight trên Core 1

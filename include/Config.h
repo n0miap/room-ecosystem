@@ -197,6 +197,13 @@ inline uint8_t calculateHwBrightness(uint8_t br255, uint8_t maxHwLimit) {
   return (uint8_t)constrain((int)roundf(gammaDuty), (int)minHw, (int)maxHwLimit);
 }
 
+inline bool isFftHourInRange(int h, uint8_t startH, uint8_t endH) {
+  if (h < 0 || h > 23) return false;
+  if (startH == endH) return false;
+  if (startH < endH) return (h >= startH && h < endH);
+  return (h >= startH || h < endH);
+}
+
 // Cập nhật độ sáng ma trận LED theo chế độ nguồn & thời gian (chỉ gọi từ Core 1)
 inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
   struct tm timeinfo;
@@ -206,8 +213,8 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
   uint8_t curH = bedlightCurfewHour;
   uint8_t wakH = bedlightWakeHour;
 
-  bool isCurfew = hasTime && (hour >= curH && hour < wakH);
-  bool isNight = hasTime && !isCurfew && (curH == 0 ? (hour >= nigH) : (hour >= nigH || hour < curH));
+  bool isCurfew = hasTime && isFftHourInRange(hour, curH, wakH);
+  bool isNight = hasTime && !isCurfew && isFftHourInRange(hour, nigH, curH);
   uint8_t maxHw = FFT_MAX_HW_BRIGHTNESS_DAY;
 
   // Tự động trở về AUTO_SYNC vào giờ thức dậy (mặc định 06:00) nếu chuyển sang giờ đó
@@ -297,8 +304,8 @@ inline bool isNightClockModeActive() {
   struct tm timeinfo;
   if (getFastLocalTime(&timeinfo)) {
     int h = timeinfo.tm_hour;
-    if (h >= bedlightCurfewHour && h < bedlightWakeHour) return false;
-    return (bedlightCurfewHour == 0) ? (h >= bedlightNightHour) : (h >= bedlightNightHour || h < bedlightCurfewHour);
+    if (isFftHourInRange(h, bedlightCurfewHour, bedlightWakeHour)) return false;
+    return isFftHourInRange(h, bedlightNightHour, bedlightCurfewHour);
   }
   return false;
 }
