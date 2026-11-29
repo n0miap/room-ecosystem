@@ -21,6 +21,14 @@ inline bool webUploadValid = false;
 inline File wwwUploadFile;
 inline String wwwUploadPath;
 inline bool wwwUploadValid = false;
+inline File backupUploadFile;
+inline String backupUploadTmpPath = "";
+inline String backupUploadFinalPath = "";
+inline String backupUploadSlot = "";
+inline int backupUploadParts = -1;
+inline int backupUploadBoxes = -1;
+inline bool backupUploadValid = false;
+inline size_t backupUploadBytes = 0;
 inline bool otaUploadOk = false;
 inline String otaUploadErr = "";
 inline bool otaRestartPending = false;
@@ -1175,6 +1183,107 @@ inline void handleWebLogsClear() {
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
+inline void handleWebBackupList() {
+  webServer.send(200, "application/json; charset=utf-8", buildBackupListJson());
+}
+
+inline void handleWebBackupRunCloud() {
+  if (!sdCardMounted) {
+    webServer.send(400, "application/json", "{\"ok\":false,\"error\":\"SD card not mounted\"}");
+    return;
+  }
+  cloudBackupRequestNow = true;
+  firebaseBackupsDirtyFlag = true;
+  webServer.send(200, "application/json", "{\"ok\":true,\"message\":\"ESP32 dang keo Cloud vault vao the SD...\"}");
+}
+
+inline void handleWebBackupDownload() {
+  if (!sdCardMounted) {
+    webServer.send(400, "text/plain", "SD card not mounted");
+    return;
+  }
+  String tp = sanitizeBackupType(webServer.hasArg("type") ? webServer.arg("type") : "plain");
+  String sl = sanitizeBackupSlot(webServer.hasArg("slot") ? webServer.arg("slot") : "");
+  if (tp.length() == 0 || sl.length() == 0) {
+    webServer.send(400, "text/plain", "Invalid type or slot");
+    return;
+  }
+  String path = "/backups/" + tp + "/" + sl + ".json";
+  if (!SD_MMC.exists(path)) {
+    webServer.send(404, "text/plain", "Backup not found");
+    return;
+  }
+  File f = SD_MMC.open(path, FILE_READ);
+  if (!f) {
+    webServer.send(500, "text/plain", "Failed to open backup");
+    return;
+  }
+  webServer.sendHeader("Content-Disposition", "attachment; filename=ee-lab-" + tp + "-" + sl + ".json");
+  webServer.streamFile(f, "application/json; charset=utf-8");
+  f.close();
+}
+
+inline void handleWebBackupUploadData() {
+  HTTPUpload& upload = webServer.upload();
+  if (upload.status == UPLOAD_FILE_START) {
+    backupUploadValid = false;
+    backupUploadBytes = 0;
+    if (!sdCardMounted) return;
+    stopGifPlayer();
+    ensureBackupDirsOnSD();
+
+    String sl = webServer.hasArg("slot") ? sanitizeBackupSlot(webServer.arg("slot")) : "";
+    if (sl.length() == 0) {
+      String isoTmp;
+      uint32_t epTmp = 0;
+      struct tm tiTmp;
+      bool hasTm = formatBackupIsoAndEpoch(isoTmp, epTmp, tiTmp);
+      sl = hasTm ? getBackupSlotForHour(tiTmp.tm_hour) : "slot_sang";
+    }
+    backupUploadSlot = sl;
+    backupUploadParts = webServer.hasArg("parts") ? webServer.arg("parts").toInt() : -1;
+    backupUploadBoxes = webServer.hasArg("boxes") ? webServer.arg("boxes").toInt() : -1;
+    backupUploadTmpPath = "/backups/plain/" + sl + ".tmp";
+    backupUploadFinalPath = "/backups/plain/" + sl + ".json";
+    if (SD_MMC.exists(backupUploadTmpPath)) SD_MMC.remove(backupUploadTmpPath);
+
+    backupUploadFile = SD_MMC.open(backupUploadTmpPath, FILE_WRITE);
+    backupUploadValid = (bool)backupUploadFile;
+  } else if (upload.status == UPLOAD_FILE_WRITE) {
+    if (backupUploadValid && backupUploadFile) {
+      size_t w = backupUploadFile.write(upload.buf, upload.currentSize);
+      if (w == upload.currentSize) {
+        backupUploadBytes += w;
+      } else {
+        backupUploadValid = false;
+      }
+      esp_task_wdt_reset();
+    }
+  } else if (upload.status == UPLOAD_FILE_END) {
+    if (backupUploadFile) backupUploadFile.close();
+    if (backupUploadValid && backupUploadBytes > 30 && atomicRenameOnSD(backupUploadTmpPath, backupUploadFinalPath)) {
+      String isoNow;
+      uint32_t epNow = 0;
+      struct tm tiNow;
+      formatBackupIsoAndEpoch(isoNow, epNow, tiNow);
+      recordBackupSlotMeta("plain", backupUploadSlot.c_str(), (uint32_t)backupUploadBytes,
+                           backupUploadParts, backupUploadBoxes, isoNow, epNow);
+      rotateLongTermBackupsOnSD("plain", backupUploadFinalPath, (uint32_t)backupUploadBytes,
+                                tiNow, epNow, backupUploadParts, backupUploadBoxes, isoNow);
+      firebaseBackupsDirtyFlag = true;
+      Serial.printf("[SD-BACKUP] Da nhan plain backup %s (%u bytes)\n",
+                    backupUploadFinalPath.c_str(), (unsigned int)backupUploadBytes);
+    } else {
+      backupUploadValid = false;
+      SD_MMC.remove(backupUploadTmpPath);
+    }
+  } else if (upload.status == UPLOAD_FILE_ABORTED) {
+    if (backupUploadFile) backupUploadFile.close();
+    backupUploadValid = false;
+    if (backupUploadTmpPath.length() > 0) SD_MMC.remove(backupUploadTmpPath);
+  }
+}
+
 inline void saveLocationConfigToSD(const String& lat, const String& lon) {
   netCfg.weatherLat = lat;
   netCfg.weatherLon = lon;
@@ -1514,6 +1623,16 @@ inline void initWebDashboard() {
   webServer.on("/api/gifs/play", HTTP_POST, handleWebGifPlay);
   webServer.on("/api/logs", HTTP_GET, handleWebLogs);
   webServer.on("/api/logs/clear", HTTP_POST, handleWebLogsClear);
+  webServer.on("/api/backup/list", HTTP_GET, handleWebBackupList);
+  webServer.on("/api/backup/run-cloud", HTTP_POST, handleWebBackupRunCloud);
+  webServer.on("/api/backup/download", HTTP_GET, handleWebBackupDownload);
+  webServer.on("/api/backup/upload", HTTP_POST, []() {
+    if (backupUploadValid) {
+      webServer.send(200, "application/json", buildBackupListJson());
+    } else {
+      webServer.send(400, "application/json", "{\"ok\":false,\"error\":\"SD backup upload failed\"}");
+    }
+  }, handleWebBackupUploadData);
   webServer.on("/api/location", HTTP_POST, handleWebLocation);
   webServer.on("/api/ir/export", HTTP_GET, handleWebIrExport);
   webServer.on("/api/ir/import", HTTP_POST, handleWebIrImport);

@@ -307,6 +307,7 @@ void loop() {
       broadcastWebStatus();
     }
     processPendingFirebaseCommands();
+    processPendingCloudBackupWrite();
     syncFirebaseOutgoingSnapshots();
   }
 

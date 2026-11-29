@@ -22,12 +22,14 @@ inline String fbOutWeather  = "";
 inline String fbOutIr       = "";
 inline String fbOutGifs     = "";
 inline String fbOutLogsJson = "";
+inline String fbOutBackups  = "";
 
 inline bool fbDirtyStatus  = false;
 inline bool fbDirtyWeather = false;
 inline bool fbDirtyIr      = false;
 inline bool fbDirtyGifs    = false;
 inline bool fbDirtyLogs    = false;
+inline bool fbDirtyBackups = false;
 
 inline volatile unsigned long fbForceFastPollUntilMs = 0;
 
@@ -55,6 +57,185 @@ inline bool fbDequeueCmd(char* outBuf, size_t bufSize) {
   }
   portEXIT_CRITICAL(&fbMux);
   return has;
+}
+
+inline void performCloudBackupToPsram(WiFiClientSecure& fbClient, HTTPClient& fbHttp) {
+  if (!sdCardMounted || isOtaUpdating || pendingCloudBackupReady || cloudBackupInProgress) {
+    cloudBackupRequestNow = false;
+    return;
+  }
+
+  String isoNow;
+  uint32_t epochNow = 0;
+  struct tm tiNow;
+  if (!formatBackupIsoAndEpoch(isoNow, epochNow, tiNow)) {
+    cloudBackupRequestNow = false;
+    cloudBackupLastStatus = "Chờ đồng bộ giờ NTP";
+    return;
+  }
+
+  cloudBackupInProgress = true;
+  cloudBackupRequestNow = false;
+  cloudBackupLastStatus = "Đang tải Cloud vault...";
+  firebaseBackupsDirtyFlag = true;
+
+  fbHttp.end();
+  fbHttp.setReuse(false);
+  fbHttp.setTimeout(15000);
+
+  String slot = getBackupSlotForHour(tiNow.tm_hour);
+
+  auto failBackup = [&](const String& reason) {
+    cloudBackupLastStatus = reason;
+    cloudBackupInProgress = false;
+    firebaseBackupsDirtyFlag = true;
+    fbHttp.setTimeout(5000);
+    fbHttp.setReuse(true);
+    Serial.printf("[SD-BACKUP] %s\n", reason.c_str());
+  };
+
+  // 1. Lấy ownerId từ /ee_lab_v2/auth/meta.json
+  String ownerId = "";
+  String ownerName = "";
+  if (!fbHttp.begin(fbClient, String(FIREBASE_INVENTORY_ROOT) + "/auth/meta.json")) {
+    failBackup("Lỗi kết nối meta.json");
+    return;
+  }
+  int code = fbHttp.GET();
+  if (code == HTTP_CODE_OK) {
+    JsonDocument mDoc;
+    if (!deserializeJson(mDoc, fbHttp.getString())) {
+      ownerId = String(mDoc["ownerId"] | "");
+      ownerName = String(mDoc["ownerDisplayName"] | "");
+    }
+  }
+  fbHttp.end();
+  ownerId.trim();
+  if (ownerId.length() == 0) {
+    failBackup("Chưa có tài khoản Chủ kho trên Cloud");
+    return;
+  }
+
+  // 2. Lấy metadata tài khoản /users/<ownerId>/account.json
+  String accountJson = "null";
+  if (fbHttp.begin(fbClient, String(FIREBASE_INVENTORY_ROOT) + "/users/" + ownerId + "/account.json")) {
+    int c2 = fbHttp.GET();
+    if (c2 == HTTP_CODE_OK) {
+      String tmp = fbHttp.getString();
+      tmp.trim();
+      if (tmp.length() > 2 && tmp != "null") accountJson = tmp;
+    }
+    fbHttp.end();
+  }
+
+  // 3. Stream tải /users/<ownerId>/vault.json vào PSRAM
+  String vaultUrl = String(FIREBASE_INVENTORY_ROOT) + "/users/" + ownerId + "/vault.json";
+  if (!fbHttp.begin(fbClient, vaultUrl)) {
+    failBackup("Lỗi mở kết nối vault.json");
+    return;
+  }
+  int vCode = fbHttp.GET();
+  if (vCode != HTTP_CODE_OK) {
+    fbHttp.end();
+    failBackup("Lỗi HTTP vault.json: " + String(vCode));
+    return;
+  }
+
+  int contentLen = fbHttp.getSize();
+  const size_t maxCap = 4194304UL; // Giới hạn an toàn 4 MB trong PSRAM 8MB
+  size_t cap = (contentLen > 0) ? (size_t)contentLen + 4096 : 2621440UL;
+  if (cap > maxCap) cap = maxCap;
+
+  uint8_t* buf = (uint8_t*)ps_malloc(cap);
+  if (!buf) {
+    fbHttp.end();
+    failBackup("Không đủ PSRAM để đệm Cloud vault");
+    return;
+  }
+
+  JsonDocument hdrDoc;
+  hdrDoc["version"] = 3;
+  hdrDoc["backupType"] = "sd_cloud_encrypted";
+  hdrDoc["slot"] = slot;
+  hdrDoc["savedAt"] = isoNow;
+  hdrDoc["ownerId"] = ownerId;
+  hdrDoc["ownerDisplayName"] = ownerName;
+  String hdrPrefix;
+  serializeJson(hdrDoc, hdrPrefix);
+  // Bỏ dấu '}' cuối để nối trực tiếp "account" & "vault"
+  if (hdrPrefix.endsWith("}")) hdrPrefix.remove(hdrPrefix.length() - 1);
+  hdrPrefix += ",\"account\":" + accountJson + ",\"vault\":";
+
+  size_t used = 0;
+  if (hdrPrefix.length() + 16 >= cap) {
+    free(buf);
+    fbHttp.end();
+    failBackup("Header vượt kích thước đệm");
+    return;
+  }
+  memcpy(buf, hdrPrefix.c_str(), hdrPrefix.length());
+  used = hdrPrefix.length();
+
+  WiFiClient* stream = fbHttp.getStreamPtr();
+  unsigned long lastDataMs = millis();
+  size_t vaultBytes = 0;
+  bool overflow = false;
+
+  while (fbHttp.connected() && (contentLen < 0 || (int)vaultBytes < contentLen)) {
+    int avail = stream->available();
+    if (avail > 0) {
+      size_t want = (size_t)avail;
+      if (want > 2048) want = 2048;
+      if (used + want + 8 >= cap) {
+        size_t newCap = cap + 524288UL;
+        if (newCap > maxCap) {
+          overflow = true;
+          break;
+        }
+        uint8_t* grown = (uint8_t*)ps_realloc(buf, newCap);
+        if (!grown) {
+          overflow = true;
+          break;
+        }
+        buf = grown;
+        cap = newCap;
+      }
+      int got = stream->readBytes(buf + used, want);
+      if (got > 0) {
+        used += (size_t)got;
+        vaultBytes += (size_t)got;
+        lastDataMs = millis();
+      }
+    } else {
+      if (!fbHttp.connected()) break;
+      if (millis() - lastDataMs > 12000UL) break;
+      vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    vTaskDelay(1);
+  }
+  fbHttp.end();
+  fbHttp.setTimeout(5000);
+  fbHttp.setReuse(true);
+
+  if (overflow || vaultBytes < 20 || (contentLen > 0 && (int)vaultBytes < contentLen)) {
+    free(buf);
+    failBackup(overflow ? "Vault > 4MB" : "Tải vault bị gián đoạn");
+    return;
+  }
+
+  buf[used++] = '}';
+  buf[used] = 0;
+
+  portENTER_CRITICAL(&backupHandoffMux);
+  pendingCloudBackupBuf = buf;
+  pendingCloudBackupLen = used;
+  pendingCloudBackupSlot = slot;
+  pendingCloudBackupIso = isoNow;
+  pendingCloudBackupEpoch = epochNow;
+  pendingCloudBackupReady = true;
+  portEXIT_CRITICAL(&backupHandoffMux);
+
+  Serial.printf("[SD-BACKUP] Da tai xong Cloud vault (%u bytes) -> Cho Core 1 ghi SD...\n", (unsigned int)used);
 }
 
 inline void firebaseBridgeTask(void* pvParameters) {
@@ -123,8 +304,8 @@ inline void firebaseBridgeTask(void* pvParameters) {
     }
 
     // 2. Lấy các gói JSON cần đẩy lên Firebase do Core 1 chuẩn bị
-    String pStatus, pWeather, pIr, pGifs, pLogs;
-    bool pushStatus = false, pushWeather = false, pushIr = false, pushGifs = false, pushLogs = false;
+    String pStatus, pWeather, pIr, pGifs, pLogs, pBackups;
+    bool pushStatus = false, pushWeather = false, pushIr = false, pushGifs = false, pushLogs = false, pushBackups = false;
 
     portENTER_CRITICAL(&fbMux);
     if (fbOutStatus.length() > 0 && (fbDirtyStatus || (now - lastStatusPushMs >= 10000UL))) {
@@ -152,6 +333,11 @@ inline void firebaseBridgeTask(void* pvParameters) {
       fbDirtyLogs = false;
       pushLogs = true;
     }
+    if (fbDirtyBackups && fbOutBackups.length() > 0) {
+      pBackups = fbOutBackups;
+      fbDirtyBackups = false;
+      pushBackups = true;
+    }
     portEXIT_CRITICAL(&fbMux);
 
     auto putJson = [&](const char* suffix, const String& body) -> bool {
@@ -172,6 +358,12 @@ inline void firebaseBridgeTask(void* pvParameters) {
     if (pushIr)      putJson("/ir.json", pIr);
     if (pushGifs)    putJson("/gifs.json", pGifs);
     if (pushLogs)    putJson("/logs.json", pLogs);
+    if (pushBackups) putJson("/backups.json", pBackups);
+
+    // 3. Kéo bản sao lưu Cloud vào PSRAM theo lệnh từ Core 1 (chạy hoàn toàn trên Core 0, không đụng SD_MMC)
+    if (cloudBackupRequestNow && sdCardMounted && !pendingCloudBackupReady && !cloudBackupInProgress) {
+      performCloudBackupToPsram(fbClient, fbHttp);
+    }
   }
 }
 
@@ -285,6 +477,11 @@ inline void processPendingFirebaseCommands() {
       firebaseLogsDirtyFlag = true;
     } else if (strcmp(op, "logs_refresh") == 0) {
       firebaseLogsDirtyFlag = true;
+    } else if (strcmp(op, "backup_cloud") == 0) {
+      cloudBackupRequestNow = true;
+      firebaseBackupsDirtyFlag = true;
+    } else if (strcmp(op, "backup_refresh") == 0) {
+      firebaseBackupsDirtyFlag = true;
     }
 
     String snapNow = buildStatusJson();
@@ -418,6 +615,20 @@ inline void syncFirebaseOutgoingSnapshots() {
     portENTER_CRITICAL(&fbMux);
     fbOutLogsJson = lJson;
     fbDirtyLogs = true;
+    portEXIT_CRITICAL(&fbMux);
+  }
+
+  // 6. Danh sách các mốc sao lưu kho trên thẻ SD (/backups/meta.json - chỉ metadata nhẹ)
+  static bool backupsSyncedOnce = false;
+  static bool lastSdForBkp = false;
+  if (!backupsSyncedOnce || firebaseBackupsDirtyFlag || sdCardMounted != lastSdForBkp) {
+    backupsSyncedOnce = true;
+    firebaseBackupsDirtyFlag = false;
+    lastSdForBkp = sdCardMounted;
+    String bJson = buildBackupListJson();
+    portENTER_CRITICAL(&fbMux);
+    fbOutBackups = bJson;
+    fbDirtyBackups = true;
     portEXIT_CRITICAL(&fbMux);
   }
 }

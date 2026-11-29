@@ -184,6 +184,7 @@ inline bool sdCardMounted = false;
 inline bool isOtaUpdating = false;
 
 #define FIREBASE_RTDB_BASE "https://nomiap-fe6e5-default-rtdb.asia-southeast1.firebasedatabase.app/ee_lab_v2/bedlight"
+#define FIREBASE_INVENTORY_ROOT "https://nomiap-fe6e5-default-rtdb.asia-southeast1.firebasedatabase.app/ee_lab_v2"
 
 // =============================================================================
 // --- 7. DANH SÁCH HÀNH ĐỘNG GÁN CHO 5 Ô NÚT BẤM (BUTTON EDITOR) ---
