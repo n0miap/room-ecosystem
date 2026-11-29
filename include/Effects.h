@@ -80,28 +80,88 @@ inline void renderStandbyDashboard() {
   showMatrixSafe();
 }
 
-// --- THEME 1: LỬA ---
+// --- THEME 1: LỬA (Ổn định ở mọi tốc độ 10%..200%, không tràn byte / vỡ pixel) ---
 inline uint8_t heat[32][16];
-inline void renderFireEffect() {
-  float clampedSpd = max(0.75f, min(1.55f, (float)speedFactor));
-  float cooling = 3.35f / clampedSpd;
-  for (int x = 0; x < 32; x++) for (int y = 0; y < 15; y++) {
-    heat[x][y] = (heat[x][y + 1] + heat[(x + 1) % 32][y + 1] + heat[(x - 1 + 32) % 32][y + 1]) / cooling;
-    int dec = random(0, max(2, (int)round(3.2f * speedFactor)));
-    heat[x][y] = (heat[x][y] > dec) ? (uint8_t)(heat[x][y] - dec) : 0;
+inline unsigned long lastFireStepMs = 0;
+inline float fireStepAccum = 0.0f;
+inline uint8_t lastFireDrawnHwBr = 255;
+
+inline void stepFireSimulation() {
+  // 1. Lan truyền & làm nguội nhiệt hướng lên trên (luôn chia 4 => không bao giờ vượt 255)
+  for (int y = 0; y < 15; y++) {
+    int minCool = (y < 6) ? 14 : 7;
+    int maxCool = (y < 6) ? 30 : 20;
+    for (int x = 0; x < 32; x++) {
+      int below = (int)heat[x][y + 1] * 2
+                + (int)heat[(x + 1) & 31][y + 1]
+                + (int)heat[(x + 31) & 31][y + 1];
+      int cooled = (below >> 2) - random(minCool, maxCool);
+      heat[x][y] = (cooled > 0) ? (uint8_t)cooled : 0;
+    }
   }
-  int spawnProb = (int)constrain(55.0f * min(1.5f, (float)speedFactor), 30.0f, 82.0f);
+
+  // 2. Tạo tàn lửa ở hàng đáy (y = 15) rồi làm mịn nhẹ theo chiều ngang
   for (int x = 0; x < 32; x++) {
-    if (random(0, 100) < spawnProb) heat[x][15] = random(170, 240);
-    else if (heat[x][15] > 18) heat[x][15] -= 18;
+    if (random(0, 100) < 58) {
+      int spark = (int)heat[x][15] + random(90, 175);
+      heat[x][15] = (spark > 248) ? 248 : (uint8_t)spark;
+    } else {
+      int decay = random(16, 36);
+      heat[x][15] = (heat[x][15] > decay) ? (uint8_t)(heat[x][15] - decay) : 40;
+    }
   }
-  for (int x = 0; x < 32; x++) for (int y = 0; y < 16; y++) {
-    uint8_t h = heat[x][y]; 
-    uint16_t c = 0;
-    if (h > 185) c = matrix.Color(255, 210, (h - 185) / 2);
-    else if (h > 85) c = matrix.Color(255, (h - 85) * 2, 0);
-    else if (h > 12) c = matrix.Color(h * 2, 0, 0);
-    matrix.drawPixel(x, y, c);
+  uint8_t baseRow[32];
+  for (int x = 0; x < 32; x++) {
+    baseRow[x] = (uint8_t)(((int)heat[x][15] * 2 + (int)heat[(x + 1) & 31][15] + (int)heat[(x + 31) & 31][15]) >> 2);
+  }
+  for (int x = 0; x < 32; x++) heat[x][15] = baseRow[x];
+}
+
+inline void renderFireEffect() {
+  unsigned long now = millis();
+  bool forceDraw = false;
+  if (lastFireStepMs == 0 || now - lastFireStepMs > 250UL) {
+    lastFireStepMs = now;
+    fireStepAccum = 1.0f;
+    forceDraw = true;
+  } else {
+    float dt = (float)(now - lastFireStepMs);
+    lastFireStepMs = now;
+    float spd = constrain((float)speedFactor, 0.1f, 2.0f);
+    // 100% = ~26 bước/giây (38ms/bước); 200% = ~52 bước/giây — tăng tốc nhịp cháy thay vì bóp hệ số làm nguội
+    fireStepAccum += (dt * spd) / 38.0f;
+    if (fireStepAccum > 2.0f) fireStepAccum = 2.0f;
+  }
+
+  bool stepped = false;
+  while (fireStepAccum >= 1.0f) {
+    stepFireSimulation();
+    fireStepAccum -= 1.0f;
+    stepped = true;
+  }
+
+  if (!stepped && !forceDraw && lastFireDrawnHwBr == fftLastHwBr) {
+    return;
+  }
+  lastFireDrawnHwBr = fftLastHwBr;
+
+  for (int x = 0; x < 32; x++) {
+    for (int y = 0; y < 16; y++) {
+      uint8_t h = heat[x][y];
+      uint16_t c = 0;
+      if (h > 195) {
+        uint8_t b = (uint8_t)(((int)(h - 195) * 105) / 60);
+        uint8_t g = (uint8_t)(215 + (((int)(h - 195) * 35) / 60));
+        c = matrix.Color(255, g, b);
+      } else if (h > 95) {
+        uint8_t g = (uint8_t)(((int)(h - 95) * 215) / 100);
+        c = matrix.Color(255, g, 0);
+      } else if (h > 16) {
+        uint8_t r = (uint8_t)(((int)(h - 16) * 255) / 79);
+        c = matrix.Color(r, 0, 0);
+      }
+      matrix.drawPixel(x, y, c);
+    }
   }
   showMatrixSafe();
 }
