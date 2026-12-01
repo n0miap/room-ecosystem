@@ -155,11 +155,13 @@ void onEspNowDataRecv(const uint8_t *mac_addr, const uint8_t *data, int data_len
       return;
     }
   }
-  if (data_len >= (int)sizeof(EspNowConfigPacket)) {
-    const EspNowConfigPacket* cfg = (const EspNowConfigPacket*)data;
-    if (cfg->magic == ESPNOW_CFG_MAGIC) {
+  if (data_len >= 12) {
+    uint32_t magic = 0;
+    memcpy(&magic, data, sizeof(magic));
+    if (magic == ESPNOW_CFG_MAGIC) {
       portENTER_CRITICAL(&fftRxMux);
-      memcpy(&pendingCfgPkt, cfg, sizeof(EspNowConfigPacket));
+      memset(&pendingCfgPkt, 0, sizeof(EspNowConfigPacket));
+      memcpy(&pendingCfgPkt, data, min(data_len, (int)sizeof(EspNowConfigPacket)));
       pendingCfgReady = true;
       portEXIT_CRITICAL(&fftRxMux);
     }
@@ -188,6 +190,9 @@ void processPendingEspNow() {
     if (cfgCopy.nightHour <= 23) bedlightNightHour = cfgCopy.nightHour;
     if (cfgCopy.curfewHour <= 23) bedlightCurfewHour = cfgCopy.curfewHour;
     if (cfgCopy.wakeHour <= 23) bedlightWakeHour = cfgCopy.wakeHour;
+    if (cfgCopy.nightMin <= 59) bedlightNightMin = cfgCopy.nightMin;
+    if (cfgCopy.curfewMin <= 59) bedlightCurfewMin = cfgCopy.curfewMin;
+    if (cfgCopy.wakeMin <= 59) bedlightWakeMin = cfgCopy.wakeMin;
   }
 
   // 2. Xử lý hàng đợi lệnh điều khiển từ Bedlight trên Core 1

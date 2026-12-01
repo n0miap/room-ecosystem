@@ -122,6 +122,9 @@ inline volatile unsigned long bedlightWxLastMs = 0;
 inline volatile uint8_t bedlightNightHour = 21;
 inline volatile uint8_t bedlightCurfewHour = 0;
 inline volatile uint8_t bedlightWakeHour = 6;
+inline volatile uint8_t bedlightNightMin = 0;
+inline volatile uint8_t bedlightCurfewMin = 0;
+inline volatile uint8_t bedlightWakeMin = 0;
 
 // --- BIẾN TRẠNG THÁI DÙNG CHUNG ---
 inline volatile bool isScreenOffByGesture = false; 
@@ -233,37 +236,42 @@ inline uint8_t calculateFadedHwBrightness(float br255f, uint8_t maxHwLimit) {
   return (uint8_t)constrain((int)roundf(gammaDuty), (int)minHw, (int)maxHwLimit);
 }
 
-inline bool isFftHourInRange(int h, uint8_t startH, uint8_t endH) {
-  if (h < 0 || h > 23) return false;
-  if (startH == endH) return false;
-  if (startH < endH) return (h >= startH && h < endH);
-  return (h >= startH || h < endH);
+inline bool isFftMinuteInRange(int m, int startM, int endM) {
+  if (m < 0 || m >= 1440) return false;
+  if (startM == endM) return false;
+  if (startM < endM) return (m >= startM && m < endM);
+  return (m >= startM || m < endM);
 }
 
 // Cập nhật độ sáng ma trận LED theo chế độ nguồn & thời gian (chỉ gọi từ Core 1)
 inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
   struct tm timeinfo;
   bool hasTime = getFastLocalTime(&timeinfo);
-  int hour = hasTime ? timeinfo.tm_hour : 12;
-  uint8_t nigH = bedlightNightHour;
-  uint8_t curH = bedlightCurfewHour;
-  uint8_t wakH = bedlightWakeHour;
+  int curMinOfDay = hasTime ? (timeinfo.tm_hour * 60 + timeinfo.tm_min) : -1;
+  int nigM = (int)bedlightNightHour * 60 + (int)bedlightNightMin;
+  int curM = (int)bedlightCurfewHour * 60 + (int)bedlightCurfewMin;
+  int wakM = (int)bedlightWakeHour * 60 + (int)bedlightWakeMin;
 
-  bool isCurfew = hasTime && isFftHourInRange(hour, curH, wakH);
-  bool isNight = hasTime && !isCurfew && isFftHourInRange(hour, nigH, curH);
-  uint8_t maxHw = FFT_MAX_HW_BRIGHTNESS_DAY;
+  bool isCurfew = hasTime && isFftMinuteInRange(curMinOfDay, curM, wakM);
+  bool isNight  = hasTime && !isCurfew && isFftMinuteInRange(curMinOfDay, nigM, curM);
 
-  // Tự động trở về AUTO_SYNC vào giờ thức dậy (mặc định 06:00) nếu chuyển sang giờ đó
-  static int lastHour = -1;
-  if (hasTime && hour != lastHour) {
-    if (lastHour >= 0 && hour == wakH && currentPowerMode != PWR_AUTO_SYNC) {
+  // Tự động trở về AUTO_SYNC vào đúng giờ:phút thức dậy (mặc định 06:00)
+  static int lastMinOfDay = -1;
+  if (hasTime && curMinOfDay != lastMinOfDay) {
+    if (lastMinOfDay >= 0 && curMinOfDay == wakM && currentPowerMode != PWR_AUTO_SYNC) {
       currentPowerMode = PWR_AUTO_SYNC;
       isScreenOffByGesture = false;
       markFftNvsDirty();
       fftTelemetryImmediate = true;
     }
-    lastHour = hour;
+    lastMinOfDay = curMinOfDay;
   }
+
+  bool hasBedlightLink = (lastBedlightPacketMs > 0 && (millis() - lastBedlightPacketMs < 10000));
+  bool isNightAuto = (currentPowerMode == PWR_AUTO_SYNC) &&
+                     ((hasBedlightLink && bedlightAutoTargetOn == 2) ||
+                      (!hasBedlightLink && isNight));
+  uint8_t maxHw = isNightAuto ? FFT_MAX_HW_BRIGHTNESS_NIGHT : FFT_MAX_HW_BRIGHTNESS_DAY;
 
   uint8_t targetBr255 = 0;
 
@@ -272,18 +280,20 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
   } else if (currentPowerMode == PWR_FORCE_ON) {
     targetBr255 = currentLogicBrightness;
   } else { // PWR_AUTO_SYNC
-    if (lastBedlightPacketMs > 0 && (millis() - lastBedlightPacketMs < 10000)) {
+    if (hasBedlightLink) {
       if (bedlightAutoTargetOn == 0) {
         targetBr255 = 0;
       } else {
         targetBr255 = (bedlightAutoBrightness255 > 0) ? bedlightAutoBrightness255 : currentLogicBrightness;
       }
     } else {
-      // Fallback khi Bedlight chưa bật hoặc mất kết nối
-      if (isCurfew) {
+      // Fallback khi Bedlight chưa bật hoặc mất kết nối (khi chưa có NTP cũng sáng dịu an toàn thay vì ép 12h)
+      if (!hasTime) {
+        targetBr255 = min((uint8_t)160, (uint8_t)currentLogicBrightness);
+      } else if (isCurfew) {
         targetBr255 = 0;
       } else if (isNight) {
-        targetBr255 = 60; // Sáng ngủ dịu mắt (~hwBr 8)
+        targetBr255 = 160; // ~hwBr 8 dưới giới hạn FFT_MAX_HW_BRIGHTNESS_NIGHT (18)
       } else {
         targetBr255 = currentLogicBrightness;
       }
@@ -294,18 +304,18 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
     return calculateHwBrightness(targetBr255, maxHw);
   }
 
-  // Fade mượt trực tiếp trong không gian cảm nhận CIE 1931 L* (giống đèn chính Bedlight)
+  // Fade mượt trực tiếp trong không gian cảm nhận CIE 1931 L* + fade mượt cap maxHw (80 <-> 18)
   unsigned long nowMs = millis();
   if (fftLastFadeTimeMs == 0) fftLastFadeTimeMs = nowMs;
   float dtSec = constrain((float)(nowMs - fftLastFadeTimeMs) / 1000.0f, 0.004f, 0.060f);
   fftLastFadeTimeMs = nowMs;
+  float alpha = 1.0f - expf(-dtSec / 0.16f);
 
   float targetF = (float)targetBr255;
   float diff = targetF - fftFadePerceptualBr;
   if (fabsf(diff) <= 0.35f) {
     fftFadePerceptualBr = targetF;
   } else {
-    float alpha = 1.0f - expf(-dtSec / 0.16f);
     float step = diff * alpha;
     float minStep = 35.0f * dtSec;
     if (fabsf(step) < minStep) step = copysignf(minStep, diff);
@@ -316,7 +326,17 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
     }
   }
 
-  uint8_t hwBr = calculateFadedHwBrightness(fftFadePerceptualBr, maxHw);
+  static float fftFadeMaxHw = (float)FFT_MAX_HW_BRIGHTNESS_DAY;
+  float targetMaxHwF = (float)maxHw;
+  float diffHw = targetMaxHwF - fftFadeMaxHw;
+  if (fabsf(diffHw) <= 0.15f) {
+    fftFadeMaxHw = targetMaxHwF;
+  } else {
+    fftFadeMaxHw += diffHw * alpha;
+  }
+  uint8_t curMaxHw = (uint8_t)constrain((int)roundf(fftFadeMaxHw), 1, FFT_MAX_HW_BRIGHTNESS_DAY);
+
+  uint8_t hwBr = calculateFadedHwBrightness(fftFadePerceptualBr, curMaxHw);
   fftLastHwBr = hwBr;
   // Giữ buffer của matrix ở mức full 8-bit; việc bù Gamma 2.2 + độ sáng CIE L* + Power Limiter được thực hiện đồng bộ trong showMatrixSafe()
   matrix.setBrightness(255);
@@ -374,9 +394,12 @@ inline bool isNightClockModeActive() {
   }
   struct tm timeinfo;
   if (getFastLocalTime(&timeinfo)) {
-    int h = timeinfo.tm_hour;
-    if (isFftHourInRange(h, bedlightCurfewHour, bedlightWakeHour)) return false;
-    return isFftHourInRange(h, bedlightNightHour, bedlightCurfewHour);
+    int m = timeinfo.tm_hour * 60 + timeinfo.tm_min;
+    int nigM = (int)bedlightNightHour * 60 + (int)bedlightNightMin;
+    int curM = (int)bedlightCurfewHour * 60 + (int)bedlightCurfewMin;
+    int wakM = (int)bedlightWakeHour * 60 + (int)bedlightWakeMin;
+    if (isFftMinuteInRange(m, curM, wakM)) return false;
+    return isFftMinuteInRange(m, nigM, curM);
   }
   return false;
 }
