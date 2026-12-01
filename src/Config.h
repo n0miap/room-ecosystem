@@ -92,6 +92,9 @@ inline const char* pass = "apua2007";
 // =============================================================================
 #define DEFAULT_RADAR_MAX_DIST_CM   250 // Khoảng cách tối đa tính là có người (cm)
 #define DEFAULT_RADAR_OFF_DELAY_SEC 30  // Thời gian countdown không thấy người liên tục trước khi tắt (giây)
+#define RADAR_HYSTERESIS_CM         20     // Vùng trễ khoảng cách chống chập chờn ở mép ngưỡng
+#define RADAR_GLITCH_DROP_MS        2000UL // Mất tín hiệu liên tục 2s mới tính là rời vùng
+#define FALLBACK_NO_NTP_BR          80     // Độ sáng dự phòng khi chưa đồng bộ giờ NTP (~31%)
 #define DEFAULT_NIGHT_MODE_BR       25  // Độ sáng đèn ngủ dịu ban đêm (thang 0..255, ~10%)
 #define DEFAULT_GIO_BAT_DEN_TOI     17  // 17h: Chiều tối (bật sáng MAX)
 #define DEFAULT_GIO_BAT_DEN_NGU     21  // 21h: Ban đêm (bật sáng dịu)
@@ -106,6 +109,10 @@ struct SystemSettings {
   uint8_t  nightHour        = DEFAULT_GIO_BAT_DEN_NGU;     // 0 .. 23h
   uint8_t  curfewHour       = DEFAULT_GIO_TAT_HET;         // 0 .. 23h
   uint8_t  wakeHour         = DEFAULT_GIO_THUC_DAY;        // 0 .. 23h
+  uint8_t  eveningMin       = 0;                           // 0 .. 59 phút
+  uint8_t  nightMin         = 0;                           // 0 .. 59 phút
+  uint8_t  curfewMin        = 0;                           // 0 .. 59 phút
+  uint8_t  wakeMin          = 0;                           // 0 .. 59 phút
   uint8_t  lcdBrightActive  = LCD_BRIGHT_ACTIVE;           // 0 .. 255
   uint8_t  lcdBrightDimmed  = LCD_BRIGHT_DIMMED;           // 0 .. 255
   uint16_t lcdDimTimeoutSec = (LCD_DIM_TIMEOUT_MS / 1000UL); // 0 .. 3600 giây (0 = tắt tự mờ)

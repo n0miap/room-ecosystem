@@ -531,11 +531,16 @@ inline void processPendingFirebaseCommands() {
         if (!doc["nigHour"].isNull())   settings.nightHour        = (uint8_t)constrain(fbJsonInt(doc["nigHour"], 21), 0, 23);
         if (!doc["curHour"].isNull())   settings.curfewHour       = (uint8_t)constrain(fbJsonInt(doc["curHour"], 0), 0, 23);
         if (!doc["wakHour"].isNull())   settings.wakeHour         = (uint8_t)constrain(fbJsonInt(doc["wakHour"], 6), 0, 23);
+        if (!doc["eveMin"].isNull())    settings.eveningMin       = (uint8_t)constrain(fbJsonInt(doc["eveMin"], 0), 0, 59);
+        if (!doc["nigMin"].isNull())    settings.nightMin         = (uint8_t)constrain(fbJsonInt(doc["nigMin"], 0), 0, 59);
+        if (!doc["curMin"].isNull())    settings.curfewMin        = (uint8_t)constrain(fbJsonInt(doc["curMin"], 0), 0, 59);
+        if (!doc["wakMin"].isNull())    settings.wakeMin          = (uint8_t)constrain(fbJsonInt(doc["wakMin"], 0), 0, 59);
         if (!doc["lcdBrAct"].isNull())  settings.lcdBrightActive  = (uint8_t)constrain(fbJsonInt(doc["lcdBrAct"], 220), 0, 255);
         if (!doc["lcdBrDim"].isNull())  settings.lcdBrightDimmed  = (uint8_t)constrain(fbJsonInt(doc["lcdBrDim"], 15), 0, 255);
         if (!doc["lcdDimSec"].isNull()) settings.lcdDimTimeoutSec = (uint16_t)constrain(fbJsonInt(doc["lcdDimSec"], 25), 0, 3600);
       }
       saveSettingsToNVS();
+      sendFftConfigSyncPacket(true);
       if (!screenBlanked) {
         setBacklight(screenDimmed ? settings.lcdBrightDimmed : settings.lcdBrightActive);
       }

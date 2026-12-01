@@ -35,6 +35,8 @@ inline bool manualFanOverride = false;
 
 inline bool systemActive = false;
 inline bool manualSleep = false;
+inline bool fftManualSleep = false;
+inline bool curfewExecuted = false;
 inline bool manualOverride = false;
 inline bool voiceReady = false;
 inline bool wifiConnected = false;
@@ -51,7 +53,8 @@ inline int radarCountdownSec = -1;
 inline bool fftAutoActive = false;       // Trạng thái bật/tắt tự động thực tế của bảng LED FFT theo HLK
 inline bool autoModeEnabled = true;      // Công tắc Bật/Tắt Tự động riêng cho Đèn ngủ & Quạt
 inline bool fftAutoEnabled = true;       // Công tắc Bật/Tắt Tự động riêng cho Bảng LED Matrix FFT
-#define FFT_NIGHT_LOGIC_BR 60            // Mức sáng logic chế độ ngủ đêm cho FFT (~hwBr 8/255, dịu mắt rõ chữ)
+#define FFT_NIGHT_LOGIC_BR 60            // Mức sáng logic chế độ ngủ đêm thủ công cho FFT (PWR_FORCE_ON, maxHw=80)
+#define FFT_NIGHT_AUTO_BR  160           // Mức sáng logic chế độ ngủ đêm Auto cho FFT (~hwBr 8/255 trong cap FFT_MAX_HW_BRIGHTNESS_NIGHT=18)
 
 // Thời tiết + Mutex đa nhân
 inline WeatherInfo weather;
@@ -138,6 +141,10 @@ inline void loadSettingsFromNVS() {
   settings.nightHour        = (uint8_t)constrain((int)prefs.getUChar("nigHour", DEFAULT_GIO_BAT_DEN_NGU), 0, 23);
   settings.curfewHour       = (uint8_t)constrain((int)prefs.getUChar("curHour", DEFAULT_GIO_TAT_HET), 0, 23);
   settings.wakeHour         = (uint8_t)constrain((int)prefs.getUChar("wakHour", DEFAULT_GIO_THUC_DAY), 0, 23);
+  settings.eveningMin       = (uint8_t)constrain((int)prefs.getUChar("eveMin", 0), 0, 59);
+  settings.nightMin         = (uint8_t)constrain((int)prefs.getUChar("nigMin", 0), 0, 59);
+  settings.curfewMin        = (uint8_t)constrain((int)prefs.getUChar("curMin", 0), 0, 59);
+  settings.wakeMin          = (uint8_t)constrain((int)prefs.getUChar("wakMin", 0), 0, 59);
   settings.lcdBrightActive  = prefs.getUChar("lcdBrAct", LCD_BRIGHT_ACTIVE);
   settings.lcdBrightDimmed  = prefs.getUChar("lcdBrDim", LCD_BRIGHT_DIMMED);
   settings.lcdDimTimeoutSec = (uint16_t)constrain((int)prefs.getUShort("lcdDimS", (LCD_DIM_TIMEOUT_MS / 1000UL)), 0, 3600);
@@ -156,10 +163,13 @@ inline void loadSettingsFromNVS() {
   loadIrCodesFromPrefsSafely();
   prefs.end();
 
-  Serial.printf("[NVS] Da tai cau hinh: MaxDist=%ucm, OffDelay=%us, NightBr=%u, AutoDen=%d, AutoFFT=%d, Toi=%uh, Dem=%uh, Tat=%uh, Day=%uh\n",
+  Serial.printf("[NVS] Da tai cau hinh: MaxDist=%ucm, OffDelay=%us, NightBr=%u, AutoDen=%d, AutoFFT=%d, Toi=%02u:%02u, Dem=%02u:%02u, Tat=%02u:%02u, Day=%02u:%02u\n",
                 settings.radarMaxDistCm, settings.radarOffDelaySec, settings.nightModeBr,
                 autoModeEnabled ? 1 : 0, fftAutoEnabled ? 1 : 0,
-                settings.eveningHour, settings.nightHour, settings.curfewHour, settings.wakeHour);
+                settings.eveningHour, settings.eveningMin,
+                settings.nightHour, settings.nightMin,
+                settings.curfewHour, settings.curfewMin,
+                settings.wakeHour, settings.wakeMin);
 }
 
 inline void saveAutoModeToNVS() {
@@ -178,6 +188,10 @@ inline void saveSettingsToNVS() {
   prefs.putUChar("nigHour", settings.nightHour);
   prefs.putUChar("curHour", settings.curfewHour);
   prefs.putUChar("wakHour", settings.wakeHour);
+  prefs.putUChar("eveMin", settings.eveningMin);
+  prefs.putUChar("nigMin", settings.nightMin);
+  prefs.putUChar("curMin", settings.curfewMin);
+  prefs.putUChar("wakMin", settings.wakeMin);
   prefs.putUChar("lcdBrAct", settings.lcdBrightActive);
   prefs.putUChar("lcdBrDim", settings.lcdBrightDimmed);
   prefs.putUShort("lcdDimS", settings.lcdDimTimeoutSec);
@@ -219,6 +233,12 @@ inline void resetSettingsToDefault() {
   settings = SystemSettings();
 }
 
+inline void stepScheduleTime15m(uint8_t& hour, uint8_t& min) {
+  int total = ((int)hour * 60 + (int)min + 15) % 1440;
+  hour = (uint8_t)(total / 60);
+  min  = (uint8_t)(total % 60);
+}
+
 inline void adjustSettingRow(int row, int dir) {
   switch (row) {
     case 0:
@@ -232,16 +252,16 @@ inline void adjustSettingRow(int row, int dir) {
       break;
     case 3:
       if (dir < 0) {
-        settings.eveningHour = (settings.eveningHour + 1) % 24;
+        stepScheduleTime15m(settings.eveningHour, settings.eveningMin);
       } else {
-        settings.nightHour = (settings.nightHour + 1) % 24;
+        stepScheduleTime15m(settings.nightHour, settings.nightMin);
       }
       break;
     case 4:
       if (dir < 0) {
-        settings.curfewHour = (settings.curfewHour + 1) % 24;
+        stepScheduleTime15m(settings.curfewHour, settings.curfewMin);
       } else {
-        settings.wakeHour = (settings.wakeHour + 1) % 24;
+        stepScheduleTime15m(settings.wakeHour, settings.wakeMin);
       }
       break;
   }
@@ -341,6 +361,7 @@ inline void setFan(bool on, bool isManual = false, bool wakeLcd = true) {
 
   if (isManual) {
     manualFanOverride = on;
+    if (on) manualSleep = false;
     Serial.printf("[MANUAL] Quat: %s\n", on ? "BAT" : "TAT");
   } else {
     Serial.printf("[AUTO] Quat: %s\n", on ? "BAT" : "TAT");
@@ -486,36 +507,72 @@ inline int getHour() {
   return timeinfo.tm_hour;
 }
 
-inline bool isHourInRange(int h, uint8_t startH, uint8_t endH) {
-  if (h < 0 || h > 23) return false;
-  if (startH == endH) return false;
-  if (startH < endH) return (h >= startH && h < endH);
-  return (h >= startH || h < endH);
+inline int getMinuteOfDay() {
+  struct tm timeinfo;
+  if (!fetchCurrentTime(&timeinfo)) return -1;
+  return timeinfo.tm_hour * 60 + timeinfo.tm_min;
 }
 
-inline bool isDeepSleepTime(int h = -2) {
-  if (h == -2) h = getHour();
-  return isHourInRange(h, settings.curfewHour, settings.wakeHour);
+inline int toMinuteOfDay(uint8_t h, uint8_t m) {
+  return (int)h * 60 + (int)m;
 }
 
-inline bool isNightTime(int h = -2) {
-  if (h == -2) h = getHour();
-  if (h < 0) return false;
-  return !isDeepSleepTime(h) && isHourInRange(h, settings.nightHour, settings.curfewHour);
+inline bool isMinuteInRange(int curM, int startM, int endM) {
+  if (curM < 0 || curM >= 1440) return false;
+  if (startM == endM) return false;
+  if (startM < endM) return (curM >= startM && curM < endM);
+  return (curM >= startM || curM < endM);
 }
 
-inline bool isEveningTime(int h = -2) {
-  if (h == -2) h = getHour();
-  if (h < 0) return false;
-  return !isDeepSleepTime(h) && !isNightTime(h) && isHourInRange(h, settings.eveningHour, settings.nightHour);
+inline bool isDeepSleepTime(int curMinOfDay = -2) {
+  if (curMinOfDay == -2) curMinOfDay = getMinuteOfDay();
+  return isMinuteInRange(curMinOfDay,
+                         toMinuteOfDay(settings.curfewHour, settings.curfewMin),
+                         toMinuteOfDay(settings.wakeHour, settings.wakeMin));
 }
 
-inline const char* getActiveModeName(int h = -2) {
-  if (h == -2) h = getHour();
-  if (h < 0) return "Chưa có giờ NTP";
-  if (isEveningTime(h)) return "Chiều tối: Sáng MAX";
-  if (isNightTime(h))   return "Ban đêm: Sáng dịu";
-  if (isDeepSleepTime(h)) return "Ngủ sâu: Khóa Radar";
+inline bool isNightTime(int curMinOfDay = -2) {
+  if (curMinOfDay == -2) curMinOfDay = getMinuteOfDay();
+  if (curMinOfDay < 0) return false;
+  return !isDeepSleepTime(curMinOfDay) &&
+         isMinuteInRange(curMinOfDay,
+                         toMinuteOfDay(settings.nightHour, settings.nightMin),
+                         toMinuteOfDay(settings.curfewHour, settings.curfewMin));
+}
+
+inline bool isEveningTime(int curMinOfDay = -2) {
+  if (curMinOfDay == -2) curMinOfDay = getMinuteOfDay();
+  if (curMinOfDay < 0) return false;
+  return !isDeepSleepTime(curMinOfDay) &&
+         !isNightTime(curMinOfDay) &&
+         isMinuteInRange(curMinOfDay,
+                         toMinuteOfDay(settings.eveningHour, settings.eveningMin),
+                         toMinuteOfDay(settings.nightHour, settings.nightMin));
+}
+
+enum TimePeriod : uint8_t {
+  PERIOD_UNKNOWN    = 0,
+  PERIOD_DAY        = 1,
+  PERIOD_EVENING    = 2,
+  PERIOD_NIGHT      = 3,
+  PERIOD_DEEP_SLEEP = 4
+};
+
+inline TimePeriod getTimePeriod(int curMinOfDay = -2) {
+  if (curMinOfDay == -2) curMinOfDay = getMinuteOfDay();
+  if (curMinOfDay < 0) return PERIOD_UNKNOWN;
+  if (isDeepSleepTime(curMinOfDay)) return PERIOD_DEEP_SLEEP;
+  if (isNightTime(curMinOfDay))     return PERIOD_NIGHT;
+  if (isEveningTime(curMinOfDay))   return PERIOD_EVENING;
+  return PERIOD_DAY;
+}
+
+inline const char* getActiveModeName(int curMinOfDay = -2) {
+  if (curMinOfDay == -2) curMinOfDay = getMinuteOfDay();
+  if (curMinOfDay < 0) return "Chưa có giờ NTP (Dự phòng)";
+  if (isEveningTime(curMinOfDay)) return "Chiều tối: Sáng MAX";
+  if (isNightTime(curMinOfDay))   return "Ban đêm: Sáng dịu";
+  if (isDeepSleepTime(curMinOfDay)) return "Ngủ sâu: Khóa Radar";
   return "Ban ngày: Tắt";
 }
 
@@ -616,14 +673,16 @@ inline void updateLightFade() {
 inline void sendFftCommand(uint8_t cmdType, int8_t param = 0);
 
 inline void turnOnLightOnly(bool isManual = false) {
-  int h = getHour();
+  int m = getMinuteOfDay();
   int targetLight = 0;
 
-  if (isNightTime(h)) {
+  if (m < 0) {
+    targetLight = isManual ? MAX_BRIGHTNESS : max((int)settings.nightModeBr, (int)FALLBACK_NO_NTP_BR);
+  } else if (isNightTime(m)) {
     targetLight = settings.nightModeBr;
-  } else if (isEveningTime(h)) {
+  } else if (isEveningTime(m)) {
     targetLight = MAX_BRIGHTNESS;
-  } else if (isDeepSleepTime(h)) {
+  } else if (isDeepSleepTime(m)) {
     if (isManual) targetLight = settings.nightModeBr;
     else return;
   } else {
@@ -636,8 +695,8 @@ inline void turnOnLightOnly(bool isManual = false) {
 }
 
 inline void systemTurnON(bool isManual = false) {
-  int h = getHour();
-  if (!isManual && isDeepSleepTime(h)) return;
+  int m = getMinuteOfDay();
+  if (!isManual && isDeepSleepTime(m)) return;
 
   turnOnLightOnly(isManual);
   setFan(true, isManual);
@@ -658,7 +717,8 @@ inline void systemTurnOFF(bool isManual = false, bool wakeLcd = true) {
     manualFanOverride = false;
     if (radarOccupied) {
       manualSleep = true;
-      Serial.println("[MANUAL] Tat he thong khi con nguoi (ManualSleep = TRUE)");
+      fftManualSleep = true;
+      Serial.println("[MANUAL] Tat he thong khi con nguoi (ManualSleep + FftManualSleep = TRUE)");
     }
     sendFftCommand(CMD_SYNC_HEARTBEAT);
   }
@@ -685,6 +745,9 @@ inline void sendFftConfigSyncPacket(bool force = false) {
   cfg.nightHour = settings.nightHour;
   cfg.curfewHour = settings.curfewHour;
   cfg.wakeHour = settings.wakeHour;
+  cfg.nightMin = settings.nightMin;
+  cfg.curfewMin = settings.curfewMin;
+  cfg.wakeMin = settings.wakeMin;
 
   const uint8_t* targetMac = fftPeerAdded ? fftMac : ESPNOW_BROADCAST_MAC;
   esp_now_send(targetMac, (const uint8_t*)&cfg, sizeof(cfg));
@@ -696,22 +759,22 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param) {
   cmd.cmdType = cmdType;
   cmd.powerMode = fftPowerMode;
 
-  int h = getHour();
+  int m = getMinuteOfDay();
 
   // 1. Sau giờ tắt tới sáng (Curfew / Giới nghiêm): TẮT LUÔN tới sáng mới bật lại
-  bool isCurfew = isDeepSleepTime(h); // Trả về false nếu h < 0 (chưa đồng bộ NTP)
+  bool isCurfew = isDeepSleepTime(m); // Trả về false nếu m < 0 (chưa đồng bộ NTP)
 
   // 2. Từ đêm tới giờ tắt: CHẾ ĐỘ ĐÊM (ánh sáng ngủ dịu mắt)
-  bool isNight = isNightTime(h);
+  bool isNight = isNightTime(m);
 
-  // 3. Trạng thái BẬT/TẮT tự động đồng bộ y chang Quạt theo HLK & giờ giấc
-  if (isCurfew || !fftAutoActive || manualSleep) {
+  // 3. Trạng thái BẬT/TẮT tự động đồng bộ theo HLK & giờ giấc (tách riêng fftManualSleep khỏi đèn ngủ)
+  if (isCurfew || !fftAutoActive || fftManualSleep) {
     cmd.autoTargetOn = 0;
     cmd.autoBrightness255 = 0;
   } else if (isNight) {
-    // Từ đêm tới giờ tắt: chế độ Đồng hồ đêm tối giản (autoTargetOn=2) + ánh sáng ngủ
+    // Từ đêm tới giờ tắt: chế độ Đồng hồ đêm tối giản (autoTargetOn=2) + ánh sáng ngủ trong giới hạn đêm
     cmd.autoTargetOn = 2;
-    cmd.autoBrightness255 = FFT_NIGHT_LOGIC_BR;
+    cmd.autoBrightness255 = FFT_NIGHT_AUTO_BR;
   } else {
     // Ban ngày & chiều tối: mở liên tục theo HLK (giống Quạt)
     cmd.autoTargetOn = 1;
@@ -778,8 +841,8 @@ inline void setAutoModeEnabled(bool enabled) {
     manualSleep = false;
     radarAbsentStartMs = 0;
     radarCountdownSec = -1;
-    int h = getHour();
-    bool curDeepSleep = isDeepSleepTime(h);
+    int m = getMinuteOfDay();
+    bool curDeepSleep = isDeepSleepTime(m);
     if (radarOccupied && !curDeepSleep && !systemActive) {
       systemTurnON(false);
     }
@@ -803,10 +866,10 @@ inline void setFftAutoEnabled(bool enabled) {
   saveAutoModeToNVS();
 
   if (enabled) {
-    manualSleep = false;
+    fftManualSleep = false;
     fftPowerMode = PWR_AUTO_SYNC;
-    int h = getHour();
-    bool curDeepSleep = isDeepSleepTime(h);
+    int m = getMinuteOfDay();
+    bool curDeepSleep = isDeepSleepTime(m);
     fftAutoActive = (radarOccupied && !curDeepSleep);
     lastFftTelemetry.powerMode = PWR_AUTO_SYNC;
     sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
@@ -892,12 +955,11 @@ inline void executeAction(uint8_t actionId) {
 
     case ACT_ID_OFF_ALL:
       systemTurnOFF(true);
-      fftAutoEnabled = false;
-      fftAutoActive = false;
-      fftPowerMode = PWR_OFF;
-      lastFftTelemetry.powerMode = PWR_OFF;
-      saveAutoModeToNVS();
-      sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
+      if (!fftAutoEnabled) {
+        fftPowerMode = PWR_OFF;
+        lastFftTelemetry.powerMode = PWR_OFF;
+        sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
+      }
       break;
 
     case ACT_ID_OPEN_GIF:
@@ -1052,26 +1114,48 @@ inline void executeAction(uint8_t actionId) {
 inline void pollRadarUART() {
   static uint8_t rxBuf[64];
   static uint8_t idx = 0;
+  static uint16_t expectedLen = 0;
+  static unsigned long radarDropStartMs = 0;
 
   while (radarSerial.available()) {
     uint8_t b = radarSerial.read();
 
     if (idx == 0) {
-      if (b == 0xF4) rxBuf[idx++] = b;
+      if (b == 0xF4) { rxBuf[idx++] = b; expectedLen = 0; }
     } else if (idx == 1) {
       if (b == 0xF3) rxBuf[idx++] = b;
-      else idx = (b == 0xF4) ? 1 : 0;
+      else { idx = (b == 0xF4) ? 1 : 0; expectedLen = 0; }
     } else if (idx == 2) {
       if (b == 0xF2) rxBuf[idx++] = b;
-      else idx = (b == 0xF4) ? 1 : 0;
+      else { idx = (b == 0xF4) ? 1 : 0; expectedLen = 0; }
     } else if (idx == 3) {
       if (b == 0xF1) rxBuf[idx++] = b;
-      else idx = (b == 0xF4) ? 1 : 0;
+      else { idx = (b == 0xF4) ? 1 : 0; expectedLen = 0; }
     } else {
-      rxBuf[idx++] = b;
-      if (idx >= 23) {
-        if (rxBuf[7] == 0xAA && rxBuf[17] == 0x55 &&
-            rxBuf[19] == 0xF8 && rxBuf[20] == 0xF7 && rxBuf[21] == 0xF6 && rxBuf[22] == 0xF5) {
+      if (idx < sizeof(rxBuf)) {
+        rxBuf[idx++] = b;
+      } else {
+        idx = 0;
+        expectedLen = 0;
+        continue;
+      }
+
+      if (idx == 6) {
+        uint16_t payloadLen = (uint16_t)rxBuf[4] | ((uint16_t)rxBuf[5] << 8);
+        if (payloadLen >= 13 && payloadLen <= 54) {
+          expectedLen = (uint16_t)(10 + payloadLen); // 4 header + 2 len + payload + 4 tail
+        } else {
+          idx = 0;
+          expectedLen = 0;
+        }
+      } else if (expectedLen >= 23 && idx >= expectedLen) {
+        if ((rxBuf[6] == 0x01 || rxBuf[6] == 0x02) &&
+            rxBuf[7] == 0xAA &&
+            rxBuf[expectedLen - 6] == 0x55 &&
+            rxBuf[expectedLen - 4] == 0xF8 &&
+            rxBuf[expectedLen - 3] == 0xF7 &&
+            rxBuf[expectedLen - 2] == 0xF6 &&
+            rxBuf[expectedLen - 1] == 0xF5) {
           uint8_t state = rxBuf[8] & 0x03;
           uint16_t moveDist   = rxBuf[9]  | (rxBuf[10] << 8);
           uint16_t statDist   = rxBuf[12] | (rxBuf[13] << 8);
@@ -1088,27 +1172,47 @@ inline void pollRadarUART() {
           lastRadarFrameMs = millis();
         }
         idx = 0;
+        expectedLen = 0;
       }
     }
   }
 
   unsigned long now = millis();
+  bool rawOccupied = false;
   if (lastRadarFrameMs > 0 && (now - lastRadarFrameMs < 3000)) {
-    radarOccupied = (radarTargetType != 0) &&
-                    (radarLiveDistCm > 0) &&
-                    (radarLiveDistCm <= settings.radarMaxDistCm);
+    uint16_t offThresh = (settings.radarMaxDistCm > 0)
+                         ? (uint16_t)min(1000, (int)settings.radarMaxDistCm + RADAR_HYSTERESIS_CM)
+                         : 0;
+    uint16_t activeThresh = radarOccupied ? offThresh : settings.radarMaxDistCm;
+    rawOccupied = (radarTargetType != 0) &&
+                  (radarLiveDistCm > 0) &&
+                  (radarLiveDistCm <= activeThresh);
   } else {
-    radarOccupied = (digitalRead(HLK_OUT_PIN) == HIGH);
-    radarLiveDistCm = radarOccupied ? settings.radarMaxDistCm : 0;
+    rawOccupied = (settings.radarMaxDistCm > 0) && (digitalRead(HLK_OUT_PIN) == HIGH);
+    radarLiveDistCm = rawOccupied ? settings.radarMaxDistCm : 0;
+  }
+
+  if (rawOccupied) {
+    radarOccupied = true;
+    radarDropStartMs = 0;
+  } else if (radarOccupied) {
+    if (radarDropStartMs == 0) {
+      radarDropStartMs = now;
+    } else if (now - radarDropStartMs >= RADAR_GLITCH_DROP_MS) {
+      radarOccupied = false;
+      radarDropStartMs = 0;
+    }
+  } else {
+    radarDropStartMs = 0;
   }
 }
 
-inline void processRadarPresenceAndCountdown(int currentHour) {
+inline void processRadarPresenceAndCountdown(int curMinOfDay) {
   pollRadarUART();
   unsigned long now = millis();
-  bool curDeepSleep = isDeepSleepTime(currentHour);
+  bool curDeepSleep = isDeepSleepTime(curMinOfDay);
 
-  // Nếu đang trong giờ ngủ sâu (curfew -> wakeHour): khóa tự động FFT nếu đang bật
+  // Nếu đang trong giờ ngủ sâu (curfew -> wake): khóa tự động FFT nếu đang bật
   if (curDeepSleep && fftAutoEnabled && fftAutoActive) {
     fftAutoActive = false;
     sendFftCommand(CMD_SYNC_HEARTBEAT);
@@ -1123,46 +1227,62 @@ inline void processRadarPresenceAndCountdown(int currentHour) {
                     radarLiveDistCm, settings.radarMaxDistCm);
       if (!curDeepSleep) {
         wakeScreen();
-        if (autoModeEnabled && !systemActive && !manualSleep) {
-          systemTurnON(false);
+        if (autoModeEnabled && !manualSleep) {
+          if (targetBrightness == 0 && !manualOverride) {
+            turnOnLightOnly(false);
+          }
+          if (!fanState && !manualFanOverride) {
+            setFan(true, false);
+          }
         }
       }
     }
 
-    // Bảng LED FFT đi theo công tắc riêng fftAutoEnabled
-    if (fftAutoEnabled && !curDeepSleep && !manualSleep && !fftAutoActive) {
+    // Bảng LED FFT đi theo công tắc riêng fftAutoEnabled & fftManualSleep
+    if (fftAutoEnabled && !curDeepSleep && !fftManualSleep && !fftAutoActive) {
       fftAutoActive = true;
       sendFftCommand(CMD_SYNC_HEARTBEAT);
     }
   } else {
-    bool bedNeedsOff = autoModeEnabled && (systemActive || manualSleep);
-    bool fftNeedsOff = fftAutoEnabled && fftAutoActive;
+    bool lampNeedsAutoOff = autoModeEnabled && (targetBrightness > 0) && !manualOverride;
+    bool fanNeedsAutoOff  = autoModeEnabled && fanState && !manualFanOverride;
+    bool bedNeedsOff      = lampNeedsAutoOff || fanNeedsAutoOff;
+    bool fftNeedsOff      = fftAutoEnabled && fftAutoActive;
+    bool sleepNeedsReset  = manualSleep || fftManualSleep;
 
-    // CHỈ đếm ngược khi có thiết bị đang bật tự động!
-    if (bedNeedsOff || fftNeedsOff) {
+    // Đếm ngược khi có thiết bị tự động đang bật HOẶC cần xóa khóa manualSleep khi rời phòng
+    if (bedNeedsOff || fftNeedsOff || sleepNeedsReset) {
       if (radarAbsentStartMs == 0) {
         radarAbsentStartMs = now;
-        Serial.printf("[RADAR] Ngoai vung (%u cm) -> Bat dau dem nguoc %u giay...\n",
-                      radarLiveDistCm, settings.radarOffDelaySec);
+        if (bedNeedsOff || fftNeedsOff) {
+          Serial.printf("[RADAR] Ngoai vung (%u cm) -> Bat dau dem nguoc %u giay...\n",
+                        radarLiveDistCm, settings.radarOffDelaySec);
+        }
       }
 
       unsigned long elapsedSec = (now - radarAbsentStartMs) / 1000UL;
       if (elapsedSec >= settings.radarOffDelaySec) {
-        Serial.println("[RADAR] Het thoi gian countdown -> Tu dong TAT!");
-        if (bedNeedsOff) {
+        if (bedNeedsOff || fftNeedsOff) {
+          Serial.println("[RADAR] Het thoi gian countdown -> Tu dong TAT!");
+        }
+        if (lampNeedsAutoOff && fanNeedsAutoOff) {
           systemTurnOFF(false, false);
-          manualSleep = false;
-          manualOverride = false;
-          manualFanOverride = false;
+        } else {
+          if (lampNeedsAutoOff) setTargetBrightness(0, false, false);
+          if (fanNeedsAutoOff)  setFan(false, false, false);
         }
         if (fftNeedsOff) {
           fftAutoActive = false;
           sendFftCommand(CMD_SYNC_HEARTBEAT);
         }
+        manualSleep = false;
+        fftManualSleep = false;
         radarAbsentStartMs = 0;
         radarCountdownSec = -1;
       } else {
-        radarCountdownSec = (int)settings.radarOffDelaySec - (int)elapsedSec;
+        radarCountdownSec = (bedNeedsOff || fftNeedsOff)
+                            ? ((int)settings.radarOffDelaySec - (int)elapsedSec)
+                            : -1;
       }
     } else {
       // Phòng đang trống và mọi thứ tự động đã tắt -> Đứng yên, KHÔNG chạy countdown!
@@ -1172,6 +1292,80 @@ inline void processRadarPresenceAndCountdown(int currentHour) {
   }
 
   lastRadarOccupied = radarOccupied;
+}
+
+inline void processScheduleTransitions(int curMinOfDay) {
+  static TimePeriod lastPeriod = PERIOD_UNKNOWN;
+  TimePeriod curPeriod = getTimePeriod(curMinOfDay);
+  if (curPeriod == PERIOD_UNKNOWN) return;
+  if (curPeriod == lastPeriod) return;
+
+  TimePeriod prevPeriod = lastPeriod;
+  lastPeriod = curPeriod;
+
+  if (curPeriod == PERIOD_DEEP_SLEEP) {
+    if (autoModeEnabled && (systemActive || targetBrightness > 0 || fanState)) {
+      systemTurnOFF(false, false);
+      manualOverride = false;
+      manualFanOverride = false;
+    }
+    if (fftAutoEnabled) {
+      fftAutoActive = false;
+      sendFftCommand(CMD_SYNC_HEARTBEAT);
+    }
+    curfewExecuted = true;
+    Serial.println("[SCHEDULE] Buoc vao khung Ngu sau / Gioi nghiem -> Tat tu dong!");
+    return;
+  }
+
+  curfewExecuted = false;
+
+  // Rời khung Ngủ sâu (vd 06:00 sáng) hoặc sang Ban ngày -> Reset khóa sleep
+  if (prevPeriod == PERIOD_DEEP_SLEEP || (curPeriod == PERIOD_DAY && (prevPeriod == PERIOD_NIGHT || prevPeriod == PERIOD_EVENING))) {
+    manualSleep = false;
+    fftManualSleep = false;
+  }
+
+  if (curPeriod == PERIOD_DAY) {
+    if (autoModeEnabled && !manualOverride && targetBrightness > 0) {
+      setTargetBrightness(0, false, false);
+    }
+    if (prevPeriod == PERIOD_DEEP_SLEEP && radarOccupied) {
+      if (autoModeEnabled && !fanState && !manualFanOverride) {
+        setFan(true, false, false);
+      }
+      if (fftAutoEnabled && !fftAutoActive) {
+        fftAutoActive = true;
+        sendFftCommand(CMD_SYNC_HEARTBEAT);
+      }
+    }
+  } else if (curPeriod == PERIOD_EVENING) {
+    if (radarOccupied && autoModeEnabled && !manualSleep && !manualOverride) {
+      if (targetBrightness < MAX_BRIGHTNESS) {
+        setTargetBrightness(MAX_BRIGHTNESS, false, false);
+      }
+      if (!fanState && !manualFanOverride) {
+        setFan(true, false, false);
+      }
+    }
+    if (radarOccupied && fftAutoEnabled && !fftManualSleep) {
+      fftAutoActive = true;
+      sendFftCommand(CMD_SYNC_HEARTBEAT);
+    }
+  } else if (curPeriod == PERIOD_NIGHT) {
+    if (radarOccupied && autoModeEnabled && !manualSleep && !manualOverride) {
+      if (targetBrightness != settings.nightModeBr) {
+        setTargetBrightness(settings.nightModeBr, false, false);
+      }
+      if (!fanState && !manualFanOverride) {
+        setFan(true, false, false);
+      }
+    }
+    if (fftAutoEnabled) {
+      if (radarOccupied && !fftManualSleep) fftAutoActive = true;
+      sendFftCommand(CMD_SYNC_HEARTBEAT);
+    }
+  }
 }
 
 inline void setSleepTimerMinutes(int minutes) {
@@ -1193,16 +1387,18 @@ inline void processSleepTimer() {
     sleepTimerFadeStartBr = 0;
     Serial.println("[SLEEP TIMER] Het gio -> Tat den, quat va bang LED FFT!");
     systemTurnOFF(true, false);
-    fftAutoEnabled = false;
-    fftAutoActive = false;
-    fftPowerMode = PWR_OFF;
-    lastFftTelemetry.powerMode = PWR_OFF;
-    saveAutoModeToNVS();
-    sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
+    if (!fftAutoEnabled) {
+      fftPowerMode = PWR_OFF;
+      lastFftTelemetry.powerMode = PWR_OFF;
+      sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
+    }
     return;
   }
   unsigned long remMs = sleepTimerEndMs - now;
-  if (remMs <= 60000UL && sleepTimerFadeStartBr > 0 && (now - lastSleepFadeStepMs >= 2500)) {
+  if (targetBrightness > sleepTimerFadeStartBr) {
+    sleepTimerFadeStartBr = targetBrightness;
+  }
+  if (remMs <= 60000UL && targetBrightness > 0 && sleepTimerFadeStartBr > 0 && (now - lastSleepFadeStepMs >= 2500)) {
     lastSleepFadeStepMs = now;
     int fadedBr = (int)((uint64_t)sleepTimerFadeStartBr * remMs / 60000UL);
     if (fadedBr < targetBrightness) {
@@ -1212,9 +1408,9 @@ inline void processSleepTimer() {
 }
 
 // Tự động bật GIF Screensaver vào ban ngày/tối, giảm sáng ban đêm, hoặc tắt hẳn đèn nền lúc ngủ sâu
-inline void updateScreenBrightness(int currentHour = -2) {
-  bool deepSleep = isDeepSleepTime(currentHour);
-  bool nightTime = isNightTime(currentHour);
+inline void updateScreenBrightness(int curMinOfDay = -2) {
+  bool deepSleep = isDeepSleepTime(curMinOfDay);
+  bool nightTime = isNightTime(curMinOfDay);
   static uint8_t lastTargetBl = 255;
 
   // Sáng hôm sau khi có người thì đánh thức lại màn hình đang tắt đèn nền
@@ -1243,9 +1439,11 @@ inline void updateScreenBrightness(int currentHour = -2) {
     return;
   }
 
+  bool protectIrTab = (currentTab == 4 && irHasUnsavedChanges);
+
   if (deepSleep || nightTime) {
-    // Ban đêm / Ngủ sâu: Đóng GIF hoặc Tab khác, quay về Dashboard
-    if (currentTab != 0) {
+    // Ban đêm / Ngủ sâu: Đóng GIF hoặc Tab khác, quay về Dashboard (trừ Tab 4 đang học IR chưa lưu)
+    if (currentTab != 0 && !protectIrTab) {
       stopGifPlayer();
       currentTab = 0;
       resetDashboardCache();
@@ -1258,32 +1456,46 @@ inline void updateScreenBrightness(int currentHour = -2) {
       lastTargetBl = targetBl;
     }
   } else {
-    // Ban ngày / Chiều tối: Tự động chuyển sang màn hình chờ GIF nếu đang ở Dashboard
-    if (currentTab == 1) {
-      currentTab = 0;
-      resetDashboardCache();
-    }
-    if (currentTab == 0 && !gifFileList.empty() && radarOccupied) {
-      currentTab = 2;
-      startRandomGif(true);
-    } else if (currentTab == 0 && !radarOccupied && (!screenDimmed || lastTargetBl != settings.lcdBrightDimmed)) {
-      setBacklight(settings.lcdBrightDimmed);
-      screenDimmed = true;
-      screenBlanked = false;
-      lastTargetBl = settings.lcdBrightDimmed;
+    // Ban ngày / Chiều tối: xử lý tất cả các Tab (trừ Tab 4 đang học IR chưa lưu)
+    if (radarOccupied) {
+      if (!gifFileList.empty() && currentTab != 2 && !protectIrTab) {
+        currentTab = 2;
+        startRandomGif(true);
+      }
+      if (screenDimmed || screenBlanked || lastTargetBl != settings.lcdBrightActive) {
+        setBacklight(settings.lcdBrightActive);
+        screenDimmed = false;
+        screenBlanked = false;
+        lastTargetBl = settings.lcdBrightActive;
+      }
+    } else {
+      if (currentTab == 2) {
+        stopGifPlayer();
+        currentTab = 0;
+        resetDashboardCache();
+      } else if (currentTab != 0 && !protectIrTab) {
+        currentTab = 0;
+        resetDashboardCache();
+      }
+      if (!screenDimmed || lastTargetBl != settings.lcdBrightDimmed) {
+        setBacklight(settings.lcdBrightDimmed);
+        screenDimmed = true;
+        screenBlanked = false;
+        lastTargetBl = settings.lcdBrightDimmed;
+      }
     }
   }
 }
 
 // Nháy dịu LED RGB màu xanh dương khi xác suất mưa sắp tới >= 70% (trừ giờ ngủ sâu)
-inline void updateRainAlertRgbPulse(int currentHour, const WeatherInfo& w) {
+inline void updateRainAlertRgbPulse(int curMinOfDay, const WeatherInfo& w) {
   static unsigned long lastPulseStepMs = 0;
   static bool wasPulsing = false;
   unsigned long now = millis();
   if (now - lastPulseStepMs < 60) return;
   lastPulseStepMs = now;
 
-  bool canPulse = (getUpcomingRainAlertPct(w) >= 70) && !isDeepSleepTime(currentHour);
+  bool canPulse = (getUpcomingRainAlertPct(w) >= 70) && !isDeepSleepTime(curMinOfDay);
   if (!canPulse) {
     if (wasPulsing) {
       wasPulsing = false;

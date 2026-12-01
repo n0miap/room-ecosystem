@@ -6,7 +6,6 @@
 #include "FirebaseBridge.h"
 #include <esp_task_wdt.h>
 
-bool curfewExecuted = false;
 unsigned long lastTouchProcessed = 0;
 unsigned long lastIrProcessed = 0;
 unsigned long rstHoldStartMs = 0;
@@ -335,7 +334,7 @@ void setup() {
   digitalWrite(FAN_PIN, RELAY_OFF);
 
   // 7. Khởi tạo Radar HLK-LD2410C qua 2 chân UART (IO44 RX, IO43 TX)
-  pinMode(HLK_OUT_PIN, INPUT);
+  pinMode(HLK_OUT_PIN, INPUT_PULLDOWN);
   radarSerial.setRxBufferSize(512);
   radarSerial.begin(RADAR_BAUD, SERIAL_8N1, RADAR_RX_PIN, RADAR_TX_PIN);
 
@@ -471,6 +470,7 @@ void loop() {
   int currentHour = hasTime ? timeinfo.tm_hour : -1;
   int currentMin  = hasTime ? timeinfo.tm_min  : -1;
   int currentSec  = hasTime ? timeinfo.tm_sec  : -1;
+  int currentMinOfDay = hasTime ? (currentHour * 60 + currentMin) : -1;
 
   // 1. Cập nhật hiệu ứng fade đèn 10-bit 24kHz Gamma
   updateLightFade();
@@ -673,6 +673,7 @@ void loop() {
 
             case ACT_CFG_SAVE:
               saveSettingsToNVS();
+              sendFftConfigSyncPacket(true);
               saveBannerUntilMs = now + 2500;
               settingsDirtyRedraw = true;
               break;
@@ -1058,26 +1059,10 @@ void loop() {
   }
 
   // 5. Đọc UART Radar HLK-LD2410C, kiểm tra ngưỡng khoảng cách và chạy Countdown tắt
-  processRadarPresenceAndCountdown(currentHour);
+  processRadarPresenceAndCountdown(currentMinOfDay);
 
-  // 6. Kiểm tra Giờ giới nghiêm tự động tắt (kích hoạt khi bước vào khung ngủ sâu, không phụ thuộc phút :00)
-  static bool wasInCurfew = false;
-  bool inCurfewNow = hasTime && isDeepSleepTime(currentHour);
-  if (inCurfewNow && !wasInCurfew) {
-    if (autoModeEnabled && (systemActive || targetBrightness > 0 || fanState)) {
-      systemTurnOFF(false, false);
-      manualOverride = false;
-      manualFanOverride = false;
-    }
-    if (fftAutoEnabled) {
-      fftAutoActive = false;
-      sendFftCommand(CMD_SYNC_HEARTBEAT);
-    }
-    curfewExecuted = true;
-  } else if (!inCurfewNow) {
-    curfewExecuted = false;
-  }
-  wasInCurfew = inCurfewNow;
+  // 6. Kiểm tra chuyển đổi khung giờ (Chiều tối / Ban đêm / Ngủ sâu / Thức dậy)
+  processScheduleTransitions(currentMinOfDay);
 
   // 7. Cập nhật Màn hình theo Tab hiện tại
   if (currentTab == 2) {
@@ -1124,7 +1109,7 @@ void loop() {
         currentBrightness, targetBrightness,
         fanState,
         weatherSnap,
-        getActiveModeName(currentHour), (manualOverride || manualFanOverride),
+        getActiveModeName(currentMinOfDay), (manualOverride || manualFanOverride),
         autoModeEnabled,
         settings
       );
@@ -1136,9 +1121,9 @@ void loop() {
   // 8. Ghi log giấc ngủ & môi trường vào thẻ SD mỗi 5 phút
   WeatherInfo wLog = getWeatherSnapshot();
   logSleepAndEnvironmentCSV(hasTime, timeinfo, wLog, radarTargetType, radarLiveDistCm, currentBrightness, fanState);
-  updateRainAlertRgbPulse(currentHour, wLog);
+  updateRainAlertRgbPulse(currentMinOfDay, wLog);
 
   // 9. Xử lý Sleep Timer & Tự động chuyển GIF / giảm sáng / tắt đèn nền LCD
   processSleepTimer();
-  updateScreenBrightness(currentHour);
+  updateScreenBrightness(currentMinOfDay);
 }

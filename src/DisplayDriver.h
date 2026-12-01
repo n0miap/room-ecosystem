@@ -734,7 +734,8 @@ inline void drawDashboard(
       lcd.drawString(curTrack, 12, 151);
     } else {
       char curfewStr[44];
-      snprintf(curfewStr, sizeof(curfewStr), "Giới nghiêm %02dh - Dậy %02dh", cfg.curfewHour, cfg.wakeHour);
+      snprintf(curfewStr, sizeof(curfewStr), "Ngủ %02d:%02d - Dậy %02d:%02d",
+               cfg.curfewHour, cfg.curfewMin, cfg.wakeHour, cfg.wakeMin);
       lcd.setTextColor(lcd.color565(100, 115, 135), cardBg);
       lcd.drawString(curfewStr, 12, 151);
     }
@@ -866,8 +867,8 @@ inline void drawSettingsTab(const SystemSettings& cfg, uint16_t liveRadarDistCm,
       "1. K/cách Radar BẬT:",
       "2. Thời gian chờ Tắt:",
       "3. Độ sáng Ngủ đêm:",
-      "4. Giờ Tối / Đêm:",
-      "5. Giờ Tắt / Dậy:"
+      "4. Tối / Đêm:",
+      "5. Tắt / Dậy:"
     };
 
     char values[5][44];
@@ -875,8 +876,8 @@ inline void drawSettingsTab(const SystemSettings& cfg, uint16_t liveRadarDistCm,
     snprintf(values[0], sizeof(values[0]), "<= %u cm", cfg.radarMaxDistCm);
     snprintf(values[1], sizeof(values[1]), "%u giây", cfg.radarOffDelaySec);
     snprintf(values[2], sizeof(values[2]), "%d%% (PWM %u)", nightPercent, cfg.nightModeBr);
-    snprintf(values[3], sizeof(values[3]), "Tối %02dh | Đêm %02dh", cfg.eveningHour, cfg.nightHour);
-    snprintf(values[4], sizeof(values[4]), "Tắt %02dh | Dậy %02dh", cfg.curfewHour, cfg.wakeHour);
+    snprintf(values[3], sizeof(values[3]), "%02d:%02d | %02d:%02d", cfg.eveningHour, cfg.eveningMin, cfg.nightHour, cfg.nightMin);
+    snprintf(values[4], sizeof(values[4]), "%02d:%02d | %02d:%02d", cfg.curfewHour, cfg.curfewMin, cfg.wakeHour, cfg.wakeMin);
 
     for (int i = 0; i < 5; i++) {
       int ry = 35 + i * 27;

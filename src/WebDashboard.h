@@ -189,10 +189,10 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
         <div>Ngưỡng Radar (cm)<br><input id="cMaxDist" type="number" min="0" max="1000" step="1" style="width:100%"></div>
         <div>Trễ tắt Radar (giây)<br><input id="cOffDelay" type="number" min="0" max="3600" step="1" style="width:100%"></div>
         <div>Sáng đèn ngủ (0..255)<br><input id="cNightBr" type="number" min="0" max="255" step="1" style="width:100%"></div>
-        <div>Giờ tối (0..23h)<br><input id="cEveH" type="number" min="0" max="23" step="1" style="width:100%"></div>
-        <div>Giờ đêm (0..23h)<br><input id="cNigH" type="number" min="0" max="23" step="1" style="width:100%"></div>
-        <div>Giờ tắt hẳn (0..23h)<br><input id="cCurH" type="number" min="0" max="23" step="1" style="width:100%"></div>
-        <div>Giờ thức dậy (0..23h)<br><input id="cWakH" type="number" min="0" max="23" step="1" style="width:100%"></div>
+        <div>Giờ tối (HH:MM)<br><input id="cEveT" type="time" style="width:100%"></div>
+        <div>Giờ đêm (HH:MM)<br><input id="cNigT" type="time" style="width:100%"></div>
+        <div>Giờ tắt hẳn (HH:MM)<br><input id="cCurT" type="time" style="width:100%"></div>
+        <div>Giờ thức dậy (HH:MM)<br><input id="cWakT" type="time" style="width:100%"></div>
         <div>Sáng LCD ngày (0..255)<br><input id="cLcdBrAct" type="number" min="0" max="255" step="1" style="width:100%"></div>
         <div>Sáng LCD đêm/mờ (0..255)<br><input id="cLcdBrDim" type="number" min="0" max="255" step="1" style="width:100%"></div>
         <div>Tự mờ LCD (0=Tắt, s)<br><input id="cLcdDimSec" type="number" min="0" max="3600" step="1" style="width:100%"></div>
@@ -395,10 +395,13 @@ function applyStatus(d){
 
   if(!cfgInit && d.settings){
     cfgInit = true;
+    const fmtHM = (h,m) => String(Math.max(0,Math.min(23,Number(h)||0))).padStart(2,'0')+':'+String(Math.max(0,Math.min(59,Number(m)||0))).padStart(2,'0');
     $('cMaxDist').value = d.settings.maxDist; $('cOffDelay').value = d.settings.offDelay;
-    $('cNightBr').value = d.settings.nightBr; $('cEveH').value = d.settings.eveHour;
-    $('cNigH').value = d.settings.nigHour; $('cCurH').value = d.settings.curHour;
-    $('cWakH').value = d.settings.wakHour;
+    $('cNightBr').value = d.settings.nightBr;
+    $('cEveT').value = fmtHM(d.settings.eveHour, d.settings.eveMin??0);
+    $('cNigT').value = fmtHM(d.settings.nigHour, d.settings.nigMin??0);
+    $('cCurT').value = fmtHM(d.settings.curHour, d.settings.curMin??0);
+    $('cWakT').value = fmtHM(d.settings.wakHour, d.settings.wakMin??0);
     $('cLcdBrAct').value = d.settings.lcdBrAct ?? 220;
     $('cLcdBrDim').value = d.settings.lcdBrDim ?? 15;
     $('cLcdDimSec').value = d.settings.lcdDimSec ?? 25;
@@ -445,9 +448,14 @@ async function loadWeather(force){
 }
 
 async function saveSettings(reset){
+  const parseHM = v => { const p = String(v||'0:0').split(':'); return [parseInt(p[0],10)||0, parseInt(p[1],10)||0]; };
+  const [eh, em] = parseHM($('cEveT').value);
+  const [nh, nm] = parseHM($('cNigT').value);
+  const [ch, cm] = parseHM($('cCurT').value);
+  const [wh, wm] = parseHM($('cWakT').value);
   const body = reset ? {reset:1} : {
     maxDist:$('cMaxDist').value, offDelay:$('cOffDelay').value, nightBr:$('cNightBr').value,
-    eveHour:$('cEveH').value, nigHour:$('cNigH').value, curHour:$('cCurH').value, wakHour:$('cWakH').value,
+    eveHour:eh, eveMin:em, nigHour:nh, nigMin:nm, curHour:ch, curMin:cm, wakHour:wh, wakMin:wm,
     lcdBrAct:$('cLcdBrAct').value, lcdBrDim:$('cLcdBrDim').value, lcdDimSec:$('cLcdDimSec').value
   };
   const r = await postForm('/api/settings', body);
@@ -681,6 +689,10 @@ inline String buildStatusJson() {
   st["nigHour"] = settings.nightHour;
   st["curHour"] = settings.curfewHour;
   st["wakHour"] = settings.wakeHour;
+  st["eveMin"] = settings.eveningMin;
+  st["nigMin"] = settings.nightMin;
+  st["curMin"] = settings.curfewMin;
+  st["wakMin"] = settings.wakeMin;
   st["lcdBrAct"] = settings.lcdBrightActive;
   st["lcdBrDim"] = settings.lcdBrightDimmed;
   st["lcdDimSec"] = settings.lcdDimTimeoutSec;
@@ -874,6 +886,7 @@ inline void applySceneCmd(const String& s) {
     fftAutoEnabled = false;
     fftAutoActive = false;
     fftPowerMode = PWR_FORCE_ON;
+    saveAutoModeToNVS();
     sendFftCommand(CMD_SET_BRIGHTNESS, 220);
     sendFftCommand(CMD_SET_THEME, 0);
   } else if (s == "chill") {
@@ -881,22 +894,21 @@ inline void applySceneCmd(const String& s) {
     fftAutoEnabled = false;
     fftAutoActive = false;
     fftPowerMode = PWR_FORCE_ON;
+    saveAutoModeToNVS();
     sendFftCommand(CMD_SET_BRIGHTNESS, 140);
     sendFftCommand(CMD_SET_THEME, 3);
   } else if (s == "sleep") {
     setTargetBrightness(settings.nightModeBr, true);
     setFan(true, true);
-    fftAutoEnabled = true;
-    fftPowerMode = PWR_AUTO_SYNC;
-    fftAutoActive = true;
-    sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
+    setFftAutoEnabled(true);
   } else if (s == "off") {
     systemTurnOFF(true);
-    fftAutoEnabled = false;
-    fftPowerMode = PWR_OFF;
-    sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
+    if (!fftAutoEnabled) {
+      fftPowerMode = PWR_OFF;
+      lastFftTelemetry.powerMode = PWR_OFF;
+      sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
+    }
   }
-  saveAutoModeToNVS();
   resetDashboardCache();
   webStatusDirty = true;
 }
@@ -992,11 +1004,16 @@ inline void handleWebSettings() {
     if (webServer.hasArg("nigHour"))  settings.nightHour = (uint8_t)constrain(webServer.arg("nigHour").toInt(), 0, 23);
     if (webServer.hasArg("curHour"))   settings.curfewHour = (uint8_t)constrain(webServer.arg("curHour").toInt(), 0, 23);
     if (webServer.hasArg("wakHour"))   settings.wakeHour = (uint8_t)constrain(webServer.arg("wakHour").toInt(), 0, 23);
+    if (webServer.hasArg("eveMin"))   settings.eveningMin = (uint8_t)constrain(webServer.arg("eveMin").toInt(), 0, 59);
+    if (webServer.hasArg("nigMin"))   settings.nightMin = (uint8_t)constrain(webServer.arg("nigMin").toInt(), 0, 59);
+    if (webServer.hasArg("curMin"))   settings.curfewMin = (uint8_t)constrain(webServer.arg("curMin").toInt(), 0, 59);
+    if (webServer.hasArg("wakMin"))   settings.wakeMin = (uint8_t)constrain(webServer.arg("wakMin").toInt(), 0, 59);
     if (webServer.hasArg("lcdBrAct"))  settings.lcdBrightActive = (uint8_t)constrain(webServer.arg("lcdBrAct").toInt(), 0, 255);
     if (webServer.hasArg("lcdBrDim"))  settings.lcdBrightDimmed = (uint8_t)constrain(webServer.arg("lcdBrDim").toInt(), 0, 255);
     if (webServer.hasArg("lcdDimSec")) settings.lcdDimTimeoutSec = (uint16_t)constrain(webServer.arg("lcdDimSec").toInt(), 0, 3600);
   }
   saveSettingsToNVS();
+  sendFftConfigSyncPacket(true);
   if (!screenBlanked) {
     setBacklight(screenDimmed ? settings.lcdBrightDimmed : settings.lcdBrightActive);
   }

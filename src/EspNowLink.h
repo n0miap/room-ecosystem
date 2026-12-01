@@ -58,7 +58,7 @@ struct EspNowTelemetryPacket {
   char     infoLine2[64];       // Dòng thông tin 2 (F1 chi tiết / Phụ đề)
 };
 
-// 3. Gói Đồng bộ Thời tiết & Lịch ngủ từ Bedlight -> ESP32-S3 FFT (12 bytes)
+// 3. Gói Đồng bộ Thời tiết & Lịch ngủ từ Bedlight -> ESP32-S3 FFT (15 bytes)
 struct EspNowConfigPacket {
   uint32_t magic;               // 0xCF60
   int16_t  tempC;               // Nhiệt độ làm tròn (°C)
@@ -67,6 +67,9 @@ struct EspNowConfigPacket {
   uint8_t  nightHour;           // Giờ bắt đầu chế độ đêm (mặc định 21)
   uint8_t  curfewHour;          // Giờ giới nghiêm (mặc định 0)
   uint8_t  wakeHour;            // Giờ thức dậy (mặc định 6)
+  uint8_t  nightMin;            // Phút bắt đầu chế độ đêm (0..59)
+  uint8_t  curfewMin;           // Phút giới nghiêm (0..59)
+  uint8_t  wakeMin;             // Phút thức dậy (0..59)
   uint8_t  reserved;
 };
 
