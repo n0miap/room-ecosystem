@@ -57,6 +57,7 @@ inline unsigned long lastRadarFrameMs = 0;
 inline bool radarOccupied = false;
 inline bool lastRadarOccupied = false;
 inline unsigned long radarAbsentStartMs = 0;
+inline unsigned long radarContinuousAbsentStartMs = 0;
 inline int radarCountdownSec = -1;
 inline bool fftAutoActive = false;       // Trạng thái bật/tắt tự động thực tế của bảng LED FFT theo HLK
 inline bool autoModeEnabled = true;      // Công tắc Bật/Tắt Tự động riêng cho Đèn ngủ & Quạt
@@ -890,6 +891,8 @@ inline void setFftAutoEnabled(bool enabled) {
     Serial.println("[AUTO FFT] Da TAT che do tu dong (Bang LED Matrix FFT)");
   }
   uiCache.initialized = false;
+  fftTabDirtyRedraw = true;
+  fftCache.initialized = false;
 }
 
 inline void toggleFftAutoMode() {
@@ -1236,6 +1239,19 @@ inline void processRadarPresenceAndCountdown(int curMinOfDay) {
   unsigned long now = millis();
   bool curDeepSleep = isDeepSleepTime(curMinOfDay);
 
+  static bool prevInit = false;
+  static bool prevAutoEn = true;
+  static bool prevFftAutoEn = true;
+  static bool prevManualOvr = false;
+  static bool prevManualFanOvr = false;
+  if (!prevInit) {
+    prevInit = true;
+    prevAutoEn = autoModeEnabled;
+    prevFftAutoEn = fftAutoEnabled;
+    prevManualOvr = manualOverride;
+    prevManualFanOvr = manualFanOverride;
+  }
+
   // Nếu đang trong giờ ngủ sâu (curfew -> wake): khóa tự động FFT nếu đang bật
   if (curDeepSleep && fftAutoEnabled && fftAutoActive) {
     fftAutoActive = false;
@@ -1245,6 +1261,7 @@ inline void processRadarPresenceAndCountdown(int curMinOfDay) {
   if (radarOccupied) {
     radarAbsentStartMs = 0;
     radarCountdownSec = -1;
+    radarContinuousAbsentStartMs = 0;
 
     if (!lastRadarOccupied) {
       Serial.printf("[RADAR] Phat hien nguoi trong vung: %u cm (<= %u cm)\n",
@@ -1313,9 +1330,40 @@ inline void processRadarPresenceAndCountdown(int curMinOfDay) {
       radarAbsentStartMs = 0;
       radarCountdownSec = -1;
     }
+
+    // Rời phòng liên tục >= 1 giờ -> Tự động bật lại Auto cho cả Bedlight & FFT
+    bool autoJustDisabled = (prevAutoEn && !autoModeEnabled) ||
+                            (prevFftAutoEn && !fftAutoEnabled) ||
+                            (!prevManualOvr && manualOverride) ||
+                            (!prevManualFanOvr && manualFanOverride);
+    if (radarContinuousAbsentStartMs == 0 || autoJustDisabled) {
+      radarContinuousAbsentStartMs = now;
+    }
+
+    bool needBedReenable = (!autoModeEnabled || manualOverride || manualFanOverride || manualSleep);
+    bool needFftReenable = (!fftAutoEnabled || fftManualSleep || fftPowerMode != PWR_AUTO_SYNC);
+    if (needBedReenable || needFftReenable) {
+      if (now - radarContinuousAbsentStartMs >= AUTO_REENABLE_AWAY_MS) {
+        if (needBedReenable) {
+          setAutoModeEnabled(true);
+        }
+        if (needFftReenable) {
+          setFftAutoEnabled(true);
+        }
+        radarContinuousAbsentStartMs = now;
+        Serial.println("[AUTO] Roi vung radar lien tuc >= 1 gio -> Tu dong BAT lai Auto (Bedlight & FFT)!");
+        appendHealthEvent("BED", "INFO", "Roi phong >= 1h -> Tu bat lai Auto");
+      }
+    } else {
+      radarContinuousAbsentStartMs = now;
+    }
   }
 
   lastRadarOccupied = radarOccupied;
+  prevAutoEn = autoModeEnabled;
+  prevFftAutoEn = fftAutoEnabled;
+  prevManualOvr = manualOverride;
+  prevManualFanOvr = manualFanOverride;
 }
 
 inline void processScheduleTransitions(int curMinOfDay) {

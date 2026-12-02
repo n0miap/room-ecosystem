@@ -95,6 +95,7 @@ inline const char* pass = "apua2007";
 #define RADAR_HYSTERESIS_CM         40     // Vùng trễ khoảng cách chống chập chờn ở mép ngưỡng
 #define RADAR_GLITCH_DROP_MS        3500UL // Mất tín hiệu liên tục 3.5s mới tính là rời vùng
 #define RADAR_UART_TIMEOUT_MS       5000UL // Timeout frame UART 5s trước khi fallback sang HLK_OUT_PIN
+#define AUTO_REENABLE_AWAY_MS       (60UL * 60UL * 1000UL) // Rời vùng radar liên tục 1 giờ -> Tự bật lại Auto (Bedlight & FFT)
 #define FALLBACK_NO_NTP_BR          80     // Độ sáng dự phòng khi chưa đồng bộ giờ NTP (~31%)
 #define DEFAULT_NIGHT_MODE_BR       25  // Độ sáng đèn ngủ dịu ban đêm (thang 0..255, ~10%)
 #define DEFAULT_GIO_BAT_DEN_TOI     17  // 17h: Chiều tối (bật sáng MAX)
