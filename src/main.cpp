@@ -335,7 +335,7 @@ void setup() {
 
   // 7. Khởi tạo Radar HLK-LD2410C qua 2 chân UART (IO44 RX, IO43 TX)
   pinMode(HLK_OUT_PIN, INPUT_PULLDOWN);
-  radarSerial.setRxBufferSize(512);
+  radarSerial.setRxBufferSize(2048);
   radarSerial.begin(RADAR_BAUD, SERIAL_8N1, RADAR_RX_PIN, RADAR_TX_PIN);
 
   // 8. Khởi tạo mắt nhận Remote hồng ngoại (IO3)

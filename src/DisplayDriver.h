@@ -626,7 +626,11 @@ inline void drawDashboard(
     if (radarPresent) {
       lcd.fillCircle(134, 14, 3, TFT_GREEN);
       lcd.setTextColor(TFT_GREEN, topBg);
-      snprintf(rBuf, sizeof(rBuf), "%ucm", radarDistCm);
+      if (radarDistCm == 0) {
+        snprintf(rBuf, sizeof(rBuf), "<75cm");
+      } else {
+        snprintf(rBuf, sizeof(rBuf), "%ucm", radarDistCm);
+      }
       lcd.drawString(rBuf, 140, 8);
     } else {
       lcd.fillCircle(134, 14, 3, TFT_DARKGRAY);

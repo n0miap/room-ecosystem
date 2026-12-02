@@ -44,7 +44,15 @@ inline bool ntpSynced = false;
 
 // Trạng thái Radar UART & Đếm ngược tắt đèn (Grace Period)
 inline uint16_t radarLiveDistCm = 0;
+inline uint16_t radarRawDistCm = 0;
+inline uint16_t radarMoveDistCm = 0;
+inline uint16_t radarStatDistCm = 0;
+inline uint16_t radarDetDistCm = 0;
+inline uint8_t  radarMoveEnergy = 0;
+inline uint8_t  radarStatEnergy = 0;
 inline uint8_t  radarTargetType = 0;
+inline uint32_t radarFrameCount = 0;
+inline bool     radarUartActive = false;
 inline unsigned long lastRadarFrameMs = 0;
 inline bool radarOccupied = false;
 inline bool lastRadarOccupied = false;
@@ -1112,98 +1120,114 @@ inline void executeAction(uint8_t actionId) {
 // --- 11. BỘ GIẢI MÃ FRAME UART HLK-LD2410C + COUNTDOWN TẮT ĐÈN ---
 // =============================================================================
 inline void pollRadarUART() {
-  static uint8_t rxBuf[64];
-  static uint8_t idx = 0;
-  static uint16_t expectedLen = 0;
+  static uint8_t rxBuf[96];
+  static uint8_t rxLen = 0;
   static unsigned long radarDropStartMs = 0;
+  static unsigned long lastUartWarnMs = 0;
 
   while (radarSerial.available()) {
     uint8_t b = radarSerial.read();
 
-    if (idx == 0) {
-      if (b == 0xF4) { rxBuf[idx++] = b; expectedLen = 0; }
-    } else if (idx == 1) {
-      if (b == 0xF3) rxBuf[idx++] = b;
-      else { idx = (b == 0xF4) ? 1 : 0; expectedLen = 0; }
-    } else if (idx == 2) {
-      if (b == 0xF2) rxBuf[idx++] = b;
-      else { idx = (b == 0xF4) ? 1 : 0; expectedLen = 0; }
-    } else if (idx == 3) {
-      if (b == 0xF1) rxBuf[idx++] = b;
-      else { idx = (b == 0xF4) ? 1 : 0; expectedLen = 0; }
-    } else {
-      if (idx < sizeof(rxBuf)) {
-        rxBuf[idx++] = b;
-      } else {
-        idx = 0;
-        expectedLen = 0;
-        continue;
-      }
+    if (rxLen >= sizeof(rxBuf)) {
+      memmove(rxBuf, rxBuf + 1, sizeof(rxBuf) - 1);
+      rxLen = sizeof(rxBuf) - 1;
+    }
+    rxBuf[rxLen++] = b;
 
-      if (idx == 6) {
-        uint16_t payloadLen = (uint16_t)rxBuf[4] | ((uint16_t)rxBuf[5] << 8);
-        if (payloadLen >= 13 && payloadLen <= 54) {
-          expectedLen = (uint16_t)(10 + payloadLen); // 4 header + 2 len + payload + 4 tail
-        } else {
-          idx = 0;
-          expectedLen = 0;
-        }
-      } else if (expectedLen >= 23 && idx >= expectedLen) {
-        if ((rxBuf[6] == 0x01 || rxBuf[6] == 0x02) &&
-            rxBuf[7] == 0xAA &&
-            rxBuf[expectedLen - 6] == 0x55 &&
-            rxBuf[expectedLen - 4] == 0xF8 &&
-            rxBuf[expectedLen - 3] == 0xF7 &&
-            rxBuf[expectedLen - 2] == 0xF6 &&
-            rxBuf[expectedLen - 1] == 0xF5) {
-          uint8_t state = rxBuf[8] & 0x03;
-          uint16_t moveDist   = rxBuf[9]  | (rxBuf[10] << 8);
-          uint16_t statDist   = rxBuf[12] | (rxBuf[13] << 8);
-          uint16_t detectDist = rxBuf[15] | (rxBuf[16] << 8);
+    if (rxLen >= 23 &&
+        rxBuf[rxLen - 4] == 0xF8 &&
+        rxBuf[rxLen - 3] == 0xF7 &&
+        rxBuf[rxLen - 2] == 0xF6 &&
+        rxBuf[rxLen - 1] == 0xF5) {
+      for (int hdr = (int)rxLen - 23; hdr >= 0; hdr--) {
+        if (rxBuf[hdr] == 0xF4 && rxBuf[hdr + 1] == 0xF3 &&
+            rxBuf[hdr + 2] == 0xF2 && rxBuf[hdr + 3] == 0xF1) {
+          uint16_t frameLen = (uint16_t)(rxLen - hdr);
+          uint16_t payloadLen = (uint16_t)rxBuf[hdr + 4] | ((uint16_t)rxBuf[hdr + 5] << 8);
+          if (payloadLen >= 13 &&
+              (uint16_t)(10 + payloadLen) == frameLen &&
+              (rxBuf[hdr + 6] == 0x01 || rxBuf[hdr + 6] == 0x02) &&
+              rxBuf[hdr + 7] == 0xAA &&
+              rxBuf[rxLen - 6] == 0x55) {
+            uint8_t  state      = rxBuf[hdr + 8] & 0x03;
+            uint16_t moveDist   = (uint16_t)rxBuf[hdr + 9]  | ((uint16_t)rxBuf[hdr + 10] << 8);
+            uint8_t  moveEng    = rxBuf[hdr + 11];
+            uint16_t statDist   = (uint16_t)rxBuf[hdr + 12] | ((uint16_t)rxBuf[hdr + 13] << 8);
+            uint8_t  statEng    = rxBuf[hdr + 14];
+            uint16_t detectDist = (uint16_t)rxBuf[hdr + 15] | ((uint16_t)rxBuf[hdr + 16] << 8);
 
-          uint16_t bestDist = detectDist;
-          if (bestDist == 0 && state != 0) {
-            if (moveDist > 0 && statDist > 0) bestDist = min(moveDist, statDist);
-            else bestDist = max(moveDist, statDist);
+            uint16_t bestDist = 0;
+            if (state == 1) {
+              bestDist = (moveDist > 0) ? moveDist : detectDist;
+            } else if (state == 2) {
+              bestDist = (statDist > 0) ? statDist : detectDist;
+            } else if (state == 3) {
+              if (moveDist > 0 && statDist > 0) {
+                bestDist = min(moveDist, statDist);
+              } else if (moveDist == 0 && statDist == 0) {
+                bestDist = detectDist;
+              } else {
+                bestDist = (detectDist > 0 && detectDist <= max(moveDist, statDist)) ? detectDist : 0;
+              }
+              if (detectDist > 0 && detectDist < bestDist) {
+                bestDist = detectDist;
+              }
+            }
+
+            radarTargetType = state;
+            radarMoveDistCm = moveDist;
+            radarStatDistCm = statDist;
+            radarDetDistCm = detectDist;
+            radarMoveEnergy = moveEng;
+            radarStatEnergy = statEng;
+            radarRawDistCm = (state != 0) ? bestDist : 0;
+            lastRadarFrameMs = millis();
+            radarFrameCount++;
+            rxLen = 0;
+            break;
           }
-
-          radarTargetType = state;
-          radarLiveDistCm = (state != 0) ? bestDist : 0;
-          lastRadarFrameMs = millis();
         }
-        idx = 0;
-        expectedLen = 0;
       }
     }
   }
 
   unsigned long now = millis();
+  bool uartFresh = (lastRadarFrameMs > 0 && (now - lastRadarFrameMs < RADAR_UART_TIMEOUT_MS));
+  radarUartActive = uartFresh;
+
   bool rawOccupied = false;
-  if (lastRadarFrameMs > 0 && (now - lastRadarFrameMs < 3000)) {
+  if (uartFresh) {
     uint16_t offThresh = (settings.radarMaxDistCm > 0)
                          ? (uint16_t)min(1000, (int)settings.radarMaxDistCm + RADAR_HYSTERESIS_CM)
                          : 0;
     uint16_t activeThresh = radarOccupied ? offThresh : settings.radarMaxDistCm;
-    rawOccupied = (radarTargetType != 0) &&
-                  (radarLiveDistCm > 0) &&
-                  (radarLiveDistCm <= activeThresh);
+    rawOccupied = (settings.radarMaxDistCm > 0) &&
+                  (radarTargetType != 0) &&
+                  (radarRawDistCm <= activeThresh);
   } else {
+    if (lastRadarFrameMs > 0 && (now - lastUartWarnMs >= 10000UL)) {
+      lastUartWarnMs = now;
+      Serial.println("[RADAR] Mat tin hieu UART > 5s -> fallback HLK_OUT_PIN");
+    }
     rawOccupied = (settings.radarMaxDistCm > 0) && (digitalRead(HLK_OUT_PIN) == HIGH);
-    radarLiveDistCm = rawOccupied ? settings.radarMaxDistCm : 0;
+    radarRawDistCm = rawOccupied ? settings.radarMaxDistCm : 0;
   }
 
   if (rawOccupied) {
     radarOccupied = true;
     radarDropStartMs = 0;
+    radarLiveDistCm = radarRawDistCm;
   } else if (radarOccupied) {
     if (radarDropStartMs == 0) {
       radarDropStartMs = now;
     } else if (now - radarDropStartMs >= RADAR_GLITCH_DROP_MS) {
       radarOccupied = false;
       radarDropStartMs = 0;
+      radarLiveDistCm = (uartFresh && radarTargetType != 0) ? radarRawDistCm : 0;
     }
   } else {
     radarDropStartMs = 0;
+    radarLiveDistCm = (uartFresh && radarTargetType != 0) ? radarRawDistCm : 0;
   }
 }
 

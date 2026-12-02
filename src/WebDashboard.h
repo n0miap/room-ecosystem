@@ -662,6 +662,12 @@ inline String buildStatusJson() {
   doc["radar"] = radarOccupied;
   doc["dist"] = radarLiveDistCm;
   doc["cd"] = radarCountdownSec;
+  doc["radarUart"] = radarUartActive;
+  doc["radarState"] = radarTargetType;
+  doc["radarMoveDist"] = radarMoveDistCm;
+  doc["radarStatDist"] = radarStatDistCm;
+  doc["radarDetDist"] = radarDetDistCm;
+  doc["radarFrames"] = radarFrameCount;
   doc["lamp"] = targetBrightness;
   doc["fan"] = fanState;
   doc["autoMode"] = autoModeEnabled;
