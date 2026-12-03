@@ -121,6 +121,7 @@ void processPendingFftTelemetry() {
           stateChanged = true;
         } else if (telemCopy.powerMode == PWR_FORCE_ON && fftPowerMode != PWR_FORCE_ON) {
           fftManualOverride = true;
+          fftHoldEmpty = !radarOccupied;
           fftManualSleep = false;
           fftPowerMode = PWR_FORCE_ON;
           stateChanged = true;
@@ -128,6 +129,7 @@ void processPendingFftTelemetry() {
           if (fftAutoEnabled) {
             fftPowerMode = PWR_AUTO_SYNC;
             fftManualOverride = false;
+            fftHoldEmpty = false;
             stateChanged = true;
           } else {
             fftPowerMode = telemCopy.isMatrixOn ? PWR_FORCE_ON : PWR_OFF;
