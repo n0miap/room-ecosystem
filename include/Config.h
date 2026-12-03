@@ -263,10 +263,12 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
   bool isNight   = hasTime && !isCurfew && isFftMinuteInRange(curMinOfDay, nigM, curM);
   bool isEvening = hasTime && !isCurfew && !isNight && isFftMinuteInRange(curMinOfDay, eveM, nigM);
 
-  // Tự động trở về AUTO_SYNC vào đúng giờ:phút thức dậy (mặc định 06:00)
+  bool hasBedlightLink = (lastBedlightPacketMs > 0 && (millis() - lastBedlightPacketMs < 10000));
+
+  // Tự động trở về AUTO_SYNC vào đúng giờ:phút thức dậy (khi chạy độc lập chưa có Bedlight sync)
   static int lastMinOfDay = -1;
   if (hasTime && curMinOfDay != lastMinOfDay) {
-    if (lastMinOfDay >= 0 && curMinOfDay == wakM && currentPowerMode != PWR_AUTO_SYNC) {
+    if (!hasBedlightLink && lastMinOfDay >= 0 && curMinOfDay == wakM && currentPowerMode != PWR_AUTO_SYNC) {
       currentPowerMode = PWR_AUTO_SYNC;
       isScreenOffByGesture = false;
       markFftNvsDirty();
@@ -275,7 +277,6 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
     lastMinOfDay = curMinOfDay;
   }
 
-  bool hasBedlightLink = (lastBedlightPacketMs > 0 && (millis() - lastBedlightPacketMs < 10000));
   bool isNightAuto = (currentPowerMode == PWR_AUTO_SYNC) &&
                      ((hasBedlightLink && bedlightAutoTargetOn == 2) ||
                       (!hasBedlightLink && isNight));
