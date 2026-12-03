@@ -160,8 +160,10 @@ void onEspNowDataRecv(const uint8_t *mac_addr, const uint8_t *data, int data_len
     memcpy(&magic, data, sizeof(magic));
     if (magic == ESPNOW_CFG_MAGIC) {
       portENTER_CRITICAL(&fftRxMux);
+      int copyLen = min(data_len, (int)sizeof(EspNowConfigPacket));
       memset(&pendingCfgPkt, 0, sizeof(EspNowConfigPacket));
-      memcpy(&pendingCfgPkt, data, min(data_len, (int)sizeof(EspNowConfigPacket)));
+      memcpy(&pendingCfgPkt, data, copyLen);
+      pendingCfgLen = copyLen;
       pendingCfgReady = true;
       portEXIT_CRITICAL(&fftRxMux);
     }
@@ -171,10 +173,12 @@ void onEspNowDataRecv(const uint8_t *mac_addr, const uint8_t *data, int data_len
 void processPendingEspNow() {
   // 1. Xử lý gói đồng bộ thời tiết & lịch ngủ từ Bedlight
   EspNowConfigPacket cfgCopy = {};
+  int cfgLen = 0;
   bool hasCfg = false;
   portENTER_CRITICAL(&fftRxMux);
   if (pendingCfgReady) {
     memcpy(&cfgCopy, &pendingCfgPkt, sizeof(EspNowConfigPacket));
+    cfgLen = pendingCfgLen;
     pendingCfgReady = false;
     hasCfg = true;
   }
@@ -190,9 +194,18 @@ void processPendingEspNow() {
     if (cfgCopy.nightHour <= 23) bedlightNightHour = cfgCopy.nightHour;
     if (cfgCopy.curfewHour <= 23) bedlightCurfewHour = cfgCopy.curfewHour;
     if (cfgCopy.wakeHour <= 23) bedlightWakeHour = cfgCopy.wakeHour;
-    if (cfgCopy.nightMin <= 59) bedlightNightMin = cfgCopy.nightMin;
-    if (cfgCopy.curfewMin <= 59) bedlightCurfewMin = cfgCopy.curfewMin;
-    if (cfgCopy.wakeMin <= 59) bedlightWakeMin = cfgCopy.wakeMin;
+    if (cfgLen >= 15) {
+      if (cfgCopy.nightMin <= 59) bedlightNightMin = cfgCopy.nightMin;
+      if (cfgCopy.curfewMin <= 59) bedlightCurfewMin = cfgCopy.curfewMin;
+      if (cfgCopy.wakeMin <= 59) bedlightWakeMin = cfgCopy.wakeMin;
+    }
+    if (cfgLen >= 19) {
+      if (cfgCopy.eveningHour <= 23) bedlightEveningHour = cfgCopy.eveningHour;
+      if (cfgCopy.eveningMin <= 59) bedlightEveningMin = cfgCopy.eveningMin;
+      bedlightFftDayBr = cfgCopy.fftDayBr;
+      bedlightFftEveBr = cfgCopy.fftEveBr;
+      bedlightFftNightBr = cfgCopy.fftNightBr;
+    }
   }
 
   // 2. Xử lý hàng đợi lệnh điều khiển từ Bedlight trên Core 1
