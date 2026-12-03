@@ -1019,6 +1019,8 @@ inline void drawFftControlTab(bool fftAutoEn) {
                        (lastFftTelemetry.isVisualizerActive != fftCache.isVis) ||
                        (lastFftTelemetry.activeTheme != fftCache.activeTheme) ||
                        (lastFftTelemetry.powerMode != fftCache.powerMode) ||
+                       (fftAutoEn != fftCache.fftAuto) ||
+                       (lastFftTelemetry.isMatrixOn != fftCache.isMatrixOn) ||
                        (strcmp(l1, fftCache.l1) != 0) ||
                        (strcmp(l2, fftCache.l2) != 0);
   bool brChanged     = fullRedraw || (fftManualBrightness != fftCache.br);
@@ -1120,9 +1122,18 @@ inline void drawFftControlTab(bool fftAutoEn) {
         lcd.drawString(thmTitle, 12, 34);
       }
 
-      const char* pwrNames[3] = {"ĐANG TẮT", "THỦ CÔNG", "TỰ ĐỘNG"};
-      const char* pName = (lastFftTelemetry.powerMode <= 2) ? pwrNames[lastFftTelemetry.powerMode] : "TỰ ĐỘNG";
-      uint16_t pCol = (lastFftTelemetry.powerMode == 0) ? TFT_RED : (lastFftTelemetry.powerMode == 2 ? TFT_GREEN : TFT_YELLOW);
+      const char* pName = "TỰ ĐỘNG";
+      uint16_t pCol = TFT_GREEN;
+      if (lastFftTelemetry.powerMode == PWR_OFF) {
+        pName = "ĐANG TẮT";
+        pCol = TFT_RED;
+      } else if (lastFftTelemetry.powerMode == PWR_FORCE_ON) {
+        pName = fftAutoEn ? "TẠM GHI ĐÈ" : "THỦ CÔNG";
+        pCol = TFT_YELLOW;
+      } else {
+        pName = lastFftTelemetry.isMatrixOn ? "TỰ ĐỘNG" : "TỰ ĐỘNG (TẮT)";
+        pCol = lastFftTelemetry.isMatrixOn ? TFT_GREEN : TFT_LIGHTGRAY;
+      }
       lcd.setTextColor(pCol, cardBg);
       lcd.drawRightString(pName, 306, 34);
 

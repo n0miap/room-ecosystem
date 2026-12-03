@@ -407,7 +407,8 @@ function applyStatus(d){
   $('sleepMeta').style.color = d.sleepRemSec>=0 ? 'var(--warn)' : 'var(--mut)';
   $('fftBadge').textContent = d.fftOnline ? (d.fftOn?'TRỰC TUYẾN (BẬT)':'TRỰC TUYẾN (TẮT)') : 'NGOẠI TUYẾN';
   $('fftBadge').style.color = d.fftOnline ? 'var(--ok)' : 'var(--warn)';
-  $('fftMode').textContent = d.fftMode==2?'TỰ ĐỘNG SYNC':(d.fftMode==1?'THỦ CÔNG':'TẮT');
+  const fftModeTxt = d.fftMode==2 ? (d.fftOn?'TỰ ĐỘNG SYNC':'TỰ ĐỘNG (TẮT)') : (d.fftMode==1 ? (d.fftAutoMode!==false?'THỦ CÔNG (TẠM)':'THỦ CÔNG') : 'TẮT');
+  $('fftMode').textContent = fftModeTxt;
   const tNm = ['0: F1','1: Lửa','2: Mưa','3: Sóng','4: Nyan','5: Bánh kem','6: Giờ+TT','7: Sao băng'];
   $('fftTheme').textContent = tNm[d.fftTheme] || `Chủ đề ${d.fftTheme}`;
   const rbBanner = $('rainAlertBanner');
@@ -425,7 +426,7 @@ function applyStatus(d){
     $('fftCfgBadge').textContent = d.fftOnline ? (d.fftOn?'ON':'OFF') : 'OFFLINE';
     $('fftCfgBadge').style.color = d.fftOnline ? 'var(--ok)' : 'var(--warn)';
     $('fftCfgOnline').textContent = d.fftOnline ? 'Đã kết nối' : 'Mất kết nối';
-    $('fftCfgMode').textContent = d.fftMode==2?'TỰ ĐỘNG SYNC':(d.fftMode==1?'THỦ CÔNG':'TẮT');
+    $('fftCfgMode').textContent = fftModeTxt;
     $('fftCfgTheme').textContent = tNm[d.fftTheme] || `Chủ đề ${d.fftTheme}`;
     $('fftCfgManBr').textContent = `${d.fftBr} (${Math.round(d.fftBr*100/255)}%)`;
     $('cFftSpdPct').textContent = d.fftSpd + '%';
@@ -741,6 +742,7 @@ inline String buildStatusJson() {
   doc["fan"] = fanState;
   doc["autoMode"] = autoModeEnabled;
   doc["fftAutoMode"] = fftAutoEnabled;
+  doc["fftManualOvr"] = fftManualOverride;
   doc["wxValid"] = w.valid;
   doc["temp"] = w.temp;
   doc["hum"] = w.humidity;
@@ -908,23 +910,11 @@ inline void applyControlArgs(bool hasLamp, int lampVal, bool hasFan, int fanVal,
   if (fftPwrStr && fftPwrStr->length() > 0) {
     if (*fftPwrStr == "toggle") executeAction(ACT_ID_FFT_POWER);
     else if (*fftPwrStr == "2") setFftAutoEnabled(true);
-    else {
-      uint8_t pm = (uint8_t)constrain((int)fftPwrStr->toInt(), 0, 2);
-      fftAutoEnabled = false;
-      fftAutoActive = false;
-      saveAutoModeToNVS();
-      sendFftCommand(CMD_SET_POWER_MODE, pm);
-    }
+    else if (*fftPwrStr == "1") setFftManualPower(true);
+    else setFftManualPower(false);
   }
   if (hasFftBr) {
-    uint8_t br = (uint8_t)constrain(fftBrVal, 10, 255);
-    fftAutoEnabled = false;
-    fftAutoActive = false;
-    saveAutoModeToNVS();
-    fftManualBrightness = br;
-    lastFftTelemetry.brightness255 = br;
-    lastFftTelemetry.powerMode = PWR_FORCE_ON;
-    sendFftCommand(CMD_SET_BRIGHTNESS, br);
+    setFftManualBrightness((uint8_t)constrain(fftBrVal, 10, 255));
   }
   if (hasFftSpd) {
     uint8_t sp = (uint8_t)constrain(fftSpdVal, 10, 200);
@@ -961,19 +951,11 @@ inline void applySceneCmd(const String& s) {
   if (s == "work") {
     setTargetBrightness(MAX_BRIGHTNESS, true);
     setFan(true, true);
-    fftAutoEnabled = false;
-    fftAutoActive = false;
-    fftPowerMode = PWR_FORCE_ON;
-    saveAutoModeToNVS();
-    sendFftCommand(CMD_SET_BRIGHTNESS, 220);
+    setFftManualBrightness(220);
     sendFftCommand(CMD_SET_THEME, 0);
   } else if (s == "chill") {
     setTargetBrightness(95, true);
-    fftAutoEnabled = false;
-    fftAutoActive = false;
-    fftPowerMode = PWR_FORCE_ON;
-    saveAutoModeToNVS();
-    sendFftCommand(CMD_SET_BRIGHTNESS, 140);
+    setFftManualBrightness(140);
     sendFftCommand(CMD_SET_THEME, 3);
   } else if (s == "sleep") {
     setTargetBrightness(settings.nightModeBr, true);
@@ -981,11 +963,6 @@ inline void applySceneCmd(const String& s) {
     setFftAutoEnabled(true);
   } else if (s == "off") {
     systemTurnOFF(true);
-    if (!fftAutoEnabled) {
-      fftPowerMode = PWR_OFF;
-      lastFftTelemetry.powerMode = PWR_OFF;
-      sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
-    }
   }
   resetDashboardCache();
   webStatusDirty = true;

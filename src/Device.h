@@ -36,6 +36,7 @@ inline bool manualFanOverride = false;
 inline bool systemActive = false;
 inline bool manualSleep = false;
 inline bool fftManualSleep = false;
+inline bool fftManualOverride = false;
 inline bool curfewExecuted = false;
 inline bool manualOverride = false;
 inline bool voiceReady = false;
@@ -162,6 +163,9 @@ inline void loadSettingsFromNVS() {
   settings.lcdDimTimeoutSec = (uint16_t)constrain((int)prefs.getUShort("lcdDimS", (LCD_DIM_TIMEOUT_MS / 1000UL)), 0, 3600);
   autoModeEnabled           = prefs.getBool("autoEn", true);
   fftAutoEnabled            = prefs.getBool("fftAutoEn", true);
+  fftPowerMode              = fftAutoEnabled ? PWR_AUTO_SYNC : PWR_OFF;
+  fftManualOverride         = false;
+  fftManualSleep            = false;
 
   uint8_t loadedSlots[5] = {0};
   if (prefs.getBytes("btnSlots", loadedSlots, 5) == 5) {
@@ -247,6 +251,8 @@ inline void reloadIrKeysFromNVS() {
 
 inline void sendFftCommand(uint8_t cmdType, int8_t param = 0);
 inline void setFftAutoEnabled(bool enabled);
+inline void setFftManualPower(bool on);
+inline void setFftManualBrightness(uint8_t br);
 
 inline void resetSettingsToDefault() {
   settings = SystemSettings();
@@ -765,15 +771,13 @@ inline void systemTurnOFF(bool isManual = false, bool wakeLcd = true) {
   radarCountdownSec = -1;
 
   if (isManual) {
-    fftAutoActive = false;
     manualOverride = false;
     manualFanOverride = false;
     if (radarOccupied) {
       manualSleep = true;
-      fftManualSleep = true;
-      Serial.println("[MANUAL] Tat he thong khi con nguoi (ManualSleep + FftManualSleep = TRUE)");
+      Serial.println("[MANUAL] Tat he thong khi con nguoi (ManualSleep = TRUE)");
     }
-    sendFftCommand(CMD_SYNC_HEARTBEAT);
+    setFftManualPower(false);
   }
 }
 
@@ -944,6 +948,7 @@ inline void setFftAutoEnabled(bool enabled) {
   saveAutoModeToNVS();
 
   if (enabled) {
+    fftManualOverride = false;
     fftManualSleep = false;
     fftPowerMode = PWR_AUTO_SYNC;
     int m = getMinuteOfDay();
@@ -953,6 +958,8 @@ inline void setFftAutoEnabled(bool enabled) {
     sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
     Serial.println("[AUTO FFT] Da BAT che do tu dong (Bang LED Matrix FFT)");
   } else {
+    fftManualOverride = false;
+    fftManualSleep = false;
     fftAutoActive = false;
     fftPowerMode = lastFftTelemetry.isMatrixOn ? PWR_FORCE_ON : PWR_OFF;
     lastFftTelemetry.powerMode = fftPowerMode;
@@ -966,6 +973,50 @@ inline void setFftAutoEnabled(bool enabled) {
 
 inline void toggleFftAutoMode() {
   setFftAutoEnabled(!fftAutoEnabled);
+}
+
+inline void setFftManualPower(bool on) {
+  if (on) {
+    fftManualOverride = true;
+    fftManualSleep = false;
+    fftPowerMode = PWR_FORCE_ON;
+    lastFftTelemetry.powerMode = PWR_FORCE_ON;
+    lastFftTelemetry.isMatrixOn = true;
+    sendFftCommand(CMD_SET_POWER_MODE, PWR_FORCE_ON);
+    Serial.printf("[MANUAL FFT] Bat tam thoi (AutoFFT van %s)\n", fftAutoEnabled ? "BAT" : "TAT");
+  } else {
+    fftManualOverride = false;
+    fftAutoActive = false;
+    if (fftAutoEnabled) {
+      fftManualSleep = radarOccupied;
+      fftPowerMode = PWR_AUTO_SYNC;
+      lastFftTelemetry.powerMode = PWR_AUTO_SYNC;
+      lastFftTelemetry.isMatrixOn = false;
+      sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
+      Serial.printf("[MANUAL FFT] Tat tam thoi (fftManualSleep=%d, AutoFFT van BAT)\n", fftManualSleep ? 1 : 0);
+    } else {
+      fftManualSleep = false;
+      fftPowerMode = PWR_OFF;
+      lastFftTelemetry.powerMode = PWR_OFF;
+      lastFftTelemetry.isMatrixOn = false;
+      sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
+      Serial.println("[MANUAL FFT] Tat (AutoFFT dang TAT)");
+    }
+  }
+  uiCache.initialized = false;
+}
+
+inline void setFftManualBrightness(uint8_t br) {
+  br = (uint8_t)constrain((int)br, 10, 255);
+  fftManualOverride = true;
+  fftManualSleep = false;
+  fftManualBrightness = br;
+  fftPowerMode = PWR_FORCE_ON;
+  lastFftTelemetry.brightness255 = br;
+  lastFftTelemetry.powerMode = PWR_FORCE_ON;
+  lastFftTelemetry.isMatrixOn = true;
+  sendFftCommand(CMD_SET_BRIGHTNESS, br);
+  uiCache.initialized = false;
 }
 
 inline void stepScreenTab(int dir) {
@@ -1035,11 +1086,6 @@ inline void executeAction(uint8_t actionId) {
 
     case ACT_ID_OFF_ALL:
       systemTurnOFF(true);
-      if (!fftAutoEnabled) {
-        fftPowerMode = PWR_OFF;
-        lastFftTelemetry.powerMode = PWR_OFF;
-        sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
-      }
       break;
 
     case ACT_ID_OPEN_GIF:
@@ -1057,18 +1103,7 @@ inline void executeAction(uint8_t actionId) {
       break;
 
     case ACT_ID_FFT_POWER:
-      fftAutoEnabled = false;
-      fftAutoActive = false;
-      saveAutoModeToNVS();
-      if (lastFftTelemetry.isMatrixOn) {
-        fftPowerMode = PWR_OFF;
-        lastFftTelemetry.powerMode = PWR_OFF;
-        sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
-      } else {
-        fftPowerMode = PWR_FORCE_ON;
-        lastFftTelemetry.powerMode = PWR_FORCE_ON;
-        sendFftCommand(CMD_SET_POWER_MODE, PWR_FORCE_ON);
-      }
+      setFftManualPower(!lastFftTelemetry.isMatrixOn);
       break;
 
     case ACT_ID_FFT_AUTO:
@@ -1076,23 +1111,11 @@ inline void executeAction(uint8_t actionId) {
       break;
 
     case ACT_ID_FFT_BR_UP:
-      fftAutoEnabled = false;
-      fftAutoActive = false;
-      saveAutoModeToNVS();
-      fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness + 25, 10, 255);
-      lastFftTelemetry.brightness255 = fftManualBrightness;
-      lastFftTelemetry.powerMode = PWR_FORCE_ON;
-      sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
+      setFftManualBrightness((uint8_t)constrain((int)fftManualBrightness + 25, 10, 255));
       break;
 
     case ACT_ID_FFT_BR_DOWN:
-      fftAutoEnabled = false;
-      fftAutoActive = false;
-      saveAutoModeToNVS();
-      fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness - 25, 10, 255);
-      lastFftTelemetry.brightness255 = fftManualBrightness;
-      lastFftTelemetry.powerMode = PWR_FORCE_ON;
-      sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
+      setFftManualBrightness((uint8_t)constrain((int)fftManualBrightness - 25, 10, 255));
       break;
 
     case ACT_ID_FFT_SPD_UP:
@@ -1147,18 +1170,7 @@ inline void executeAction(uint8_t actionId) {
 
     case ACT_ID_FFT_NIGHT:
       // Toggle giữa Độ sáng ngủ đêm (FFT_NIGHT_LOGIC_BR) và Max sáng (255) cho FFT
-      fftAutoEnabled = false;
-      fftAutoActive = false;
-      saveAutoModeToNVS();
-      if (fftManualBrightness >= 220) {
-        fftManualBrightness = FFT_NIGHT_LOGIC_BR;
-      } else {
-        fftManualBrightness = 255;
-      }
-      fftPowerMode = PWR_FORCE_ON;
-      lastFftTelemetry.brightness255 = fftManualBrightness;
-      lastFftTelemetry.powerMode = PWR_FORCE_ON;
-      sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
+      setFftManualBrightness((fftManualBrightness >= 220) ? FFT_NIGHT_LOGIC_BR : 255);
       break;
 
     case ACT_ID_AUTO_TOGGLE:
@@ -1313,12 +1325,14 @@ inline void processRadarPresenceAndCountdown(int curMinOfDay) {
   static bool prevFftAutoEn = true;
   static bool prevManualOvr = false;
   static bool prevManualFanOvr = false;
+  static bool prevFftManualOvr = false;
   if (!prevInit) {
     prevInit = true;
     prevAutoEn = autoModeEnabled;
     prevFftAutoEn = fftAutoEnabled;
     prevManualOvr = manualOverride;
     prevManualFanOvr = manualFanOverride;
+    prevFftManualOvr = fftManualOverride;
   }
 
   // Nếu đang trong giờ ngủ sâu (curfew -> wake): khóa tự động FFT nếu đang bật
@@ -1348,8 +1362,8 @@ inline void processRadarPresenceAndCountdown(int curMinOfDay) {
       }
     }
 
-    // Bảng LED FFT đi theo công tắc riêng fftAutoEnabled & fftManualSleep
-    if (fftAutoEnabled && !curDeepSleep && !fftManualSleep && !fftAutoActive) {
+    // Bảng LED FFT đi theo công tắc riêng fftAutoEnabled, fftManualSleep & fftManualOverride
+    if (fftAutoEnabled && !curDeepSleep && !fftManualSleep && !fftManualOverride && !fftAutoActive) {
       fftAutoActive = true;
       sendFftCommand(CMD_SYNC_HEARTBEAT);
     }
@@ -1357,7 +1371,7 @@ inline void processRadarPresenceAndCountdown(int curMinOfDay) {
     bool lampNeedsAutoOff = autoModeEnabled && (targetBrightness > 0) && !manualOverride;
     bool fanNeedsAutoOff  = autoModeEnabled && fanState && !manualFanOverride;
     bool bedNeedsOff      = lampNeedsAutoOff || fanNeedsAutoOff;
-    bool fftNeedsOff      = fftAutoEnabled && fftAutoActive;
+    bool fftNeedsOff      = fftAutoEnabled && fftAutoActive && !fftManualOverride;
     bool sleepNeedsReset  = manualSleep || fftManualSleep;
 
     // Đếm ngược khi có thiết bị tự động đang bật HOẶC cần xóa khóa manualSleep khi rời phòng
@@ -1404,13 +1418,14 @@ inline void processRadarPresenceAndCountdown(int curMinOfDay) {
     bool autoJustDisabled = (prevAutoEn && !autoModeEnabled) ||
                             (prevFftAutoEn && !fftAutoEnabled) ||
                             (!prevManualOvr && manualOverride) ||
-                            (!prevManualFanOvr && manualFanOverride);
+                            (!prevManualFanOvr && manualFanOverride) ||
+                            (!prevFftManualOvr && fftManualOverride);
     if (radarContinuousAbsentStartMs == 0 || autoJustDisabled) {
       radarContinuousAbsentStartMs = now;
     }
 
     bool needBedReenable = (!autoModeEnabled || manualOverride || manualFanOverride || manualSleep);
-    bool needFftReenable = (!fftAutoEnabled || fftManualSleep || fftPowerMode != PWR_AUTO_SYNC);
+    bool needFftReenable = (!fftAutoEnabled || fftManualOverride || fftManualSleep || fftPowerMode != PWR_AUTO_SYNC);
     if (needBedReenable || needFftReenable) {
       if (now - radarContinuousAbsentStartMs >= AUTO_REENABLE_AWAY_MS) {
         if (needBedReenable) {
@@ -1433,6 +1448,7 @@ inline void processRadarPresenceAndCountdown(int curMinOfDay) {
   prevFftAutoEn = fftAutoEnabled;
   prevManualOvr = manualOverride;
   prevManualFanOvr = manualFanOverride;
+  prevFftManualOvr = fftManualOverride;
 }
 
 inline void processScheduleTransitions(int curMinOfDay) {
@@ -1451,8 +1467,15 @@ inline void processScheduleTransitions(int curMinOfDay) {
       manualFanOverride = false;
     }
     if (fftAutoEnabled) {
+      fftManualOverride = false;
       fftAutoActive = false;
-      sendFftCommand(CMD_SYNC_HEARTBEAT);
+      if (fftPowerMode != PWR_AUTO_SYNC) {
+        fftPowerMode = PWR_AUTO_SYNC;
+        lastFftTelemetry.powerMode = PWR_AUTO_SYNC;
+        sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
+      } else {
+        sendFftCommand(CMD_SYNC_HEARTBEAT);
+      }
     }
     curfewExecuted = true;
     Serial.println("[SCHEDULE] Buoc vao khung Ngu sau / Gioi nghiem -> Tat tu dong!");
@@ -1467,6 +1490,19 @@ inline void processScheduleTransitions(int curMinOfDay) {
     fftManualSleep = false;
   }
 
+  bool fftWakeSynced = false;
+  if (prevPeriod == PERIOD_DEEP_SLEEP && fftAutoEnabled) {
+    fftManualOverride = false;
+    fftManualSleep = false;
+    if (radarOccupied) fftAutoActive = true;
+    if (fftPowerMode != PWR_AUTO_SYNC) {
+      fftPowerMode = PWR_AUTO_SYNC;
+      lastFftTelemetry.powerMode = PWR_AUTO_SYNC;
+      sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
+      fftWakeSynced = true;
+    }
+  }
+
   if (curPeriod == PERIOD_DAY) {
     if (autoModeEnabled && !manualOverride && targetBrightness > 0) {
       setTargetBrightness(0, false, false);
@@ -1475,11 +1511,11 @@ inline void processScheduleTransitions(int curMinOfDay) {
       if (autoModeEnabled && !fanState && !manualFanOverride) {
         setFan(true, false, false);
       }
-      if (fftAutoEnabled && !fftAutoActive) {
+      if (fftAutoEnabled && !fftManualOverride && !fftAutoActive) {
         fftAutoActive = true;
       }
     }
-    if (fftAutoEnabled) {
+    if (fftAutoEnabled && !fftManualOverride && !fftWakeSynced) {
       sendFftCommand(CMD_SYNC_HEARTBEAT);
     }
   } else if (curPeriod == PERIOD_EVENING) {
@@ -1491,8 +1527,10 @@ inline void processScheduleTransitions(int curMinOfDay) {
         setFan(true, false, false);
       }
     }
-    if (radarOccupied && fftAutoEnabled && !fftManualSleep) {
+    if (radarOccupied && fftAutoEnabled && !fftManualSleep && !fftManualOverride) {
       fftAutoActive = true;
+      if (!fftWakeSynced) sendFftCommand(CMD_SYNC_HEARTBEAT);
+    } else if (fftWakeSynced) {
       sendFftCommand(CMD_SYNC_HEARTBEAT);
     }
   } else if (curPeriod == PERIOD_NIGHT) {
@@ -1504,9 +1542,9 @@ inline void processScheduleTransitions(int curMinOfDay) {
         setFan(true, false, false);
       }
     }
-    if (fftAutoEnabled) {
+    if (fftAutoEnabled && !fftManualOverride) {
       if (radarOccupied && !fftManualSleep) fftAutoActive = true;
-      sendFftCommand(CMD_SYNC_HEARTBEAT);
+      if (!fftWakeSynced) sendFftCommand(CMD_SYNC_HEARTBEAT);
     }
   }
 }
@@ -1530,11 +1568,6 @@ inline void processSleepTimer() {
     sleepTimerFadeStartBr = 0;
     Serial.println("[SLEEP TIMER] Het gio -> Tat den, quat va bang LED FFT!");
     systemTurnOFF(true, false);
-    if (!fftAutoEnabled) {
-      fftPowerMode = PWR_OFF;
-      lastFftTelemetry.powerMode = PWR_OFF;
-      sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
-    }
     return;
   }
   unsigned long remMs = sleepTimerEndMs - now;

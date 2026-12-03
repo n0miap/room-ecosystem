@@ -77,7 +77,6 @@ void processPendingFftTelemetry() {
     if (hasTelem) {
       ensureFftPeerPaired(macCopy);
       bool wasOffline = !fftNodeOnline;
-      bool prevAutoEn = fftAutoEnabled;
       lastFftTelemetry = telemCopy;
       lastFftTelemetryMs = millis();
       fftNodeOnline = true;
@@ -86,22 +85,66 @@ void processPendingFftTelemetry() {
       }
       fftEverOnline = true;
 
-      // Đồng bộ trạng thái khi mới kết nối lại hoặc khi FFT đổi chế độ bằng cử chỉ PAJ7620
-      bool canSyncFromNode = wasOffline || (lastFftCmdSentMs == 0) || (millis() - lastFftCmdSentMs > 1500UL);
-      if (canSyncFromNode) {
-        fftPowerMode = telemCopy.powerMode;
-        fftAutoEnabled = (telemCopy.powerMode == PWR_AUTO_SYNC);
-        if (!fftAutoEnabled) fftAutoActive = false;
+      // Đồng bộ trạng thái khi mới kết nối lại hoặc khi FFT đổi chế độ bằng cử chỉ PAJ7620 (luôn giữ công tắc fftAutoEnabled)
+      bool canSyncFromNode = (lastFftCmdSentMs == 0) || (millis() - lastFftCmdSentMs > 1500UL);
+      bool stateChanged = false;
+      if (wasOffline) {
+        fftThemeIndex = (int8_t)telemCopy.activeTheme;
+        fftSpeedPercent = constrain((int)telemCopy.speedPercent, 10, 200);
+        if (!fftManualOverride && telemCopy.brightness255 >= 10) {
+          fftManualBrightness = constrain((int)telemCopy.brightness255, 10, 255);
+        }
+        if (fftAutoEnabled && !fftManualOverride) {
+          fftPowerMode = PWR_AUTO_SYNC;
+          if (telemCopy.powerMode != PWR_AUTO_SYNC) {
+            lastFftTelemetry.powerMode = PWR_AUTO_SYNC;
+            sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
+          }
+        } else if (fftAutoEnabled && fftManualOverride) {
+          fftPowerMode = PWR_FORCE_ON;
+          if (telemCopy.powerMode != PWR_FORCE_ON) {
+            sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
+          }
+        } else {
+          if (telemCopy.powerMode == PWR_AUTO_SYNC) {
+            fftPowerMode = telemCopy.isMatrixOn ? PWR_FORCE_ON : PWR_OFF;
+            lastFftTelemetry.powerMode = fftPowerMode;
+            sendFftCommand(CMD_SET_POWER_MODE, fftPowerMode);
+          } else {
+            fftPowerMode = telemCopy.powerMode;
+          }
+        }
+        stateChanged = true;
+      } else if (canSyncFromNode) {
+        if (telemCopy.powerMode == PWR_OFF && fftPowerMode != PWR_OFF) {
+          setFftManualPower(false);
+          stateChanged = true;
+        } else if (telemCopy.powerMode == PWR_FORCE_ON && fftPowerMode != PWR_FORCE_ON) {
+          fftManualOverride = true;
+          fftManualSleep = false;
+          fftPowerMode = PWR_FORCE_ON;
+          stateChanged = true;
+        } else if (telemCopy.powerMode == PWR_AUTO_SYNC && fftPowerMode != PWR_AUTO_SYNC) {
+          if (fftAutoEnabled) {
+            fftPowerMode = PWR_AUTO_SYNC;
+            fftManualOverride = false;
+            stateChanged = true;
+          } else {
+            fftPowerMode = telemCopy.isMatrixOn ? PWR_FORCE_ON : PWR_OFF;
+            lastFftTelemetry.powerMode = fftPowerMode;
+            sendFftCommand(CMD_SET_POWER_MODE, fftPowerMode);
+            stateChanged = true;
+          }
+        }
         fftThemeIndex = (int8_t)telemCopy.activeTheme;
         fftSpeedPercent = constrain((int)telemCopy.speedPercent, 10, 200);
         if (telemCopy.brightness255 >= 10) {
           fftManualBrightness = constrain((int)telemCopy.brightness255, 10, 255);
         }
-        if (!wasOffline && prevAutoEn != fftAutoEnabled) {
-          saveAutoModeToNVS();
-          webStatusDirty = true;
-          resetDashboardCache();
-        }
+      }
+      if (stateChanged) {
+        webStatusDirty = true;
+        resetDashboardCache();
       }
     }
   }
@@ -613,15 +656,7 @@ void loop() {
         } else if (act == ACT_FFT_SLIDER_BRIGHTNESS) {
           if (now - lastTouchProcessed > 30) {
             lastTouchProcessed = now;
-            bool needSaveAuto = fftAutoEnabled;
-            fftAutoEnabled = false;
-            fftAutoActive = false;
-            if (needSaveAuto) saveAutoModeToNVS();
-            fftManualBrightness = (uint8_t)param;
-            lastFftTelemetry.brightness255 = fftManualBrightness;
-            lastFftTelemetry.powerMode = PWR_FORCE_ON;
-            lastFftTelemetry.isMatrixOn = true;
-            sendFftCommand(CMD_SET_BRIGHTNESS, param);
+            setFftManualBrightness((uint8_t)param);
             drawFftControlTab(fftAutoEnabled);
           }
         } else if (act == ACT_FFT_SLIDER_SPEED) {
@@ -734,26 +769,12 @@ void loop() {
               break;
 
             case ACT_FFT_BTN_BR_MINUS:
-              fftAutoEnabled = false;
-              fftAutoActive = false;
-              saveAutoModeToNVS();
-              fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness - 20, 10, 255);
-              lastFftTelemetry.brightness255 = fftManualBrightness;
-              lastFftTelemetry.powerMode = PWR_FORCE_ON;
-              lastFftTelemetry.isMatrixOn = true;
-              sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
+              setFftManualBrightness((uint8_t)constrain((int)fftManualBrightness - 20, 10, 255));
               drawFftControlTab(fftAutoEnabled);
               break;
 
             case ACT_FFT_BTN_BR_PLUS:
-              fftAutoEnabled = false;
-              fftAutoActive = false;
-              saveAutoModeToNVS();
-              fftManualBrightness = (uint8_t)constrain((int)fftManualBrightness + 20, 10, 255);
-              lastFftTelemetry.brightness255 = fftManualBrightness;
-              lastFftTelemetry.powerMode = PWR_FORCE_ON;
-              lastFftTelemetry.isMatrixOn = true;
-              sendFftCommand(CMD_SET_BRIGHTNESS, fftManualBrightness);
+              setFftManualBrightness((uint8_t)constrain((int)fftManualBrightness + 20, 10, 255));
               drawFftControlTab(fftAutoEnabled);
               break;
 
