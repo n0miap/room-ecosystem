@@ -146,6 +146,9 @@ inline void loadSettingsFromNVS() {
   settings.radarMaxDistCm   = (uint16_t)constrain((int)prefs.getUShort("maxDist", DEFAULT_RADAR_MAX_DIST_CM), 0, 1000);
   settings.radarOffDelaySec = (uint16_t)constrain((int)prefs.getUShort("offDelay", DEFAULT_RADAR_OFF_DELAY_SEC), 0, 3600);
   settings.nightModeBr      = prefs.getUChar("nightBr", DEFAULT_NIGHT_MODE_BR);
+  settings.fftDayBr         = prefs.getUChar("fftDayBr", DEFAULT_FFT_DAY_BR);
+  settings.fftEveBr         = prefs.getUChar("fftEveBr", DEFAULT_FFT_EVE_BR);
+  settings.fftNightBr       = prefs.getUChar("fftNigBr", DEFAULT_FFT_NIGHT_BR);
   settings.eveningHour      = (uint8_t)constrain((int)prefs.getUChar("eveHour", DEFAULT_GIO_BAT_DEN_TOI), 0, 23);
   settings.nightHour        = (uint8_t)constrain((int)prefs.getUChar("nigHour", DEFAULT_GIO_BAT_DEN_NGU), 0, 23);
   settings.curfewHour       = (uint8_t)constrain((int)prefs.getUChar("curHour", DEFAULT_GIO_TAT_HET), 0, 23);
@@ -172,8 +175,9 @@ inline void loadSettingsFromNVS() {
   loadIrCodesFromPrefsSafely();
   prefs.end();
 
-  Serial.printf("[NVS] Da tai cau hinh: MaxDist=%ucm, OffDelay=%us, NightBr=%u, AutoDen=%d, AutoFFT=%d, Toi=%02u:%02u, Dem=%02u:%02u, Tat=%02u:%02u, Day=%02u:%02u\n",
+  Serial.printf("[NVS] Da tai cau hinh: MaxDist=%ucm, OffDelay=%us, NightBr=%u, FftBr=%u/%u/%u, AutoDen=%d, AutoFFT=%d, Toi=%02u:%02u, Dem=%02u:%02u, Tat=%02u:%02u, Day=%02u:%02u\n",
                 settings.radarMaxDistCm, settings.radarOffDelaySec, settings.nightModeBr,
+                settings.fftDayBr, settings.fftEveBr, settings.fftNightBr,
                 autoModeEnabled ? 1 : 0, fftAutoEnabled ? 1 : 0,
                 settings.eveningHour, settings.eveningMin,
                 settings.nightHour, settings.nightMin,
@@ -193,6 +197,9 @@ inline void saveSettingsToNVS() {
   prefs.putUShort("maxDist", settings.radarMaxDistCm);
   prefs.putUShort("offDelay", settings.radarOffDelaySec);
   prefs.putUChar("nightBr", settings.nightModeBr);
+  prefs.putUChar("fftDayBr", settings.fftDayBr);
+  prefs.putUChar("fftEveBr", settings.fftEveBr);
+  prefs.putUChar("fftNigBr", settings.fftNightBr);
   prefs.putUChar("eveHour", settings.eveningHour);
   prefs.putUChar("nigHour", settings.nightHour);
   prefs.putUChar("curHour", settings.curfewHour);
@@ -238,8 +245,20 @@ inline void reloadIrKeysFromNVS() {
   prefs.end();
 }
 
+inline void sendFftCommand(uint8_t cmdType, int8_t param = 0);
+inline void setFftAutoEnabled(bool enabled);
+
 inline void resetSettingsToDefault() {
   settings = SystemSettings();
+}
+
+inline void resetFftSettingsToDefault() {
+  settings.fftDayBr   = DEFAULT_FFT_DAY_BR;
+  settings.fftEveBr   = DEFAULT_FFT_EVE_BR;
+  settings.fftNightBr = DEFAULT_FFT_NIGHT_BR;
+  fftSpeedPercent     = 100;
+  sendFftCommand(CMD_SET_SPEED, fftSpeedPercent);
+  sendFftCommand(CMD_SYNC_HEARTBEAT);
 }
 
 inline void stepScheduleTime15m(uint8_t& hour, uint8_t& min) {
@@ -249,6 +268,32 @@ inline void stepScheduleTime15m(uint8_t& hour, uint8_t& min) {
 }
 
 inline void adjustSettingRow(int row, int dir) {
+  if (settingsSubTab == 1) {
+    switch (row) {
+      case 0:
+        settings.fftDayBr = (uint8_t)constrain((int)settings.fftDayBr + dir * 5, 0, 255);
+        sendFftCommand(CMD_SYNC_HEARTBEAT);
+        break;
+      case 1:
+        settings.fftEveBr = (uint8_t)constrain((int)settings.fftEveBr + dir * 5, 0, 255);
+        sendFftCommand(CMD_SYNC_HEARTBEAT);
+        break;
+      case 2:
+        settings.fftNightBr = (uint8_t)constrain((int)settings.fftNightBr + dir * 5, 0, 255);
+        sendFftCommand(CMD_SYNC_HEARTBEAT);
+        break;
+      case 3:
+        fftSpeedPercent = (uint8_t)constrain((int)fftSpeedPercent + dir * 5, 10, 200);
+        sendFftCommand(CMD_SET_SPEED, fftSpeedPercent);
+        break;
+      case 4:
+        setFftAutoEnabled(!fftAutoEnabled);
+        break;
+    }
+    settingsDirtyRedraw = true;
+    return;
+  }
+
   switch (row) {
     case 0:
       settings.radarMaxDistCm = constrain((int)settings.radarMaxDistCm + dir * 5, 0, 1000);
@@ -679,7 +724,6 @@ inline void updateLightFade() {
 // =============================================================================
 // --- 10. LOGIC BẬT / TẮT THEO KỊCH BẢN ---
 // =============================================================================
-inline void sendFftCommand(uint8_t cmdType, int8_t param = 0);
 
 inline void turnOnLightOnly(bool isManual = false) {
   int m = getMinuteOfDay();
@@ -757,6 +801,11 @@ inline void sendFftConfigSyncPacket(bool force = false) {
   cfg.nightMin = settings.nightMin;
   cfg.curfewMin = settings.curfewMin;
   cfg.wakeMin = settings.wakeMin;
+  cfg.eveningHour = settings.eveningHour;
+  cfg.eveningMin = settings.eveningMin;
+  cfg.fftDayBr = settings.fftDayBr;
+  cfg.fftEveBr = settings.fftEveBr;
+  cfg.fftNightBr = settings.fftNightBr;
 
   const uint8_t* targetMac = fftPeerAdded ? fftMac : ESPNOW_BROADCAST_MAC;
   esp_now_send(targetMac, (const uint8_t*)&cfg, sizeof(cfg));
@@ -771,23 +820,43 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param) {
   int m = getMinuteOfDay();
 
   // 1. Sau giờ tắt tới sáng (Curfew / Giới nghiêm): TẮT LUÔN tới sáng mới bật lại
-  bool isCurfew = isDeepSleepTime(m); // Trả về false nếu m < 0 (chưa đồng bộ NTP)
+  bool isCurfew  = isDeepSleepTime(m); // Trả về false nếu m < 0 (chưa đồng bộ NTP)
 
   // 2. Từ đêm tới giờ tắt: CHẾ ĐỘ ĐÊM (ánh sáng ngủ dịu mắt)
-  bool isNight = isNightTime(m);
+  bool isNight   = isNightTime(m);
 
-  // 3. Trạng thái BẬT/TẮT tự động đồng bộ theo HLK & giờ giấc (tách riêng fftManualSleep khỏi đèn ngủ)
+  // 3. Chiều tối (tối -> đêm)
+  bool isEvening = isEveningTime(m);
+
+  // 4. Trạng thái BẬT/TẮT & độ sáng tự động theo từng khung giờ (Ngủ sâu / Đêm / Tối / Ngày)
   if (isCurfew || !fftAutoActive || fftManualSleep) {
     cmd.autoTargetOn = 0;
     cmd.autoBrightness255 = 0;
   } else if (isNight) {
-    // Từ đêm tới giờ tắt: chế độ Đồng hồ đêm tối giản (autoTargetOn=2) + ánh sáng ngủ trong giới hạn đêm
-    cmd.autoTargetOn = 2;
-    cmd.autoBrightness255 = FFT_NIGHT_AUTO_BR;
+    if (settings.fftNightBr == 0) {
+      cmd.autoTargetOn = 0;
+      cmd.autoBrightness255 = 0;
+    } else {
+      // Từ đêm tới giờ tắt: chế độ Đồng hồ đêm tối giản (autoTargetOn=2) + ánh sáng ngủ trong giới hạn đêm
+      cmd.autoTargetOn = 2;
+      cmd.autoBrightness255 = settings.fftNightBr;
+    }
+  } else if (isEvening) {
+    if (settings.fftEveBr == 0) {
+      cmd.autoTargetOn = 0;
+      cmd.autoBrightness255 = 0;
+    } else {
+      cmd.autoTargetOn = 1;
+      cmd.autoBrightness255 = settings.fftEveBr;
+    }
   } else {
-    // Ban ngày & chiều tối: mở liên tục theo HLK (giống Quạt)
-    cmd.autoTargetOn = 1;
-    cmd.autoBrightness255 = (fftManualBrightness > 0) ? fftManualBrightness : 180;
+    if (settings.fftDayBr == 0) {
+      cmd.autoTargetOn = 0;
+      cmd.autoBrightness255 = 0;
+    } else {
+      cmd.autoTargetOn = 1;
+      cmd.autoBrightness255 = settings.fftDayBr;
+    }
   }
 
   cmd.manualBrightness255 = fftManualBrightness;
@@ -1408,8 +1477,10 @@ inline void processScheduleTransitions(int curMinOfDay) {
       }
       if (fftAutoEnabled && !fftAutoActive) {
         fftAutoActive = true;
-        sendFftCommand(CMD_SYNC_HEARTBEAT);
       }
+    }
+    if (fftAutoEnabled) {
+      sendFftCommand(CMD_SYNC_HEARTBEAT);
     }
   } else if (curPeriod == PERIOD_EVENING) {
     if (radarOccupied && autoModeEnabled && !manualSleep && !manualOverride) {

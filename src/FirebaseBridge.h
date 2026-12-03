@@ -521,12 +521,18 @@ inline void processPendingFirebaseCommands() {
       int val = fbJsonInt(doc["val"], 0);
       needReboot = applyScreenCmd(cmd, val);
     } else if (strcmp(op, "settings") == 0) {
-      if (fbJsonInt(doc["reset"], 0) != 0) {
+      int rstVal = fbJsonInt(doc["reset"], 0);
+      if (rstVal == 2 || strcmp(doc["reset"] | "", "fft") == 0) {
+        resetFftSettingsToDefault();
+      } else if (rstVal != 0) {
         resetSettingsToDefault();
       } else {
         if (!doc["maxDist"].isNull())   settings.radarMaxDistCm   = (uint16_t)constrain(fbJsonInt(doc["maxDist"], 250), 0, 1000);
         if (!doc["offDelay"].isNull())  settings.radarOffDelaySec = (uint16_t)constrain(fbJsonInt(doc["offDelay"], 30), 0, 3600);
         if (!doc["nightBr"].isNull())   settings.nightModeBr      = (uint8_t)constrain(fbJsonInt(doc["nightBr"], 25), 0, 255);
+        if (!doc["fftDayBr"].isNull())  settings.fftDayBr         = (uint8_t)constrain(fbJsonInt(doc["fftDayBr"], DEFAULT_FFT_DAY_BR), 0, 255);
+        if (!doc["fftEveBr"].isNull())  settings.fftEveBr         = (uint8_t)constrain(fbJsonInt(doc["fftEveBr"], DEFAULT_FFT_EVE_BR), 0, 255);
+        if (!doc["fftNightBr"].isNull()) settings.fftNightBr      = (uint8_t)constrain(fbJsonInt(doc["fftNightBr"], DEFAULT_FFT_NIGHT_BR), 0, 255);
         if (!doc["eveHour"].isNull())   settings.eveningHour      = (uint8_t)constrain(fbJsonInt(doc["eveHour"], 17), 0, 23);
         if (!doc["nigHour"].isNull())   settings.nightHour        = (uint8_t)constrain(fbJsonInt(doc["nigHour"], 21), 0, 23);
         if (!doc["curHour"].isNull())   settings.curfewHour       = (uint8_t)constrain(fbJsonInt(doc["curHour"], 0), 0, 23);
@@ -541,6 +547,7 @@ inline void processPendingFirebaseCommands() {
       }
       saveSettingsToNVS();
       sendFftConfigSyncPacket(true);
+      sendFftCommand(CMD_SYNC_HEARTBEAT);
       if (!screenBlanked) {
         setBacklight(screenDimmed ? settings.lcdBrightDimmed : settings.lcdBrightActive);
       }

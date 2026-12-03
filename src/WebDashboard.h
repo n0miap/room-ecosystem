@@ -87,7 +87,8 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
 
 <div class="tabs">
   <button class="tab active" onclick="showTab(0,this)">Điều khiển</button>
-  <button class="tab" onclick="showTab(1,this)">Cài đặt</button>
+  <button class="tab" onclick="showTab(1,this)">Cài đặt Đèn</button>
+  <button class="tab" onclick="showTab(5,this)">Cài đặt FFT</button>
   <button class="tab" onclick="showTab(2,this)">Remote IR</button>
   <button class="tab" onclick="showTab(3,this)">Thẻ SD &amp; GIF</button>
   <button class="tab" onclick="showTab(4,this)">Nhật ký &amp; Biểu đồ</button>
@@ -283,6 +284,42 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
     <div class="kv" id="sleepSummary" style="margin-top:8px"></div>
   </div>
 </div>
+
+<!-- TAB 5: CÀI ĐẶT FFT -->
+<div class="pane" id="p5">
+  <div class="grid">
+    <div class="card">
+      <h2><span>Cài đặt Độ sáng Tự động FFT theo Khung giờ (NVS Flash)</span><span class="pill" id="fftCfgBadge">--</span></h2>
+      <div class="kv">
+        <div>Sáng Ban ngày (0..255, 0=Tắt) <b id="cFftDayPct" style="color:var(--acc)">--</b><br><input id="cFftDayBr" type="number" min="0" max="255" step="1" style="width:100%" oninput="$('cFftDayPct').textContent=this.value==0?'Tắt':Math.round(this.value*100/255)+'%'"></div>
+        <div>Sáng Chiều tối (0..255, 0=Tắt) <b id="cFftEvePct" style="color:var(--acc)">--</b><br><input id="cFftEveBr" type="number" min="0" max="255" step="1" style="width:100%" oninput="$('cFftEvePct').textContent=this.value==0?'Tắt':Math.round(this.value*100/255)+'%'"></div>
+        <div>Sáng Ban đêm (0..255, cap 18) <b id="cFftNightPct" style="color:var(--acc)">--</b><br><input id="cFftNightBr" type="number" min="0" max="255" step="1" style="width:100%" oninput="$('cFftNightPct').textContent=this.value==0?'Tắt':Math.round(this.value*100/255)+'%'"></div>
+        <div>Tốc độ hiệu ứng (%) <b id="cFftSpdPct" style="color:var(--acc)">--</b><br><input id="cFftSpdIn" type="number" min="10" max="200" step="5" style="width:100%" onchange="ctrl({fft_spd:this.value})"></div>
+      </div>
+      <div class="row">
+        <button class="b-on" onclick="saveFftSettings(false)">Lưu cài đặt FFT</button>
+        <button class="b-warn" onclick="if(confirm('Khôi phục cài đặt FFT về mặc định?'))saveFftSettings(true)">Mặc định FFT</button>
+      </div>
+      <div class="note" id="fftCfgSaveMsg"></div>
+      <div class="note" id="fftSchedSummary" style="margin-top:6px">Khung giờ dùng chung từ mục Cài đặt Đèn (Chế độ đêm tự chạy Đồng hồ đỏ/cam).</div>
+    </div>
+
+    <div class="card">
+      <h2><span>Trạng thái &amp; Tự động FFT</span></h2>
+      <div class="kv">
+        <div>Kết nối ESP-NOW: <b id="fftCfgOnline">--</b></div>
+        <div>Nguồn hiện tại: <b id="fftCfgMode">--</b></div>
+        <div>Chủ đề đang chạy: <b id="fftCfgTheme">--</b></div>
+        <div>Độ sáng thủ công: <b id="fftCfgManBr">--</b></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button id="fftCfgAutoBtn" class="b-on" onclick="ctrl({action:11})">Tự động FFT: --</button>
+        <button class="b-acc" onclick="ctrl({fft_power:'toggle'})">Bật/Tắt nhanh FFT</button>
+      </div>
+      <div class="note" style="margin-top:8px">Khi bật Tự động FFT, bảng LED sẽ tự điều chỉnh độ sáng theo Ban ngày / Chiều tối / Ban đêm và tắt vào giờ giới nghiêm hoặc khi rời phòng.</div>
+    </div>
+  </div>
+</div>
 </div>
 
 <script>
@@ -384,6 +421,22 @@ function applyStatus(d){
   if(document.activeElement !== $('fftBr')) $('fftBr').value = d.fftBr;
   $('fftSpdLbl').textContent = d.fftSpd + '%';
   if(document.activeElement !== $('fftSpd')) $('fftSpd').value = d.fftSpd;
+  if($('fftCfgBadge')){
+    $('fftCfgBadge').textContent = d.fftOnline ? (d.fftOn?'ON':'OFF') : 'OFFLINE';
+    $('fftCfgBadge').style.color = d.fftOnline ? 'var(--ok)' : 'var(--warn)';
+    $('fftCfgOnline').textContent = d.fftOnline ? 'Đã kết nối' : 'Mất kết nối';
+    $('fftCfgMode').textContent = d.fftMode==2?'TỰ ĐỘNG SYNC':(d.fftMode==1?'THỦ CÔNG':'TẮT');
+    $('fftCfgTheme').textContent = tNm[d.fftTheme] || `Chủ đề ${d.fftTheme}`;
+    $('fftCfgManBr').textContent = `${d.fftBr} (${Math.round(d.fftBr*100/255)}%)`;
+    $('cFftSpdPct').textContent = d.fftSpd + '%';
+    if(document.activeElement !== $('cFftSpdIn')) $('cFftSpdIn').value = d.fftSpd;
+    const fcb = $('fftCfgAutoBtn');
+    if(fcb){
+      const fon = d.fftAutoMode !== false;
+      fcb.textContent = fon ? 'Tự động FFT: ĐANG BẬT' : 'Tự động FFT: ĐANG TẮT';
+      fcb.className = fon ? 'b-on' : 'b-off';
+    }
+  }
   Array.from($('themeBtns').children).forEach((b,i)=>b.className=(d.fftOnline && d.fftTheme===i)?'b-acc':'');
   $('tabMeta').textContent = `Tab ${d.curTab}${d.screenBlanked?' (LCD Tắt)':''}`;
   $('pinBtn').textContent = d.gifPinned ? 'Bỏ ghim GIF' : 'Ghim GIF';
@@ -405,6 +458,14 @@ function applyStatus(d){
     $('cLcdBrAct').value = d.settings.lcdBrAct ?? 220;
     $('cLcdBrDim').value = d.settings.lcdBrDim ?? 15;
     $('cLcdDimSec').value = d.settings.lcdDimSec ?? 25;
+    if($('cFftDayBr')){
+      const fd = d.settings.fftDayBr ?? 150, fe = d.settings.fftEveBr ?? 255, fn = d.settings.fftNightBr ?? 160;
+      $('cFftDayBr').value = fd; $('cFftEveBr').value = fe; $('cFftNightBr').value = fn;
+      $('cFftDayPct').textContent = fd==0?'Tắt':Math.round(fd*100/255)+'%';
+      $('cFftEvePct').textContent = fe==0?'Tắt':Math.round(fe*100/255)+'%';
+      $('cFftNightPct').textContent = fn==0?'Tắt':Math.round(fn*100/255)+'%';
+      $('fftSchedSummary').textContent = `Khung giờ: Ngày ${fmtHM(d.settings.wakHour,d.settings.wakMin??0)}→${fmtHM(d.settings.eveHour,d.settings.eveMin??0)} | Tối ${fmtHM(d.settings.eveHour,d.settings.eveMin??0)}→${fmtHM(d.settings.nigHour,d.settings.nigMin??0)} | Đêm ${fmtHM(d.settings.nigHour,d.settings.nigMin??0)}→${fmtHM(d.settings.curHour,d.settings.curMin??0)} | Ngủ sâu ${fmtHM(d.settings.curHour,d.settings.curMin??0)}→${fmtHM(d.settings.wakHour,d.settings.wakMin??0)}`;
+    }
     $('latIn').value = d.lat; $('lonIn').value = d.lon;
     if(d.slots) d.slots.forEach((v,i)=>{ const s=$('slot'+i); if(s) s.value=v; });
   }
@@ -461,6 +522,14 @@ async function saveSettings(reset){
   const r = await postForm('/api/settings', body);
   cfgInit = false;
   $('cfgSaveMsg').textContent = r.ok ? 'Đã lưu cấu hình vào Flash NVS!' : 'Lỗi lưu cấu hình!';
+}
+async function saveFftSettings(reset){
+  const body = reset ? {reset:2} : {
+    fftDayBr:$('cFftDayBr').value, fftEveBr:$('cFftEveBr').value, fftNightBr:$('cFftNightBr').value
+  };
+  const r = await postForm('/api/settings', body);
+  cfgInit = false;
+  $('fftCfgSaveMsg').textContent = r.ok ? 'Đã lưu cài đặt FFT vào Flash NVS!' : 'Lỗi lưu cài đặt FFT!';
 }
 async function saveSlots(){
   const body = {s0:$('slot0').value,s1:$('slot1').value,s2:$('slot2').value,s3:$('slot3').value,s4:$('slot4').value};
@@ -691,6 +760,9 @@ inline String buildStatusJson() {
   st["maxDist"] = settings.radarMaxDistCm;
   st["offDelay"] = settings.radarOffDelaySec;
   st["nightBr"] = settings.nightModeBr;
+  st["fftDayBr"] = settings.fftDayBr;
+  st["fftEveBr"] = settings.fftEveBr;
+  st["fftNightBr"] = settings.fftNightBr;
   st["eveHour"] = settings.eveningHour;
   st["nigHour"] = settings.nightHour;
   st["curHour"] = settings.curfewHour;
@@ -1001,11 +1073,16 @@ inline void handleWebScreen() {
 
 inline void handleWebSettings() {
   if (webServer.hasArg("reset")) {
-    resetSettingsToDefault();
+    String rst = webServer.arg("reset");
+    if (rst == "fft" || rst == "2") resetFftSettingsToDefault();
+    else resetSettingsToDefault();
   } else {
     if (webServer.hasArg("maxDist"))  settings.radarMaxDistCm = (uint16_t)constrain(webServer.arg("maxDist").toInt(), 0, 1000);
     if (webServer.hasArg("offDelay")) settings.radarOffDelaySec = (uint16_t)constrain(webServer.arg("offDelay").toInt(), 0, 3600);
     if (webServer.hasArg("nightBr"))  settings.nightModeBr = (uint8_t)constrain(webServer.arg("nightBr").toInt(), 0, 255);
+    if (webServer.hasArg("fftDayBr")) settings.fftDayBr = (uint8_t)constrain(webServer.arg("fftDayBr").toInt(), 0, 255);
+    if (webServer.hasArg("fftEveBr")) settings.fftEveBr = (uint8_t)constrain(webServer.arg("fftEveBr").toInt(), 0, 255);
+    if (webServer.hasArg("fftNightBr")) settings.fftNightBr = (uint8_t)constrain(webServer.arg("fftNightBr").toInt(), 0, 255);
     if (webServer.hasArg("eveHour"))  settings.eveningHour = (uint8_t)constrain(webServer.arg("eveHour").toInt(), 0, 23);
     if (webServer.hasArg("nigHour"))  settings.nightHour = (uint8_t)constrain(webServer.arg("nigHour").toInt(), 0, 23);
     if (webServer.hasArg("curHour"))   settings.curfewHour = (uint8_t)constrain(webServer.arg("curHour").toInt(), 0, 23);
@@ -1020,6 +1097,7 @@ inline void handleWebSettings() {
   }
   saveSettingsToNVS();
   sendFftConfigSyncPacket(true);
+  sendFftCommand(CMD_SYNC_HEARTBEAT);
   if (!screenBlanked) {
     setBacklight(screenDimmed ? settings.lcdBrightDimmed : settings.lcdBrightActive);
   }

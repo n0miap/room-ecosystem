@@ -367,6 +367,7 @@ struct DashboardCache {
 
 inline DashboardCache uiCache;
 inline int currentTab = 0;          // 0: Dashboard, 1: Cài đặt NVS, 2: GIF Screensaver, 3: FFT Control, 4: Cài đặt Phím Remote, 5: Dự báo Thời tiết
+inline int settingsSubTab = 0;      // 0: 1. BEDLIGHT, 1: 2. FFT LED
 inline int selectedSettingRow = 0;  // Dòng đang chọn trên Tab Cài đặt (0..4)
 inline bool settingsDirtyRedraw = true;
 inline bool fftTabDirtyRedraw = true;
@@ -852,7 +853,7 @@ inline void drawDashboard(
 // -----------------------------------------------------------------------------
 // VẼ TAB 1: CÀI ĐẶT THÔNG SỐ TRỰC TIẾP TRÊN MÀN HÌNH & LƯU FLASH NVS
 // -----------------------------------------------------------------------------
-inline void drawSettingsTab(const SystemSettings& cfg, uint16_t liveRadarDistCm, bool radarPresent) {
+inline void drawSettingsTab(const SystemSettings& cfg, uint16_t liveRadarDistCm, bool radarPresent, bool fftAutoEn = true) {
   const uint16_t topBg  = lcd.color565(18, 26, 42);
   const uint16_t rowBg  = lcd.color565(20, 24, 32);
   const uint16_t selBg  = lcd.color565(35, 65, 105);
@@ -863,25 +864,50 @@ inline void drawSettingsTab(const SystemSettings& cfg, uint16_t liveRadarDistCm,
 
     lcd.fillRect(0, 0, 320, 30, topBg);
     lcd.drawFastHLine(0, 30, 320, TFT_CYAN);
+
+    // 2 Sub-tabs ở Top Bar: [ 1. BEDLIGHT ] & [ 2. FFT LED ]
+    uint16_t tab0Bg = (settingsSubTab == 0) ? lcd.color565(25, 120, 160) : lcd.color565(35, 45, 55);
+    lcd.fillRoundRect(4, 3, 94, 24, 4, tab0Bg);
+    lcd.drawRoundRect(4, 3, 94, 24, 4, (settingsSubTab == 0) ? TFT_YELLOW : TFT_WHITE);
     useVnFont();
-    lcd.setTextColor(TFT_CYAN, topBg);
-    lcd.drawString("CÀI ĐẶT (CHẠM DÒNG -> BẤM - / +)", 8, 8);
+    lcd.setTextColor(TFT_WHITE, tab0Bg);
+    lcd.drawCenterString("1. BEDLIGHT", 51, 8);
 
-    const char* labels[5] = {
-      "1. K/cách Radar BẬT:",
-      "2. Thời gian chờ Tắt:",
-      "3. Độ sáng Ngủ đêm:",
-      "4. Tối / Đêm:",
-      "5. Tắt / Dậy:"
-    };
+    uint16_t tab1Bg = (settingsSubTab == 1) ? lcd.color565(25, 120, 160) : lcd.color565(35, 45, 55);
+    lcd.fillRoundRect(102, 3, 90, 24, 4, tab1Bg);
+    lcd.drawRoundRect(102, 3, 90, 24, 4, (settingsSubTab == 1) ? TFT_YELLOW : TFT_WHITE);
+    lcd.setTextColor(TFT_WHITE, tab1Bg);
+    lcd.drawCenterString("2. FFT LED", 147, 8);
 
+    const char* labels[5];
     char values[5][44];
-    int nightPercent = map(cfg.nightModeBr, 0, 255, 0, 100);
-    snprintf(values[0], sizeof(values[0]), "<= %u cm", cfg.radarMaxDistCm);
-    snprintf(values[1], sizeof(values[1]), "%u giây", cfg.radarOffDelaySec);
-    snprintf(values[2], sizeof(values[2]), "%d%% (PWM %u)", nightPercent, cfg.nightModeBr);
-    snprintf(values[3], sizeof(values[3]), "%02d:%02d | %02d:%02d", cfg.eveningHour, cfg.eveningMin, cfg.nightHour, cfg.nightMin);
-    snprintf(values[4], sizeof(values[4]), "%02d:%02d | %02d:%02d", cfg.curfewHour, cfg.curfewMin, cfg.wakeHour, cfg.wakeMin);
+    if (settingsSubTab == 0) {
+      labels[0] = "1. K/cách Radar BẬT:";
+      labels[1] = "2. Thời gian chờ Tắt:";
+      labels[2] = "3. Độ sáng Ngủ đêm:";
+      labels[3] = "4. Tối / Đêm:";
+      labels[4] = "5. Tắt / Dậy:";
+      int nightPercent = map(cfg.nightModeBr, 0, 255, 0, 100);
+      snprintf(values[0], sizeof(values[0]), "<= %u cm", cfg.radarMaxDistCm);
+      snprintf(values[1], sizeof(values[1]), "%u giây", cfg.radarOffDelaySec);
+      snprintf(values[2], sizeof(values[2]), "%d%% (PWM %u)", nightPercent, cfg.nightModeBr);
+      snprintf(values[3], sizeof(values[3]), "%02d:%02d | %02d:%02d", cfg.eveningHour, cfg.eveningMin, cfg.nightHour, cfg.nightMin);
+      snprintf(values[4], sizeof(values[4]), "%02d:%02d | %02d:%02d", cfg.curfewHour, cfg.curfewMin, cfg.wakeHour, cfg.wakeMin);
+    } else {
+      labels[0] = "1. FFT Sáng Ngày:";
+      labels[1] = "2. FFT Sáng Tối:";
+      labels[2] = "3. FFT Sáng Đêm:";
+      labels[3] = "4. FFT Tốc độ:";
+      labels[4] = "5. FFT Auto Sync:";
+      if (cfg.fftDayBr == 0) snprintf(values[0], sizeof(values[0]), "TẮT (0)");
+      else snprintf(values[0], sizeof(values[0]), "%d%% (%u)", (int)map(cfg.fftDayBr, 0, 255, 0, 100), cfg.fftDayBr);
+      if (cfg.fftEveBr == 0) snprintf(values[1], sizeof(values[1]), "TẮT (0)");
+      else snprintf(values[1], sizeof(values[1]), "%d%% (%u)", (int)map(cfg.fftEveBr, 0, 255, 0, 100), cfg.fftEveBr);
+      if (cfg.fftNightBr == 0) snprintf(values[2], sizeof(values[2]), "TẮT (0)");
+      else snprintf(values[2], sizeof(values[2]), "%d%% (%u)", (int)map(cfg.fftNightBr, 0, 255, 0, 100), cfg.fftNightBr);
+      snprintf(values[3], sizeof(values[3]), "%u%%", fftSpeedPercent);
+      snprintf(values[4], sizeof(values[4]), "%s", fftAutoEn ? "ĐANG BẬT" : "ĐANG TẮT");
+    }
 
     for (int i = 0; i < 5; i++) {
       int ry = 35 + i * 27;
@@ -939,25 +965,36 @@ inline void drawSettingsTab(const SystemSettings& cfg, uint16_t liveRadarDistCm,
 
   bool bannerActive = (millis() < saveBannerUntilMs);
   uint16_t roundedDist = (liveRadarDistCm / 5) * 5;
+  uint16_t badgeKey = (settingsSubTab == 1)
+                      ? (uint16_t)(10000 + (fftNodeOnline ? 100 : 0) + (lastFftTelemetry.isMatrixOn ? 1 : 0))
+                      : roundedDist;
   if (!settingsCache.initialized ||
       bannerActive != settingsCache.bannerActive ||
       radarPresent != settingsCache.present ||
-      roundedDist != settingsCache.distCm) {
-    lcd.fillRect(228, 4, 90, 22, topBg);
+      badgeKey != settingsCache.distCm) {
+    lcd.fillRect(196, 4, 120, 22, topBg);
     useVnFont();
     char liveStr[28];
     if (bannerActive) {
       lcd.setTextColor(TFT_GREEN, topBg);
       lcd.drawRightString("ĐÃ LƯU FLASH!", 314, 8);
-    } else {
+    } else if (settingsSubTab == 0) {
       lcd.setTextColor(radarPresent ? TFT_GREEN : TFT_ORANGE, topBg);
       snprintf(liveStr, sizeof(liveStr), "Đo: %u cm", liveRadarDistCm);
       lcd.drawRightString(liveStr, 314, 8);
+    } else {
+      if (!fftNodeOnline) {
+        lcd.setTextColor(TFT_RED, topBg);
+        lcd.drawRightString("FFT: OFFLINE", 314, 8);
+      } else {
+        lcd.setTextColor(lastFftTelemetry.isMatrixOn ? TFT_CYAN : TFT_ORANGE, topBg);
+        lcd.drawRightString(lastFftTelemetry.isMatrixOn ? "FFT: ON" : "FFT: OFF", 314, 8);
+      }
     }
     settingsCache.initialized = true;
     settingsCache.bannerActive = bannerActive;
     settingsCache.present = radarPresent;
-    settingsCache.distCm = roundedDist;
+    settingsCache.distCm = badgeKey;
   }
   lcd.endWrite();
 }
@@ -1821,6 +1858,8 @@ enum TouchAction {
   ACT_OPEN_BUTTON_EDITOR = 19,
   ACT_EXECUTE_DASH_SLOT  = 20, // param: slot (0..4)
   ACT_TOGGLE_AUTO_MODE   = 21, // Nút bật/tắt Tự động Đèn ngủ + LED FFT trên màn hình chính
+  ACT_CFG_SUBTAB_BEDLIGHT = 22, // Sub-tab Cài đặt Đèn & Radar
+  ACT_CFG_SUBTAB_FFT      = 23, // Sub-tab Cài đặt LED FFT
 
   // Tab 3: FFT Control
   ACT_FFT_BACK           = 30,
@@ -1901,7 +1940,11 @@ inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = null
       if (x >= 276 && x <= 318) { if (outParam) *outParam = 4; return ACT_EXECUTE_DASH_SLOT; }
     }
   } else if (currentTab == 1) {
-    // TAB 1: CÀI ĐẶT
+    // TAB 1: CÀI ĐẶT (2 SUB-TAB: BEDLIGHT & FFT LED)
+    if (y <= 32) {
+      if (x >= 2 && x <= 100) return ACT_CFG_SUBTAB_BEDLIGHT;
+      if (x >= 102 && x <= 194) return ACT_CFG_SUBTAB_FFT;
+    }
     if (y >= 34 && y <= 170) {
       int row = (y - 35) / 27;
       if (row >= 0 && row < 5) {

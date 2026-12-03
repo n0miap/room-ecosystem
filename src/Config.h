@@ -98,6 +98,9 @@ inline const char* pass = "apua2007";
 #define AUTO_REENABLE_AWAY_MS       (60UL * 60UL * 1000UL) // Rời vùng radar liên tục 1 giờ -> Tự bật lại Auto (Bedlight & FFT)
 #define FALLBACK_NO_NTP_BR          80     // Độ sáng dự phòng khi chưa đồng bộ giờ NTP (~31%)
 #define DEFAULT_NIGHT_MODE_BR       25  // Độ sáng đèn ngủ dịu ban đêm (thang 0..255, ~10%)
+#define DEFAULT_FFT_DAY_BR          150 // Độ sáng FFT Ban ngày (06h..17h, 0..255; 0 = Tắt)
+#define DEFAULT_FFT_EVE_BR          255 // Độ sáng FFT Chiều tối (17h..21h, 0..255; 0 = Tắt)
+#define DEFAULT_FFT_NIGHT_BR        160 // Độ sáng FFT Ban đêm (21h..00h, trong cap maxHw=18 -> ~hwBr 8)
 #define DEFAULT_GIO_BAT_DEN_TOI     17  // 17h: Chiều tối (bật sáng MAX)
 #define DEFAULT_GIO_BAT_DEN_NGU     21  // 21h: Ban đêm (bật sáng dịu)
 #define DEFAULT_GIO_TAT_HET         0   // 00h: Giới nghiêm tự tắt đèn & quạt, khóa radar
@@ -107,6 +110,9 @@ struct SystemSettings {
   uint16_t radarMaxDistCm   = DEFAULT_RADAR_MAX_DIST_CM;   // 0 .. 1000 cm
   uint16_t radarOffDelaySec = DEFAULT_RADAR_OFF_DELAY_SEC; // 0 .. 3600 giây
   uint8_t  nightModeBr      = DEFAULT_NIGHT_MODE_BR;       // 0 .. 255
+  uint8_t  fftDayBr         = DEFAULT_FFT_DAY_BR;          // 0 .. 255 (0 = Tắt)
+  uint8_t  fftEveBr         = DEFAULT_FFT_EVE_BR;          // 0 .. 255 (0 = Tắt)
+  uint8_t  fftNightBr       = DEFAULT_FFT_NIGHT_BR;        // 0 .. 255 (0 = Tắt)
   uint8_t  eveningHour      = DEFAULT_GIO_BAT_DEN_TOI;     // 0 .. 23h
   uint8_t  nightHour        = DEFAULT_GIO_BAT_DEN_NGU;     // 0 .. 23h
   uint8_t  curfewHour       = DEFAULT_GIO_TAT_HET;         // 0 .. 23h

@@ -658,6 +658,18 @@ void loop() {
               toggleAutoMode();
               break;
 
+            case ACT_CFG_SUBTAB_BEDLIGHT:
+              settingsSubTab = 0;
+              selectedSettingRow = 0;
+              settingsDirtyRedraw = true;
+              break;
+
+            case ACT_CFG_SUBTAB_FFT:
+              settingsSubTab = 1;
+              selectedSettingRow = 0;
+              settingsDirtyRedraw = true;
+              break;
+
             case ACT_CFG_SELECT_ROW:
               selectedSettingRow = param;
               settingsDirtyRedraw = true;
@@ -674,12 +686,14 @@ void loop() {
             case ACT_CFG_SAVE:
               saveSettingsToNVS();
               sendFftConfigSyncPacket(true);
+              sendFftCommand(CMD_SYNC_HEARTBEAT);
               saveBannerUntilMs = now + 2500;
               settingsDirtyRedraw = true;
               break;
 
             case ACT_CFG_DEFAULTS:
-              resetSettingsToDefault();
+              if (settingsSubTab == 1) resetFftSettingsToDefault();
+              else resetSettingsToDefault();
               settingsDirtyRedraw = true;
               break;
 
@@ -778,13 +792,13 @@ void loop() {
               break;
 
             case ACT_FFT_SELECT_THEME:
-              fftAutoEnabled = false;
-              fftAutoActive = false;
-              saveAutoModeToNVS();
               fftThemeIndex = (int8_t)param;
               lastFftTelemetry.activeTheme = (uint8_t)param;
-              lastFftTelemetry.powerMode = PWR_FORCE_ON;
-              lastFftTelemetry.isMatrixOn = true;
+              if (fftPowerMode == PWR_OFF) {
+                fftPowerMode = PWR_FORCE_ON;
+                lastFftTelemetry.powerMode = PWR_FORCE_ON;
+                lastFftTelemetry.isMatrixOn = true;
+              }
               sendFftCommand(CMD_SET_THEME, param);
               drawFftControlTab(fftAutoEnabled);
               break;
@@ -1114,7 +1128,7 @@ void loop() {
         settings
       );
     } else if (currentTab == 1) {
-      drawSettingsTab(settings, radarLiveDistCm, radarOccupied);
+      drawSettingsTab(settings, radarLiveDistCm, radarOccupied, fftAutoEnabled);
     }
   }
 
