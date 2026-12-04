@@ -13,8 +13,28 @@ unsigned long lastTelemetrySendMs = 0;
 unsigned long lastHealthSendMs = 0;
 unsigned long lastWifiReconnectMs = 0;
 bool prevWifiConnected = false;
-uint8_t espNowFailCount = 0;
 bool wasMatrixOff = false;
+
+void readdBedlightPeer() {
+  if (!bedlightPeerAdded) return;
+  esp_now_peer_info_t peerInfo = {};
+  memcpy(peerInfo.peer_addr, bedlightMac, 6);
+  peerInfo.channel = 0;
+  peerInfo.encrypt = false;
+  if (esp_now_is_peer_exist(bedlightMac)) esp_now_del_peer(bedlightMac);
+  esp_now_add_peer(&peerInfo);
+}
+
+void onFftEspNowSend(const uint8_t *mac_addr, esp_now_send_status_t status) {
+  if (status == ESP_NOW_SEND_SUCCESS) {
+    if (mac_addr && memcmp(mac_addr, ESPNOW_BROADCAST_MAC, 6) != 0) {
+      fftEspNowConsecFails = 0;
+    }
+  } else {
+    fftEspNowTotalFails++;
+    if (fftEspNowConsecFails < 255) fftEspNowConsecFails++;
+  }
+}
 
 const char* getFftResetReasonName(uint8_t r) {
   switch (r) {
@@ -51,9 +71,11 @@ void sendHealthPacket() {
   hp.hwBrightness = fftLastHwBr;
   hp.pajOk = isPajOK ? 1 : 0;
 
-  const uint8_t* targetMac = bedlightPeerAdded ? bedlightMac : ESPNOW_BROADCAST_MAC;
+  bool useBroadcast = (!bedlightPeerAdded || fftEspNowConsecFails >= ESPNOW_FALLBACK_FAIL_TH);
+  const uint8_t* targetMac = useBroadcast ? ESPNOW_BROADCAST_MAC : bedlightMac;
   if (esp_now_send(targetMac, (const uint8_t*)&hp, sizeof(hp)) != ESP_OK) {
     fftEspNowTotalFails++;
+    if (fftEspNowConsecFails < 255) fftEspNowConsecFails++;
   }
 }
 
@@ -120,22 +142,16 @@ void sendTelemetryPacket() {
     }
   }
 
-  const uint8_t* targetMac = bedlightPeerAdded ? bedlightMac : ESPNOW_BROADCAST_MAC;
+  bool useBroadcast = (!bedlightPeerAdded || fftEspNowConsecFails >= ESPNOW_FALLBACK_FAIL_TH);
+  const uint8_t* targetMac = useBroadcast ? ESPNOW_BROADCAST_MAC : bedlightMac;
+  if (useBroadcast && bedlightPeerAdded) {
+    readdBedlightPeer();
+  }
   esp_err_t err = esp_now_send(targetMac, (const uint8_t*)&telem, sizeof(telem));
   if (err != ESP_OK) {
     fftEspNowTotalFails++;
-    espNowFailCount++;
-    if (bedlightPeerAdded && espNowFailCount >= 5) {
-      espNowFailCount = 0;
-      esp_now_peer_info_t peerInfo = {};
-      memcpy(peerInfo.peer_addr, bedlightMac, 6);
-      peerInfo.channel = 0;
-      peerInfo.encrypt = false;
-      if (esp_now_is_peer_exist(bedlightMac)) esp_now_del_peer(bedlightMac);
-      esp_now_add_peer(&peerInfo);
-    }
-  } else {
-    espNowFailCount = 0;
+    if (fftEspNowConsecFails < 255) fftEspNowConsecFails++;
+    readdBedlightPeer();
   }
 }
 
@@ -185,6 +201,7 @@ void processPendingEspNow() {
   portEXIT_CRITICAL(&fftRxMux);
 
   if (hasCfg) {
+    fftEspNowConsecFails = 0;
     if (cfgCopy.wxValid) {
       currentTemp = cfgCopy.tempC;
       rainChance = constrain((int)cfgCopy.rainProb, 0, 100);
@@ -236,6 +253,7 @@ void processPendingEspNow() {
     }
 
     lastBedlightPacketMs = millis();
+    fftEspNowConsecFails = 0;
     bedlightAutoTargetOn = item.pkt.autoTargetOn;
     bedlightAutoBrightness255 = item.pkt.autoBrightness255;
 
@@ -422,6 +440,7 @@ void setup() {
   }
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
+  esp_wifi_set_ps(WIFI_PS_NONE);
   WiFi.setAutoReconnect(true);
   WiFi.persistent(false);
   WiFi.begin(ssid, password);
@@ -432,17 +451,22 @@ void setup() {
   }
   if (WiFi.status() == WL_CONNECTED) {
     prevWifiConnected = true;
+    saveFftWifiChannelIfChanged((uint8_t)WiFi.channel());
     Serial.print("ESP32 IP: "); Serial.println(WiFi.localIP());
     configTime(gmtOffset_sec, daylightOffset_sec, ntpServer, "time.nist.gov");
     ntpConfigured = true;
   } else {
     Serial.println("⚠️ WiFi timeout at boot -> Running offline + ESP-NOW mode");
+    if (fftSavedWifiChannel >= 1 && fftSavedWifiChannel <= 13) {
+      esp_wifi_set_channel(fftSavedWifiChannel, WIFI_SECOND_CHAN_NONE);
+    }
   }
 
   // Khởi tạo ESP-NOW song song WiFi
   if (esp_now_init() == ESP_OK) {
     Serial.println("✅ [ESP-NOW] Khoi tao thanh cong!");
     esp_now_register_recv_cb(onEspNowDataRecv);
+    esp_now_register_send_cb(onFftEspNowSend);
 
     esp_now_peer_info_t bPeer = {};
     memcpy(bPeer.peer_addr, ESPNOW_BROADCAST_MAC, 6);
@@ -519,17 +543,30 @@ void loop() {
 
   // Theo dõi sự kiện mất/có lại Wi-Fi & tự reconnect + đồng bộ NTP nếu mất lúc boot
   bool wifiNow = (WiFi.status() == WL_CONNECTED);
-  if (wifiNow && !ntpConfigured) {
-    configTime(gmtOffset_sec, daylightOffset_sec, ntpServer, "time.nist.gov");
-    ntpConfigured = true;
+  if (wifiNow) {
+    if (!ntpConfigured) {
+      configTime(gmtOffset_sec, daylightOffset_sec, ntpServer, "time.nist.gov");
+      ntpConfigured = true;
+    }
+    static uint8_t lastFftWifiCh = 0;
+    uint8_t curCh = (uint8_t)WiFi.channel();
+    if (curCh >= 1 && curCh <= 13 && curCh != lastFftWifiCh) {
+      lastFftWifiCh = curCh;
+      saveFftWifiChannelIfChanged(curCh);
+      readdBedlightPeer();
+      fftEspNowConsecFails = 0;
+      fftTelemetryImmediate = true;
+    }
+    if (!prevWifiConnected) {
+      fftTelemetryImmediate = true;
+    }
   }
   if (prevWifiConnected && !wifiNow) {
     fftWifiDrops++;
   }
   prevWifiConnected = wifiNow;
-  if (!wifiNow && (now - lastWifiReconnectMs >= 30000)) {
+  if (!wifiNow && (now - lastWifiReconnectMs >= 60000)) {
     lastWifiReconnectMs = now;
-    WiFi.disconnect();
     WiFi.reconnect();
   }
 

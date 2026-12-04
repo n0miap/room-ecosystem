@@ -20,6 +20,7 @@
 #include <math.h>
 #include <Preferences.h>
 #include <esp_system.h>
+#include <esp_wifi.h>
 #include "EspNowLink.h"
 
 // --- WI-FI & NTP ---
@@ -53,7 +54,9 @@ inline IPAddress secondaryDNS(1, 1, 1, 1);   // DNS Cloudflare
 inline uint32_t fftBootCount = 0;
 inline uint8_t  fftResetReason = 0;
 inline uint16_t fftWifiDrops = 0;
-inline uint16_t fftEspNowTotalFails = 0;
+inline volatile uint16_t fftEspNowTotalFails = 0;
+inline volatile uint8_t fftEspNowConsecFails = 0;
+inline uint8_t fftSavedWifiChannel = 0;
 inline volatile uint16_t fftI2cRecoveries = 0;
 inline uint16_t fftMaxFrameMs = 0;
 inline uint8_t  fftLastHwBr = 0;
@@ -152,7 +155,7 @@ inline AppState currentState = STATE_STANDBY;
 inline unsigned long lastAudioTime = 0;
 inline bool hasAudioSignal = false;
 inline const unsigned long IDLE_TIMEOUT_MS = 2500; 
-inline const int TARGET_FPS = 45; 
+inline const int TARGET_FPS = 30; 
 inline const unsigned long FRAME_INTERVAL = 1000 / TARGET_FPS;
 inline unsigned long lastRenderTime = 0;
 
@@ -436,6 +439,7 @@ inline void loadFftStateFromNVS() {
   isScreenOffByGesture = (currentPowerMode == PWR_OFF);
   fftBootCount = fftPrefs.getULong("boots", 0) + 1;
   fftPrefs.putULong("boots", fftBootCount);
+  fftSavedWifiChannel = fftPrefs.getUChar("wfCh", 0);
   fftPrefs.end();
   Serial.printf("[NVS] Loaded FFT (boot #%lu): theme=%d, br=%u, spd=%u%%, pwr=%u\n",
                 (unsigned long)fftBootCount, standbyTheme, currentLogicBrightness, currentSpeedPercent, currentPowerMode);
@@ -450,6 +454,14 @@ inline void saveFftStateToNVS() {
   fftPrefs.end();
   Serial.printf("[NVS] Saved FFT: theme=%d, br=%u, spd=%u%%, pwr=%u\n",
                 standbyTheme, currentLogicBrightness, currentSpeedPercent, currentPowerMode);
+}
+
+inline void saveFftWifiChannelIfChanged(uint8_t ch) {
+  if (ch < 1 || ch > 13 || ch == fftSavedWifiChannel) return;
+  fftSavedWifiChannel = ch;
+  fftPrefs.begin("fftcfg", false);
+  fftPrefs.putUChar("wfCh", ch);
+  fftPrefs.end();
 }
 
 #endif
