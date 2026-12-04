@@ -804,7 +804,9 @@ inline String buildHealthJson() {
   b["sdMounted"] = sdCardMounted;
 
   JsonObject f = doc["fft"].to<JsonObject>();
-  bool fftOn = fftHealthOnline && (lastFftHealthMs > 0 && (millis() - lastFftHealthMs < 6000));
+  unsigned long nowMs = millis();
+  bool fftOn = fftHealthOnline && lastFftHealthMs > 0 && nowMs >= lastFftHealthMs &&
+               (nowMs - lastFftHealthMs < ESPNOW_HEALTH_TIMEOUT_MS);
   f["online"] = fftOn;
   f["bootCount"] = lastFftHealth.bootCount;
   f["uptimeSec"] = lastFftHealth.uptimeSec;

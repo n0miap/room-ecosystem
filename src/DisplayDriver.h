@@ -1024,7 +1024,9 @@ inline void drawFftControlTab(bool fftAutoEn) {
   const uint16_t cardBg = lcd.color565(18, 22, 28);
   const uint16_t border = lcd.color565(60, 70, 85);
 
-  bool online = (lastFftTelemetryMs > 0 && (millis() - lastFftTelemetryMs < 3000));
+  unsigned long nowMs = millis();
+  bool online = fftNodeOnline && lastFftTelemetryMs > 0 && nowMs >= lastFftTelemetryMs &&
+                (nowMs - lastFftTelemetryMs < ESPNOW_TELEM_TIMEOUT_MS);
   bool fullRedraw = fftTabDirtyRedraw || !fftCache.initialized;
 
   char l1[40], l2[40];
@@ -1790,7 +1792,9 @@ inline void drawHealthMonitorTab() {
   drawRowFast(10, 113, 144, bBuf, sdCardMounted ? TFT_GREEN : TFT_ORANGE, prevBed[4], sizeof(prevBed[4]), prevBedCol[4]);
 
   // --- CARD PHẢI: FFT MATRIX ---
-  bool fftOn = fftHealthOnline && (millis() - lastFftHealthMs < 6000);
+  unsigned long nowMs = millis();
+  bool fftOn = fftHealthOnline && lastFftHealthMs > 0 && nowMs >= lastFftHealthMs &&
+               (nowMs - lastFftHealthMs < ESPNOW_HEALTH_TIMEOUT_MS);
   drawRowFast(168, 38, 144, fftOn ? "2. FFT 32x16 [ONLINE]" : "2. FFT 32x16 [CHỜ]",
               fftOn ? TFT_GREEN : TFT_ORANGE, prevFftTitle, sizeof(prevFftTitle), prevFftTitleCol);
 

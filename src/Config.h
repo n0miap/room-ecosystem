@@ -14,6 +14,7 @@
 #include <time.h>
 #include <math.h>
 #include <esp_system.h>
+#include <esp_wifi.h>
 #include <IRremote.hpp>
 #include <DFRobot_DF2301Q.h>
 #pragma pack() // BẮT BUỘC: Vá lỗi thư viện DFRobot_DF2301Q để sót #pragma pack(1)
@@ -26,7 +27,7 @@
 inline const char* ssid = "Vinh Phu";
 inline const char* pass = "apua2007";
 #define OTA_HOSTNAME        "esp32-s3-bedlight"
-#define WIFI_RETRY_MS       30000  // Kiểm tra kết nối lại WiFi mỗi 30 giây
+#define WIFI_RETRY_MS       60000  // Kiểm tra kết nối lại WiFi mỗi 60 giây
 
 // =============================================================================
 // --- 2. SƠ ĐỒ CHÂN (PINOUT) BO MẠCH 2.8" ESP32-S3 DISPLAY (LCDWiki ES3C28P) ---

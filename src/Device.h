@@ -166,6 +166,7 @@ inline void loadSettingsFromNVS() {
   settings.lcdDimTimeoutSec = (uint16_t)constrain((int)prefs.getUShort("lcdDimS", (LCD_DIM_TIMEOUT_MS / 1000UL)), 0, 3600);
   autoModeEnabled           = prefs.getBool("autoEn", true);
   fftAutoEnabled            = prefs.getBool("fftAutoEn", true);
+  bedSavedWifiChannel       = prefs.getUChar("wfCh", 0);
   fftPowerMode              = fftAutoEnabled ? PWR_AUTO_SYNC : PWR_OFF;
   fftManualOverride         = false;
   fftManualSleep            = false;
@@ -199,6 +200,14 @@ inline void saveAutoModeToNVS() {
   prefs.begin("bedlight_cfg", false);
   prefs.putBool("autoEn", autoModeEnabled);
   prefs.putBool("fftAutoEn", fftAutoEnabled);
+  prefs.end();
+}
+
+inline void saveBedWifiChannelIfChanged(uint8_t ch) {
+  if (ch < 1 || ch > 13 || ch == bedSavedWifiChannel) return;
+  bedSavedWifiChannel = ch;
+  prefs.begin("bedlight_cfg", false);
+  prefs.putUChar("wfCh", ch);
   prefs.end();
 }
 
@@ -800,6 +809,16 @@ inline void systemTurnOFF(bool isManual = false, bool wakeLcd = true) {
 inline unsigned long lastFftCmdSentMs = 0;
 inline unsigned long lastFftCfgSyncMs = 0;
 
+inline void readdFftEspNowPeer() {
+  if (!fftPeerAdded) return;
+  esp_now_peer_info_t peerInfo = {};
+  memcpy(peerInfo.peer_addr, fftMac, 6);
+  peerInfo.channel = 0;
+  peerInfo.encrypt = false;
+  if (esp_now_is_peer_exist(fftMac)) esp_now_del_peer(fftMac);
+  esp_now_add_peer(&peerInfo);
+}
+
 inline void sendFftConfigSyncPacket(bool force = false) {
   unsigned long now = millis();
   if (!force && lastFftCfgSyncMs != 0 && (now - lastFftCfgSyncMs < 15000UL)) return;
@@ -824,7 +843,8 @@ inline void sendFftConfigSyncPacket(bool force = false) {
   cfg.fftEveBr = settings.fftEveBr;
   cfg.fftNightBr = settings.fftNightBr;
 
-  const uint8_t* targetMac = fftPeerAdded ? fftMac : ESPNOW_BROADCAST_MAC;
+  bool useBroadcast = (!fftPeerAdded || bedEspNowConsecFails >= ESPNOW_FALLBACK_FAIL_TH);
+  const uint8_t* targetMac = useBroadcast ? ESPNOW_BROADCAST_MAC : fftMac;
   esp_now_send(targetMac, (const uint8_t*)&cfg, sizeof(cfg));
 }
 
@@ -910,18 +930,16 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param) {
     lastFftCmdSentMs = millis();
   }
 
-  const uint8_t* targetMac = fftPeerAdded ? fftMac : ESPNOW_BROADCAST_MAC;
+  bool useBroadcast = (!fftPeerAdded || bedEspNowConsecFails >= ESPNOW_FALLBACK_FAIL_TH);
+  const uint8_t* targetMac = useBroadcast ? ESPNOW_BROADCAST_MAC : fftMac;
+  if (useBroadcast && fftPeerAdded) {
+    readdFftEspNowPeer();
+  }
   esp_err_t err = esp_now_send(targetMac, (const uint8_t*)&cmd, sizeof(cmd));
   if (err != ESP_OK) {
     bedEspNowFails++;
-    if (fftPeerAdded) {
-      esp_now_peer_info_t peerInfo = {};
-      memcpy(peerInfo.peer_addr, fftMac, 6);
-      peerInfo.channel = 0;
-      peerInfo.encrypt = false;
-      if (esp_now_is_peer_exist(fftMac)) esp_now_del_peer(fftMac);
-      esp_now_add_peer(&peerInfo);
-    }
+    if (bedEspNowConsecFails < 255) bedEspNowConsecFails++;
+    readdFftEspNowPeer();
   }
   sendFftConfigSyncPacket(cmdType != CMD_SYNC_HEARTBEAT);
 }

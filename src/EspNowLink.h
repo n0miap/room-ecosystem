@@ -13,6 +13,10 @@
 #define ESPNOW_CFG_MAGIC    0xCF60
 #define ESPNOW_HEALTH_MAGIC 0x48E10001UL
 
+#define ESPNOW_TELEM_TIMEOUT_MS   8000UL
+#define ESPNOW_HEALTH_TIMEOUT_MS  12000UL
+#define ESPNOW_FALLBACK_FAIL_TH   4
+
 // Loại lệnh điều khiển
 enum EspNowCmdType : uint8_t {
   CMD_SYNC_HEARTBEAT  = 0, // Đồng bộ nhịp tim định kỳ & trạng thái tự động
@@ -118,5 +122,7 @@ inline unsigned long lastFftHeartbeatMs = 0;
 inline EspNowHealthPacket lastFftHealth = {};
 inline unsigned long lastFftHealthMs = 0;
 inline bool fftHealthOnline = false;
+inline volatile uint8_t bedEspNowConsecFails = 0;
+inline uint8_t bedSavedWifiChannel = 0;
 
 #endif // ESP_NOW_LINK_H

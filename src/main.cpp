@@ -52,6 +52,17 @@ void onFftTelemetryRecv(const uint8_t* mac_addr, const uint8_t* data, int data_l
   }
 }
 
+void onBedlightEspNowSend(const uint8_t* mac_addr, esp_now_send_status_t status) {
+  if (status == ESP_NOW_SEND_SUCCESS) {
+    if (mac_addr && memcmp(mac_addr, ESPNOW_BROADCAST_MAC, 6) != 0) {
+      bedEspNowConsecFails = 0;
+    }
+  } else {
+    bedEspNowFails++;
+    if (bedEspNowConsecFails < 255) bedEspNowConsecFails++;
+  }
+}
+
 inline void ensureFftPeerPaired(const uint8_t* macCopy) {
   if (!fftPeerAdded || memcmp(fftMac, macCopy, 6) != 0) {
     memcpy(fftMac, macCopy, 6);
@@ -90,6 +101,7 @@ void processPendingFftTelemetry() {
       lastFftTelemetry = telemCopy;
       lastFftTelemetryMs = millis();
       fftNodeOnline = true;
+      bedEspNowConsecFails = 0;
       if (wasOffline && fftEverOnline) {
         appendHealthEvent("FFT", "INFO", "FFT ket noi lai ESP-NOW");
       }
@@ -216,6 +228,14 @@ void processPendingFftTelemetry() {
       lastFftHealth = hp;
       lastFftHealthMs = now;
       fftHealthOnline = true;
+      bedEspNowConsecFails = 0;
+      if (fftEverOnline) {
+        lastFftTelemetryMs = now;
+        if (!fftNodeOnline) {
+          fftNodeOnline = true;
+          appendHealthEvent("FFT", "INFO", "FFT ket noi lai ESP-NOW");
+        }
+      }
       healthTabDataDirty = true;
     }
   }
@@ -354,7 +374,6 @@ void networkBackgroundWorker(void* pvParameters) {
       if (now - lastWifiCheck >= WIFI_RETRY_MS) {
         lastWifiCheck = now;
         Serial.println("[WIFI] Mat ket noi -> Dang thu ket noi lai ngam...");
-        WiFi.disconnect();
         WiFi.reconnect();
       }
     }
@@ -458,6 +477,7 @@ void setup() {
   lcd.drawCenterString("Ket noi WiFi, NTP & ArduinoOTA...", 160, 145);
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
+  esp_wifi_set_ps(WIFI_PS_NONE);
   WiFi.setAutoReconnect(true);
   WiFi.persistent(false);
   WiFi.begin(netCfg.wifiSsid.c_str(), netCfg.wifiPass.c_str());
@@ -470,17 +490,22 @@ void setup() {
 
   if (WiFi.status() == WL_CONNECTED) {
     wifiConnected = true;
+    saveBedWifiChannelIfChanged((uint8_t)WiFi.channel());
     syncNTPTime();
     setupOTA();
     fetchWeather();
   } else {
     wifiConnected = false;
+    if (bedSavedWifiChannel >= 1 && bedSavedWifiChannel <= 13) {
+      esp_wifi_set_channel(bedSavedWifiChannel, WIFI_SECOND_CHAN_NONE);
+    }
   }
 
   // 10B. Khởi tạo ESP-NOW điều khiển Node phụ ESP32-S3 FFT
   if (esp_now_init() == ESP_OK) {
     Serial.println("[ESP-NOW] Khoi tao thanh cong!");
     esp_now_register_recv_cb(onFftTelemetryRecv);
+    esp_now_register_send_cb(onBedlightEspNowSend);
 
     esp_now_peer_info_t bcastPeer = {};
     memcpy(bcastPeer.peer_addr, ESPNOW_BROADCAST_MAC, 6);
@@ -519,17 +544,18 @@ void setup() {
 }
 
 void loop() {
+  // Xử lý gói Telemetry ESP-NOW trên Core 1 trước khi lấy now để tránh underflow millis()
+  processPendingFftTelemetry();
   unsigned long now = millis();
 
-  // Xử lý gói Telemetry ESP-NOW trên Core 1 (thread-safe)
-  processPendingFftTelemetry();
-
-  // Kiểm tra timeout kết nối ESP-NOW Node FFT (3500ms không có telemetry -> offline)
-  if (fftNodeOnline && (now - lastFftTelemetryMs > 3500)) {
+  // Kiểm tra timeout kết nối ESP-NOW Node FFT (chống underflow & nới ngưỡng 8s / 12s)
+  if (fftNodeOnline && lastFftTelemetryMs > 0 && now >= lastFftTelemetryMs &&
+      (now - lastFftTelemetryMs > ESPNOW_TELEM_TIMEOUT_MS)) {
     fftNodeOnline = false;
-    appendHealthEvent("FFT", "WARN", "Mat tin hieu ESP-NOW (>3.5s)");
+    appendHealthEvent("FFT", "WARN", "Mat tin hieu ESP-NOW (>8s)");
   }
-  if (fftHealthOnline && (now - lastFftHealthMs > 6000)) {
+  if (fftHealthOnline && lastFftHealthMs > 0 && now >= lastFftHealthMs &&
+      (now - lastFftHealthMs > ESPNOW_HEALTH_TIMEOUT_MS)) {
     fftHealthOnline = false;
     healthTabDataDirty = true;
   }
@@ -542,6 +568,14 @@ void loop() {
 
   if (WiFi.status() == WL_CONNECTED) {
     wifiConnected = true;
+    static uint8_t lastBedWifiCh = 0;
+    uint8_t curBedCh = (uint8_t)WiFi.channel();
+    if (curBedCh >= 1 && curBedCh <= 13 && curBedCh != lastBedWifiCh) {
+      lastBedWifiCh = curBedCh;
+      saveBedWifiChannelIfChanged(curBedCh);
+      readdFftEspNowPeer();
+      bedEspNowConsecFails = 0;
+    }
     if (!otaInitialized) setupOTA();
     ArduinoOTA.handle();
     if (webServerStarted) {
