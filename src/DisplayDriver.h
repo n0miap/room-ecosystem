@@ -166,8 +166,16 @@ inline void initDisplayAndTouch() {
 }
 
 inline bool getTouch(uint16_t *x, uint16_t *y) {
+  static bool waitReleaseAfterWake = false;
+  static unsigned long wakeTouchLastMs = 0;
+
   if (!touchAvailable) return false;
-  if (digitalRead(CTP_INT) == HIGH) return false;
+  if (digitalRead(CTP_INT) == HIGH) {
+    if (waitReleaseAfterWake && (millis() - wakeTouchLastMs > 100UL)) {
+      waitReleaseAfterWake = false;
+    }
+    return false;
+  }
 
   uint8_t d[5];
   Wire.beginTransmission(FT6336_ADDR);
@@ -179,7 +187,12 @@ inline bool getTouch(uint16_t *x, uint16_t *y) {
     d[i] = Wire.available() ? Wire.read() : 0;
   }
 
-  if ((d[0] & 0x0F) == 0) return false;
+  if ((d[0] & 0x0F) == 0) {
+    if (waitReleaseAfterWake && (millis() - wakeTouchLastMs > 100UL)) {
+      waitReleaseAfterWake = false;
+    }
+    return false;
+  }
 
   uint16_t rx = ((uint16_t)(d[1] & 0x0F) << 8) | d[2];
   uint16_t ry = ((uint16_t)(d[3] & 0x0F) << 8) | d[4];
@@ -190,8 +203,12 @@ inline bool getTouch(uint16_t *x, uint16_t *y) {
 
   bool wasBlanked = screenBlanked;
   wakeScreen();
-  // Nếu màn hình đang tắt hẳn đèn nền trong giờ ngủ sâu, lần chạm đầu chỉ đánh thức đèn nền
-  if (wasBlanked) return false;
+  // Nếu màn hình đang tắt hẳn đèn nền trong giờ ngủ sâu, nuốt trọn cú chạm đánh thức cho tới khi nhả tay
+  if (wasBlanked || waitReleaseAfterWake) {
+    waitReleaseAfterWake = true;
+    wakeTouchLastMs = millis();
+    return false;
+  }
   return true;
 }
 

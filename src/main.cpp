@@ -12,6 +12,16 @@ unsigned long rstHoldStartMs = 0;
 uint8_t lastRstHoldPct = 0;
 bool otaInitialized = false;
 
+#define TOUCH_RELEASE_DEBOUNCE_MS    100UL
+#define TOUCH_TAP_DEBOUNCE_MS        200UL
+#define TOUCH_HOLD_INITIAL_DELAY_MS  350UL
+#define TOUCH_HOLD_REPEAT_MS         130UL
+
+#define IR_RELEASE_TIMEOUT_MS        280UL
+#define IR_NEW_PRESS_DEBOUNCE_MS     120UL
+#define IR_HOLD_INITIAL_DELAY_MS     280UL
+#define IR_HOLD_REPEAT_MS            140UL
+
 inline portMUX_TYPE fftRxMux = portMUX_INITIALIZER_UNLOCKED;
 inline volatile bool fftRxPending = false;
 inline EspNowTelemetryPacket fftRxStage = {};
@@ -211,7 +221,7 @@ void processPendingFftTelemetry() {
   }
 }
 
-// Biến theo dõi cử chỉ Vuốt ngang (Swipe Left / Right)
+// Biến theo dõi cử chỉ Vuốt ngang (Swipe Left / Right) & Debounce / Hold-Repeat
 bool touchTracking = false;
 uint16_t swipeStartX = 0;
 uint16_t swipeStartY = 0;
@@ -221,6 +231,50 @@ bool pendingWeatherTap = false;
 unsigned long lastTouchSeenMs = 0;
 bool swipeHandledThisGesture = false;
 unsigned long swipeCooldownUntilMs = 0;
+bool touchActionConsumed = false;
+bool touchRepeatActive = false;
+TouchAction touchRepeatAction = ACT_NONE;
+int touchRepeatParam = -1;
+unsigned long touchHoldStartMs = 0;
+
+inline bool isRepeatableButtonAction(uint8_t actionId) {
+  return (actionId == ACT_ID_LAMP_PLUS ||
+          actionId == ACT_ID_LAMP_MINUS ||
+          actionId == ACT_ID_FFT_BR_UP ||
+          actionId == ACT_ID_FFT_BR_DOWN ||
+          actionId == ACT_ID_FFT_SPD_UP ||
+          actionId == ACT_ID_FFT_SPD_DOWN);
+}
+
+inline bool isRepeatableTouchAction(TouchAction act, int param) {
+  if (act == ACT_FFT_BTN_BR_MINUS ||
+      act == ACT_FFT_BTN_BR_PLUS ||
+      act == ACT_FFT_BTN_SPD_MINUS ||
+      act == ACT_FFT_BTN_SPD_PLUS) {
+    return true;
+  }
+  if (act == ACT_EXECUTE_DASH_SLOT && param >= 0 && param < 5) {
+    return isRepeatableButtonAction(dashboardSlots[param]);
+  }
+  return false;
+}
+
+inline uint8_t resolveIrActionId(uint32_t irCode) {
+  if (irCode == 0) return ACT_ID_NONE;
+  for (int i = 0; i < TOTAL_IR_KEYS; i++) {
+    if (irKeys[i].code != 0 && irKeys[i].code == irCode) {
+      return irKeys[i].actionId;
+    }
+  }
+  if (irCode == CODE_POWER_BTN) return ACT_ID_LAMP_TOGGLE;
+  if (irCode == CODE_QUAT_0)    return ACT_ID_FAN_TOGGLE;
+  if (irCode == CODE_QUAT_1)    return ACT_ID_FAN_ON;
+  if (irCode == CODE_NGU)       return ACT_ID_NIGHT_MODE;
+  if (irCode == CODE_TANG)      return ACT_ID_LAMP_PLUS;
+  if (irCode == CODE_GIAM)      return ACT_ID_LAMP_MINUS;
+  if (irCode == CODE_EXIT)      return ACT_ID_OFF_ALL;
+  return ACT_ID_NONE;
+}
 
 void setupOTA() {
   if (otaInitialized) return;
@@ -523,12 +577,17 @@ void loop() {
   // 2. Xử lý Cảm ứng: Vuốt ngang chuyển trang (Swipe), Slider, Nút bấm & Nhấn giữ RST
   uint16_t touchX, touchY;
   if (getTouch(&touchX, &touchY)) {
-    if (!touchTracking || (now - lastTouchSeenMs > 90)) {
+    if (!touchTracking || (now - lastTouchSeenMs > TOUCH_RELEASE_DEBOUNCE_MS)) {
       touchTracking = true;
       swipeStartX = touchX;
       swipeStartY = touchY;
       swipeHandledThisGesture = false;
       pendingWeatherTap = false;
+      touchActionConsumed = false;
+      touchRepeatActive = false;
+      touchRepeatAction = ACT_NONE;
+      touchRepeatParam = -1;
+      touchHoldStartMs = 0;
     }
     lastTouchX = touchX;
     lastTouchY = touchY;
@@ -551,6 +610,8 @@ void loop() {
     {
       swipeHandledThisGesture = true;
       pendingWeatherTap = false;
+      touchActionConsumed = true;
+      touchRepeatActive = false;
       swipeCooldownUntilMs = now + 260;
       lastTouchProcessed = now;
       rstHoldStartMs = 0;
@@ -612,12 +673,12 @@ void loop() {
       TouchAction act = checkTouchAction(touchX, touchY, &param);
 
       if (act == ACT_OPEN_WEATHER_TAB) {
-        if (!startedInSlider && abs(dx) < 25 && abs(dy) < 25) {
+        if (!touchActionConsumed && !startedInSlider && abs(dx) < 25 && abs(dy) < 25) {
           pendingWeatherTap = true;
         } else {
           pendingWeatherTap = false;
         }
-      } else if (act == ACT_HARD_RESET) {
+      } else if (act == ACT_HARD_RESET && (!touchActionConsumed || rstHoldStartMs != 0)) {
         if (rstHoldStartMs == 0) {
           rstHoldStartMs = now;
           lastRstHoldPct = 0;
@@ -650,18 +711,24 @@ void loop() {
           if (currentTab == 0) drawRstButton(0);
         }
 
-        if (act == ACT_SLIDER_BRIGHTNESS) {
+        if (act == ACT_SLIDER_BRIGHTNESS && startedInSlider) {
+          touchActionConsumed = true;
+          touchRepeatActive = false;
           if (now - lastTouchProcessed > 30) {
             lastTouchProcessed = now;
             setTargetBrightness(param, true);
           }
-        } else if (act == ACT_FFT_SLIDER_BRIGHTNESS) {
+        } else if (act == ACT_FFT_SLIDER_BRIGHTNESS && startedInSlider) {
+          touchActionConsumed = true;
+          touchRepeatActive = false;
           if (now - lastTouchProcessed > 30) {
             lastTouchProcessed = now;
             setFftManualBrightness((uint8_t)param);
             drawFftControlTab(fftAutoEnabled);
           }
-        } else if (act == ACT_FFT_SLIDER_SPEED) {
+        } else if (act == ACT_FFT_SLIDER_SPEED && startedInSlider) {
+          touchActionConsumed = true;
+          touchRepeatActive = false;
           if (now - lastTouchProcessed > 30) {
             lastTouchProcessed = now;
             fftSpeedPercent = (uint8_t)param;
@@ -669,12 +736,41 @@ void loop() {
             sendFftCommand(CMD_SET_SPEED, param);
             drawFftControlTab(fftAutoEnabled);
           }
-        } else if (act != ACT_NONE && (now - lastTouchProcessed > 110)) {
-          lastTouchProcessed = now;
-          lastUIDrawTime = 0;
-          setRgb(0, 40, 0);
+        } else if (act != ACT_NONE) {
+          bool repeatable = isRepeatableTouchAction(act, param);
+          bool shouldFire = false;
 
-          switch (act) {
+          if (!touchActionConsumed) {
+            unsigned long minGap = repeatable ? TOUCH_HOLD_REPEAT_MS : TOUCH_TAP_DEBOUNCE_MS;
+            if (now - lastTouchProcessed >= minGap) {
+              shouldFire = true;
+              touchActionConsumed = true;
+              if (repeatable) {
+                touchRepeatActive = true;
+                touchRepeatAction = act;
+                touchRepeatParam = param;
+                touchHoldStartMs = now;
+              } else {
+                touchRepeatActive = false;
+              }
+            }
+          } else if (touchRepeatActive) {
+            if (repeatable && act == touchRepeatAction && param == touchRepeatParam) {
+              if ((now - touchHoldStartMs >= TOUCH_HOLD_INITIAL_DELAY_MS) &&
+                  (now - lastTouchProcessed >= TOUCH_HOLD_REPEAT_MS)) {
+                shouldFire = true;
+              }
+            } else {
+              touchRepeatActive = false;
+            }
+          }
+
+          if (shouldFire) {
+            lastTouchProcessed = now;
+            lastUIDrawTime = 0;
+            setRgb(0, 40, 0);
+
+            switch (act) {
             case ACT_OPEN_SETTINGS:
               currentTab = 1;
               settingsDirtyRedraw = true;
@@ -930,12 +1026,16 @@ void loop() {
             default:
               break;
           }
+          unsigned long afterActMs = millis();
+          lastTouchSeenMs = afterActMs;
+          lastTouchProcessed = afterActMs;
+          }
         }
       }
     }
   } else {
-    if (touchTracking && (now - lastTouchSeenMs > 90)) {
-      if (pendingWeatherTap && !swipeHandledThisGesture && currentTab == 0 && now >= swipeCooldownUntilMs) {
+    if (touchTracking && (now - lastTouchSeenMs > TOUCH_RELEASE_DEBOUNCE_MS)) {
+      if (pendingWeatherTap && !touchActionConsumed && !swipeHandledThisGesture && currentTab == 0 && now >= swipeCooldownUntilMs) {
         if (abs((int)lastTouchX - (int)swipeStartX) < 25 && abs((int)lastTouchY - (int)swipeStartY) < 25) {
           currentTab = 5;
           weatherTabDirtyRedraw = true;
@@ -945,6 +1045,11 @@ void loop() {
       pendingWeatherTap = false;
       touchTracking = false;
       swipeHandledThisGesture = false;
+      touchActionConsumed = false;
+      touchRepeatActive = false;
+      touchRepeatAction = ACT_NONE;
+      touchRepeatParam = -1;
+      touchHoldStartMs = 0;
     }
     if (rstHoldStartMs != 0) {
       rstHoldStartMs = 0;
@@ -956,99 +1061,101 @@ void loop() {
   // 3. Xử lý Remote IR (Học mã khi ở Tab 4, Thực thi hành động khi ở các Tab khác)
   if (IrReceiver.decode()) {
     static uint32_t lastValidIrCode = 0;
-    unsigned long irCode = IrReceiver.decodedIRData.decodedRawData;
-    bool isRepeat = (IrReceiver.decodedIRData.flags & IRDATA_FLAGS_IS_REPEAT) != 0;
-    if (irCode > 0 && (now - lastIrProcessed > 150)) {
-      lastIrProcessed = now;
-      lastValidIrCode = (uint32_t)irCode;
-      lastIrAnyCode = (uint32_t)irCode;
-      lastIrAnyMs = now;
-      wakeScreen();
+    static unsigned long lastIrFrameMs = 0;
+    static unsigned long irHoldStartMs = 0;
+    uint32_t rawCode = (uint32_t)IrReceiver.decodedIRData.decodedRawData;
+    bool flagRepeat = (IrReceiver.decodedIRData.flags & IRDATA_FLAGS_IS_REPEAT) != 0;
 
-      if (webIrLearnIndex >= 0 && webIrLearnIndex < TOTAL_IR_KEYS) {
-        // --- CHẾ ĐỘ HỌC PHÍM REMOTE TỪ WEB DASHBOARD ---
-        irKeys[webIrLearnIndex].code = (uint32_t)irCode;
-        irHasUnsavedChanges = true;
-        lastLearnedCode = (uint32_t)irCode;
-        lastLearnedKeyIndex = webIrLearnIndex;
-        lastLearnFeedbackMs = now;
-        Serial.printf("[WEB IR LEARN] Phim %d (%s) -> Ma: 0x%08X\n",
-                      webIrLearnIndex + 1, irKeys[webIrLearnIndex].label, (unsigned int)irCode);
-        webIrLearnIndex = -1;
-        setRgb(0, 80, 20);
-        editorTabDirtyRedraw = true;
-      } else if (currentTab == 4) {
-        // --- CHẾ ĐỘ HỌC PHÍM REMOTE TẠI TAB 4 ---
-        // Lưu trên RAM, KHÔNG ghi Flash NVS ngay để tránh nhầm lẫn (chỉ ghi khi bấm [LUU])
-        irKeys[selectedIrKeyIndex].code = (uint32_t)irCode;
-        irHasUnsavedChanges = true;
-        lastLearnedCode = (uint32_t)irCode;
-        lastLearnedKeyIndex = selectedIrKeyIndex;
-        lastLearnFeedbackMs = now;
-        Serial.printf("[IR LEARN] Phim %d (%s) -> Ma: 0x%08X (Chua luu Flash, hay bam [LUU])\n",
-                      selectedIrKeyIndex + 1, irKeys[selectedIrKeyIndex].label, (unsigned int)irCode);
+    if (rawCode != 0 || flagRepeat) {
+      uint32_t effCode = 0;
+      bool isSameHold = false;
+      bool ignoreFrame = false;
 
-        // Nháy LED RGB onboard xanh lá báo hiệu đã nhận mã
-        setRgb(0, 80, 20);
-
-        // Tự động chuyển con trỏ sang phím tiếp theo trong cùng Sub-tab để học liên tục cực nhanh
-        if (irSubTab == 0) {
-          selectedIrKeyIndex = (selectedIrKeyIndex < 12) ? (selectedIrKeyIndex + 1) : 0;
+      if (flagRepeat) {
+        if (lastValidIrCode == 0 ||
+            (rawCode != 0 && rawCode != lastValidIrCode) ||
+            (now - lastIrFrameMs > 450UL)) {
+          ignoreFrame = true;
         } else {
-          selectedIrKeyIndex = (selectedIrKeyIndex < TOTAL_IR_KEYS - 1) ? (selectedIrKeyIndex + 1) : 13;
+          effCode = (rawCode != 0) ? rawCode : lastValidIrCode;
+          isSameHold = true;
         }
-        editorTabDirtyRedraw = true;
-        drawRemoteSetupTab();
       } else {
-        // --- CHẾ ĐỘ ĐIỀU KHIỂN BÌNH THƯỜNG ---
-        setRgb(0, 40, 0);
-        bool matched = false;
+        effCode = rawCode;
+        isSameHold = (lastValidIrCode != 0 &&
+                      rawCode == lastValidIrCode &&
+                      (now - lastIrFrameMs <= IR_RELEASE_TIMEOUT_MS));
+      }
 
-        // 1. Kiểm tra đối chiếu với danh sách phím trong cấu hình NVS
-        for (int i = 0; i < TOTAL_IR_KEYS; i++) {
-          if (irKeys[i].code != 0 && irKeys[i].code == irCode) {
-            executeAction(irKeys[i].actionId);
-            matched = true;
-            break;
+      if (!ignoreFrame && effCode != 0) {
+        if (isSameHold) {
+          // Luôn gia hạn thời gian giữ phím để nút toggle không bị bounce khi giữ lâu
+          lastIrFrameMs = now;
+          if (webIrLearnIndex < 0 && currentTab != 4) {
+            uint8_t repAct = resolveIrActionId(effCode);
+            if (isRepeatableButtonAction(repAct) &&
+                (now - irHoldStartMs >= IR_HOLD_INITIAL_DELAY_MS) &&
+                (now - lastIrProcessed >= IR_HOLD_REPEAT_MS)) {
+              lastIrProcessed = now;
+              wakeScreen();
+              setRgb(0, 40, 0);
+              executeAction(repAct);
+              lastIrFrameMs = millis();
+            }
           }
-        }
+        } else if (now - lastIrProcessed >= IR_NEW_PRESS_DEBOUNCE_MS) {
+          lastIrProcessed = now;
+          lastValidIrCode = effCode;
+          lastIrFrameMs = now;
+          irHoldStartMs = now;
+          lastIrAnyCode = effCode;
+          lastIrAnyMs = now;
+          wakeScreen();
 
-        // 2. Dự phòng đối chiếu mã gốc mặc định (nếu chưa học phím mới)
-        if (!matched) {
-          if (irCode == CODE_POWER_BTN) {
-            executeAction(ACT_ID_LAMP_TOGGLE);
-          } else if (irCode == CODE_QUAT_0) {
-            executeAction(ACT_ID_FAN_TOGGLE);
-          } else if (irCode == CODE_QUAT_1) {
-            executeAction(ACT_ID_FAN_ON);
-          } else if (irCode == CODE_NGU) {
-            executeAction(ACT_ID_NIGHT_MODE);
-          } else if (irCode == CODE_TANG) {
-            executeAction(ACT_ID_LAMP_PLUS);
-          } else if (irCode == CODE_GIAM) {
-            executeAction(ACT_ID_LAMP_MINUS);
-          } else if (irCode == CODE_EXIT) {
-            executeAction(ACT_ID_OFF_ALL);
+          if (webIrLearnIndex >= 0 && webIrLearnIndex < TOTAL_IR_KEYS) {
+            // --- CHẾ ĐỘ HỌC PHÍM REMOTE TỪ WEB DASHBOARD ---
+            irKeys[webIrLearnIndex].code = effCode;
+            irHasUnsavedChanges = true;
+            lastLearnedCode = effCode;
+            lastLearnedKeyIndex = webIrLearnIndex;
+            lastLearnFeedbackMs = now;
+            Serial.printf("[WEB IR LEARN] Phim %d (%s) -> Ma: 0x%08X\n",
+                          webIrLearnIndex + 1, irKeys[webIrLearnIndex].label, (unsigned int)effCode);
+            webIrLearnIndex = -1;
+            setRgb(0, 80, 20);
+            editorTabDirtyRedraw = true;
+          } else if (currentTab == 4) {
+            // --- CHẾ ĐỘ HỌC PHÍM REMOTE TẠI TAB 4 ---
+            // Lưu trên RAM, KHÔNG ghi Flash NVS ngay để tránh nhầm lẫn (chỉ ghi khi bấm [LUU])
+            irKeys[selectedIrKeyIndex].code = effCode;
+            irHasUnsavedChanges = true;
+            lastLearnedCode = effCode;
+            lastLearnedKeyIndex = selectedIrKeyIndex;
+            lastLearnFeedbackMs = now;
+            Serial.printf("[IR LEARN] Phim %d (%s) -> Ma: 0x%08X (Chua luu Flash, hay bam [LUU])\n",
+                          selectedIrKeyIndex + 1, irKeys[selectedIrKeyIndex].label, (unsigned int)effCode);
+
+            // Nháy LED RGB onboard xanh lá báo hiệu đã nhận mã
+            setRgb(0, 80, 20);
+
+            // Tự động chuyển con trỏ sang phím tiếp theo trong cùng Sub-tab để học liên tục cực nhanh
+            if (irSubTab == 0) {
+              selectedIrKeyIndex = (selectedIrKeyIndex < 12) ? (selectedIrKeyIndex + 1) : 0;
+            } else {
+              selectedIrKeyIndex = (selectedIrKeyIndex < TOTAL_IR_KEYS - 1) ? (selectedIrKeyIndex + 1) : 13;
+            }
+            editorTabDirtyRedraw = true;
+            drawRemoteSetupTab();
+          } else {
+            // --- CHẾ ĐỘ ĐIỀU KHIỂN BÌNH THƯỜNG ---
+            setRgb(0, 40, 0);
+            uint8_t actId = resolveIrActionId(effCode);
+            if (actId != ACT_ID_NONE) {
+              executeAction(actId);
+            }
           }
+          lastIrFrameMs = millis();
         }
-      }
-    } else if (isRepeat && lastValidIrCode != 0 && webIrLearnIndex < 0 && currentTab != 4 && (now - lastIrProcessed > 140)) {
-      uint8_t repAct = ACT_ID_NONE;
-      for (int i = 0; i < TOTAL_IR_KEYS; i++) {
-        if (irKeys[i].code != 0 && irKeys[i].code == lastValidIrCode) {
-          repAct = irKeys[i].actionId;
-          break;
-        }
-      }
-      if (repAct == ACT_ID_NONE) {
-        if (lastValidIrCode == CODE_TANG) repAct = ACT_ID_LAMP_PLUS;
-        else if (lastValidIrCode == CODE_GIAM) repAct = ACT_ID_LAMP_MINUS;
-      }
-      if (repAct == ACT_ID_LAMP_PLUS || repAct == ACT_ID_LAMP_MINUS ||
-          repAct == ACT_ID_FFT_BR_UP || repAct == ACT_ID_FFT_BR_DOWN ||
-          repAct == ACT_ID_FFT_SPD_UP || repAct == ACT_ID_FFT_SPD_DOWN) {
-        lastIrProcessed = now;
-        executeAction(repAct);
       }
     }
     IrReceiver.resume();
