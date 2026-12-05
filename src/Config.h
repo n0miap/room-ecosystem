@@ -143,6 +143,7 @@ inline const unsigned long CODE_EXIT      = 0xFE010707; // Tắt tất cả (Đ�
 // =============================================================================
 #define WEATHER_LAT         "10.7492"
 #define WEATHER_LON         "106.6425"
+#define WEATHER_LOC_NAME    "P. Bình Tiên, Q.6"
 #define WEATHER_TIMEZONE    "Asia%2FBangkok"
 #define WEATHER_INTERVAL_MS (15 * 60 * 1000)
 
@@ -194,10 +195,26 @@ struct RuntimeNetConfig {
   String wifiPass = pass;
   String weatherLat = WEATHER_LAT;
   String weatherLon = WEATHER_LON;
+  String weatherName = WEATHER_LOC_NAME;
+  bool hasNvsWeatherLoc = false;
 };
 
 inline RuntimeNetConfig netCfg;
 inline SemaphoreHandle_t netCfgMutex = nullptr;
+
+inline String sanitizeWeatherLocName(String raw) {
+  raw.replace("\r", " ");
+  raw.replace("\n", " ");
+  raw.replace("=", "-");
+  raw.trim();
+  if (raw.length() > 48) {
+    int cut = 48;
+    while (cut > 0 && (((uint8_t)raw[cut] & 0xC0) == 0x80)) cut--;
+    raw = raw.substring(0, cut);
+    raw.trim();
+  }
+  return raw;
+}
 inline bool sdCardMounted = false;
 inline volatile bool isOtaUpdating = false;
 inline volatile bool sdBusyTransfer = false;

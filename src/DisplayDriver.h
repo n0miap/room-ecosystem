@@ -1525,7 +1525,26 @@ inline void drawWeatherForecastTab(const WeatherInfo& w) {
   lcd.drawFastHLine(0, 26, 320, TFT_CYAN);
   useVnFont();
   lcd.setTextColor(TFT_CYAN, topBg);
-  lcd.drawString("THỜI TIẾT Q.6 - BÌNH TIÊN", 6, 6);
+
+  String locName = WEATHER_LOC_NAME;
+  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+    locName = netCfg.weatherName;
+    xSemaphoreGive(netCfgMutex);
+  } else {
+    locName = netCfg.weatherName;
+  }
+  String title = (locName.length() > 0) ? (String("NHÀ: ") + locName) : String("THỜI TIẾT Ở NHÀ");
+  bool truncated = false;
+  while (lcd.textWidth(title.c_str()) > 170 && title.length() > 6) {
+    int len = title.length();
+    int cut = len - 1;
+    while (cut > 0 && (((uint8_t)title[cut] & 0xC0) == 0x80)) cut--;
+    if (cut <= 0) break;
+    title.remove(cut);
+    truncated = true;
+  }
+  if (truncated) title += "..";
+  lcd.drawString(title.c_str(), 6, 6);
 
   // Nút [ LÀM MỚI ] (X = 188..248)
   uint16_t refBg = weatherRefreshingBadge ? lcd.color565(150, 95, 20) : lcd.color565(35, 55, 75);

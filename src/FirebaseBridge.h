@@ -566,10 +566,10 @@ inline void processPendingFirebaseCommands() {
     } else if (strcmp(op, "location") == 0) {
       String lat = doc["lat"] | "";
       String lon = doc["lon"] | "";
+      String locName = doc["name"] | "";
       lat.trim(); lon.trim();
       if (lat.length() > 0 && lon.length() > 0) {
-        saveLocationConfigToSD(lat, lon);
-        weatherTabDirtyRedraw = true;
+        saveLocationConfigToSD(lat, lon, locName);
       }
     } else if (strcmp(op, "ir_action") == 0) {
       String irOp = doc["op2"] | "";

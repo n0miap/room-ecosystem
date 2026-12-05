@@ -183,6 +183,19 @@ inline void loadSettingsFromNVS() {
     if (valid) memcpy(dashboardSlots, loadedSlots, 5);
   }
 
+  String nvsLat = prefs.getString("wxLat", "");
+  String nvsLon = prefs.getString("wxLon", "");
+  String nvsName = prefs.getString("wxName", "");
+  nvsLat.trim();
+  nvsLon.trim();
+  if (nvsLat.length() > 0 && nvsLon.length() > 0) {
+    netCfg.weatherLat = nvsLat;
+    netCfg.weatherLon = nvsLon;
+    netCfg.hasNvsWeatherLoc = true;
+    String cleanName = sanitizeWeatherLocName(nvsName);
+    if (cleanName.length() > 0) netCfg.weatherName = cleanName;
+  }
+
   loadIrCodesFromPrefsSafely();
   prefs.end();
 
@@ -201,6 +214,15 @@ inline void saveAutoModeToNVS() {
   prefs.putBool("autoEn", autoModeEnabled);
   prefs.putBool("fftAutoEn", fftAutoEnabled);
   prefs.end();
+}
+
+inline void saveWeatherLocToNVS(const String& lat, const String& lon, const String& locName) {
+  prefs.begin("bedlight_cfg", false);
+  prefs.putString("wxLat", lat);
+  prefs.putString("wxLon", lon);
+  prefs.putString("wxName", locName);
+  prefs.end();
+  Serial.printf("[NVS] Da luu toa do Nha: %s (%s, %s)\n", locName.c_str(), lat.c_str(), lon.c_str());
 }
 
 inline void saveBedWifiChannelIfChanged(uint8_t ch) {

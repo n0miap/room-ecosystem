@@ -169,6 +169,7 @@ inline void loadConfigFromSD() {
       f.printf("pass=%s\n", pass);
       f.printf("lat=%s\n", WEATHER_LAT);
       f.printf("lon=%s\n", WEATHER_LON);
+      f.printf("locName=%s\n", WEATHER_LOC_NAME);
       f.close();
       Serial.println("[SD] Da tao file mau /config.txt tren the nho.");
     }
@@ -177,6 +178,10 @@ inline void loadConfigFromSD() {
 
   File f = SD_MMC.open("/config.txt", FILE_READ);
   if (!f) return;
+
+  String sdLat = "";
+  String sdLon = "";
+  String sdLocName = "";
 
   while (f.available()) {
     String line = f.readStringUntil('\n');
@@ -193,29 +198,39 @@ inline void loadConfigFromSD() {
 
     if (key.equalsIgnoreCase("ssid") && val.length() > 0) netCfg.wifiSsid = val;
     else if (key.equalsIgnoreCase("pass") && val.length() > 0) netCfg.wifiPass = val;
-    else if (key.equalsIgnoreCase("lat") && val.length() > 0)  netCfg.weatherLat = val;
-    else if (key.equalsIgnoreCase("lon") && val.length() > 0)  netCfg.weatherLon = val;
+    else if (key.equalsIgnoreCase("lat") && val.length() > 0)  sdLat = val;
+    else if (key.equalsIgnoreCase("lon") && val.length() > 0)  sdLon = val;
+    else if (key.equalsIgnoreCase("locName") && val.length() > 0) sdLocName = sanitizeWeatherLocName(val);
   }
   f.close();
 
-  // Tự động migrate tọa độ cũ sang Phường Bình Tiên (Quận 6, TP.HCM)
-  if (netCfg.weatherLat == "10.82" && netCfg.weatherLon == "106.63") {
-    netCfg.weatherLat = WEATHER_LAT;
-    netCfg.weatherLon = WEATHER_LON;
-    File wf = SD_MMC.open("/config.txt", FILE_WRITE);
-    if (wf) {
-      wf.println("# Cau hinh WiFi va Toa do Thoi tiet Open-Meteo");
-      wf.printf("ssid=%s\n", netCfg.wifiSsid.c_str());
-      wf.printf("pass=%s\n", netCfg.wifiPass.c_str());
-      wf.printf("lat=%s\n", netCfg.weatherLat.c_str());
-      wf.printf("lon=%s\n", netCfg.weatherLon.c_str());
-      wf.close();
+  if (!netCfg.hasNvsWeatherLoc) {
+    if (sdLat.length() > 0) netCfg.weatherLat = sdLat;
+    if (sdLon.length() > 0) netCfg.weatherLon = sdLon;
+    if (sdLocName.length() > 0) netCfg.weatherName = sdLocName;
+
+    // Tự động migrate tọa độ cũ sang Phường Bình Tiên (Quận 6, TP.HCM)
+    if (netCfg.weatherLat == "10.82" && netCfg.weatherLon == "106.63") {
+      netCfg.weatherLat = WEATHER_LAT;
+      netCfg.weatherLon = WEATHER_LON;
+      netCfg.weatherName = WEATHER_LOC_NAME;
+      File wf = SD_MMC.open("/config.txt", FILE_WRITE);
+      if (wf) {
+        wf.println("# Cau hinh WiFi va Toa do Thoi tiet Open-Meteo");
+        wf.printf("ssid=%s\n", netCfg.wifiSsid.c_str());
+        wf.printf("pass=%s\n", netCfg.wifiPass.c_str());
+        wf.printf("lat=%s\n", netCfg.weatherLat.c_str());
+        wf.printf("lon=%s\n", netCfg.weatherLon.c_str());
+        wf.printf("locName=%s\n", netCfg.weatherName.c_str());
+        wf.close();
+      }
+      Serial.println("[SD] Da tu dong cap nhat toa do /config.txt sang Phuong Binh Tien, Quan 6!");
     }
-    Serial.println("[SD] Da tu dong cap nhat toa do /config.txt sang Phuong Binh Tien, Quan 6!");
   }
 
-  Serial.printf("[SD] Nap /config.txt: WiFi='%s', Lat=%s, Lon=%s\n",
-                netCfg.wifiSsid.c_str(), netCfg.weatherLat.c_str(), netCfg.weatherLon.c_str());
+  Serial.printf("[SD] Nap /config.txt: WiFi='%s', Nha='%s' (%s, %s)\n",
+                netCfg.wifiSsid.c_str(), netCfg.weatherName.c_str(),
+                netCfg.weatherLat.c_str(), netCfg.weatherLon.c_str());
 }
 
 inline bool initSDCard() {

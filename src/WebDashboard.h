@@ -87,6 +87,7 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
 
 <div class="tabs">
   <button class="tab active" onclick="showTab(0,this)">Điều khiển</button>
+  <button class="tab" onclick="showTab(6,this)">Thời tiết</button>
   <button class="tab" onclick="showTab(1,this)">Cài đặt Đèn</button>
   <button class="tab" onclick="showTab(5,this)">Cài đặt FFT</button>
   <button class="tab" onclick="showTab(2,this)">Remote IR</button>
@@ -171,13 +172,6 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
         <button class="b-off" onclick="if(confirm('Khởi động lại ESP32 Bedlight?'))scr('reboot')">Khởi động lại</button>
       </div>
     </div>
-
-    <div class="card">
-      <h2><span>Thời tiết P. Bình Tiên, Q.6</span><button onclick="loadWeather(true)">Làm mới</button></h2>
-      <div id="rainAlertBanner" style="display:none;background:#0c4a6e;border:1px solid #38bdf8;color:#e0f2fe;padding:7px 10px;border-radius:8px;font-size:12px;margin-bottom:8px"></div>
-      <div class="wx-h" id="wxHourly"><div class="note">Đang tải...</div></div>
-      <div class="wx-d" id="wxDaily"></div>
-    </div>
   </div>
 </div>
 
@@ -214,11 +208,13 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
 
   <div class="grid">
     <div class="card">
-      <h2><span>Tọa độ Thời tiết</span><button onclick="setBinhTien()">Mặc định Bình Tiên Q.6</button></h2>
+      <h2><span>Tọa độ Thời tiết (Ở nhà)</span><button onclick="setBinhTien()">Mặc định Bình Tiên Q.6</button></h2>
       <div class="row">
-        Vĩ độ <input id="latIn" type="text" style="width:105px">
-        Kinh độ <input id="lonIn" type="text" style="width:105px">
+        Tên <input id="locNameIn" type="text" style="width:140px" placeholder="P. Bình Tiên, Q.6">
+        Vĩ độ <input id="latIn" type="text" style="width:95px">
+        Kinh độ <input id="lonIn" type="text" style="width:95px">
         <button class="b-acc" onclick="saveLoc()">Lưu &amp; Cập nhật</button>
+        <button class="b-on" onclick="syncHomeToPhone()">Lấy từ ĐT</button>
       </div>
       <div class="note" id="locMsg"></div>
     </div>
@@ -320,6 +316,45 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
     </div>
   </div>
 </div>
+
+<!-- TAB 6: THỜI TIẾT (2 NHÁNH) -->
+<div class="pane" id="p6">
+  <div class="card">
+    <h2>
+      <span>Dự báo Thời tiết — 2 Nhánh</span>
+      <span style="display:flex;gap:6px;flex-wrap:wrap">
+        <button onclick="refreshAllWeather()">Làm mới tất cả</button>
+        <button class="b-on" id="syncHomeBtn" onclick="syncHomeToPhone()">Cập nhật vị trí Nhà theo Điện thoại</button>
+      </span>
+    </h2>
+    <div class="note">Màn hình LCD Bedlight chỉ hiển thị thời tiết <b>Ở nhà</b>. Nhánh <b>Theo điện thoại</b> tự cập nhật vị trí &amp; thời tiết mỗi 1 phút (yêu cầu HTTPS hoặc localhost trên trình duyệt).</div>
+    <div class="note" id="homeSyncMsg" style="margin-top:6px;color:var(--ok)"></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2><span>Ở nhà (LCD): <b id="homeWxName" style="color:#fff">P. Bình Tiên, Q.6</b></span><button onclick="loadWeather(true)">Làm mới</button></h2>
+      <div class="note" id="homeWxMeta" style="margin-bottom:8px">--</div>
+      <div id="rainAlertBanner" style="display:none;background:#0c4a6e;border:1px solid #38bdf8;color:#e0f2fe;padding:7px 10px;border-radius:8px;font-size:12px;margin-bottom:8px"></div>
+      <div class="kv" id="homeWxCur" style="margin-bottom:8px"></div>
+      <div class="wx-h" id="wxHourly"><div class="note">Đang tải...</div></div>
+      <div class="wx-d" id="wxDaily"></div>
+    </div>
+
+    <div class="card">
+      <h2><span>Theo điện thoại: <b id="phoneWxName" style="color:#fff">Chưa định vị</b></span><button id="phoneRefreshBtn" onclick="loadPhoneWeather(true)">Làm mới</button></h2>
+      <div class="note" id="phoneWxMeta" style="margin-bottom:8px">Tự động cập nhật mỗi 1 phút khi mở tab này</div>
+      <div id="phoneWxErr" style="display:none;background:#450a0a;border:1px solid #ef4444;color:#fecaca;padding:7px 10px;border-radius:8px;font-size:12px;margin-bottom:8px"></div>
+      <div id="phoneRainBanner" style="display:none;background:#0c4a6e;border:1px solid #38bdf8;color:#e0f2fe;padding:7px 10px;border-radius:8px;font-size:12px;margin-bottom:8px"></div>
+      <div class="kv" id="phoneWxCur" style="margin-bottom:8px"></div>
+      <div class="wx-h" id="phoneWxHourly"><div class="note">Mở tab để tự định vị GPS...</div></div>
+      <div class="wx-d" id="phoneWxDaily"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="b-acc" onclick="syncHomeToPhone()">Đặt vị trí này làm Nhà (Đồng bộ LCD)</button>
+      </div>
+    </div>
+  </div>
+</div>
 </div>
 
 <script>
@@ -335,14 +370,24 @@ const ACTIONS = [
   [31,'31. Bảng Trạng thái']
 ];
 let cachedRows = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0;
+let homeLoc = { lat: '10.7492', lon: '106.6425', name: 'P. Bình Tiên, Q.6' };
+let homeLocHoldUntil = 0, phoneWxTimer = null, phoneWxBusy = false, phoneLast = null;
 
+function escH(s){ return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function showTab(idx, btn){
-  document.querySelectorAll('.pane').forEach((p,i)=>p.classList.toggle('active', i===idx));
+  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('active', p.id === 'p' + idx));
   document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
   if(btn) btn.classList.add('active');
   if(idx===2) loadIrList();
   if(idx===3) loadGifs();
   if(idx===4) loadLogs();
+  if(idx===6){
+    loadWeather(false);
+    loadPhoneWeather(false);
+    startPhoneWxAuto();
+  } else {
+    stopPhoneWxAuto();
+  }
 }
 function fmtUptime(s){ const d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60); return (d?d+'n ':'')+h+'g '+m+'p '+(s%60)+'s'; }
 function wsSend(obj){
@@ -467,8 +512,15 @@ function applyStatus(d){
       $('cFftNightPct').textContent = fn==0?'Tắt':Math.round(fn*100/255)+'%';
       $('fftSchedSummary').textContent = `Khung giờ: Ngày ${fmtHM(d.settings.wakHour,d.settings.wakMin??0)}→${fmtHM(d.settings.eveHour,d.settings.eveMin??0)} | Tối ${fmtHM(d.settings.eveHour,d.settings.eveMin??0)}→${fmtHM(d.settings.nigHour,d.settings.nigMin??0)} | Đêm ${fmtHM(d.settings.nigHour,d.settings.nigMin??0)}→${fmtHM(d.settings.curHour,d.settings.curMin??0)} | Ngủ sâu ${fmtHM(d.settings.curHour,d.settings.curMin??0)}→${fmtHM(d.settings.wakHour,d.settings.wakMin??0)}`;
     }
-    $('latIn').value = d.lat; $('lonIn').value = d.lon;
+    if($('latIn')) $('latIn').value = d.lat;
+    if($('lonIn')) $('lonIn').value = d.lon;
+    if($('locNameIn')) $('locNameIn').value = d.locName || 'P. Bình Tiên, Q.6';
     if(d.slots) d.slots.forEach((v,i)=>{ const s=$('slot'+i); if(s) s.value=v; });
+  }
+  if(Date.now() >= homeLocHoldUntil && d.lat && d.lon){
+    homeLoc = { lat: String(d.lat), lon: String(d.lon), name: String(d.locName || homeLoc.name || 'Ở nhà') };
+    if($('homeWxName')) $('homeWxName').textContent = homeLoc.name;
+    if($('homeWxMeta')) $('homeWxMeta').textContent = `${homeLoc.lat}, ${homeLoc.lon} · Đồng bộ ESP32 (LCD)`;
   }
   const irSig = `${d.webIrLearnIdx}|${d.irUnsaved}|${d.lastIrHex}`;
   if(d.lastIrHex) $('irLastBadge').textContent = 'Mã vừa bấm: ' + d.lastIrHex;
@@ -493,20 +545,143 @@ function connectWS(){
   }catch(e){}
 }
 
+const wxTxt = c => c==0?'Nắng':c<=3?'Có mây':c<=48?'Sương':c<=57?'Mưa nhẹ':c<=82?'Có mưa':'Giông';
+function renderWxCards(curId, hId, dId, bId, w){
+  const rb = $(bId);
+  if(rb){
+    let maxR = Number(w.rainProb||0);
+    (w.hourly||[]).slice(0,2).forEach(x=>{ if(Number(x.rain||0)>maxR) maxR=Number(x.rain||0); });
+    if(maxR>=70){ rb.style.display='block'; rb.textContent=`Cảnh báo mưa sắp tới (3h tới): ${maxR}%`; }
+    else rb.style.display='none';
+  }
+  if($(curId)){
+    $(curId).innerHTML = `<div>Nhiệt độ: <b>${Number(w.temp||0).toFixed(1)}°C</b></div><div>Thời tiết: <b>${wxTxt(w.weatherCode)}</b></div><div>Độ ẩm: <b>${w.hum??'--'}%</b></div><div>Khả năng mưa: <b>${w.rainProb??0}%</b></div>`;
+  }
+  $(hId).innerHTML = (w.hourly||[]).map((h,i)=>`<div><div style="color:${i?'#8fa1bc':'#00d2ff'}">${i?String(h.hour).padStart(2,'0')+'h':'Bây giờ'}</div><b style="font-size:14px">${h.temp}°C</b><div class="note" style="color:${h.rain>=30?'#38bdf8':'#64748b'}">${h.rain}% mưa</div></div>`).join('');
+  const dows = ['CN','T2','T3','T4','T5','T6','T7'], ds = w.daily || [];
+  let mn=99,mx=-99; ds.forEach(x=>{if(x.min<mn)mn=x.min;if(x.max>mx)mx=x.max;}); const sp=Math.max(1,mx-mn);
+  $(dId).innerHTML = ds.map((x,i)=>{
+    const l = Math.round(((x.min-mn)*100)/sp), wid = Math.max(8, Math.round(((x.max-x.min)*100)/sp));
+    const nm = i===0?`H.Nay ${x.day}/${x.month}`:`${dows[x.dow]||'--'} ${x.day}/${x.month}`;
+    return `<div class="wx-dr"><b style="color:${i===0?'#00d2ff':x.dow===0?'#f59e0b':'#fff'}">${nm}</b><span class="note">${wxTxt(x.code)}</span><span style="color:${x.rain>=40?'#38bdf8':'#64748b'}">${x.rain}%</span><span style="color:#93c5fd">${x.min}°</span><div class="dbar"><div class="dfill" style="left:${l}%;width:${Math.min(100-l,wid)}%"></div></div><b style="color:#fbbf24">${x.max}°C</b></div>`;
+  }).join('');
+}
+
+async function fetchOpenMeteoWx(lat, lon){
+  const u = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,relative_humidity_2m,rain,weather_code&hourly=temperature_2m,precipitation_probability,weather_code&forecast_hours=16&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&timezone=auto`;
+  const r = await fetch(u); const j = await r.json();
+  const h = j.hourly||{}, d = j.daily||{}, c = j.current||{};
+  const hourly = [];
+  for(let idx=0; idx<16 && hourly.length<6; idx+=3){
+    if(h.time && h.time[idx]){
+      hourly.push({ hour: parseInt(String(h.time[idx]).slice(11,13),10)||0, temp: Math.round(h.temperature_2m[idx]||0), rain: Math.round(h.precipitation_probability[idx]||0), code: h.weather_code[idx]||0 });
+    }
+  }
+  const daily = (d.time||[]).slice(0,7).map((ds,i)=>{
+    const p = String(ds).split('-').map(Number);
+    const dt = new Date(p[0], (p[1]||1)-1, p[2]||1);
+    return { month:p[1]||1, day:p[2]||1, dow:dt.getDay(), min:Math.round(d.temperature_2m_min[i]||0), max:Math.round(d.temperature_2m_max[i]||0), rain:Math.round(d.precipitation_probability_max[i]||0), code:d.weather_code[i]||0 };
+  });
+  return { valid:true, temp:c.temperature_2m||0, hum:c.relative_humidity_2m||0, rainProb:hourly[0]?.rain||0, rainMm:c.rain||0, weatherCode:c.weather_code||0, hourly, daily };
+}
+
+function distText(lat1, lon1, lat2, lon2){
+  const r=Math.PI/180, dLat=(lat2-lat1)*r, dLon=(lon2-lon1)*r;
+  const a=Math.sin(dLat/2)**2 + Math.cos(lat1*r)*Math.cos(lat2*r)*Math.sin(dLon/2)**2;
+  const km=6371*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+  return km<1 ? `${Math.round(km*1000)} m` : `${km.toFixed(1)} km`;
+}
+
+async function revGeo(lat, lon){
+  try{
+    const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=vi`);
+    if(!r.ok) throw new Error();
+    const g = await r.json();
+    const clean = s => String(s||'').replace(/^Phường\s+/i,'P. ').replace(/^Quận\s+/i,'Q. ').replace(/^Thành phố\s+/i,'TP. ').replace(/^Huyện\s+/i,'H. ').trim();
+    const parts = [clean(g.locality), clean(g.city || g.principalSubdivision)].filter((v,i,a)=>v && a.indexOf(v)===i);
+    if(parts.length) return parts.slice(0,2).join(', ');
+  }catch(e){}
+  return `${Number(lat).toFixed(4)}, ${Number(lon).toFixed(4)}`;
+}
+
+function getPhonePos(fresh){
+  return new Promise((res,rej)=>{
+    if(!window.isSecureContext) return rej('Cần mở qua HTTPS (PWA) hoặc localhost để trình duyệt cấp GPS trên điện thoại.');
+    if(!navigator.geolocation) return rej('Trình duyệt không hỗ trợ GPS Geolocation.');
+    navigator.geolocation.getCurrentPosition(res, err=>{
+      if(!fresh && (err.code===2 || err.code===3)){
+        navigator.geolocation.getCurrentPosition(res, e2=>rej(e2.message||'Không lấy được GPS'), {enableHighAccuracy:false,timeout:10000,maximumAge:60000});
+      } else {
+        rej(err.code===1 ? 'Bạn chưa cấp quyền vị trí (GPS) cho trình duyệt.' : (err.message||'Lỗi định vị GPS'));
+      }
+    }, {enableHighAccuracy:true, timeout:12000, maximumAge:fresh?0:25000});
+  });
+}
+
 async function loadWeather(force){
   if(force) await scr('wx_refresh');
   const r = await fetch('/api/weather'); const w = await r.json();
   if(!w.valid){ $('wxHourly').innerHTML='<div class="note">Đang tải dữ liệu thời tiết...</div>'; $('wxDaily').innerHTML=''; return; }
-  $('wxHourly').innerHTML = (w.hourly||[]).map((h,i)=>`<div><div style="color:${i?'#8fa1bc':'#00d2ff'}">${i?String(h.hour).padStart(2,'0')+'h':'Bây giờ'}</div><b style="font-size:14px">${h.temp}°C</b><div class="note" style="color:${h.rain>=30?'#38bdf8':'#64748b'}">${h.rain}% mưa</div></div>`).join('');
-  const dows = ['CN','T2','T3','T4','T5','T6','T7'];
-  const ds = w.daily || [];
-  let mn=99,mx=-99; ds.forEach(x=>{if(x.min<mn)mn=x.min;if(x.max>mx)mx=x.max;}); const sp=Math.max(1,mx-mn);
-  const wTxt = c => c==0?'Nắng':c<=3?'Có mây':c<=48?'Sương':c<=57?'Mưa nhẹ':c<=82?'Có mưa':'Giông';
-  $('wxDaily').innerHTML = ds.map((x,i)=>{
-    const l = Math.round(((x.min-mn)*100)/sp), wid = Math.max(8, Math.round(((x.max-x.min)*100)/sp));
-    const nm = i===0?`H.Nay ${x.day}/${x.month}`:`${dows[x.dow]||'--'} ${x.day}/${x.month}`;
-    return `<div class="wx-dr"><b style="color:${i===0?'#00d2ff':x.dow===0?'#f59e0b':'#fff'}">${nm}</b><span class="note">${wTxt(x.code)}</span><span style="color:${x.rain>=40?'#38bdf8':'#64748b'}">${x.rain}%</span><span style="color:#93c5fd">${x.min}°</span><div class="dbar"><div class="dfill" style="left:${l}%;width:${Math.min(100-l,wid)}%"></div></div><b style="color:#fbbf24">${x.max}°C</b></div>`;
-  }).join('');
+  if(Date.now()>=homeLocHoldUntil && w.lat && w.lon){
+    homeLoc = { lat:String(w.lat), lon:String(w.lon), name:String(w.locName||homeLoc.name||'Ở nhà') };
+  }
+  if($('homeWxName')) $('homeWxName').textContent = homeLoc.name;
+  if($('homeWxMeta')) $('homeWxMeta').textContent = `${homeLoc.lat}, ${homeLoc.lon} · Đồng bộ ESP32 (LCD)`;
+  renderWxCards('homeWxCur', 'wxHourly', 'wxDaily', 'rainAlertBanner', w);
+}
+
+async function loadPhoneWeather(manual){
+  if(phoneWxBusy || !$('phoneWxHourly')) return;
+  phoneWxBusy = true;
+  if($('phoneRefreshBtn')) $('phoneRefreshBtn').textContent = manual ? 'Đang định vị...' : 'Đang tải...';
+  try{
+    const pos = await getPhonePos(Boolean(manual));
+    const lat = pos.coords.latitude, lon = pos.coords.longitude, acc = Math.round(pos.coords.accuracy||0);
+    const [w, name] = await Promise.all([fetchOpenMeteoWx(lat, lon), revGeo(lat, lon)]);
+    phoneLast = { lat, lon, acc, name, at: Date.now() };
+    if($('phoneWxErr')) $('phoneWxErr').style.display='none';
+    if($('phoneWxName')) $('phoneWxName').textContent = name;
+    const dTxt = distText(lat, lon, parseFloat(homeLoc.lat), parseFloat(homeLoc.lon));
+    if($('phoneWxMeta')) $('phoneWxMeta').textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)} (±${acc}m) · Cách nhà ${dTxt} · ${new Date().toLocaleTimeString('vi-VN')}`;
+    renderWxCards('phoneWxCur', 'phoneWxHourly', 'phoneWxDaily', 'phoneRainBanner', w);
+  }catch(e){
+    if($('phoneWxErr')){ $('phoneWxErr').style.display='block'; $('phoneWxErr').textContent = String(e?.message||e); }
+  }finally{
+    phoneWxBusy = false;
+    if($('phoneRefreshBtn')) $('phoneRefreshBtn').textContent = 'Làm mới';
+  }
+}
+
+function startPhoneWxAuto(){
+  stopPhoneWxAuto();
+  phoneWxTimer = setInterval(()=>{ if(!document.hidden && $('p6')?.classList.contains('active')) loadPhoneWeather(false); }, 60000);
+}
+function stopPhoneWxAuto(){ if(phoneWxTimer){ clearInterval(phoneWxTimer); phoneWxTimer=null; } }
+function refreshAllWeather(){ loadWeather(true); loadPhoneWeather(true); }
+
+async function syncHomeToPhone(){
+  const msgEl = $('homeSyncMsg') || $('locMsg');
+  try{
+    if(msgEl) msgEl.textContent = 'Đang lấy vị trí GPS chính xác từ điện thoại...';
+    const pos = await getPhonePos(true);
+    const lat = pos.coords.latitude.toFixed(5), lon = pos.coords.longitude.toFixed(5), acc = Math.round(pos.coords.accuracy||0);
+    const name = await revGeo(pos.coords.latitude, pos.coords.longitude);
+    if(!confirm(`Cập nhật vị trí Ở nhà thành:\n${name}\n(${lat}, ${lon}, sai số ±${acc}m)\n\nMàn hình LCD Bedlight sẽ hiển thị thời tiết theo vị trí này?`)) return;
+    const r = await postForm('/api/location', { lat, lon, name });
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    homeLoc = { lat, lon, name };
+    homeLocHoldUntil = Date.now() + 8000;
+    if($('latIn')) $('latIn').value = lat;
+    if($('lonIn')) $('lonIn').value = lon;
+    if($('locNameIn')) $('locNameIn').value = name;
+    if($('homeWxName')) $('homeWxName').textContent = name;
+    if($('homeWxMeta')) $('homeWxMeta').textContent = `${lat}, ${lon} · Đang đồng bộ ESP32...`;
+    if(msgEl) msgEl.textContent = `Đã cập nhật Nhà thành ${name} (${lat}, ${lon})!`;
+    setTimeout(()=>loadWeather(false), 2200);
+    setTimeout(()=>loadWeather(false), 5000);
+  }catch(e){
+    if(msgEl) msgEl.textContent = 'Lỗi cập nhật Nhà: ' + (e?.message||e);
+  }
 }
 
 async function saveSettings(reset){
@@ -537,11 +712,16 @@ async function saveSlots(){
   const r = await postForm('/api/slots', body);
   $('slotMsg').textContent = r.ok ? 'Đã lưu 5 ô nút bấm vào Flash NVS!' : 'Lỗi lưu nút bấm!';
 }
-function setBinhTien(){ $('latIn').value='10.7492'; $('lonIn').value='106.6425'; }
+function setBinhTien(){ $('latIn').value='10.7492'; $('lonIn').value='106.6425'; if($('locNameIn')) $('locNameIn').value='P. Bình Tiên, Q.6'; }
 async function saveLoc(){
-  const r = await postForm('/api/location', {lat:$('latIn').value.trim(),lon:$('lonIn').value.trim()});
-  $('locMsg').textContent = r.ok ? 'Đã cập nhật tọa độ và đang tải lại thời tiết!' : 'Lỗi cập nhật tọa độ!';
-  setTimeout(()=>loadWeather(false), 2000);
+  const lat=$('latIn').value.trim(), lon=$('lonIn').value.trim(), name=$('locNameIn')?$('locNameIn').value.trim():'';
+  const r = await postForm('/api/location', {lat, lon, name});
+  $('locMsg').textContent = r.ok ? 'Đã cập nhật tọa độ Nhà và đang tải lại thời tiết!' : 'Lỗi cập nhật tọa độ!';
+  if(r.ok){
+    homeLoc = { lat, lon, name: name || homeLoc.name };
+    homeLocHoldUntil = Date.now() + 8000;
+    setTimeout(()=>loadWeather(false), 2000);
+  }
 }
 
 async function loadIrList(){
@@ -748,8 +928,22 @@ inline String buildStatusJson() {
   doc["hum"] = w.humidity;
   doc["rainProb"] = w.rainProb;
   doc["rainAlertPct"] = getUpcomingRainAlertPct(w);
-  doc["lat"] = netCfg.weatherLat;
-  doc["lon"] = netCfg.weatherLon;
+  String wxLatCopy = WEATHER_LAT;
+  String wxLonCopy = WEATHER_LON;
+  String wxNameCopy = WEATHER_LOC_NAME;
+  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+    wxLatCopy = netCfg.weatherLat;
+    wxLonCopy = netCfg.weatherLon;
+    wxNameCopy = netCfg.weatherName;
+    xSemaphoreGive(netCfgMutex);
+  } else {
+    wxLatCopy = netCfg.weatherLat;
+    wxLonCopy = netCfg.weatherLon;
+    wxNameCopy = netCfg.weatherName;
+  }
+  doc["lat"] = wxLatCopy;
+  doc["lon"] = wxLonCopy;
+  doc["locName"] = wxNameCopy;
   doc["fftOnline"] = fftNodeOnline;
   doc["fftOn"] = lastFftTelemetry.isMatrixOn;
   doc["fftMode"] = lastFftTelemetry.powerMode;
@@ -863,8 +1057,22 @@ inline String buildWeatherJson() {
   doc["rainProb"] = w.rainProb;
   doc["rainMm"] = w.rainMm;
   doc["weatherCode"] = w.weatherCode;
-  doc["lat"] = netCfg.weatherLat;
-  doc["lon"] = netCfg.weatherLon;
+  String wxLatCopy = WEATHER_LAT;
+  String wxLonCopy = WEATHER_LON;
+  String wxNameCopy = WEATHER_LOC_NAME;
+  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+    wxLatCopy = netCfg.weatherLat;
+    wxLonCopy = netCfg.weatherLon;
+    wxNameCopy = netCfg.weatherName;
+    xSemaphoreGive(netCfgMutex);
+  } else {
+    wxLatCopy = netCfg.weatherLat;
+    wxLonCopy = netCfg.weatherLon;
+    wxNameCopy = netCfg.weatherName;
+  }
+  doc["lat"] = wxLatCopy;
+  doc["lon"] = wxLonCopy;
+  doc["locName"] = wxNameCopy;
 
   JsonArray hArr = doc["hourly"].to<JsonArray>();
   for (int i = 0; i < w.hourlyCount && i < 6; i++) {
@@ -1455,27 +1663,69 @@ inline void handleWebBackupUploadData() {
   }
 }
 
-inline void saveLocationConfigToSD(const String& lat, const String& lon) {
+inline bool parseValidLatLon(const String& latStr, const String& lonStr) {
+  if (latStr.length() == 0 || lonStr.length() == 0) return false;
+  char* endLat = nullptr;
+  char* endLon = nullptr;
+  double latVal = strtod(latStr.c_str(), &endLat);
+  double lonVal = strtod(lonStr.c_str(), &endLon);
+  if (!endLat || *endLat != '\0' || !endLon || *endLon != '\0') return false;
+  if (!isfinite(latVal) || !isfinite(lonVal)) return false;
+  if (latVal < -90.0 || latVal > 90.0 || lonVal < -180.0 || lonVal > 180.0) return false;
+  return true;
+}
+
+inline bool saveLocationConfigToSD(const String& lat, const String& lon, const String& rawLocName = "") {
+  if (!parseValidLatLon(lat, lon)) return false;
+
+  String cleanName = sanitizeWeatherLocName(rawLocName);
+  if (cleanName.length() == 0) {
+    if (lat == WEATHER_LAT && lon == WEATHER_LON) {
+      cleanName = WEATHER_LOC_NAME;
+    } else {
+      cleanName = String("Ở nhà (") + lat.substring(0, min(7, (int)lat.length())) + ")";
+    }
+  }
+
+  String ssidCopy = ssid;
+  String passCopy = pass;
   if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
     netCfg.weatherLat = lat;
     netCfg.weatherLon = lon;
+    netCfg.weatherName = cleanName;
+    netCfg.hasNvsWeatherLoc = true;
+    ssidCopy = netCfg.wifiSsid;
+    passCopy = netCfg.wifiPass;
     xSemaphoreGive(netCfgMutex);
   } else {
     netCfg.weatherLat = lat;
     netCfg.weatherLon = lon;
+    netCfg.weatherName = cleanName;
+    netCfg.hasNvsWeatherLoc = true;
+    ssidCopy = netCfg.wifiSsid;
+    passCopy = netCfg.wifiPass;
   }
+
+  saveWeatherLocToNVS(lat, lon, cleanName);
+
   if (sdCardMounted) {
     File wf = SD_MMC.open("/config.txt", FILE_WRITE);
     if (wf) {
       wf.println("# Cau hinh WiFi va Toa do Thoi tiet Open-Meteo");
-      wf.printf("ssid=%s\n", netCfg.wifiSsid.c_str());
-      wf.printf("pass=%s\n", netCfg.wifiPass.c_str());
+      wf.printf("ssid=%s\n", ssidCopy.c_str());
+      wf.printf("pass=%s\n", passCopy.c_str());
       wf.printf("lat=%s\n", lat.c_str());
       wf.printf("lon=%s\n", lon.c_str());
+      wf.printf("locName=%s\n", cleanName.c_str());
       wf.close();
     }
   }
   weatherForceRefresh = true;
+  weatherRefreshingBadge = true;
+  weatherTabDirtyRedraw = true;
+  webStatusDirty = true;
+  resetDashboardCache();
+  return true;
 }
 
 inline void handleWebLocation() {
@@ -1485,13 +1735,13 @@ inline void handleWebLocation() {
   }
   String lat = webServer.arg("lat");
   String lon = webServer.arg("lon");
+  String locName = webServer.hasArg("name") ? webServer.arg("name") : "";
   lat.trim();
   lon.trim();
-  if (lat.length() == 0 || lon.length() == 0) {
-    webServer.send(400, "text/plain", "Empty lat/lon");
+  if (!saveLocationConfigToSD(lat, lon, locName)) {
+    webServer.send(400, "text/plain", "Invalid lat/lon");
     return;
   }
-  saveLocationConfigToSD(lat, lon);
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
