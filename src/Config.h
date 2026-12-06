@@ -215,6 +215,46 @@ inline String sanitizeWeatherLocName(String raw) {
   }
   return raw;
 }
+
+inline bool parseValidLatLon(const String& latStr, const String& lonStr) {
+  if (latStr.length() == 0 || lonStr.length() == 0) return false;
+  char* endLat = nullptr;
+  char* endLon = nullptr;
+  double latVal = strtod(latStr.c_str(), &endLat);
+  double lonVal = strtod(lonStr.c_str(), &endLon);
+  if (!endLat || *endLat != '\0' || !endLon || *endLon != '\0') return false;
+  if (!isfinite(latVal) || !isfinite(lonVal)) return false;
+  if (latVal < -90.0 || latVal > 90.0 || lonVal < -180.0 || lonVal > 180.0) return false;
+  return true;
+}
+
+inline String sanitizeFavId(String raw) {
+  raw.trim();
+  String out = "";
+  for (size_t i = 0; i < raw.length() && out.length() < 32; i++) {
+    char c = raw[i];
+    if (isalnum((unsigned char)c) || c == '_' || c == '-') out += c;
+  }
+  return out;
+}
+
+#define MAX_FAV_LOCATIONS 8
+struct FavLocationItem {
+  String id;
+  String name;
+  String lat;
+  String lon;
+};
+
+inline FavLocationItem favLocs[MAX_FAV_LOCATIONS];
+inline int favLocCount = 0;
+inline uint32_t favLocUpdatedAt = 0;
+inline WeatherInfo favWeather[MAX_FAV_LOCATIONS];
+inline volatile int weatherViewIndex = 0;
+inline volatile int favWeatherForceIdx = -1;
+inline volatile bool firebaseFavoritesDirtyFlag = false;
+inline volatile bool firebaseFavoritesPullNow = true;
+inline bool webStatusDirty = false;
 inline bool sdCardMounted = false;
 inline volatile bool isOtaUpdating = false;
 inline volatile bool sdBusyTransfer = false;

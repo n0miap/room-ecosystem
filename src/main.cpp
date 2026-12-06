@@ -359,11 +359,34 @@ void networkBackgroundWorker(void* pvParameters) {
         syncNTPTime();
       }
       if (!getWeatherSnapshot().valid || weatherForceRefresh || (now - lastWeatherCheck >= WEATHER_INTERVAL_MS)) {
+        bool periodicOrInit = (!getWeatherSnapshot().valid || (now - lastWeatherCheck >= WEATHER_INTERVAL_MS));
         weatherForceRefresh = false;
         lastWeatherCheck = now;
         fetchWeather();
         weatherRefreshingBadge = false;
         weatherTabDirtyRedraw = true;
+        if (periodicOrInit && favLocCount > 0 && favWeatherForceIdx == -1) {
+          favWeatherForceIdx = -2;
+        }
+      }
+      int reqFav = favWeatherForceIdx;
+      if (reqFav >= 0 && reqFav < favLocCount) {
+        favWeatherForceIdx = -1;
+        fetchFavWeather(reqFav);
+        weatherRefreshingBadge = false;
+        weatherTabDirtyRedraw = true;
+      } else if (reqFav == -2) {
+        favWeatherForceIdx = -1;
+        for (int i = 0; i < favLocCount && i < MAX_FAV_LOCATIONS; i++) {
+          if (isOtaUpdating || WiFi.status() != WL_CONNECTED) break;
+          WeatherInfo fw = getFavWeatherSnapshot(i);
+          if (!fw.valid || (now - fw.lastUpdate >= WEATHER_INTERVAL_MS)) {
+            fetchFavWeather(i);
+            weatherTabDirtyRedraw = true;
+            vTaskDelay(pdMS_TO_TICKS(200));
+          }
+        }
+        weatherRefreshingBadge = false;
       }
     } else {
       if (wasWifiUp) {
@@ -402,6 +425,7 @@ void setup() {
 
   // 1. Tải cấu hình từ NVS Flash
   loadSettingsFromNVS();
+  loadFavoritesFromNVS();
 
   // 2. Khởi tạo đèn LED RGB Onboard (WS2812 - IO42)
   rgbLed.begin();
@@ -415,6 +439,7 @@ void setup() {
 
   // 4. Khởi tạo thẻ nhớ microSD (đọc /config.txt và quét /gifs, /icons)
   initSDCard();
+  loadFavoritesFromSDIfEmpty();
   esp_task_wdt_reset();
 
   {
@@ -1036,9 +1061,29 @@ void loop() {
 
             case ACT_WEATHER_REFRESH:
               weatherRefreshingBadge = true;
-              weatherForceRefresh = true;
+              if (weatherViewIndex <= 0) weatherForceRefresh = true;
+              else favWeatherForceIdx = weatherViewIndex - 1;
               weatherTabDirtyRedraw = true;
               break;
+
+            case ACT_WEATHER_LOC_PREV:
+            case ACT_WEATHER_LOC_NEXT: {
+              int totalLocs = favLocCount + 1;
+              if (totalLocs > 1) {
+                if (act == ACT_WEATHER_LOC_PREV) {
+                  weatherViewIndex = (weatherViewIndex - 1 + totalLocs) % totalLocs;
+                } else {
+                  weatherViewIndex = (weatherViewIndex + 1) % totalLocs;
+                }
+                if (weatherViewIndex > 0 && !getFavWeatherSnapshot(weatherViewIndex - 1).valid) {
+                  weatherRefreshingBadge = true;
+                  favWeatherForceIdx = weatherViewIndex - 1;
+                }
+                weatherTabDirtyRedraw = true;
+                webStatusDirty = true;
+              }
+              break;
+            }
 
             // --- TAB 6: GIÁM SÁT 2 ESP32 ---
             case ACT_OPEN_HEALTH_TAB:
@@ -1262,11 +1307,14 @@ void loop() {
       drawRemoteSetupTab();
     }
   } else if (currentTab == 5) {
-    // Tab 5: Dự báo Thời tiết Trong ngày & Trong tuần
+    // Tab 5: Dự báo Thời tiết Trong ngày & Trong tuần (Ở nhà + Vị trí ưa thích)
     if (weatherTabDirtyRedraw || (now - lastUIDrawTime >= 500)) {
       lastUIDrawTime = now;
-      WeatherInfo weatherSnap = getWeatherSnapshot();
-      drawWeatherForecastTab(weatherSnap);
+      String wxName;
+      bool wxIsHome = true;
+      int wxIdx = 0, wxTotal = 1;
+      WeatherInfo weatherSnap = getActiveWeatherTabSnapshot(wxName, wxIsHome, wxIdx, wxTotal);
+      drawWeatherForecastTab(weatherSnap, wxName, wxIsHome, wxIdx, wxTotal);
     }
   } else if (currentTab == 6) {
     // Tab 6: Giám sát sức khỏe & log 2 ESP32 (chỉ vẽ dòng thay đổi, chống giật)

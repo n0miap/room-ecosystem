@@ -34,6 +34,8 @@ inline String fbOutGifs     = "";
 inline String fbOutLogsJson = "";
 inline String fbOutBackups  = "";
 inline String fbOutHealth   = "";
+inline String fbOutFavorites = "";
+inline String fbInFavorites  = "";
 
 inline bool fbDirtyStatus  = false;
 inline bool fbDirtyWeather = false;
@@ -42,6 +44,8 @@ inline bool fbDirtyGifs    = false;
 inline bool fbDirtyLogs    = false;
 inline bool fbDirtyBackups = false;
 inline bool fbDirtyHealth  = false;
+inline bool fbDirtyFavorites = false;
+inline bool fbHasInFavorites = false;
 
 inline volatile unsigned long fbForceFastPollUntilMs = 0;
 
@@ -313,6 +317,7 @@ inline void firebaseBridgeTask(void* pvParameters) {
   unsigned long lastLegacyCmdPollMs = 0;
   unsigned long lastStatusPushMs = 0;
   unsigned long lastHealthPushMs = 0;
+  unsigned long lastFavPullMs = 0;
 
   // Chờ kết nối WiFi ổn định lúc boot
   vTaskDelay(pdMS_TO_TICKS(2500));
@@ -414,9 +419,36 @@ inline void firebaseBridgeTask(void* pvParameters) {
       }
     }
 
+    // 1C. Đồng bộ danh sách Vị trí ưa thích từ Firebase (/favorites.json)
+    if (firebaseFavoritesPullNow || (now - lastFavPullMs >= 60000UL)) {
+      firebaseFavoritesPullNow = false;
+      lastFavPullMs = now;
+      String favUrl = String(FIREBASE_RTDB_BASE) + "/favorites.json";
+      if (fbHttp.begin(fbClient, favUrl)) {
+        int code = fbHttp.GET();
+        if (code == HTTP_CODE_OK) {
+          String payload = fbHttp.getString();
+          payload.trim();
+          fbHttp.end();
+          if (payload.length() > 2 && payload != "null" && (payload[0] == '{' || payload[0] == '[')) {
+            if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+              fbInFavorites = payload;
+              fbHasInFavorites = true;
+              xSemaphoreGive(fbMutex);
+            }
+          }
+        } else {
+          if (code != HTTP_CODE_NOT_FOUND) bedFbFails++;
+          fbHttp.end();
+        }
+      } else {
+        bedFbFails++;
+      }
+    }
+
     // 2. Lấy các gói JSON cần đẩy lên Firebase do Core 1 chuẩn bị
-    String pStatus, pWeather, pIr, pGifs, pLogs, pBackups, pHealth;
-    bool pushStatus = false, pushWeather = false, pushIr = false, pushGifs = false, pushLogs = false, pushBackups = false, pushHealth = false;
+    String pStatus, pWeather, pIr, pGifs, pLogs, pBackups, pHealth, pFavorites;
+    bool pushStatus = false, pushWeather = false, pushIr = false, pushGifs = false, pushLogs = false, pushBackups = false, pushHealth = false, pushFavorites = false;
 
     if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
       if (fbOutStatus.length() > 0 && (fbDirtyStatus || (now - lastStatusPushMs >= 10000UL))) {
@@ -454,6 +486,11 @@ inline void firebaseBridgeTask(void* pvParameters) {
         fbDirtyHealth = false;
         pushHealth = true;
       }
+      if (fbDirtyFavorites && fbOutFavorites.length() > 0) {
+        pFavorites = fbOutFavorites;
+        fbDirtyFavorites = false;
+        pushFavorites = true;
+      }
       xSemaphoreGive(fbMutex);
     }
 
@@ -483,6 +520,7 @@ inline void firebaseBridgeTask(void* pvParameters) {
         lastHealthPushMs = millis();
       }
     }
+    if (pushFavorites) putJson("/favorites.json", pFavorites);
 
     // 3. Kéo bản sao lưu Cloud vào PSRAM theo lệnh từ Core 1 (chạy hoàn toàn trên Core 0, không đụng SD_MMC)
     if (cloudBackupRequestNow && sdCardMounted && !pendingCloudBackupReady && !cloudBackupInProgress) {
@@ -493,6 +531,19 @@ inline void firebaseBridgeTask(void* pvParameters) {
 
 // Chạy trên Core 1 (loop) để thực thi lệnh từ Firebase an toàn 100%
 inline void processPendingFirebaseCommands() {
+  String pendingFavJson = "";
+  if (fbHasInFavorites && fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(30)) == pdTRUE) {
+    if (fbHasInFavorites) {
+      pendingFavJson = fbInFavorites;
+      fbInFavorites = "";
+      fbHasInFavorites = false;
+    }
+    xSemaphoreGive(fbMutex);
+  }
+  if (pendingFavJson.length() > 2) {
+    applyFavoritesJson(pendingFavJson, true, false, false);
+  }
+
   char rawBuf[640];
   while (fbDequeueCmd(rawBuf, sizeof(rawBuf))) {
     JsonDocument doc;
@@ -620,6 +671,8 @@ inline void processPendingFirebaseCommands() {
       firebaseBackupsDirtyFlag = true;
     } else if (strcmp(op, "health_clear") == 0) {
       clearHealthLogsAll();
+    } else if (strcmp(op, "fav_sync") == 0) {
+      firebaseFavoritesPullNow = true;
     }
 
     String snapNow = buildStatusJson();
@@ -786,6 +839,17 @@ inline void syncFirebaseOutgoingSnapshots() {
     if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
       fbOutHealth = hJson;
       fbDirtyHealth = true;
+      xSemaphoreGive(fbMutex);
+    }
+  }
+
+  // 8. Danh sách Vị trí ưa thích (đẩy lên khi vừa chỉnh sửa ở LAN Web)
+  if (firebaseFavoritesDirtyFlag) {
+    firebaseFavoritesDirtyFlag = false;
+    String fJson = buildFavoritesJson();
+    if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      fbOutFavorites = fJson;
+      fbDirtyFavorites = true;
       xSemaphoreGive(fbMutex);
     }
   }

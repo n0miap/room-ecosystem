@@ -480,19 +480,9 @@ inline uint8_t calcDayOfWeek(int y, int m, int d) {
   return (uint8_t)((y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7); // 0=CN, 1=T2..6=T7
 }
 
-inline void fetchWeather() {
-  if (WiFi.status() != WL_CONNECTED) return;
-
-  String latCopy = WEATHER_LAT;
-  String lonCopy = WEATHER_LON;
-  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-    latCopy = netCfg.weatherLat;
-    lonCopy = netCfg.weatherLon;
-    xSemaphoreGive(netCfgMutex);
-  } else {
-    latCopy = netCfg.weatherLat;
-    lonCopy = netCfg.weatherLon;
-  }
+inline bool fetchWeatherForCoords(const String& latCopy, const String& lonCopy, WeatherInfo& outW) {
+  if (WiFi.status() != WL_CONNECTED) return false;
+  if (!parseValidLatLon(latCopy, lonCopy)) return false;
 
   HTTPClient http;
   String url = String("http://api.open-meteo.com/v1/forecast?latitude=") + latCopy +
@@ -500,10 +490,11 @@ inline void fetchWeather() {
                "&current=temperature_2m,relative_humidity_2m,rain,weather_code"
                "&hourly=temperature_2m,precipitation_probability,weather_code&forecast_hours=16"
                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7"
-               "&timezone=" + WEATHER_TIMEZONE;
+               "&timezone=auto";
   http.begin(url);
   http.setTimeout(5000);
   int httpCode = http.GET();
+  bool ok = false;
 
   if (httpCode == HTTP_CODE_OK) {
     String payload = http.getString();
@@ -563,16 +554,66 @@ inline void fetchWeather() {
 
       tempW.valid = true;
       tempW.lastUpdate = millis();
-
-      if (weatherMutex != nullptr && xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-        weather = tempW;
-        xSemaphoreGive(weatherMutex);
-      } else {
-        weather = tempW;
-      }
+      outW = tempW;
+      ok = true;
     }
   }
   http.end();
+  return ok;
+}
+
+inline void fetchWeather() {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  String latCopy = WEATHER_LAT;
+  String lonCopy = WEATHER_LON;
+  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    latCopy = netCfg.weatherLat;
+    lonCopy = netCfg.weatherLon;
+    xSemaphoreGive(netCfgMutex);
+  } else {
+    latCopy = netCfg.weatherLat;
+    lonCopy = netCfg.weatherLon;
+  }
+
+  WeatherInfo tempW;
+  if (fetchWeatherForCoords(latCopy, lonCopy, tempW)) {
+    if (weatherMutex != nullptr && xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      weather = tempW;
+      xSemaphoreGive(weatherMutex);
+    } else {
+      weather = tempW;
+    }
+  }
+}
+
+inline bool fetchFavWeather(int idx) {
+  if (idx < 0 || idx >= MAX_FAV_LOCATIONS || WiFi.status() != WL_CONNECTED) return false;
+  String latCopy = "";
+  String lonCopy = "";
+  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    if (idx < favLocCount) {
+      latCopy = favLocs[idx].lat;
+      lonCopy = favLocs[idx].lon;
+    }
+    xSemaphoreGive(netCfgMutex);
+  } else if (idx < favLocCount) {
+    latCopy = favLocs[idx].lat;
+    lonCopy = favLocs[idx].lon;
+  }
+  if (latCopy.length() == 0 || lonCopy.length() == 0) return false;
+
+  WeatherInfo tempW;
+  if (fetchWeatherForCoords(latCopy, lonCopy, tempW)) {
+    if (weatherMutex != nullptr && xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      favWeather[idx] = tempW;
+      xSemaphoreGive(weatherMutex);
+    } else {
+      favWeather[idx] = tempW;
+    }
+    return true;
+  }
+  return false;
 }
 
 inline WeatherInfo getWeatherSnapshot() {
@@ -584,6 +625,211 @@ inline WeatherInfo getWeatherSnapshot() {
     snap = weather;
   }
   return snap;
+}
+
+inline WeatherInfo getFavWeatherSnapshot(int idx) {
+  WeatherInfo snap;
+  if (idx < 0 || idx >= MAX_FAV_LOCATIONS) return snap;
+  if (weatherMutex != nullptr && xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+    snap = favWeather[idx];
+    xSemaphoreGive(weatherMutex);
+  } else {
+    snap = favWeather[idx];
+  }
+  return snap;
+}
+
+inline WeatherInfo getActiveWeatherTabSnapshot(String& outName, bool& outIsHome, int& outIdx, int& outTotal) {
+  int cnt = 0;
+  String homeName = WEATHER_LOC_NAME;
+  String favName = "";
+  int reqIdx = weatherViewIndex;
+
+  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+    cnt = constrain(favLocCount, 0, MAX_FAV_LOCATIONS);
+    homeName = netCfg.weatherName;
+    if (reqIdx < 0 || reqIdx > cnt) reqIdx = 0;
+    if (reqIdx > 0) favName = favLocs[reqIdx - 1].name;
+    xSemaphoreGive(netCfgMutex);
+  } else {
+    cnt = constrain(favLocCount, 0, MAX_FAV_LOCATIONS);
+    homeName = netCfg.weatherName;
+    if (reqIdx < 0 || reqIdx > cnt) reqIdx = 0;
+    if (reqIdx > 0) favName = favLocs[reqIdx - 1].name;
+  }
+
+  weatherViewIndex = reqIdx;
+  outTotal = cnt + 1;
+  outIdx = reqIdx;
+  outIsHome = (reqIdx == 0);
+  outName = outIsHome ? homeName : favName;
+  return outIsHome ? getWeatherSnapshot() : getFavWeatherSnapshot(reqIdx - 1);
+}
+
+inline String buildFavoritesJson() {
+  JsonDocument doc;
+  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    doc["updatedAt"] = favLocUpdatedAt;
+    JsonArray arr = doc["items"].to<JsonArray>();
+    for (int i = 0; i < favLocCount && i < MAX_FAV_LOCATIONS; i++) {
+      JsonObject o = arr.add<JsonObject>();
+      o["id"] = favLocs[i].id;
+      o["name"] = favLocs[i].name;
+      o["lat"] = favLocs[i].lat;
+      o["lon"] = favLocs[i].lon;
+    }
+    xSemaphoreGive(netCfgMutex);
+  } else {
+    doc["updatedAt"] = favLocUpdatedAt;
+    JsonArray arr = doc["items"].to<JsonArray>();
+    for (int i = 0; i < favLocCount && i < MAX_FAV_LOCATIONS; i++) {
+      JsonObject o = arr.add<JsonObject>();
+      o["id"] = favLocs[i].id;
+      o["name"] = favLocs[i].name;
+      o["lat"] = favLocs[i].lat;
+      o["lon"] = favLocs[i].lon;
+    }
+  }
+  String out;
+  serializeJson(doc, out);
+  return out;
+}
+
+inline void saveFavoritesToNVSAndSD(const String& jsonStr, uint32_t updatedAt) {
+  prefs.begin("bedlight_favs", false);
+  prefs.putString("json", jsonStr);
+  prefs.putULong("upd", updatedAt);
+  prefs.end();
+
+  if (sdCardMounted && !isOtaUpdating) {
+    File wf = SD_MMC.open("/favorites.tmp", FILE_WRITE);
+    if (wf) {
+      size_t w = wf.print(jsonStr);
+      wf.close();
+      if (w > 0) atomicRenameOnSD("/favorites.tmp", "/favorites.json");
+      else SD_MMC.remove("/favorites.tmp");
+    }
+  }
+  Serial.printf("[FAV] Da luu %d vi tri ua thich vao NVS/SD (upd=%lu)\n", favLocCount, (unsigned long)updatedAt);
+}
+
+inline bool applyFavoritesJson(const String& jsonStr, bool persist, bool markFbDirty, bool allowOlder = false) {
+  JsonDocument doc;
+  if (deserializeJson(doc, jsonStr)) return false;
+
+  JsonArray arr;
+  uint32_t incomingUpd = 0;
+  if (doc.is<JsonArray>()) {
+    arr = doc.as<JsonArray>();
+  } else if (doc["items"].is<JsonArray>()) {
+    arr = doc["items"].as<JsonArray>();
+    incomingUpd = doc["updatedAt"] | 0;
+  } else {
+    return false;
+  }
+
+  if (!allowOlder && incomingUpd > 0 && favLocUpdatedAt > 0 && incomingUpd < favLocUpdatedAt) {
+    return false;
+  }
+
+  FavLocationItem nextItems[MAX_FAV_LOCATIONS];
+  int nextCnt = 0;
+  for (JsonObject o : arr) {
+    if (nextCnt >= MAX_FAV_LOCATIONS) break;
+    String lat = o["lat"] | "";
+    String lon = o["lon"] | "";
+    lat.trim();
+    lon.trim();
+    if (!parseValidLatLon(lat, lon)) continue;
+
+    String name = sanitizeWeatherLocName(String(o["name"] | ""));
+    if (name.length() == 0) name = String("Vị trí ") + String(nextCnt + 1);
+
+    String id = sanitizeFavId(String(o["id"] | ""));
+    if (id.length() == 0) id = String("fav_") + String(nextCnt + 1);
+
+    nextItems[nextCnt].id = id;
+    nextItems[nextCnt].name = name;
+    nextItems[nextCnt].lat = lat;
+    nextItems[nextCnt].lon = lon;
+    nextCnt++;
+  }
+
+  uint32_t finalUpd = incomingUpd;
+  if (finalUpd == 0) {
+    time_t nowT = time(nullptr);
+    finalUpd = (nowT > 1700000000) ? (uint32_t)nowT : (favLocUpdatedAt + 1);
+  }
+
+  FavLocationItem oldItems[MAX_FAV_LOCATIONS];
+  int oldCnt = 0;
+  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    oldCnt = constrain(favLocCount, 0, MAX_FAV_LOCATIONS);
+    for (int i = 0; i < oldCnt; i++) oldItems[i] = favLocs[i];
+    for (int i = 0; i < MAX_FAV_LOCATIONS; i++) {
+      favLocs[i] = (i < nextCnt) ? nextItems[i] : FavLocationItem();
+    }
+    favLocCount = nextCnt;
+    favLocUpdatedAt = finalUpd;
+    xSemaphoreGive(netCfgMutex);
+  } else {
+    oldCnt = constrain(favLocCount, 0, MAX_FAV_LOCATIONS);
+    for (int i = 0; i < oldCnt; i++) oldItems[i] = favLocs[i];
+    for (int i = 0; i < MAX_FAV_LOCATIONS; i++) {
+      favLocs[i] = (i < nextCnt) ? nextItems[i] : FavLocationItem();
+    }
+    favLocCount = nextCnt;
+    favLocUpdatedAt = finalUpd;
+  }
+
+  if (weatherMutex != nullptr && xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    WeatherInfo oldWx[MAX_FAV_LOCATIONS];
+    for (int i = 0; i < oldCnt; i++) oldWx[i] = favWeather[i];
+    for (int i = 0; i < MAX_FAV_LOCATIONS; i++) favWeather[i] = WeatherInfo();
+    for (int i = 0; i < nextCnt; i++) {
+      for (int j = 0; j < oldCnt; j++) {
+        if (oldWx[j].valid && oldItems[j].lat == nextItems[i].lat && oldItems[j].lon == nextItems[i].lon) {
+          favWeather[i] = oldWx[j];
+          break;
+        }
+      }
+    }
+    xSemaphoreGive(weatherMutex);
+  }
+
+  if (weatherViewIndex > nextCnt) weatherViewIndex = 0;
+  if (persist) {
+    saveFavoritesToNVSAndSD(buildFavoritesJson(), finalUpd);
+  }
+  if (markFbDirty) {
+    firebaseFavoritesDirtyFlag = true;
+  }
+  favWeatherForceIdx = -2;
+  weatherTabDirtyRedraw = true;
+  webStatusDirty = true;
+  return true;
+}
+
+inline void loadFavoritesFromNVS() {
+  prefs.begin("bedlight_favs", true);
+  String saved = prefs.getString("json", "");
+  prefs.end();
+  if (saved.length() > 2) {
+    applyFavoritesJson(saved, false, false, true);
+    Serial.printf("[NVS] Da tai %d vi tri ua thich\n", favLocCount);
+  }
+}
+
+inline void loadFavoritesFromSDIfEmpty() {
+  if (favLocCount > 0 || !sdCardMounted || !SD_MMC.exists("/favorites.json")) return;
+  File f = SD_MMC.open("/favorites.json", FILE_READ);
+  if (!f) return;
+  String raw = f.readString();
+  f.close();
+  if (raw.length() > 2) {
+    applyFavoritesJson(raw, true, false, true);
+    Serial.printf("[SD] Da khoi phuc %d vi tri ua thich tu /favorites.json\n", favLocCount);
+  }
 }
 
 // =============================================================================

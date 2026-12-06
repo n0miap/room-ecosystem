@@ -391,6 +391,9 @@ inline bool fftTabDirtyRedraw = true;
 inline bool editorTabDirtyRedraw = true;
 inline volatile bool weatherTabDirtyRedraw = true;
 inline unsigned long lastWeatherTabDrawUpdateMs = 0;
+inline int lastWeatherTabViewIndex = -1;
+inline int lastWeatherTabTotal = -1;
+inline String lastWeatherTabTitle = "";
 inline volatile bool weatherRefreshingBadge = false;
 inline unsigned long saveBannerUntilMs = 0;
 inline unsigned long editorSaveBannerUntilMs = 0;
@@ -1508,8 +1511,12 @@ inline const char* getShortWeatherText(uint8_t wmoCode) {
   return "Giông";
 }
 
-inline void drawWeatherForecastTab(const WeatherInfo& w) {
-  if (!weatherTabDirtyRedraw && (w.lastUpdate == lastWeatherTabDrawUpdateMs)) {
+inline void drawWeatherForecastTab(const WeatherInfo& w, const String& locName, bool isHome, int viewIdx, int totalLocs) {
+  if (!weatherTabDirtyRedraw &&
+      (w.lastUpdate == lastWeatherTabDrawUpdateMs) &&
+      (viewIdx == lastWeatherTabViewIndex) &&
+      (totalLocs == lastWeatherTabTotal) &&
+      (locName == lastWeatherTabTitle)) {
     return;
   }
 
@@ -1524,34 +1531,54 @@ inline void drawWeatherForecastTab(const WeatherInfo& w) {
   lcd.fillRect(0, 0, 320, 26, topBg);
   lcd.drawFastHLine(0, 26, 320, TFT_CYAN);
   useVnFont();
-  lcd.setTextColor(TFT_CYAN, topBg);
 
-  String locName = WEATHER_LOC_NAME;
-  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
-    locName = netCfg.weatherName;
-    xSemaphoreGive(netCfgMutex);
+  auto clampTitleWidth = [&](String s, int maxPx) {
+    bool trunc = false;
+    while (lcd.textWidth(s.c_str()) > maxPx && s.length() > 4) {
+      int cut = s.length() - 1;
+      while (cut > 0 && (((uint8_t)s[cut] & 0xC0) == 0x80)) cut--;
+      if (cut <= 0) break;
+      s.remove(cut);
+      trunc = true;
+    }
+    if (trunc) s += "..";
+    return s;
+  };
+
+  if (totalLocs > 1) {
+    uint16_t navBg = lcd.color565(30, 48, 72);
+    lcd.fillRoundRect(3, 3, 22, 20, 4, navBg);
+    lcd.drawRoundRect(3, 3, 22, 20, 4, TFT_CYAN);
+    lcd.setTextColor(TFT_WHITE, navBg);
+    lcd.drawCenterString("<", 14, 6);
+
+    String prefix = String(viewIdx + 1) + "/" + String(totalLocs) + (isHome ? " NHÀ: " : " ");
+    String title = clampTitleWidth(prefix + (locName.length() > 0 ? locName : String("Ở nhà")), 128);
+    lcd.setTextColor(isHome ? TFT_CYAN : TFT_YELLOW, topBg);
+    lcd.drawString(title.c_str(), 28, 6);
+
+    lcd.fillRoundRect(165, 3, 22, 20, 4, navBg);
+    lcd.drawRoundRect(165, 3, 22, 20, 4, TFT_CYAN);
+    lcd.setTextColor(TFT_WHITE, navBg);
+    lcd.drawCenterString(">", 176, 6);
+
+    uint16_t refBg = weatherRefreshingBadge ? lcd.color565(150, 95, 20) : lcd.color565(35, 55, 75);
+    lcd.fillRoundRect(190, 3, 58, 20, 4, refBg);
+    lcd.drawRoundRect(190, 3, 58, 20, 4, weatherRefreshingBadge ? TFT_YELLOW : TFT_LIGHTGRAY);
+    lcd.setTextColor(TFT_WHITE, refBg);
+    lcd.drawCenterString(weatherRefreshingBadge ? "ĐANG TẢI" : "LÀM MỚI", 219, 6);
   } else {
-    locName = netCfg.weatherName;
-  }
-  String title = (locName.length() > 0) ? (String("NHÀ: ") + locName) : String("THỜI TIẾT Ở NHÀ");
-  bool truncated = false;
-  while (lcd.textWidth(title.c_str()) > 170 && title.length() > 6) {
-    int len = title.length();
-    int cut = len - 1;
-    while (cut > 0 && (((uint8_t)title[cut] & 0xC0) == 0x80)) cut--;
-    if (cut <= 0) break;
-    title.remove(cut);
-    truncated = true;
-  }
-  if (truncated) title += "..";
-  lcd.drawString(title.c_str(), 6, 6);
+    String title = clampTitleWidth((locName.length() > 0) ? (String("NHÀ: ") + locName) : String("THỜI TIẾT Ở NHÀ"), 170);
+    lcd.setTextColor(TFT_CYAN, topBg);
+    lcd.drawString(title.c_str(), 6, 6);
 
-  // Nút [ LÀM MỚI ] (X = 188..248)
-  uint16_t refBg = weatherRefreshingBadge ? lcd.color565(150, 95, 20) : lcd.color565(35, 55, 75);
-  lcd.fillRoundRect(188, 3, 60, 20, 4, refBg);
-  lcd.drawRoundRect(188, 3, 60, 20, 4, weatherRefreshingBadge ? TFT_YELLOW : TFT_LIGHTGRAY);
-  lcd.setTextColor(TFT_WHITE, refBg);
-  lcd.drawCenterString(weatherRefreshingBadge ? "ĐANG TẢI" : "LÀM MỚI", 218, 6);
+    // Nút [ LÀM MỚI ] (X = 188..248)
+    uint16_t refBg = weatherRefreshingBadge ? lcd.color565(150, 95, 20) : lcd.color565(35, 55, 75);
+    lcd.fillRoundRect(188, 3, 60, 20, 4, refBg);
+    lcd.drawRoundRect(188, 3, 60, 20, 4, weatherRefreshingBadge ? TFT_YELLOW : TFT_LIGHTGRAY);
+    lcd.setTextColor(TFT_WHITE, refBg);
+    lcd.drawCenterString(weatherRefreshingBadge ? "ĐANG TẢI" : "LÀM MỚI", 218, 6);
+  }
 
   // Nút [ CHÍNH > ] ở bên phải để quay về Dashboard
   uint16_t backBg = lcd.color565(35, 85, 140);
@@ -1690,6 +1717,9 @@ inline void drawWeatherForecastTab(const WeatherInfo& w) {
 
   weatherTabDirtyRedraw = false;
   lastWeatherTabDrawUpdateMs = w.lastUpdate;
+  lastWeatherTabViewIndex = viewIdx;
+  lastWeatherTabTotal = totalLocs;
+  lastWeatherTabTitle = locName;
   lcd.endWrite();
 }
 
@@ -1950,7 +1980,9 @@ enum TouchAction {
   // Tab 6: Giám sát Sức khỏe, Nguồn & Log 2 ESP32
   ACT_OPEN_HEALTH_TAB    = 63,
   ACT_HEALTH_BACK        = 64,
-  ACT_HEALTH_CLEAR       = 65
+  ACT_HEALTH_CLEAR       = 65,
+  ACT_WEATHER_LOC_PREV   = 66,
+  ACT_WEATHER_LOC_NEXT   = 67
 };
 
 inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = nullptr) {
@@ -2101,7 +2133,11 @@ inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = null
     // TAB 5: DỰ BÁO THỜI TIẾT TRONG NGÀY & TRONG TUẦN
     if (y <= 28) {
       if (x >= 250) return ACT_WEATHER_BACK;
-      if (x >= 186 && x < 250) return ACT_WEATHER_REFRESH;
+      if (x >= 189 && x < 250) return ACT_WEATHER_REFRESH;
+      if (favLocCount > 0) {
+        if (x < 30) return ACT_WEATHER_LOC_PREV;
+        return ACT_WEATHER_LOC_NEXT;
+      }
     }
   } else if (currentTab == 6) {
     // TAB 6: GIÁM SÁT 2 ESP32 & LOG SỰ CỐ

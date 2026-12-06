@@ -13,7 +13,6 @@
 inline WebServer webServer(80);
 inline WebSocketsServer webSocket(81);
 inline bool webServerStarted = false;
-inline bool webStatusDirty = false;
 inline unsigned long lastWsBroadcastMs = 0;
 inline File webUploadFile;
 inline String webUploadPath;
@@ -333,7 +332,7 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
 
   <div class="grid">
     <div class="card">
-      <h2><span>Ở nhà (LCD): <b id="homeWxName" style="color:#fff">P. Bình Tiên, Q.6</b></span><button onclick="loadWeather(true)">Làm mới</button></h2>
+      <h2><span>Ở nhà (LCD): <b id="homeWxName" style="color:#fff">P. Bình Tiên, Q.6</b></span><span><button onclick="scr('wx_loc',0)">LCD</button> <button onclick="loadWeather(true)">Làm mới</button></span></h2>
       <div class="note" id="homeWxMeta" style="margin-bottom:8px">--</div>
       <div id="rainAlertBanner" style="display:none;background:#0c4a6e;border:1px solid #38bdf8;color:#e0f2fe;padding:7px 10px;border-radius:8px;font-size:12px;margin-bottom:8px"></div>
       <div class="kv" id="homeWxCur" style="margin-bottom:8px"></div>
@@ -351,8 +350,22 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
       <div class="wx-d" id="phoneWxDaily"></div>
       <div class="row" style="margin-top:10px">
         <button class="b-acc" onclick="syncHomeToPhone()">Đặt vị trí này làm Nhà (Đồng bộ LCD)</button>
+        <button class="b-on" onclick="prefillFavFromPhone()">Lưu vào Ưa thích</button>
       </div>
     </div>
+  </div>
+
+  <div class="card" style="margin-top:12px">
+    <h2><span>Vị trí ưa thích (Theo dõi từ xa &amp; LCD) <span class="pill" id="favCountPill">0/8</span></span><button onclick="refreshFavsWeather()">Làm mới tất cả</button></h2>
+    <div class="row">
+      <input id="favNameIn" type="text" placeholder="Tên vị trí (vd: Công ty)" style="width:155px">
+      <input id="favLatIn" type="text" placeholder="Vĩ độ" style="width:92px">
+      <input id="favLonIn" type="text" placeholder="Kinh độ" style="width:92px">
+      <button onclick="prefillFavFromPhone()">Lấy từ ĐT</button>
+      <button class="b-on" onclick="addFavLoc()">+ Lưu ưa thích</button>
+    </div>
+    <div class="note" id="favMsg" style="margin-bottom:8px">Bấm nút <b>LCD</b> ở từng vị trí hoặc bấm <b>&lt; / &gt;</b> ngay trên màn hình Bedlight để chuyển qua lại.</div>
+    <div class="grid" id="favGrid"><div class="note">Chưa có vị trí ưa thích nào.</div></div>
   </div>
 </div>
 </div>
@@ -371,7 +384,7 @@ const ACTIONS = [
 ];
 let cachedRows = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0;
 let homeLoc = { lat: '10.7492', lon: '106.6425', name: 'P. Bình Tiên, Q.6' };
-let homeLocHoldUntil = 0, phoneWxTimer = null, phoneWxBusy = false, phoneLast = null;
+let homeLocHoldUntil = 0, phoneWxTimer = null, phoneWxBusy = false, phoneLast = null, favLocs = [];
 
 function escH(s){ return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function showTab(idx, btn){
@@ -384,6 +397,7 @@ function showTab(idx, btn){
   if(idx===6){
     loadWeather(false);
     loadPhoneWeather(false);
+    loadFavLocs().then(()=>refreshFavsWeather());
     startPhoneWxAuto();
   } else {
     stopPhoneWxAuto();
@@ -657,7 +671,85 @@ function startPhoneWxAuto(){
   phoneWxTimer = setInterval(()=>{ if(!document.hidden && $('p6')?.classList.contains('active')) loadPhoneWeather(false); }, 60000);
 }
 function stopPhoneWxAuto(){ if(phoneWxTimer){ clearInterval(phoneWxTimer); phoneWxTimer=null; } }
-function refreshAllWeather(){ loadWeather(true); loadPhoneWeather(true); }
+function refreshAllWeather(){ loadWeather(true); loadPhoneWeather(true); refreshFavsWeather(); }
+
+async function loadFavLocs(){
+  try{
+    const r = await fetch('/api/favorites');
+    const d = await r.json();
+    if(d && Array.isArray(d.items)) favLocs = d.items;
+  }catch(e){}
+  renderFavCards();
+}
+
+async function saveFavLocs(items){
+  const r = await fetch('/api/favorites',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({updatedAt:Math.floor(Date.now()/1000),items})});
+  if(r.ok){ favLocs = items; renderFavCards(); refreshFavsWeather(); }
+  return r.ok;
+}
+
+function renderFavCards(){
+  if($('favCountPill')) $('favCountPill').textContent = `${favLocs.length}/8`;
+  const g = $('favGrid'); if(!g) return;
+  if(!favLocs.length){ g.innerHTML='<div class="note">Chưa có vị trí ưa thích nào.</div>'; return; }
+  g.innerHTML = favLocs.map((f,i)=>`<div class="card" style="background:var(--card2)">
+    <h2><span>#${i+1}: ${escH(f.name)}</span><span style="display:flex;gap:4px">
+      <button onclick="scr('wx_loc',${i+1})">LCD</button>
+      <button onclick="renameFavLoc('${escH(f.id)}')">Đổi tên</button>
+      <button class="b-off" onclick="delFavLoc('${escH(f.id)}')">Xóa</button>
+    </span></h2>
+    <div class="note" style="margin-bottom:6px">${escH(f.lat)}, ${escH(f.lon)} · Cách nhà ${distText(parseFloat(f.lat),parseFloat(f.lon),parseFloat(homeLoc.lat),parseFloat(homeLoc.lon))}</div>
+    <div class="kv" id="favCur_${escH(f.id)}"><div class="note">Đang tải...</div></div>
+  </div>`).join('');
+}
+
+async function refreshFavsWeather(){
+  for(const f of favLocs){
+    try{
+      const w = await fetchOpenMeteoWx(f.lat, f.lon);
+      const el = $('favCur_'+f.id);
+      if(el) el.innerHTML = `<div>Nhiệt độ: <b>${Number(w.temp||0).toFixed(1)}°C</b></div><div>Thời tiết: <b>${wxTxt(w.weatherCode)}</b></div><div>Độ ẩm: <b>${w.hum??'--'}%</b></div><div>Mưa: <b>${w.rainProb??0}%</b></div>`;
+    }catch(e){}
+  }
+}
+
+async function prefillFavFromPhone(){
+  try{
+    const pos = await getPhonePos(false);
+    const lat = pos.coords.latitude.toFixed(5), lon = pos.coords.longitude.toFixed(5);
+    const nm = await revGeo(pos.coords.latitude, pos.coords.longitude);
+    if($('favLatIn')) $('favLatIn').value = lat;
+    if($('favLonIn')) $('favLonIn').value = lon;
+    if($('favNameIn')) $('favNameIn').value = nm;
+    if($('favMsg')) $('favMsg').textContent = `Đã điền tọa độ điện thoại (${nm}). Sửa tên nếu cần rồi bấm + Lưu ưa thích.`;
+  }catch(e){ if($('favMsg')) $('favMsg').textContent = String(e?.message||e); }
+}
+
+async function addFavLoc(){
+  const name=$('favNameIn').value.trim(), lat=$('favLatIn').value.trim(), lon=$('favLonIn').value.trim();
+  const la=Number(lat), lo=Number(lon);
+  if(!name || !Number.isFinite(la) || !Number.isFinite(lo) || la<-90 || la>90 || lo<-180 || lo>180){
+    $('favMsg').textContent='Nhập đủ Tên, Vĩ độ (-90..90), Kinh độ (-180..180)!'; return;
+  }
+  if(favLocs.length>=8){ $('favMsg').textContent='Tối đa 8 vị trí ưa thích!'; return; }
+  const next = favLocs.concat([{id:'fav_'+Date.now().toString(36), name, lat:la.toFixed(5), lon:lo.toFixed(5)}]);
+  if(await saveFavLocs(next)){
+    $('favNameIn').value=''; $('favLatIn').value=''; $('favLonIn').value='';
+    $('favMsg').textContent='Đã lưu vị trí ưa thích & đồng bộ LCD!';
+  } else $('favMsg').textContent='Lỗi lưu vị trí!';
+}
+
+async function renameFavLoc(id){
+  const cur = favLocs.find(x=>x.id===id); if(!cur) return;
+  const n = prompt('Tên mới cho vị trí:', cur.name);
+  if(!n || !n.trim()) return;
+  await saveFavLocs(favLocs.map(x=>x.id===id?Object.assign({},x,{name:n.trim()}):x));
+}
+
+async function delFavLoc(id){
+  if(!confirm('Xóa vị trí ưa thích này?')) return;
+  await saveFavLocs(favLocs.filter(x=>x.id!==id));
+}
 
 async function syncHomeToPhone(){
   const msgEl = $('homeSyncMsg') || $('locMsg');
@@ -944,6 +1036,8 @@ inline String buildStatusJson() {
   doc["lat"] = wxLatCopy;
   doc["lon"] = wxLonCopy;
   doc["locName"] = wxNameCopy;
+  doc["favCount"] = favLocCount;
+  doc["wxViewIdx"] = weatherViewIndex;
   doc["fftOnline"] = fftNodeOnline;
   doc["fftOn"] = lastFftTelemetry.isMatrixOn;
   doc["fftMode"] = lastFftTelemetry.powerMode;
@@ -1238,6 +1332,15 @@ inline bool applyScreenCmd(const String& c, int val) {
   } else if (c == "wx_refresh") {
     weatherForceRefresh = true;
     weatherRefreshingBadge = true;
+    weatherTabDirtyRedraw = true;
+  } else if (c == "wx_loc") {
+    weatherViewIndex = constrain(val, 0, favLocCount);
+    currentTab = 5;
+    wakeScreen();
+    if (weatherViewIndex > 0 && !getFavWeatherSnapshot(weatherViewIndex - 1).valid) {
+      weatherRefreshingBadge = true;
+      favWeatherForceIdx = weatherViewIndex - 1;
+    }
     weatherTabDirtyRedraw = true;
   } else if (c == "reboot") {
     return true;
@@ -1663,18 +1766,6 @@ inline void handleWebBackupUploadData() {
   }
 }
 
-inline bool parseValidLatLon(const String& latStr, const String& lonStr) {
-  if (latStr.length() == 0 || lonStr.length() == 0) return false;
-  char* endLat = nullptr;
-  char* endLon = nullptr;
-  double latVal = strtod(latStr.c_str(), &endLat);
-  double lonVal = strtod(lonStr.c_str(), &endLon);
-  if (!endLat || *endLat != '\0' || !endLon || *endLon != '\0') return false;
-  if (!isfinite(latVal) || !isfinite(lonVal)) return false;
-  if (latVal < -90.0 || latVal > 90.0 || lonVal < -180.0 || lonVal > 180.0) return false;
-  return true;
-}
-
 inline bool saveLocationConfigToSD(const String& lat, const String& lon, const String& rawLocName = "") {
   if (!parseValidLatLon(lat, lon)) return false;
 
@@ -1740,6 +1831,22 @@ inline void handleWebLocation() {
   lon.trim();
   if (!saveLocationConfigToSD(lat, lon, locName)) {
     webServer.send(400, "text/plain", "Invalid lat/lon");
+    return;
+  }
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void handleWebFavoritesGet() {
+  webServer.send(200, "application/json; charset=utf-8", buildFavoritesJson());
+}
+
+inline void handleWebFavoritesPost() {
+  if (!webServer.hasArg("plain")) {
+    webServer.send(400, "application/json", "{\"ok\":false,\"error\":\"Missing JSON\"}");
+    return;
+  }
+  if (!applyFavoritesJson(webServer.arg("plain"), true, true, true)) {
+    webServer.send(400, "application/json", "{\"ok\":false,\"error\":\"Invalid favorites JSON\"}");
     return;
   }
   webServer.send(200, "application/json", "{\"ok\":true}");
@@ -2091,6 +2198,8 @@ inline void initWebDashboard() {
     }
   }, handleWebBackupUploadData);
   webServer.on("/api/location", HTTP_POST, handleWebLocation);
+  webServer.on("/api/favorites", HTTP_GET, handleWebFavoritesGet);
+  webServer.on("/api/favorites", HTTP_POST, handleWebFavoritesPost);
   webServer.on("/api/ir/export", HTTP_GET, handleWebIrExport);
   webServer.on("/api/ir/import", HTTP_POST, handleWebIrImport);
   webServer.on("/api/www/upload", HTTP_POST, []() {
