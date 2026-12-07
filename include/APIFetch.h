@@ -172,15 +172,323 @@ inline void fetchF1DataFromWeb() {
   Serial.println("🏎️ [ESP32 F1 & WEATHER FETCH DONE]");
 }
 
+inline uint32_t fftLastFavUpdatedAt = 0;
+inline bool fftFavConfigLoaded = false;
+
+inline void sanitizeLedAsciiTag(const char* src, char* dst, size_t dstSz) {
+  if (!dst || dstSz == 0) return;
+  size_t outPos = 0;
+  bool lastSpace = true;
+  if (src) {
+    for (size_t i = 0; src[i] != '\0' && outPos + 1 < dstSz; i++) {
+      unsigned char c = (unsigned char)src[i];
+      unsigned char folded = 0;
+      if (c < 0x80) {
+        folded = (c >= 'a' && c <= 'z') ? (unsigned char)(c - 'a' + 'A') : c;
+      } else if ((c == 0xC3 || c == 0xC4 || c == 0xC5 || c == 0xC6) && src[i + 1] != '\0') {
+        unsigned char b2 = (unsigned char)src[i + 1];
+        i += 1;
+        if (c == 0xC3) {
+          if ((b2 >= 0x80 && b2 <= 0x85) || (b2 >= 0xA0 && b2 <= 0xA5)) folded = 'A';
+          else if ((b2 >= 0x88 && b2 <= 0x8B) || (b2 >= 0xA8 && b2 <= 0xAB)) folded = 'E';
+          else if ((b2 >= 0x8C && b2 <= 0x8F) || (b2 >= 0xAC && b2 <= 0xAF)) folded = 'I';
+          else if ((b2 >= 0x92 && b2 <= 0x96) || (b2 >= 0xB2 && b2 <= 0xB6)) folded = 'O';
+          else if ((b2 >= 0x99 && b2 <= 0x9C) || (b2 >= 0xB9 && b2 <= 0xBC)) folded = 'U';
+          else if (b2 == 0x9D || b2 == 0xBD || b2 == 0xBF) folded = 'Y';
+        } else if (c == 0xC4) {
+          if (b2 == 0x82 || b2 == 0x83) folded = 'A';
+          else if (b2 == 0x90 || b2 == 0x91) folded = 'D';
+          else if (b2 == 0xA8 || b2 == 0xA9) folded = 'I';
+        } else if (c == 0xC5) {
+          if (b2 == 0xA8 || b2 == 0xA9) folded = 'U';
+        } else if (c == 0xC6) {
+          if (b2 == 0xA0 || b2 == 0xA1) folded = 'O';
+          else if (b2 == 0xAF || b2 == 0xB0) folded = 'U';
+        }
+      } else if (c == 0xE1 && src[i + 1] != '\0' && src[i + 2] != '\0') {
+        unsigned char b2 = (unsigned char)src[i + 1];
+        unsigned char b3 = (unsigned char)src[i + 2];
+        i += 2;
+        if (b2 == 0xBA) {
+          if (b3 >= 0xA0 && b3 <= 0xB7) folded = 'A';
+          else if (b3 >= 0xB8 && b3 <= 0xBF) folded = 'E';
+        } else if (b2 == 0xBB) {
+          if (b3 >= 0x80 && b3 <= 0x87) folded = 'E';
+          else if (b3 >= 0x88 && b3 <= 0x8B) folded = 'I';
+          else if (b3 >= 0x8C && b3 <= 0xA3) folded = 'O';
+          else if (b3 >= 0xA4 && b3 <= 0xB1) folded = 'U';
+          else if (b3 >= 0xB2 && b3 <= 0xB9) folded = 'Y';
+        }
+      } else {
+        continue;
+      }
+
+      if ((folded >= 'A' && folded <= 'Z') || (folded >= '0' && folded <= '9') ||
+          folded == '-' || folded == '.' || folded == '/') {
+        dst[outPos++] = (char)folded;
+        lastSpace = false;
+      } else if (folded == ' ' && !lastSpace) {
+        dst[outPos++] = ' ';
+        lastSpace = true;
+      }
+    }
+  }
+  while (outPos > 0 && dst[outPos - 1] == ' ') outPos--;
+  dst[outPos] = '\0';
+  if (outPos == 0) strlcpy(dst, "LOC", dstSz);
+}
+
+inline bool fetchOpenMeteoPoint(HTTPClient& http, const char* lat, const char* lon, int16_t& outTemp, uint8_t& outRain) {
+  if (!lat || !lon || lat[0] == '\0' || lon[0] == '\0') return false;
+  String url = String("http://api.open-meteo.com/v1/forecast?latitude=") + lat +
+               "&longitude=" + lon +
+               "&current=temperature_2m&hourly=precipitation_probability&forecast_hours=3&timezone=auto";
+  bool ok = false;
+  if (http.begin(url)) {
+    http.setTimeout(5000);
+    if (http.GET() == HTTP_CODE_OK) {
+      JsonDocument doc;
+      if (!deserializeJson(doc, http.getString())) {
+        if (!doc["current"]["temperature_2m"].isNull()) {
+          outTemp = (int16_t)roundf(doc["current"]["temperature_2m"].as<float>());
+          JsonArray probs = doc["hourly"]["precipitation_probability"].as<JsonArray>();
+          int maxRain = 0;
+          for (size_t i = 0; i < probs.size() && i < 3; i++) {
+            int p = probs[i] | 0;
+            if (p > maxRain) maxRain = p;
+          }
+          outRain = (uint8_t)constrain(maxRain, 0, 100);
+          ok = true;
+        }
+      }
+    }
+    http.end();
+  }
+  return ok;
+}
+
+inline bool syncFavoriteLocationsFromFirebase(WiFiClientSecure& client, HTTPClient& http, bool forceFull = false) {
+  if (WiFi.status() != WL_CONNECTED || isOtaUpdating) return false;
+
+  if (!forceFull && fftFavConfigLoaded) {
+    if (http.begin(client, String(FFT_FIREBASE_RTDB_BASE) + "/favorites/updatedAt.json")) {
+      int code = http.GET();
+      if (code == HTTP_CODE_OK) {
+        String ts = http.getString();
+        ts.trim();
+        http.end();
+        if (ts == "null") {
+          if (fftFavLocCount == 0 && fftLastFavUpdatedAt == 0) return false;
+        } else {
+          uint32_t remoteUpd = (uint32_t)strtoul(ts.c_str(), nullptr, 10);
+          if (remoteUpd == fftLastFavUpdatedAt) return false;
+        }
+      } else {
+        http.end();
+        return false;
+      }
+    } else {
+      return false;
+    }
+  }
+
+  if (!http.begin(client, String(FFT_FIREBASE_RTDB_BASE) + "/favorites.json")) {
+    return false;
+  }
+  int code = http.GET();
+  if (code != HTTP_CODE_OK) {
+    http.end();
+    return false;
+  }
+  String payload = http.getString();
+  http.end();
+  payload.trim();
+
+  if (payload.length() == 0 || payload == "null") {
+    if (!fftWxMutex) {
+      fftFavLocCount = 0;
+      strlcpy(fftWxMode, "cycle", sizeof(fftWxMode));
+      fftWxCycleSec = 6;
+    } else if (xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+      fftFavLocCount = 0;
+      strlcpy(fftWxMode, "cycle", sizeof(fftWxMode));
+      fftWxCycleSec = 6;
+      xSemaphoreGive(fftWxMutex);
+    } else {
+      return false;
+    }
+    fftLastFavUpdatedAt = 0;
+    fftFavConfigLoaded = true;
+    return false;
+  }
+
+  JsonDocument doc;
+  if (deserializeJson(doc, payload)) return false;
+
+  uint32_t newUpd = doc["updatedAt"] | 0UL;
+  const char* newMode = doc["fftMode"] | "cycle";
+  uint8_t newCycle = (uint8_t)constrain((int)(doc["fftCycleSec"] | 6), 3, 30);
+  bool hasArr = doc["items"].is<JsonArray>();
+  JsonArray items = hasArr ? doc["items"].as<JsonArray>() : JsonArray();
+
+  FftFavLocation oldLocs[FFT_MAX_FAV_LOCS] = {};
+  int oldCount = 0;
+  if (!fftWxMutex) {
+    oldCount = min(fftFavLocCount, FFT_MAX_FAV_LOCS);
+    if (oldCount > 0) memcpy(oldLocs, fftFavLocs, oldCount * sizeof(FftFavLocation));
+  } else if (xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+    oldCount = min(fftFavLocCount, FFT_MAX_FAV_LOCS);
+    if (oldCount > 0) memcpy(oldLocs, fftFavLocs, oldCount * sizeof(FftFavLocation));
+    xSemaphoreGive(fftWxMutex);
+  } else {
+    return false;
+  }
+
+  FftFavLocation nextLocs[FFT_MAX_FAV_LOCS] = {};
+  int nextCount = 0;
+  if (hasArr) {
+    for (JsonObject obj : items) {
+      if (nextCount >= FFT_MAX_FAV_LOCS) break;
+      const char* id = obj["id"] | "";
+      const char* lat = obj["lat"] | "";
+      const char* lon = obj["lon"] | "";
+      const char* tag = obj["tag"] | (obj["name"] | "LOC");
+      if (id[0] == '\0' || lat[0] == '\0' || lon[0] == '\0') continue;
+
+      FftFavLocation& dst = nextLocs[nextCount];
+      strlcpy(dst.id, id, sizeof(dst.id));
+      sanitizeLedAsciiTag(tag, dst.tag, sizeof(dst.tag));
+      strlcpy(dst.lat, lat, sizeof(dst.lat));
+      strlcpy(dst.lon, lon, sizeof(dst.lon));
+      dst.showOnFft = obj["showOnFft"].isNull() ? true : obj["showOnFft"].as<bool>();
+      dst.tempC = 0;
+      dst.rainProb = 0;
+      dst.weatherValid = false;
+
+      for (int k = 0; k < oldCount; k++) {
+        if (strcmp(oldLocs[k].id, dst.id) == 0 &&
+            strcmp(oldLocs[k].lat, dst.lat) == 0 &&
+            strcmp(oldLocs[k].lon, dst.lon) == 0) {
+          dst.tempC = oldLocs[k].tempC;
+          dst.rainProb = oldLocs[k].rainProb;
+          dst.weatherValid = oldLocs[k].weatherValid;
+          break;
+        }
+      }
+      nextCount++;
+    }
+  }
+
+  if (!fftWxMutex) {
+    memset(fftFavLocs, 0, sizeof(fftFavLocs));
+    if (nextCount > 0) memcpy(fftFavLocs, nextLocs, nextCount * sizeof(FftFavLocation));
+    fftFavLocCount = nextCount;
+    strlcpy(fftWxMode, (newMode && newMode[0] != '\0') ? newMode : "cycle", sizeof(fftWxMode));
+    fftWxCycleSec = newCycle;
+  } else if (xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+    memset(fftFavLocs, 0, sizeof(fftFavLocs));
+    if (nextCount > 0) memcpy(fftFavLocs, nextLocs, nextCount * sizeof(FftFavLocation));
+    fftFavLocCount = nextCount;
+    strlcpy(fftWxMode, (newMode && newMode[0] != '\0') ? newMode : "cycle", sizeof(fftWxMode));
+    fftWxCycleSec = newCycle;
+    xSemaphoreGive(fftWxMutex);
+  } else {
+    return false;
+  }
+
+  fftLastFavUpdatedAt = newUpd;
+  fftFavConfigLoaded = true;
+  Serial.printf("📍 [FFT-FAV] Synced %d favorite locs (mode=%s, cycle=%us)\n", nextCount, newMode, newCycle);
+  return true;
+}
+
+inline void fetchFavoriteLocationsWeather(bool onlyMissing = false) {
+  if (WiFi.status() != WL_CONNECTED || isOtaUpdating) return;
+  FftFavLocation localLocs[FFT_MAX_FAV_LOCS] = {};
+  int localCount = 0;
+  char modeCopy[40] = "cycle";
+
+  if (!fftWxMutex) {
+    localCount = min(fftFavLocCount, FFT_MAX_FAV_LOCS);
+    if (localCount > 0) memcpy(localLocs, fftFavLocs, localCount * sizeof(FftFavLocation));
+    strlcpy(modeCopy, fftWxMode, sizeof(modeCopy));
+  } else if (xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+    localCount = min(fftFavLocCount, FFT_MAX_FAV_LOCS);
+    if (localCount > 0) memcpy(localLocs, fftFavLocs, localCount * sizeof(FftFavLocation));
+    strlcpy(modeCopy, fftWxMode, sizeof(modeCopy));
+    xSemaphoreGive(fftWxMutex);
+  } else {
+    return;
+  }
+
+  if (localCount == 0) return;
+
+  HTTPClient http;
+  for (int i = 0; i < localCount; i++) {
+    if (isOtaUpdating || WiFi.status() != WL_CONNECTED) break;
+    bool needed = localLocs[i].showOnFft || (strcmp(localLocs[i].id, modeCopy) == 0);
+    if (!needed) continue;
+    if (onlyMissing && localLocs[i].weatherValid) continue;
+
+    int16_t tC = 0;
+    uint8_t rP = 0;
+    if (fetchOpenMeteoPoint(http, localLocs[i].lat, localLocs[i].lon, tC, rP)) {
+      if (fftWxMutex && xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        for (int j = 0; j < fftFavLocCount && j < FFT_MAX_FAV_LOCS; j++) {
+          if (strcmp(fftFavLocs[j].id, localLocs[i].id) == 0) {
+            fftFavLocs[j].tempC = tC;
+            fftFavLocs[j].rainProb = rP;
+            fftFavLocs[j].weatherValid = true;
+            break;
+          }
+        }
+        xSemaphoreGive(fftWxMutex);
+      }
+      Serial.printf("🌤️ [FFT-FAV] %s: %d°C | Rain %u%%\n", localLocs[i].tag, (int)tC, rP);
+    }
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+}
+
 inline void f1FetchTask(void * pvParameters) {
   (void)pvParameters;
   vTaskDelay(pdMS_TO_TICKS(1500));
+
+  WiFiClientSecure fbClient;
+  fbClient.setInsecure();
+  fbClient.setTimeout(6);
+  HTTPClient fbHttp;
+  fbHttp.setReuse(true);
+  fbHttp.setTimeout(6000);
+
+  unsigned long lastMainFetchMs = 0;
+  unsigned long lastF1FetchMs = 0;
+  unsigned long lastFavPollMs = 0;
+
   for (;;) {
-    if (!isOtaUpdating) {
-      fetchWeatherData();
-      fetchF1DataFromWeb();
+    if (!isOtaUpdating && WiFi.status() == WL_CONNECTED) {
+      unsigned long now = millis();
+      if (lastMainFetchMs == 0 || (now - lastMainFetchMs >= 300000UL)) {
+        lastMainFetchMs = now;
+        lastFavPollMs = now;
+        fftFavForceRefresh = false;
+        fetchWeatherData();
+        syncFavoriteLocationsFromFirebase(fbClient, fbHttp, true);
+        fetchFavoriteLocationsWeather(false);
+        if (lastF1FetchMs == 0 || (now - lastF1FetchMs >= 1800000UL)) {
+          lastF1FetchMs = now;
+          fetchF1DataFromWeb();
+        }
+      } else if (fftFavForceRefresh || (now - lastFavPollMs >= 60000UL)) {
+        bool forced = fftFavForceRefresh;
+        fftFavForceRefresh = false;
+        lastFavPollMs = now;
+        if (syncFavoriteLocationsFromFirebase(fbClient, fbHttp, forced) || forced) {
+          fetchFavoriteLocationsWeather(!forced);
+        }
+      }
     }
-    vTaskDelay(pdMS_TO_TICKS(300000)); // 5 phút thay vì 60s để tránh spam TLS/heap
+    vTaskDelay(pdMS_TO_TICKS(500));
   }
 }
 

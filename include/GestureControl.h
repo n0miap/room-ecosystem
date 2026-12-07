@@ -54,7 +54,7 @@ inline void gestureTask(void * pvParameters) {
           errorCount = 0;
           Serial.println("✅ [PAJ7620] Đã phục hồi kết nối I2C!");
         } else {
-          needWireReinit = false;
+          needWireReinit = true;
         }
       }
       vTaskDelay(pdMS_TO_TICKS(250));

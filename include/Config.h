@@ -24,8 +24,17 @@
 #include "EspNowLink.h"
 
 // --- WI-FI & NTP ---
-inline const char* ssid     = "Vinh Phu";
-inline const char* password = "apua2007";
+#if __has_include("Secrets.h")
+#include "Secrets.h"
+#endif
+#ifndef WIFI_DEFAULT_SSID
+#define WIFI_DEFAULT_SSID ""
+#endif
+#ifndef WIFI_DEFAULT_PASS
+#define WIFI_DEFAULT_PASS ""
+#endif
+inline const char* ssid     = WIFI_DEFAULT_SSID;
+inline const char* password = WIFI_DEFAULT_PASS;
 inline const char* ntpServer = "pool.ntp.org";
 inline const long  gmtOffset_sec = 7 * 3600; 
 inline const int   daylightOffset_sec = 0;
@@ -149,6 +158,157 @@ inline String f1WccText       = "WCC: FETCHING...";
 inline volatile int currentTemp = 28;
 inline volatile int rainChance  = 0;
 
+// --- VỊ TRÍ ƯA THÍCH TỪ FIREBASE HIỂN THỊ TRÊN LED MATRIX FFT ---
+#define FFT_FIREBASE_RTDB_BASE "https://nomiap-fe6e5-default-rtdb.asia-southeast1.firebasedatabase.app/ee_lab_v2/bedlight"
+#define FFT_MAX_FAV_LOCS 8
+
+struct FftFavLocation {
+  char id[36];
+  char tag[18];      // Nhãn ASCII in hoa trên LED, vd: "DA LAT", "CTY"
+  char lat[16];
+  char lon[16];
+  int16_t tempC;
+  uint8_t rainProb;
+  bool showOnFft;
+  bool weatherValid;
+};
+
+inline SemaphoreHandle_t fftWxMutex = nullptr;
+inline FftFavLocation fftFavLocs[FFT_MAX_FAV_LOCS] = {};
+inline int fftFavLocCount = 0;
+inline char fftWxMode[40] = "cycle"; // "home" | "cycle" | "<favId>"
+inline uint8_t fftWxCycleSec = 6;    // 3..30 giây mỗi vị trí
+inline volatile bool fftFavForceRefresh = false;
+inline char fftWxActiveTag[18] = "NHA";
+inline volatile int fftWxActiveTemp = 28;
+inline volatile int fftWxActiveRain = 0;
+
+inline void getActiveFftWeatherDisplay(
+    char* outTag, size_t tagSz,
+    int* outTemp, int* outRain,
+    bool* outShowTagPhase, int* outSlotIdx,
+    int* outTotalSlots, unsigned long* outElapsedMs)
+{
+  struct WxSlot {
+    char tag[18];
+    int temp;
+    int rain;
+  };
+  WxSlot slots[1 + FFT_MAX_FAV_LOCS];
+  int total = 0;
+  char modeCopy[40] = "cycle";
+  uint8_t cycleSec = 6;
+  bool onlyPinned = false;
+
+  auto buildSlots = [&]() {
+    strlcpy(modeCopy, fftWxMode, sizeof(modeCopy));
+    cycleSec = (uint8_t)constrain((int)fftWxCycleSec, 3, 30);
+
+    if (strcmp(modeCopy, "home") == 0) {
+      strlcpy(slots[0].tag, "NHA", sizeof(slots[0].tag));
+      slots[0].temp = currentTemp;
+      slots[0].rain = rainChance;
+      total = 1;
+      return;
+    }
+
+    if (strcmp(modeCopy, "cycle") == 0) {
+      strlcpy(slots[0].tag, "NHA", sizeof(slots[0].tag));
+      slots[0].temp = currentTemp;
+      slots[0].rain = rainChance;
+      total = 1;
+      for (int i = 0; i < fftFavLocCount && i < FFT_MAX_FAV_LOCS; i++) {
+        if (fftFavLocs[i].showOnFft && fftFavLocs[i].weatherValid) {
+          strlcpy(slots[total].tag, fftFavLocs[i].tag, sizeof(slots[total].tag));
+          slots[total].temp = fftFavLocs[i].tempC;
+          slots[total].rain = fftFavLocs[i].rainProb;
+          total++;
+        }
+      }
+      return;
+    }
+
+    // Ghim 1 vị trí cụ thể theo id
+    for (int i = 0; i < fftFavLocCount && i < FFT_MAX_FAV_LOCS; i++) {
+      if (strcmp(fftFavLocs[i].id, modeCopy) == 0 && fftFavLocs[i].weatherValid) {
+        strlcpy(slots[0].tag, fftFavLocs[i].tag, sizeof(slots[0].tag));
+        slots[0].temp = fftFavLocs[i].tempC;
+        slots[0].rain = fftFavLocs[i].rainProb;
+        total = 1;
+        onlyPinned = true;
+        return;
+      }
+    }
+
+    // Fallback về Ở nhà nếu chưa tìm thấy hoặc chưa tải xong
+    strlcpy(slots[0].tag, "NHA", sizeof(slots[0].tag));
+    slots[0].temp = currentTemp;
+    slots[0].rain = rainChance;
+    total = 1;
+  };
+
+  if (fftWxMutex && xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+    buildSlots();
+    xSemaphoreGive(fftWxMutex);
+  } else if (!fftWxMutex) {
+    buildSlots();
+  } else {
+    strlcpy(slots[0].tag, "NHA", sizeof(slots[0].tag));
+    slots[0].temp = currentTemp;
+    slots[0].rain = rainChance;
+    total = 1;
+  }
+
+  unsigned long slotMs = (unsigned long)cycleSec * 1000UL;
+  unsigned long nowMs = millis();
+  int idx = (total > 1) ? (int)((nowMs / slotMs) % (unsigned long)total) : 0;
+  unsigned long elapsed = nowMs % slotMs;
+  bool showTag = (total > 1) || onlyPinned;
+
+  strlcpy(outTag, slots[idx].tag, tagSz);
+  *outTemp = slots[idx].temp;
+  *outRain = slots[idx].rain;
+  *outShowTagPhase = showTag;
+  *outSlotIdx = idx;
+  *outTotalSlots = total;
+  *outElapsedMs = elapsed;
+
+  if (fftWxMutex && xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
+    strlcpy(fftWxActiveTag, slots[idx].tag, sizeof(fftWxActiveTag));
+    fftWxActiveTemp = slots[idx].temp;
+    fftWxActiveRain = slots[idx].rain;
+    xSemaphoreGive(fftWxMutex);
+  }
+}
+
+inline String buildFftFavoritesTickerLine() {
+  String out = "";
+  auto collect = [&]() {
+    int validCnt = 0;
+    for (int i = 0; i < fftFavLocCount && i < FFT_MAX_FAV_LOCS; i++) {
+      if (fftFavLocs[i].showOnFft && fftFavLocs[i].weatherValid) validCnt++;
+    }
+    if (validCnt == 0) return;
+
+    char buf[48];
+    snprintf(buf, sizeof(buf), "NHA %dC(%d%%)", (int)currentTemp, (int)rainChance);
+    out = String(buf);
+    for (int i = 0; i < fftFavLocCount && i < FFT_MAX_FAV_LOCS; i++) {
+      if (fftFavLocs[i].showOnFft && fftFavLocs[i].weatherValid) {
+        snprintf(buf, sizeof(buf), " | %s %dC(%d%%)", fftFavLocs[i].tag, (int)fftFavLocs[i].tempC, (int)fftFavLocs[i].rainProb);
+        out += buf;
+      }
+    }
+  };
+  if (fftWxMutex && xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+    collect();
+    xSemaphoreGive(fftWxMutex);
+  } else if (!fftWxMutex) {
+    collect();
+  }
+  return out;
+}
+
 enum AppState { STATE_VISUALIZER, STATE_STANDBY };
 inline AppState currentState = STATE_STANDBY;
 
@@ -160,33 +320,33 @@ inline const unsigned long FRAME_INTERVAL = 1000 / TARGET_FPS;
 inline unsigned long lastRenderTime = 0;
 
 inline void setF1Texts(const String* lastWin, const String* countdown, const String* wdc, const String* wcc) {
-  if (f1TextMutex && xSemaphoreTake(f1TextMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+  if (!f1TextMutex) {
+    if (lastWin)   f1LastWinText   = *lastWin;
+    if (countdown) f1CountdownText = *countdown;
+    if (wdc)       f1WdcText       = *wdc;
+    if (wcc)       f1WccText       = *wcc;
+  } else if (xSemaphoreTake(f1TextMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
     if (lastWin)   f1LastWinText   = *lastWin;
     if (countdown) f1CountdownText = *countdown;
     if (wdc)       f1WdcText       = *wdc;
     if (wcc)       f1WccText       = *wcc;
     xSemaphoreGive(f1TextMutex);
-  } else {
-    if (lastWin)   f1LastWinText   = *lastWin;
-    if (countdown) f1CountdownText = *countdown;
-    if (wdc)       f1WdcText       = *wdc;
-    if (wcc)       f1WccText       = *wcc;
   }
 }
 
 inline String getF1Line(int page) {
   String out = "";
-  if (f1TextMutex && xSemaphoreTake(f1TextMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+  if (!f1TextMutex) {
+    if (page == 1) out = f1LastWinText;
+    else if (page == 2) out = f1CountdownText;
+    else if (page == 3) out = f1WdcText;
+    else if (page == 4) out = f1WccText;
+  } else if (xSemaphoreTake(f1TextMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
     if (page == 1) out = f1LastWinText;
     else if (page == 2) out = f1CountdownText;
     else if (page == 3) out = f1WdcText;
     else if (page == 4) out = f1WccText;
     xSemaphoreGive(f1TextMutex);
-  } else {
-    if (page == 1) out = f1LastWinText;
-    else if (page == 2) out = f1CountdownText;
-    else if (page == 3) out = f1WdcText;
-    else if (page == 4) out = f1WccText;
   }
   return out;
 }
@@ -419,13 +579,16 @@ inline bool isNightClockModeActive() {
 }
 
 // --- LƯU / ĐỌC CẤU HÌNH FFT TRONG FLASH NVS (DEBOUNCED) ---
+inline portMUX_TYPE fftNvsMux = portMUX_INITIALIZER_UNLOCKED;
 inline Preferences fftPrefs;
 inline volatile bool fftNvsDirty = false;
 inline volatile unsigned long fftNvsDirtyAtMs = 0;
 
 inline void markFftNvsDirty() {
+  portENTER_CRITICAL(&fftNvsMux);
   fftNvsDirty = true;
   fftNvsDirtyAtMs = millis();
+  portEXIT_CRITICAL(&fftNvsMux);
 }
 
 inline void loadFftStateFromNVS() {

@@ -112,6 +112,9 @@ void sendTelemetryPacket() {
         } else {
           snprintf(telem.infoLine1, sizeof(telem.infoLine1), "F1 & Thoi tiet Live");
         }
+      } else if (topPage == 5) {
+        String favTxt = buildFftFavoritesTickerLine();
+        snprintf(telem.infoLine1, sizeof(telem.infoLine1), "%s", favTxt.c_str());
       } else {
         String f1Txt = getF1Line(topPage);
         snprintf(telem.infoLine1, sizeof(telem.infoLine1), "%s", f1Txt.c_str());
@@ -135,7 +138,16 @@ void sendTelemetryPacket() {
       snprintf(telem.infoLine2, sizeof(telem.infoLine2), "19 Candles Birthday Cake");
     } else if (standbyTheme == 6) {
       snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 6: GIO + THOI TIET");
-      snprintf(telem.infoLine2, sizeof(telem.infoLine2), "Q.6: %dC | Mua %d%%", currentTemp, rainChance);
+      char tagCopy[18] = "NHA";
+      int tCopy = currentTemp;
+      int rCopy = rainChance;
+      if (fftWxMutex && xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
+        strlcpy(tagCopy, fftWxActiveTag, sizeof(tagCopy));
+        tCopy = fftWxActiveTemp;
+        rCopy = fftWxActiveRain;
+        xSemaphoreGive(fftWxMutex);
+      }
+      snprintf(telem.infoLine2, sizeof(telem.infoLine2), "%s: %dC | Mua %d%%", tagCopy, tCopy, rCopy);
     } else if (standbyTheme == 7) {
       snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 7: SAO BANG");
       snprintf(telem.infoLine2, sizeof(telem.infoLine2), "Meteor & Soft Snowfall");
@@ -352,9 +364,22 @@ void initFftWebServer() {
     doc["bedlightLinked"] = (bool)(lastBedlightPacketMs > 0 && (millis() - lastBedlightPacketMs < 10000));
     doc["tempC"] = (int)currentTemp;
     doc["rainProb"] = (int)rainChance;
+    if (fftWxMutex && xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+      doc["fftWxMode"] = fftWxMode;
+      doc["fftFavCount"] = fftFavLocCount;
+      doc["fftWxActiveTag"] = fftWxActiveTag;
+      doc["fftWxActiveTemp"] = (int)fftWxActiveTemp;
+      doc["fftWxActiveRain"] = (int)fftWxActiveRain;
+      xSemaphoreGive(fftWxMutex);
+    }
     String out;
     serializeJson(doc, out);
     fftWebServer.send(200, "application/json", out);
+  });
+
+  fftWebServer.on("/api/weather/refresh", HTTP_POST, []() {
+    fftFavForceRefresh = true;
+    fftWebServer.send(200, "application/json", "{\"ok\":true}");
   });
 
   fftWebServer.on("/api/ota/firmware", HTTP_POST, []() {
@@ -386,14 +411,24 @@ void initFftWebServer() {
       }
       isOtaUpdating = true;
       WiFi.setSleep(false);
+      matrix.setBrightness(20);
+      matrix.fillScreen(0);
+      matrix.setCursor(1, 0);
+      matrix.setTextColor(matrix.Color(0, 220, 255));
+      matrix.print("OTA..");
+      matrix.show();
       if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
         fftWebOtaErr = Update.errorString();
         isOtaUpdating = false;
+        wasMatrixOff = false;
       }
     } else if (upload.status == UPLOAD_FILE_WRITE) {
       if (fftWebOtaErr.length() == 0 && isOtaUpdating) {
         if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
           fftWebOtaErr = Update.errorString();
+          Update.abort();
+          isOtaUpdating = false;
+          wasMatrixOff = false;
         }
       }
     } else if (upload.status == UPLOAD_FILE_END) {
@@ -403,13 +438,20 @@ void initFftWebServer() {
           fftWebOtaRebootPending = true;
         } else {
           fftWebOtaErr = Update.errorString();
+          Update.abort();
         }
+      } else if (isOtaUpdating) {
+        Update.abort();
       }
-      if (!fftWebOtaOk) isOtaUpdating = false;
+      if (!fftWebOtaOk) {
+        isOtaUpdating = false;
+        wasMatrixOff = false;
+      }
     } else if (upload.status == UPLOAD_FILE_ABORTED) {
       Update.abort();
       fftWebOtaErr = "Upload aborted";
       isOtaUpdating = false;
+      wasMatrixOff = false;
     }
   });
 
@@ -421,6 +463,7 @@ void setup() {
   randomSeed(esp_random());
   fftResetReason = (uint8_t)esp_reset_reason();
   f1TextMutex = xSemaphoreCreateMutex();
+  fftWxMutex = xSemaphoreCreateMutex();
   loadFftStateFromNVS();
   Serial.printf("[BOOT] Reset reason: %u (%s)\n", fftResetReason, getFftResetReasonName(fftResetReason));
 
@@ -457,6 +500,7 @@ void setup() {
     ntpConfigured = true;
   } else {
     Serial.println("⚠️ WiFi timeout at boot -> Running offline + ESP-NOW mode");
+    WiFi.disconnect(false);
     if (fftSavedWifiChannel >= 1 && fftSavedWifiChannel <= 13) {
       esp_wifi_set_channel(fftSavedWifiChannel, WIFI_SECOND_CHAN_NONE);
     }
@@ -485,9 +529,11 @@ void setup() {
   delay(600);
 
   udp.begin(localPort);
+  static int fftOtaLastW = -1;
   ArduinoOTA.setHostname("ESP32-LED-Dashboard");
   ArduinoOTA.onStart([]() {
     isOtaUpdating = true;
+    fftOtaLastW = -1;
     WiFi.setSleep(false);
     matrix.setBrightness(20);
     matrix.fillScreen(0);
@@ -497,11 +543,10 @@ void setup() {
     matrix.show();
   });
   ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
-    static int lastW = -1;
     if (total == 0) return;
     int w = (int)((progress * 32ULL) / total);
-    if (w != lastW) {
-      lastW = w;
+    if (w != fftOtaLastW) {
+      fftOtaLastW = w;
       matrix.fillRect(0, 12, 32, 4, matrix.Color(15, 25, 40));
       if (w > 0) matrix.fillRect(0, 12, min(32, w), 4, matrix.Color(0, 255, 120));
       matrix.show();
@@ -574,8 +619,17 @@ void loop() {
   processPendingEspNow();
 
   // Lưu cấu hình FFT xuống Flash NVS (debounced 2s sau thao tác cuối)
-  if (fftNvsDirty && (now - fftNvsDirtyAtMs >= 2000)) {
+  bool doSaveNvs = false;
+  unsigned long nvsNow = millis();
+  portENTER_CRITICAL(&fftNvsMux);
+  bool dirtySnap = fftNvsDirty;
+  unsigned long dirtyAtSnap = fftNvsDirtyAtMs;
+  if (dirtySnap && ((int32_t)(nvsNow - dirtyAtSnap) >= 2000)) {
     fftNvsDirty = false;
+    doSaveNvs = true;
+  }
+  portEXIT_CRITICAL(&fftNvsMux);
+  if (doSaveNvs) {
     saveFftStateToNVS();
   }
 
@@ -622,6 +676,7 @@ void loop() {
     currentState = STATE_VISUALIZER;
     if (newAudioFrame) processAudioFFT();
   } else {
+    hasAudioSignal = false;
     currentState = STATE_STANDBY;
   }
 

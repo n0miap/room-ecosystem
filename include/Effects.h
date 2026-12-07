@@ -60,6 +60,15 @@ inline void renderStandbyDashboard() {
   else if (topPage == 2) { textColor = matrix.Color(255, 50, 50); currentText = getF1Line(2); } 
   else if (topPage == 3) { textColor = matrix.Color(255, 215, 0); currentText = getF1Line(3); }
   else if (topPage == 4) { textColor = matrix.Color(0, 150, 255); currentText = getF1Line(4); }
+  else if (topPage == 5) {
+    textColor = matrix.Color(70, 255, 180);
+    currentText = buildFftFavoritesTickerLine();
+    if (currentText.length() == 0) {
+      topPage = 0;
+      textColor = matrix.Color(0, 255, 200);
+      currentText = "NHA " + String(currentTemp) + "C (" + String(rainChance) + "%)";
+    }
+  }
 
   int textWidth = currentText.length() * 6;
   unsigned long scrollDelay = (unsigned long)max(5.0f, (float)TOP_SCROLL_SPEED / max(0.1f, (float)speedFactor));
@@ -68,7 +77,8 @@ inline void renderStandbyDashboard() {
     topScrollX--; 
     if (topScrollX < -textWidth) { 
       topScrollX = 32; 
-      topPage = (topPage + 1) % 5; 
+      int pageCount = (buildFftFavoritesTickerLine().length() > 0) ? 6 : 5;
+      topPage = (topPage + 1) % pageCount;
     }
   }
 
@@ -198,11 +208,15 @@ inline void renderRainEffect() {
 // --- THEME 3: SÓNG BIỂN (OCEAN WAVES) ---
 inline void renderOceanWavesEffect() {
   matrix.fillScreen(0);
-  unsigned long t = millis();
-  float tf = (float)t * speedFactor;
+  static unsigned long lastMs = 0;
+  static float wavePhase = 0.0f;
+  unsigned long now = millis();
+  float dtSec = (lastMs == 0) ? 0.033f : min(0.1f, (float)(uint32_t)(now - lastMs) / 1000.0f);
+  lastMs = now;
+  wavePhase = fmodf(wavePhase + dtSec * speedFactor, 6283.185f);
   for (int x = 0; x < 32; x++) {
-    int y1 = 10 + sin((x * 0.4f) + (tf * 0.003f)) * 2;
-    int y2 = 12 + cos((x * 0.5f) + (tf * 0.004f)) * 2;
+    int y1 = 10 + sinf((x * 0.4f) + (wavePhase * 3.0f)) * 2;
+    int y2 = 12 + cosf((x * 0.5f) + (wavePhase * 4.0f)) * 2;
     matrix.drawFastVLine(x, y1, 16 - y1, matrix.Color(0, 50, 255)); 
     matrix.drawPixel(x, y1, 0xFFFF);
     matrix.drawFastVLine(x, y2, 16 - y2, matrix.Color(0, 150, 255)); 
@@ -214,8 +228,14 @@ inline void renderOceanWavesEffect() {
 // --- THEME 4: NYAN CAT ---
 inline void renderNyanCatEffect() {
   matrix.fillScreen(0);
-  unsigned long t = millis();
-  float tf = (float)t * speedFactor;
+  static unsigned long lastMs = 0;
+  static float nyanPhase = 0.0f;
+  unsigned long now = millis();
+  float dtSec = (lastMs == 0) ? 0.033f : min(0.1f, (float)(uint32_t)(now - lastMs) / 1000.0f);
+  lastMs = now;
+  nyanPhase = fmodf(nyanPhase + dtSec * speedFactor, 600.0f);
+  int step100 = (int)(nyanPhase * 10.0f);
+  int step150 = (int)(nyanPhase * (1000.0f / 150.0f));
   uint16_t colors[6] = { 
     matrix.Color(255, 0, 0), 
     matrix.Color(255, 128, 0), 
@@ -226,10 +246,10 @@ inline void renderNyanCatEffect() {
   };
   for (int x = 0; x < 12; x++) {
     for (int i = 0; i < 6; i++) {
-      matrix.drawPixel(x, 5 + i + (((x + (int)(tf / 100.0f)) / 2) % 2), colors[i]);
+      matrix.drawPixel(x, 5 + i + (((x + step100) / 2) % 2), colors[i]);
     }
   }
-  drawBitmask8x8(12, 4 + ((int)(tf / 150.0f)) % 2, bmp_nyan_cat, matrix.Color(255, 200, 200));
+  drawBitmask8x8(12, 4 + (step150 % 2), bmp_nyan_cat, matrix.Color(255, 200, 200));
   showMatrixSafe();
 }
 
@@ -330,8 +350,13 @@ inline void renderBirthdayCakeEffect() {
   matrix.drawPixel(25, 9, matrix.Color(0, 240, 255));   // Xanh ngọc
 
   // 8. Số "19" phát sáng vàng kim lấp lánh ở trung tâm thân bánh (nhân speedFactor)
-  unsigned long t = millis();
-  float pulse = (sin(t * 0.006f * speedFactor) + 1.0f) * 0.5f;
+  static unsigned long lastCakeMs = 0;
+  static float cakePhase = 0.0f;
+  unsigned long nowCake = millis();
+  float dtCake = (lastCakeMs == 0) ? 0.033f : min(0.1f, (float)(uint32_t)(nowCake - lastCakeMs) / 1000.0f);
+  lastCakeMs = nowCake;
+  cakePhase = fmodf(cakePhase + dtCake * 6.0f * speedFactor, 6283.185f);
+  float pulse = (sinf(cakePhase) + 1.0f) * 0.5f;
   uint8_t r = 220 + (uint8_t)(pulse * 35.0f);
   uint8_t g = 170 + (uint8_t)(pulse * 50.0f);
   uint8_t b = (uint8_t)(pulse * 60.0f);
@@ -424,23 +449,55 @@ inline void renderNightClockEffect() {
 // --- MINI FONT 3x5 CHO THEME 6 ---
 inline void drawMini3x5Char(int x, int y, char c, uint16_t col) {
   uint8_t rows[5] = {0, 0, 0, 0, 0}; // 3 bit thấp mỗi hàng
-  switch (c) {
-    case '0': rows[0]=7; rows[1]=5; rows[2]=5; rows[3]=5; rows[4]=7; break;
-    case '1': rows[0]=2; rows[1]=6; rows[2]=2; rows[3]=2; rows[4]=7; break;
-    case '2': rows[0]=7; rows[1]=1; rows[2]=7; rows[3]=4; rows[4]=7; break;
-    case '3': rows[0]=7; rows[1]=1; rows[2]=7; rows[3]=1; rows[4]=7; break;
-    case '4': rows[0]=5; rows[1]=5; rows[2]=7; rows[3]=1; rows[4]=1; break;
-    case '5': rows[0]=7; rows[1]=4; rows[2]=7; rows[3]=1; rows[4]=7; break;
-    case '6': rows[0]=7; rows[1]=4; rows[2]=7; rows[3]=5; rows[4]=7; break;
-    case '7': rows[0]=7; rows[1]=1; rows[2]=1; rows[3]=2; rows[4]=2; break;
-    case '8': rows[0]=7; rows[1]=5; rows[2]=7; rows[3]=5; rows[4]=7; break;
-    case '9': rows[0]=7; rows[1]=5; rows[2]=7; rows[3]=1; rows[4]=7; break;
-    case 'C': rows[0]=7; rows[1]=4; rows[2]=4; rows[3]=4; rows[4]=7; break;
-    case '-': rows[0]=0; rows[1]=0; rows[2]=7; rows[3]=0; rows[4]=0; break;
-    case '%': rows[0]=5; rows[1]=1; rows[2]=2; rows[3]=4; rows[4]=5; break;
-    case 'o': rows[0]=6; rows[1]=6; rows[2]=0; rows[3]=0; rows[4]=0; break;
-    case '.': rows[0]=0; rows[1]=0; rows[2]=0; rows[3]=0; rows[4]=4; break;
-    default: return;
+  if (c == 'o') {
+    rows[0]=6; rows[1]=6; rows[2]=0; rows[3]=0; rows[4]=0;
+  } else {
+    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    switch (c) {
+      case '0': rows[0]=7; rows[1]=5; rows[2]=5; rows[3]=5; rows[4]=7; break;
+      case '1': rows[0]=2; rows[1]=6; rows[2]=2; rows[3]=2; rows[4]=7; break;
+      case '2': rows[0]=7; rows[1]=1; rows[2]=7; rows[3]=4; rows[4]=7; break;
+      case '3': rows[0]=7; rows[1]=1; rows[2]=7; rows[3]=1; rows[4]=7; break;
+      case '4': rows[0]=5; rows[1]=5; rows[2]=7; rows[3]=1; rows[4]=1; break;
+      case '5': rows[0]=7; rows[1]=4; rows[2]=7; rows[3]=1; rows[4]=7; break;
+      case '6': rows[0]=7; rows[1]=4; rows[2]=7; rows[3]=5; rows[4]=7; break;
+      case '7': rows[0]=7; rows[1]=1; rows[2]=1; rows[3]=2; rows[4]=2; break;
+      case '8': rows[0]=7; rows[1]=5; rows[2]=7; rows[3]=5; rows[4]=7; break;
+      case '9': rows[0]=7; rows[1]=5; rows[2]=7; rows[3]=1; rows[4]=7; break;
+      case 'A': rows[0]=2; rows[1]=5; rows[2]=7; rows[3]=5; rows[4]=5; break;
+      case 'B': rows[0]=6; rows[1]=5; rows[2]=6; rows[3]=5; rows[4]=6; break;
+      case 'C': rows[0]=7; rows[1]=4; rows[2]=4; rows[3]=4; rows[4]=7; break;
+      case 'D': rows[0]=6; rows[1]=5; rows[2]=5; rows[3]=5; rows[4]=6; break;
+      case 'E': rows[0]=7; rows[1]=4; rows[2]=6; rows[3]=4; rows[4]=7; break;
+      case 'F': rows[0]=7; rows[1]=4; rows[2]=6; rows[3]=4; rows[4]=4; break;
+      case 'G': rows[0]=7; rows[1]=4; rows[2]=5; rows[3]=5; rows[4]=7; break;
+      case 'H': rows[0]=5; rows[1]=5; rows[2]=7; rows[3]=5; rows[4]=5; break;
+      case 'I': rows[0]=7; rows[1]=2; rows[2]=2; rows[3]=2; rows[4]=7; break;
+      case 'J': rows[0]=1; rows[1]=1; rows[2]=1; rows[3]=5; rows[4]=7; break;
+      case 'K': rows[0]=5; rows[1]=5; rows[2]=6; rows[3]=5; rows[4]=5; break;
+      case 'L': rows[0]=4; rows[1]=4; rows[2]=4; rows[3]=4; rows[4]=7; break;
+      case 'M': rows[0]=5; rows[1]=7; rows[2]=7; rows[3]=5; rows[4]=5; break;
+      case 'N': rows[0]=5; rows[1]=7; rows[2]=7; rows[3]=7; rows[4]=5; break;
+      case 'O': rows[0]=7; rows[1]=5; rows[2]=5; rows[3]=5; rows[4]=7; break;
+      case 'P': rows[0]=7; rows[1]=5; rows[2]=7; rows[3]=4; rows[4]=4; break;
+      case 'Q': rows[0]=7; rows[1]=5; rows[2]=5; rows[3]=7; rows[4]=3; break;
+      case 'R': rows[0]=6; rows[1]=5; rows[2]=6; rows[3]=5; rows[4]=5; break;
+      case 'S': rows[0]=7; rows[1]=4; rows[2]=7; rows[3]=1; rows[4]=7; break;
+      case 'T': rows[0]=7; rows[1]=2; rows[2]=2; rows[3]=2; rows[4]=2; break;
+      case 'U': rows[0]=5; rows[1]=5; rows[2]=5; rows[3]=5; rows[4]=7; break;
+      case 'V': rows[0]=5; rows[1]=5; rows[2]=5; rows[3]=5; rows[4]=2; break;
+      case 'W': rows[0]=5; rows[1]=5; rows[2]=7; rows[3]=7; rows[4]=5; break;
+      case 'X': rows[0]=5; rows[1]=5; rows[2]=2; rows[3]=5; rows[4]=5; break;
+      case 'Y': rows[0]=5; rows[1]=5; rows[2]=2; rows[3]=2; rows[4]=2; break;
+      case 'Z': rows[0]=7; rows[1]=1; rows[2]=2; rows[3]=4; rows[4]=7; break;
+      case '-': rows[0]=0; rows[1]=0; rows[2]=7; rows[3]=0; rows[4]=0; break;
+      case '+': rows[0]=0; rows[1]=2; rows[2]=7; rows[3]=2; rows[4]=0; break;
+      case '%': rows[0]=5; rows[1]=1; rows[2]=2; rows[3]=4; rows[4]=5; break;
+      case '.': rows[0]=0; rows[1]=0; rows[2]=0; rows[3]=0; rows[4]=4; break;
+      case ':': rows[0]=0; rows[1]=4; rows[2]=0; rows[3]=4; rows[4]=0; break;
+      case '/': rows[0]=1; rows[1]=1; rows[2]=2; rows[3]=4; rows[4]=4; break;
+      default: return;
+    }
   }
   for (int r = 0; r < 5; r++) {
     for (int colBit = 0; colBit < 3; colBit++) {
@@ -456,7 +513,7 @@ inline void drawMini3x5Char(int x, int y, char c, uint16_t col) {
 }
 
 inline int mini3x5CharWidth(char c) {
-  if (c == 'o' || c == '.') return 2;
+  if (c == 'o' || c == '.' || c == ':') return 2;
   if (c == ' ') return 2;
   return 3;
 }
@@ -478,7 +535,7 @@ inline void drawMini3x5Text(int x, int y, const char* s, uint16_t col) {
   }
 }
 
-// --- THEME 6: ĐỒNG HỒ + NHIỆT ĐỘ / MƯA Q.6 TỐI GIẢN ---
+// --- THEME 6: ĐỒNG HỒ + NHIỆT ĐỘ / MƯA (XOAY VÒNG Ở NHÀ & VỊ TRÍ ƯA THÍCH) ---
 inline void renderClockWeatherMinimalEffect() {
   matrix.fillScreen(0);
   struct tm ti;
@@ -503,22 +560,57 @@ inline void renderClockWeatherMinimalEffect() {
   matrix.drawPixel(15, 3, colonCol);
   matrix.drawPixel(15, 5, colonCol);
 
-  char tempStr[12];
-  snprintf(tempStr, sizeof(tempStr), "%doC", currentTemp);
-  drawMini3x5Text(1, 9, tempStr, matrix.Color(255, 195, 45));
+  char tag[18] = "NHA";
+  int dispTemp = currentTemp;
+  int dispRain = rainChance;
+  bool showTagPhase = false;
+  int slotIdx = 0;
+  int totalSlots = 1;
+  unsigned long elapsedMs = 0;
+  getActiveFftWeatherDisplay(tag, sizeof(tag), &dispTemp, &dispRain, &showTagPhase, &slotIdx, &totalSlots, &elapsedMs);
 
-  char rainStr[12];
-  snprintf(rainStr, sizeof(rainStr), "%d%%", constrain(rainChance, 0, 100));
-  int rw = mini3x5TextWidth(rainStr);
-  bool heavyRain = (rainChance >= 70);
-  uint16_t rainCol = heavyRain
-    ? (((millis() / 600) % 2 == 0) ? matrix.Color(60, 200, 255) : matrix.Color(20, 100, 200))
-    : matrix.Color(55, 175, 255);
-  drawMini3x5Text(max(16, 32 - rw), 9, rainStr, rainCol);
+  if (showTagPhase && elapsedMs < 2200UL) {
+    bool isHome = (strcmp(tag, "NHA") == 0);
+    uint16_t tagCol = isHome ? matrix.Color(0, 230, 255) : matrix.Color(70, 255, 175);
+    int tw = mini3x5TextWidth(tag);
+    if (tw <= 32) {
+      drawMini3x5Text((32 - tw) / 2, 9, tag, tagCol);
+    } else {
+      int startX = 2;
+      int endX = 30 - tw;
+      int drawX = startX;
+      if (elapsedMs > 300UL) {
+        if (elapsedMs >= 1900UL) drawX = endX;
+        else {
+          float p = (float)(elapsedMs - 300UL) / 1600.0f;
+          drawX = startX + (int)roundf(p * (float)(endX - startX));
+        }
+      }
+      drawMini3x5Text(drawX, 9, tag, tagCol);
+    }
+  } else {
+    char tempStr[12];
+    snprintf(tempStr, sizeof(tempStr), "%doC", dispTemp);
+    drawMini3x5Text(1, 9, tempStr, matrix.Color(255, 195, 45));
+
+    char rainStr[12];
+    snprintf(rainStr, sizeof(rainStr), "%d%%", constrain(dispRain, 0, 100));
+    int rw = mini3x5TextWidth(rainStr);
+    bool heavyRain = (dispRain >= 70);
+    uint16_t rainCol = heavyRain
+      ? (((millis() / 600) % 2 == 0) ? matrix.Color(60, 200, 255) : matrix.Color(20, 100, 200))
+      : matrix.Color(55, 175, 255);
+    drawMini3x5Text(max(16, 32 - rw), 9, rainStr, rainCol);
+  }
 
   if (hasTime) {
     int secPx = (ti.tm_sec * 32) / 59;
     if (secPx > 0) matrix.drawFastHLine(0, 15, min(32, secPx), matrix.Color(0, 75, 95));
+  }
+  if (totalSlots > 1) {
+    int dotX = (slotIdx * 30) / max(1, totalSlots - 1);
+    matrix.drawPixel(constrain(dotX, 0, 30), 15, matrix.Color(70, 255, 175));
+    matrix.drawPixel(constrain(dotX + 1, 1, 31), 15, matrix.Color(70, 255, 175));
   }
   showMatrixSafe();
 }
@@ -570,9 +662,14 @@ inline void renderMeteorSnowEffect() {
   }
 
   // Các ngôi sao nền lấp lánh nhẹ
+  static unsigned long lastMeteorMs = 0;
+  static float meteorPhase = 0.0f;
   unsigned long nowMs = millis();
+  float dtMet = (lastMeteorMs == 0) ? 0.033f : min(0.1f, (float)(uint32_t)(nowMs - lastMeteorMs) / 1000.0f);
+  lastMeteorMs = nowMs;
+  meteorPhase = fmodf(meteorPhase + dtMet, 6283.185f);
   for (int s = 0; s < 4; s++) {
-    uint8_t tw = (uint8_t)(18 + (sinf(nowMs * 0.002f + s * 1.7f) * 0.5f + 0.5f) * 35.0f);
+    uint8_t tw = (uint8_t)(18 + (sinf(meteorPhase * 2.0f + s * 1.7f) * 0.5f + 0.5f) * 35.0f);
     matrix.drawPixel(starPos[s][0], starPos[s][1], matrix.Color(tw / 2, tw / 2, tw));
   }
 
@@ -581,7 +678,7 @@ inline void renderMeteorSnowEffect() {
   // Tuyết rơi dịu
   for (int i = 0; i < 14; i++) {
     flakes[i].y += flakes[i].vy * spd;
-    float sway = sinf((nowMs * 0.0015f) + flakes[i].phase) * 0.025f * spd;
+    float sway = sinf((meteorPhase * 1.5f) + flakes[i].phase) * 0.025f * spd;
     flakes[i].x += sway;
     if (flakes[i].x < 0) flakes[i].x += 32.0f;
     if (flakes[i].x >= 32.0f) flakes[i].x -= 32.0f;

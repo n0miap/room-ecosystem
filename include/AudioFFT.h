@@ -324,8 +324,13 @@ inline void renderVisualizerFrame() {
   // =========================================================================
   static const uint8_t starPts[6][2] = {{2, 1}, {8, 3}, {14, 0}, {19, 2}, {25, 1}, {30, 3}};
   float starScale = constrain(0.15f + trebleLevel * 1.3f + bgBeatPulse * 0.35f, 0.1f, 1.0f);
+  static unsigned long lastStarMs = 0;
+  static float starPhase = 0.0f;
+  float dtStar = (lastStarMs == 0) ? 0.033f : min(0.1f, (float)(uint32_t)(nowMs - lastStarMs) / 1000.0f);
+  lastStarMs = nowMs;
+  starPhase = fmodf(starPhase + dtStar * 6.0f, 6283.185f);
   for (int s = 0; s < 6; s++) {
-    float tw = 0.45f + 0.55f * sinf((float)nowMs * 0.006f + (float)s * 1.73f);
+    float tw = 0.45f + 0.55f * sinf(starPhase + (float)s * 1.73f);
     uint8_t sv = (uint8_t)constrain((int)roundf(tw * starScale * 58.0f), 0, 70);
     if (sv >= 8) {
       matrix.drawPixel(starPts[s][0], starPts[s][1], matrix.Color(sv * 2 / 3, sv * 4 / 5, sv));
