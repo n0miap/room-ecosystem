@@ -3,33 +3,119 @@
 
 #include "Config.h"
 
-inline void fetchWeatherData() {
+inline unsigned long fftOpenMeteoBlockedUntilMs = 0;
+
+inline uint8_t fftMetRainProb(float precipMm, const char* sym) {
+  if (precipMm >= 2.0f) return 90;
+  if (precipMm >= 0.8f) return 75;
+  if (precipMm >= 0.3f) return 55;
+  if (precipMm >= 0.1f) return 35;
+  if (sym && strstr(sym, "thunder")) return 80;
+  if (sym && (strstr(sym, "rain") || strstr(sym, "sleet"))) return 60;
+  return 0;
+}
+
+inline bool fetchMetNorwayPoint(WiFiClientSecure& client, HTTPClient& http, const char* lat, const char* lon, int16_t& outTemp, uint8_t& outRain) {
+  if (!lat || !lon || lat[0] == '\0' || lon[0] == '\0') return false;
+  char latBuf[16], lonBuf[16];
+  snprintf(latBuf, sizeof(latBuf), "%.4f", strtod(lat, nullptr));
+  snprintf(lonBuf, sizeof(lonBuf), "%.4f", strtod(lon, nullptr));
+
+  String url = String("https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=") + latBuf + "&lon=" + lonBuf;
+  bool ok = false;
+  if (http.begin(client, url)) {
+    http.useHTTP10(true);
+    http.setTimeout(7000);
+    http.setUserAgent("SmartBedlightESP32-FFT/1.0 (github.com/n0miap/esp32s3-fft)");
+    if (http.GET() == HTTP_CODE_OK) {
+      JsonDocument filter;
+      JsonObject ts0 = filter["properties"]["timeseries"][0].to<JsonObject>();
+      ts0["data"]["instant"]["details"]["air_temperature"] = true;
+      ts0["data"]["next_1_hours"]["summary"]["symbol_code"] = true;
+      ts0["data"]["next_1_hours"]["details"]["precipitation_amount"] = true;
+      ts0["data"]["next_6_hours"]["summary"]["symbol_code"] = true;
+      ts0["data"]["next_6_hours"]["details"]["precipitation_amount"] = true;
+      JsonDocument doc;
+      if (!deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter))) {
+        JsonArray ts = doc["properties"]["timeseries"].as<JsonArray>();
+        if (ts.size() > 0 && !ts[0]["data"]["instant"]["details"]["air_temperature"].isNull()) {
+          outTemp = (int16_t)roundf(ts[0]["data"]["instant"]["details"]["air_temperature"].as<float>());
+          uint8_t maxRain = 0;
+          for (size_t i = 0; i < ts.size() && i < 3; i++) {
+            const char* sym = ts[i]["data"]["next_1_hours"]["summary"]["symbol_code"] | "";
+            float pr = ts[i]["data"]["next_1_hours"]["details"]["precipitation_amount"] | -1.0f;
+            if (sym[0] == '\0') sym = ts[i]["data"]["next_6_hours"]["summary"]["symbol_code"] | "";
+            if (pr < 0.0f) pr = ts[i]["data"]["next_6_hours"]["details"]["precipitation_amount"] | 0.0f;
+            if (pr < 0.0f) pr = 0.0f;
+            uint8_t rp = fftMetRainProb(pr, sym);
+            if (rp > maxRain) maxRain = rp;
+          }
+          outRain = maxRain;
+          ok = true;
+        }
+      }
+    }
+    http.end();
+  }
+  return ok;
+}
+
+inline bool fetchOpenMeteoPoint(HTTPClient& http, WiFiClientSecure& metClient, HTTPClient& metHttp, const char* lat, const char* lon, int16_t& outTemp, uint8_t& outRain) {
+  if (!lat || !lon || lat[0] == '\0' || lon[0] == '\0') return false;
+  bool omBlocked = (fftOpenMeteoBlockedUntilMs > 0 && (int32_t)(millis() - fftOpenMeteoBlockedUntilMs) < 0);
+  if (!omBlocked) {
+    String url = String("http://api.open-meteo.com/v1/forecast?latitude=") + lat +
+                 "&longitude=" + lon +
+                 "&current=temperature_2m&hourly=precipitation_probability&forecast_hours=3&timezone=auto";
+    bool ok = false;
+    if (http.begin(url)) {
+      http.setTimeout(5000);
+      const char* hdrs[] = {"Retry-After"};
+      http.collectHeaders(hdrs, 1);
+      int code = http.GET();
+      if (code == HTTP_CODE_OK) {
+        JsonDocument doc;
+        if (!deserializeJson(doc, http.getString())) {
+          if (!doc["current"]["temperature_2m"].isNull()) {
+            outTemp = (int16_t)roundf(doc["current"]["temperature_2m"].as<float>());
+            JsonArray probs = doc["hourly"]["precipitation_probability"].as<JsonArray>();
+            int maxRain = 0;
+            for (size_t i = 0; i < probs.size() && i < 3; i++) {
+              int p = probs[i] | 0;
+              if (p > maxRain) maxRain = p;
+            }
+            outRain = (uint8_t)constrain(maxRain, 0, 100);
+            ok = true;
+          }
+        }
+      } else if (code == 429) {
+        unsigned long retrySec = 1800UL;
+        if (http.hasHeader("Retry-After")) {
+          unsigned long parsed = strtoul(http.header("Retry-After").c_str(), nullptr, 10);
+          if (parsed >= 900UL) retrySec = min(parsed, 21600UL);
+        }
+        fftOpenMeteoBlockedUntilMs = millis() + retrySec * 1000UL;
+        Serial.printf("⚠️ [FFT-WX] Open-Meteo 429 -> cooldown %lus, fallback MET Norway\n", retrySec);
+      }
+      http.end();
+    }
+    if (ok) return true;
+  }
+  return fetchMetNorwayPoint(metClient, metHttp, lat, lon, outTemp, outRain);
+}
+
+inline void fetchWeatherData(WiFiClientSecure& metClient, HTTPClient& metHttp) {
   if (WiFi.status() != WL_CONNECTED || isOtaUpdating) return;
   // Nếu Bedlight mới đồng bộ thời tiết trong 20 phút gần đây thì dùng luôn dữ liệu từ Bedlight
   if (bedlightWxValid && (millis() - bedlightWxLastMs < 1200000UL)) return;
 
   HTTPClient http;
-  String url = "http://api.open-meteo.com/v1/forecast?latitude=10.7492&longitude=106.6425&current=temperature_2m&hourly=precipitation_probability&forecast_hours=3&timezone=Asia%2FBangkok";
-
-  if (http.begin(url)) {
-    http.setTimeout(5000);
-    if (http.GET() == HTTP_CODE_OK) {
-      JsonDocument doc;
-      if (!deserializeJson(doc, http.getString())) {
-        if (!doc["current"]["temperature_2m"].isNull()) {
-          currentTemp = (int)roundf(doc["current"]["temperature_2m"].as<float>());
-        }
-        JsonArray probs = doc["hourly"]["precipitation_probability"].as<JsonArray>();
-        int maxRain = 0;
-        for (size_t i = 0; i < probs.size() && i < 3; i++) {
-          int p = probs[i] | 0;
-          if (p > maxRain) maxRain = p;
-        }
-        rainChance = constrain(maxRain, 0, 100);
-        Serial.printf("☀️ Fallback weather updated: %d°C | Rain: %d%%\n", currentTemp, rainChance);
-      }
-    }
-    http.end();
+  int16_t tC = 0;
+  uint8_t rP = 0;
+  if (fetchOpenMeteoPoint(http, metClient, metHttp, "10.7492", "106.6425", tC, rP)) {
+    currentTemp = (int)tC;
+    rainChance = (int)rP;
+    Serial.printf("☀️ Fallback weather updated: %d°C | Rain: %d%%\n", currentTemp, rainChance);
   }
 }
 
@@ -238,35 +324,6 @@ inline void sanitizeLedAsciiTag(const char* src, char* dst, size_t dstSz) {
   if (outPos == 0) strlcpy(dst, "LOC", dstSz);
 }
 
-inline bool fetchOpenMeteoPoint(HTTPClient& http, const char* lat, const char* lon, int16_t& outTemp, uint8_t& outRain) {
-  if (!lat || !lon || lat[0] == '\0' || lon[0] == '\0') return false;
-  String url = String("http://api.open-meteo.com/v1/forecast?latitude=") + lat +
-               "&longitude=" + lon +
-               "&current=temperature_2m&hourly=precipitation_probability&forecast_hours=3&timezone=auto";
-  bool ok = false;
-  if (http.begin(url)) {
-    http.setTimeout(5000);
-    if (http.GET() == HTTP_CODE_OK) {
-      JsonDocument doc;
-      if (!deserializeJson(doc, http.getString())) {
-        if (!doc["current"]["temperature_2m"].isNull()) {
-          outTemp = (int16_t)roundf(doc["current"]["temperature_2m"].as<float>());
-          JsonArray probs = doc["hourly"]["precipitation_probability"].as<JsonArray>();
-          int maxRain = 0;
-          for (size_t i = 0; i < probs.size() && i < 3; i++) {
-            int p = probs[i] | 0;
-            if (p > maxRain) maxRain = p;
-          }
-          outRain = (uint8_t)constrain(maxRain, 0, 100);
-          ok = true;
-        }
-      }
-    }
-    http.end();
-  }
-  return ok;
-}
-
 inline bool syncFavoriteLocationsFromFirebase(WiFiClientSecure& client, HTTPClient& http, bool forceFull = false) {
   if (WiFi.status() != WL_CONNECTED || isOtaUpdating) return false;
 
@@ -402,7 +459,7 @@ inline bool syncFavoriteLocationsFromFirebase(WiFiClientSecure& client, HTTPClie
   return true;
 }
 
-inline void fetchFavoriteLocationsWeather(bool onlyMissing = false) {
+inline void fetchFavoriteLocationsWeather(WiFiClientSecure& metClient, HTTPClient& metHttp, bool onlyMissing = false) {
   if (WiFi.status() != WL_CONNECTED || isOtaUpdating) return;
   FftFavLocation localLocs[FFT_MAX_FAV_LOCS] = {};
   int localCount = 0;
@@ -432,7 +489,7 @@ inline void fetchFavoriteLocationsWeather(bool onlyMissing = false) {
 
     int16_t tC = 0;
     uint8_t rP = 0;
-    if (fetchOpenMeteoPoint(http, localLocs[i].lat, localLocs[i].lon, tC, rP)) {
+    if (fetchOpenMeteoPoint(http, metClient, metHttp, localLocs[i].lat, localLocs[i].lon, tC, rP)) {
       if (fftWxMutex && xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
         for (int j = 0; j < fftFavLocCount && j < FFT_MAX_FAV_LOCS; j++) {
           if (strcmp(fftFavLocs[j].id, localLocs[i].id) == 0) {
@@ -461,6 +518,13 @@ inline void f1FetchTask(void * pvParameters) {
   fbHttp.setReuse(true);
   fbHttp.setTimeout(6000);
 
+  WiFiClientSecure metClient;
+  metClient.setInsecure();
+  metClient.setTimeout(7);
+  HTTPClient metHttp;
+  metHttp.setReuse(true);
+  metHttp.setTimeout(7000);
+
   unsigned long lastMainFetchMs = 0;
   unsigned long lastF1FetchMs = 0;
   unsigned long lastFavPollMs = 0;
@@ -472,9 +536,9 @@ inline void f1FetchTask(void * pvParameters) {
         lastMainFetchMs = now;
         lastFavPollMs = now;
         fftFavForceRefresh = false;
-        fetchWeatherData();
+        fetchWeatherData(metClient, metHttp);
         syncFavoriteLocationsFromFirebase(fbClient, fbHttp, true);
-        fetchFavoriteLocationsWeather(false);
+        fetchFavoriteLocationsWeather(metClient, metHttp, false);
         if (lastF1FetchMs == 0 || (now - lastF1FetchMs >= 1800000UL)) {
           lastF1FetchMs = now;
           fetchF1DataFromWeb();
@@ -484,7 +548,7 @@ inline void f1FetchTask(void * pvParameters) {
         fftFavForceRefresh = false;
         lastFavPollMs = now;
         if (syncFavoriteLocationsFromFirebase(fbClient, fbHttp, forced) || forced) {
-          fetchFavoriteLocationsWeather(!forced);
+          fetchFavoriteLocationsWeather(metClient, metHttp, !forced);
         }
       }
     }
