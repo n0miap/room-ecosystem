@@ -296,12 +296,15 @@ inline uint8_t resolveIrActionId(uint32_t irCode) {
   return ACT_ID_NONE;
 }
 
+int bedOtaLastPct = -1;
+
 void setupOTA() {
   if (otaInitialized) return;
   ArduinoOTA.setHostname(OTA_HOSTNAME);
 
   ArduinoOTA.onStart([]() {
     isOtaUpdating = true;
+    bedOtaLastPct = -1;
     stopGifPlayer();
     WiFi.setSleep(false);
     wakeScreen();
@@ -313,10 +316,10 @@ void setupOTA() {
   });
 
   ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
-    static int lastOtaPct = -1;
+    if (total == 0) return;
     int pct = (progress * 100) / total;
-    if (pct - lastOtaPct >= 5 || pct == 100) {
-      lastOtaPct = pct;
+    if (pct - bedOtaLastPct >= 5 || pct == 100) {
+      bedOtaLastPct = pct;
       esp_task_wdt_reset();
       lcd.fillRect(42, 122, map(pct, 0, 100, 0, 236), 20, TFT_GREEN);
     }
@@ -343,6 +346,8 @@ void setupOTA() {
 
 void networkBackgroundWorker(void* pvParameters) {
   unsigned long lastWeatherCheck = millis();
+  unsigned long lastWeatherAttemptMs = 0;
+  unsigned long lastNtpAttemptMs = 0;
   unsigned long lastWifiCheck = millis();
   bool wasWifiUp = (WiFi.status() == WL_CONNECTED);
 
@@ -355,29 +360,36 @@ void networkBackgroundWorker(void* pvParameters) {
       if (!wasWifiUp) {
         wasWifiUp = true;
       }
-      if (!ntpSynced) {
+      if (!ntpSynced && (lastNtpAttemptMs == 0 || (uint32_t)(now - lastNtpAttemptMs) >= 30000UL)) {
+        lastNtpAttemptMs = now;
         syncNTPTime();
       }
-      if (!getWeatherSnapshot().valid || weatherForceRefresh || (now - lastWeatherCheck >= WEATHER_INTERVAL_MS)) {
-        bool periodicOrInit = (!getWeatherSnapshot().valid || (now - lastWeatherCheck >= WEATHER_INTERVAL_MS));
+      bool periodicWx = (now - lastWeatherCheck >= WEATHER_INTERVAL_MS);
+      bool retryMissingWx = (!getWeatherSnapshot().valid && (lastWeatherAttemptMs == 0 || (uint32_t)(now - lastWeatherAttemptMs) >= 30000UL));
+      if (weatherForceRefresh || periodicWx || retryMissingWx) {
         weatherForceRefresh = false;
-        lastWeatherCheck = now;
+        lastWeatherAttemptMs = now;
         fetchWeather();
+        if (getWeatherSnapshot().valid || periodicWx) {
+          lastWeatherCheck = now;
+        }
         weatherRefreshingBadge = false;
         weatherTabDirtyRedraw = true;
-        if (periodicOrInit && favLocCount > 0 && favWeatherForceIdx == -1) {
+        int curFavCnt = getFavLocCountSafe();
+        if ((periodicWx || retryMissingWx) && curFavCnt > 0 && favWeatherForceIdx == -1) {
           favWeatherForceIdx = -2;
         }
       }
+      int curFavCnt = getFavLocCountSafe();
       int reqFav = favWeatherForceIdx;
-      if (reqFav >= 0 && reqFav < favLocCount) {
+      if (reqFav >= 0 && reqFav < curFavCnt) {
         favWeatherForceIdx = -1;
         fetchFavWeather(reqFav);
         weatherRefreshingBadge = false;
         weatherTabDirtyRedraw = true;
       } else if (reqFav == -2) {
         favWeatherForceIdx = -1;
-        for (int i = 0; i < favLocCount && i < MAX_FAV_LOCATIONS; i++) {
+        for (int i = 0; i < curFavCnt && i < MAX_FAV_LOCATIONS; i++) {
           if (isOtaUpdating || WiFi.status() != WL_CONNECTED) break;
           WeatherInfo fw = getFavWeatherSnapshot(i);
           if (!fw.valid || (now - fw.lastUpdate >= WEATHER_INTERVAL_MS)) {
@@ -521,6 +533,7 @@ void setup() {
     fetchWeather();
   } else {
     wifiConnected = false;
+    WiFi.disconnect(false);
     if (bedSavedWifiChannel >= 1 && bedSavedWifiChannel <= 13) {
       esp_wifi_set_channel(bedSavedWifiChannel, WIFI_SECOND_CHAN_NONE);
     }
@@ -574,13 +587,13 @@ void loop() {
   unsigned long now = millis();
 
   // Kiểm tra timeout kết nối ESP-NOW Node FFT (chống underflow & nới ngưỡng 8s / 12s)
-  if (fftNodeOnline && lastFftTelemetryMs > 0 && now >= lastFftTelemetryMs &&
-      (now - lastFftTelemetryMs > ESPNOW_TELEM_TIMEOUT_MS)) {
+  if (fftNodeOnline && lastFftTelemetryMs > 0 &&
+      (int32_t)(now - lastFftTelemetryMs) > (int32_t)ESPNOW_TELEM_TIMEOUT_MS) {
     fftNodeOnline = false;
     appendHealthEvent("FFT", "WARN", "Mat tin hieu ESP-NOW (>8s)");
   }
-  if (fftHealthOnline && lastFftHealthMs > 0 && now >= lastFftHealthMs &&
-      (now - lastFftHealthMs > ESPNOW_HEALTH_TIMEOUT_MS)) {
+  if (fftHealthOnline && lastFftHealthMs > 0 &&
+      (int32_t)(now - lastFftHealthMs) > (int32_t)ESPNOW_HEALTH_TIMEOUT_MS) {
     fftHealthOnline = false;
     healthTabDataDirty = true;
   }
@@ -727,7 +740,7 @@ void loop() {
       }
     }
 
-    if (!swipeHandledThisGesture && (now >= swipeCooldownUntilMs)) {
+    if (!swipeHandledThisGesture && ((int32_t)(now - swipeCooldownUntilMs) >= 0)) {
       int param = 0;
       TouchAction act = checkTouchAction(touchX, touchY, &param);
 
@@ -1114,7 +1127,7 @@ void loop() {
     }
   } else {
     if (touchTracking && (now - lastTouchSeenMs > TOUCH_RELEASE_DEBOUNCE_MS)) {
-      if (pendingWeatherTap && !touchActionConsumed && !swipeHandledThisGesture && currentTab == 0 && now >= swipeCooldownUntilMs) {
+      if (pendingWeatherTap && !touchActionConsumed && !swipeHandledThisGesture && currentTab == 0 && (int32_t)(now - swipeCooldownUntilMs) >= 0) {
         if (abs((int)lastTouchX - (int)swipeStartX) < 25 && abs((int)lastTouchY - (int)swipeStartY) < 25) {
           currentTab = 5;
           weatherTabDirtyRedraw = true;
@@ -1299,10 +1312,17 @@ void loop() {
       drawFftControlTab(fftAutoEnabled);
     }
   } else if (currentTab == 4) {
-    // Tab 4: Cài đặt phím Remote IR (vẽ khi dirty hoặc đang hiện banner lưu / học phím)
-    if (editorTabDirtyRedraw || 
-        (editorSaveBannerUntilMs > 0 && now < editorSaveBannerUntilMs + 100) ||
-        (lastLearnFeedbackMs > 0 && now < lastLearnFeedbackMs + 2200)) {
+    // Tab 4: Cài đặt phím Remote IR (vẽ lại 1 lần khi banner lưu / học phím hết hạn)
+    static bool prevEditorTimedActive = false;
+    bool saveBannerOn = (editorSaveBannerUntilMs > 0 && (int32_t)(now - editorSaveBannerUntilMs) < 0);
+    bool learnBannerOn = (lastLearnFeedbackMs > 0 && (uint32_t)(now - lastLearnFeedbackMs) < 2200);
+    bool timedActive = saveBannerOn || learnBannerOn;
+    if (prevEditorTimedActive && !timedActive) {
+      if (!saveBannerOn) editorSaveBannerUntilMs = 0;
+      editorTabDirtyRedraw = true;
+    }
+    prevEditorTimedActive = timedActive;
+    if (editorTabDirtyRedraw) {
       lastUIDrawTime = now;
       drawRemoteSetupTab();
     }
@@ -1337,7 +1357,8 @@ void loop() {
         weatherSnap,
         getActiveModeName(currentMinOfDay), (manualOverride || manualFanOverride),
         autoModeEnabled,
-        settings
+        settings,
+        fftAutoEnabled
       );
     } else if (currentTab == 1) {
       drawSettingsTab(settings, radarLiveDistCm, radarOccupied, fftAutoEnabled);

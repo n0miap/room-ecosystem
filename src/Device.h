@@ -562,27 +562,40 @@ inline bool fetchWeatherForCoords(const String& latCopy, const String& lonCopy, 
   return ok;
 }
 
+inline int getFavLocCountSafe() {
+  int cnt = 0;
+  if (!netCfgMutex) {
+    cnt = constrain(favLocCount, 0, MAX_FAV_LOCATIONS);
+  } else if (xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+    cnt = constrain(favLocCount, 0, MAX_FAV_LOCATIONS);
+    xSemaphoreGive(netCfgMutex);
+  }
+  return cnt;
+}
+
 inline void fetchWeather() {
   if (WiFi.status() != WL_CONNECTED) return;
 
   String latCopy = WEATHER_LAT;
   String lonCopy = WEATHER_LON;
-  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+  if (!netCfgMutex) {
+    latCopy = netCfg.weatherLat;
+    lonCopy = netCfg.weatherLon;
+  } else if (xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
     latCopy = netCfg.weatherLat;
     lonCopy = netCfg.weatherLon;
     xSemaphoreGive(netCfgMutex);
   } else {
-    latCopy = netCfg.weatherLat;
-    lonCopy = netCfg.weatherLon;
+    return;
   }
 
   WeatherInfo tempW;
   if (fetchWeatherForCoords(latCopy, lonCopy, tempW)) {
-    if (weatherMutex != nullptr && xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    if (!weatherMutex) {
+      weather = tempW;
+    } else if (xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
       weather = tempW;
       xSemaphoreGive(weatherMutex);
-    } else {
-      weather = tempW;
     }
   }
 }
@@ -591,38 +604,56 @@ inline bool fetchFavWeather(int idx) {
   if (idx < 0 || idx >= MAX_FAV_LOCATIONS || WiFi.status() != WL_CONNECTED) return false;
   String latCopy = "";
   String lonCopy = "";
-  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+  if (!netCfgMutex) {
+    if (idx < favLocCount) {
+      latCopy = favLocs[idx].lat;
+      lonCopy = favLocs[idx].lon;
+    }
+  } else if (xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
     if (idx < favLocCount) {
       latCopy = favLocs[idx].lat;
       lonCopy = favLocs[idx].lon;
     }
     xSemaphoreGive(netCfgMutex);
-  } else if (idx < favLocCount) {
-    latCopy = favLocs[idx].lat;
-    lonCopy = favLocs[idx].lon;
+  } else {
+    return false;
   }
   if (latCopy.length() == 0 || lonCopy.length() == 0) return false;
 
   WeatherInfo tempW;
   if (fetchWeatherForCoords(latCopy, lonCopy, tempW)) {
-    if (weatherMutex != nullptr && xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-      favWeather[idx] = tempW;
-      xSemaphoreGive(weatherMutex);
-    } else {
-      favWeather[idx] = tempW;
+    int targetIdx = -1;
+    if (!netCfgMutex) {
+      for (int j = 0; j < favLocCount && j < MAX_FAV_LOCATIONS; j++) {
+        if (favLocs[j].lat == latCopy && favLocs[j].lon == lonCopy) { targetIdx = j; break; }
+      }
+    } else if (xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      for (int j = 0; j < favLocCount && j < MAX_FAV_LOCATIONS; j++) {
+        if (favLocs[j].lat == latCopy && favLocs[j].lon == lonCopy) { targetIdx = j; break; }
+      }
+      xSemaphoreGive(netCfgMutex);
     }
-    return true;
+    if (targetIdx < 0) return false;
+
+    if (!weatherMutex) {
+      favWeather[targetIdx] = tempW;
+      return true;
+    } else if (xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      favWeather[targetIdx] = tempW;
+      xSemaphoreGive(weatherMutex);
+      return true;
+    }
   }
   return false;
 }
 
 inline WeatherInfo getWeatherSnapshot() {
   WeatherInfo snap;
-  if (weatherMutex != nullptr && xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+  if (!weatherMutex) {
+    snap = weather;
+  } else if (xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
     snap = weather;
     xSemaphoreGive(weatherMutex);
-  } else {
-    snap = weather;
   }
   return snap;
 }
@@ -630,11 +661,11 @@ inline WeatherInfo getWeatherSnapshot() {
 inline WeatherInfo getFavWeatherSnapshot(int idx) {
   WeatherInfo snap;
   if (idx < 0 || idx >= MAX_FAV_LOCATIONS) return snap;
-  if (weatherMutex != nullptr && xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+  if (!weatherMutex) {
+    snap = favWeather[idx];
+  } else if (xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
     snap = favWeather[idx];
     xSemaphoreGive(weatherMutex);
-  } else {
-    snap = favWeather[idx];
   }
   return snap;
 }
@@ -645,17 +676,23 @@ inline WeatherInfo getActiveWeatherTabSnapshot(String& outName, bool& outIsHome,
   String favName = "";
   int reqIdx = weatherViewIndex;
 
-  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+  if (!netCfgMutex) {
+    cnt = constrain(favLocCount, 0, MAX_FAV_LOCATIONS);
+    homeName = netCfg.weatherName;
+    if (reqIdx < 0 || reqIdx > cnt) reqIdx = 0;
+    if (reqIdx > 0) favName = favLocs[reqIdx - 1].name;
+  } else if (xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
     cnt = constrain(favLocCount, 0, MAX_FAV_LOCATIONS);
     homeName = netCfg.weatherName;
     if (reqIdx < 0 || reqIdx > cnt) reqIdx = 0;
     if (reqIdx > 0) favName = favLocs[reqIdx - 1].name;
     xSemaphoreGive(netCfgMutex);
   } else {
-    cnt = constrain(favLocCount, 0, MAX_FAV_LOCATIONS);
-    homeName = netCfg.weatherName;
-    if (reqIdx < 0 || reqIdx > cnt) reqIdx = 0;
-    if (reqIdx > 0) favName = favLocs[reqIdx - 1].name;
+    outTotal = 1;
+    outIdx = 0;
+    outIsHome = true;
+    outName = homeName;
+    return WeatherInfo();
   }
 
   weatherViewIndex = reqIdx;
@@ -668,7 +705,17 @@ inline WeatherInfo getActiveWeatherTabSnapshot(String& outName, bool& outIsHome,
 
 inline String buildFavoritesJson() {
   JsonDocument doc;
-  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+  if (!netCfgMutex) {
+    doc["updatedAt"] = favLocUpdatedAt;
+    JsonArray arr = doc["items"].to<JsonArray>();
+    for (int i = 0; i < favLocCount && i < MAX_FAV_LOCATIONS; i++) {
+      JsonObject o = arr.add<JsonObject>();
+      o["id"] = favLocs[i].id;
+      o["name"] = favLocs[i].name;
+      o["lat"] = favLocs[i].lat;
+      o["lon"] = favLocs[i].lon;
+    }
+  } else if (xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
     doc["updatedAt"] = favLocUpdatedAt;
     JsonArray arr = doc["items"].to<JsonArray>();
     for (int i = 0; i < favLocCount && i < MAX_FAV_LOCATIONS; i++) {
@@ -680,15 +727,7 @@ inline String buildFavoritesJson() {
     }
     xSemaphoreGive(netCfgMutex);
   } else {
-    doc["updatedAt"] = favLocUpdatedAt;
-    JsonArray arr = doc["items"].to<JsonArray>();
-    for (int i = 0; i < favLocCount && i < MAX_FAV_LOCATIONS; i++) {
-      JsonObject o = arr.add<JsonObject>();
-      o["id"] = favLocs[i].id;
-      o["name"] = favLocs[i].name;
-      o["lat"] = favLocs[i].lat;
-      o["lon"] = favLocs[i].lon;
-    }
+    return "";
   }
   String out;
   serializeJson(doc, out);
@@ -718,41 +757,50 @@ inline bool applyFavoritesJson(const String& jsonStr, bool persist, bool markFbD
   if (deserializeJson(doc, jsonStr)) return false;
 
   JsonArray arr;
+  bool hasArr = false;
   uint32_t incomingUpd = 0;
   if (doc.is<JsonArray>()) {
     arr = doc.as<JsonArray>();
-  } else if (doc["items"].is<JsonArray>()) {
+    hasArr = true;
+  } else if (doc.is<JsonObject>() && doc["items"].is<JsonArray>()) {
     arr = doc["items"].as<JsonArray>();
     incomingUpd = doc["updatedAt"] | 0;
+    hasArr = true;
+  } else if (doc.is<JsonObject>() && !doc["updatedAt"].isNull()) {
+    // Firebase RTDB strips empty arrays (items: []), leaving only {"updatedAt": ...}
+    incomingUpd = doc["updatedAt"] | 0;
+    hasArr = false;
   } else {
     return false;
   }
 
-  if (!allowOlder && incomingUpd > 0 && favLocUpdatedAt > 0 && incomingUpd < favLocUpdatedAt) {
+  if (!allowOlder && incomingUpd > 0 && favLocUpdatedAt > 0 && incomingUpd <= favLocUpdatedAt) {
     return false;
   }
 
   FavLocationItem nextItems[MAX_FAV_LOCATIONS];
   int nextCnt = 0;
-  for (JsonObject o : arr) {
-    if (nextCnt >= MAX_FAV_LOCATIONS) break;
-    String lat = o["lat"] | "";
-    String lon = o["lon"] | "";
-    lat.trim();
-    lon.trim();
-    if (!parseValidLatLon(lat, lon)) continue;
+  if (hasArr) {
+    for (JsonObject o : arr) {
+      if (nextCnt >= MAX_FAV_LOCATIONS) break;
+      String lat = o["lat"] | "";
+      String lon = o["lon"] | "";
+      lat.trim();
+      lon.trim();
+      if (!parseValidLatLon(lat, lon)) continue;
 
-    String name = sanitizeWeatherLocName(String(o["name"] | ""));
-    if (name.length() == 0) name = String("Vị trí ") + String(nextCnt + 1);
+      String name = sanitizeWeatherLocName(String(o["name"] | ""));
+      if (name.length() == 0) name = String("Vị trí ") + String(nextCnt + 1);
 
-    String id = sanitizeFavId(String(o["id"] | ""));
-    if (id.length() == 0) id = String("fav_") + String(nextCnt + 1);
+      String id = sanitizeFavId(String(o["id"] | ""));
+      if (id.length() == 0) id = String("fav_") + String(nextCnt + 1);
 
-    nextItems[nextCnt].id = id;
-    nextItems[nextCnt].name = name;
-    nextItems[nextCnt].lat = lat;
-    nextItems[nextCnt].lon = lon;
-    nextCnt++;
+      nextItems[nextCnt].id = id;
+      nextItems[nextCnt].name = name;
+      nextItems[nextCnt].lat = lat;
+      nextItems[nextCnt].lon = lon;
+      nextCnt++;
+    }
   }
 
   uint32_t finalUpd = incomingUpd;
@@ -763,8 +811,19 @@ inline bool applyFavoritesJson(const String& jsonStr, bool persist, bool markFbD
 
   FavLocationItem oldItems[MAX_FAV_LOCATIONS];
   int oldCnt = 0;
-  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+  uint32_t oldUpd = 0;
+  if (!netCfgMutex) {
     oldCnt = constrain(favLocCount, 0, MAX_FAV_LOCATIONS);
+    oldUpd = favLocUpdatedAt;
+    for (int i = 0; i < oldCnt; i++) oldItems[i] = favLocs[i];
+    for (int i = 0; i < MAX_FAV_LOCATIONS; i++) {
+      favLocs[i] = (i < nextCnt) ? nextItems[i] : FavLocationItem();
+    }
+    favLocCount = nextCnt;
+    favLocUpdatedAt = finalUpd;
+  } else if (xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+    oldCnt = constrain(favLocCount, 0, MAX_FAV_LOCATIONS);
+    oldUpd = favLocUpdatedAt;
     for (int i = 0; i < oldCnt; i++) oldItems[i] = favLocs[i];
     for (int i = 0; i < MAX_FAV_LOCATIONS; i++) {
       favLocs[i] = (i < nextCnt) ? nextItems[i] : FavLocationItem();
@@ -773,39 +832,65 @@ inline bool applyFavoritesJson(const String& jsonStr, bool persist, bool markFbD
     favLocUpdatedAt = finalUpd;
     xSemaphoreGive(netCfgMutex);
   } else {
-    oldCnt = constrain(favLocCount, 0, MAX_FAV_LOCATIONS);
-    for (int i = 0; i < oldCnt; i++) oldItems[i] = favLocs[i];
-    for (int i = 0; i < MAX_FAV_LOCATIONS; i++) {
-      favLocs[i] = (i < nextCnt) ? nextItems[i] : FavLocationItem();
-    }
-    favLocCount = nextCnt;
-    favLocUpdatedAt = finalUpd;
+    return false;
   }
 
-  if (weatherMutex != nullptr && xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-    WeatherInfo oldWx[MAX_FAV_LOCATIONS];
-    for (int i = 0; i < oldCnt; i++) oldWx[i] = favWeather[i];
-    for (int i = 0; i < MAX_FAV_LOCATIONS; i++) favWeather[i] = WeatherInfo();
+  bool sameItems = (nextCnt == oldCnt);
+  if (sameItems) {
     for (int i = 0; i < nextCnt; i++) {
-      for (int j = 0; j < oldCnt; j++) {
-        if (oldWx[j].valid && oldItems[j].lat == nextItems[i].lat && oldItems[j].lon == nextItems[i].lon) {
-          favWeather[i] = oldWx[j];
-          break;
-        }
+      if (oldItems[i].id != nextItems[i].id || oldItems[i].name != nextItems[i].name ||
+          oldItems[i].lat != nextItems[i].lat || oldItems[i].lon != nextItems[i].lon) {
+        sameItems = false;
+        break;
       }
     }
-    xSemaphoreGive(weatherMutex);
   }
 
-  if (weatherViewIndex > nextCnt) weatherViewIndex = 0;
+  if (sameItems && finalUpd <= oldUpd) {
+    return true;
+  }
+
+  if (!sameItems) {
+    if (!weatherMutex) {
+      WeatherInfo oldWx[MAX_FAV_LOCATIONS];
+      for (int i = 0; i < oldCnt; i++) oldWx[i] = favWeather[i];
+      for (int i = 0; i < MAX_FAV_LOCATIONS; i++) favWeather[i] = WeatherInfo();
+      for (int i = 0; i < nextCnt; i++) {
+        for (int j = 0; j < oldCnt; j++) {
+          if (oldWx[j].valid && oldItems[j].lat == nextItems[i].lat && oldItems[j].lon == nextItems[i].lon) {
+            favWeather[i] = oldWx[j];
+            break;
+          }
+        }
+      }
+    } else if (xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+      WeatherInfo oldWx[MAX_FAV_LOCATIONS];
+      for (int i = 0; i < oldCnt; i++) oldWx[i] = favWeather[i];
+      for (int i = 0; i < MAX_FAV_LOCATIONS; i++) favWeather[i] = WeatherInfo();
+      for (int i = 0; i < nextCnt; i++) {
+        for (int j = 0; j < oldCnt; j++) {
+          if (oldWx[j].valid && oldItems[j].lat == nextItems[i].lat && oldItems[j].lon == nextItems[i].lon) {
+            favWeather[i] = oldWx[j];
+            break;
+          }
+        }
+      }
+      xSemaphoreGive(weatherMutex);
+    }
+    if (weatherViewIndex > nextCnt) weatherViewIndex = 0;
+  }
+
   if (persist) {
-    saveFavoritesToNVSAndSD(buildFavoritesJson(), finalUpd);
+    String fj = buildFavoritesJson();
+    if (fj.length() > 2) saveFavoritesToNVSAndSD(fj, finalUpd);
   }
   if (markFbDirty) {
     firebaseFavoritesDirtyFlag = true;
   }
-  favWeatherForceIdx = -2;
-  weatherTabDirtyRedraw = true;
+  if (!sameItems) {
+    favWeatherForceIdx = -2;
+    weatherTabDirtyRedraw = true;
+  }
   webStatusDirty = true;
   return true;
 }
@@ -1213,8 +1298,9 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param) {
 }
 
 inline void setAutoModeEnabled(bool enabled) {
+  bool changed = (autoModeEnabled != enabled);
   autoModeEnabled = enabled;
-  saveAutoModeToNVS();
+  if (changed) saveAutoModeToNVS();
 
   if (enabled) {
     manualOverride = false;
@@ -1247,8 +1333,9 @@ inline void toggleAutoMode() {
 }
 
 inline void setFftAutoEnabled(bool enabled) {
+  bool changed = (fftAutoEnabled != enabled);
   fftAutoEnabled = enabled;
-  saveAutoModeToNVS();
+  if (changed) saveAutoModeToNVS();
 
   if (enabled) {
     fftManualOverride = false;

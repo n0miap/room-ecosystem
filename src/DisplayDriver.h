@@ -372,6 +372,8 @@ struct DashboardCache {
   uint8_t cachedSlots[5] = {0, 0, 0, 0, 0};
   bool isManual = false;
   bool autoModeEnabled = true;
+  bool fftAutoEnabled = true;
+  bool isNightMode = false;
   const char* modeName = nullptr;
   bool weatherValid = false;
   unsigned long weatherLastUpdate = 0;
@@ -420,6 +422,7 @@ inline ActionDesc getActionDesc(uint8_t id) {
   switch (id) {
     case ACT_ID_LAMP_TOGGLE:    return {"ĐÈN", "BẬT/TẮT", "ĐÈN", 0x2465};
     case ACT_ID_FAN_TOGGLE:     return {"QUẠT", "BẬT/TẮT", "QUẠT", 0x1376};
+    case ACT_ID_FAN_ON:         return {"QUẠT", "BẬT", "QUẠT ON", 0x1376};
     case ACT_ID_NIGHT_MODE:     return {"CHẾ ĐỘ", "NGỦ ĐÊM", "NGỦ", 0x71B5};
     case ACT_ID_LAMP_MINUS:     return {"-", "SÁNG", "SÁNG -", 0x29C8};
     case ACT_ID_LAMP_PLUS:      return {"+", "SÁNG", "SÁNG +", 0x29C8};
@@ -430,6 +433,7 @@ inline ActionDesc getActionDesc(uint8_t id) {
 
     case ACT_ID_FFT_POWER:      return {"FFT", "BẬT/TẮT", "FFT ON", 0x05B5};
     case ACT_ID_FFT_AUTO:       return {"TỰ ĐỘNG", "FFT", "TĐ FFT", 0x24C8};
+    case ACT_ID_FFT_NIGHT:      return {"FFT", "NGỦ/MAX", "FFT NGỦ", 0x71B5};
     case ACT_ID_FFT_BR_UP:      return {"FFT +", "SÁNG", "FFT +", 0x4A6B};
     case ACT_ID_FFT_BR_DOWN:    return {"FFT -", "SÁNG", "FFT -", 0x4A6B};
     case ACT_ID_FFT_SPD_UP:     return {"FFT +", "TỐC ĐỘ", "SPD +", 0x62AA};
@@ -503,7 +507,7 @@ inline void drawRstButton(uint8_t holdPct = 0) {
 }
 
 // Vẽ 1 trong 5 ô nút bấm nhanh ở hàng đáy của Dashboard
-inline void drawDashboardSlot(int slot, uint8_t actId, bool isLampOn, bool isFanOn, bool isFftOn, bool autoEnabled = true) {
+inline void drawDashboardSlot(int slot, uint8_t actId, bool isLampOn, bool isFanOn, bool isFftOn, bool autoEnabled = true, bool fftAutoEn = true, bool isNightLamp = false) {
   int bx = 0, bw = 0;
   int by = 174, bh = 58;
   if (slot == 0)      { bx = 6;   bw = 70; }
@@ -533,6 +537,14 @@ inline void drawDashboardSlot(int slot, uint8_t actId, bool isLampOn, bool isFan
     bgCol = autoEnabled ? lcd.color565(22, 120, 52) : lcd.color565(135, 38, 38);
     line1 = "TỰ ĐỘNG";
     line2 = autoEnabled ? "ĐÈN: BẬT" : "ĐÈN: TẮT";
+  } else if (actId == ACT_ID_FFT_AUTO) {
+    bgCol = fftAutoEn ? lcd.color565(22, 120, 52) : lcd.color565(135, 38, 38);
+    line1 = "TỰ ĐỘNG";
+    line2 = fftAutoEn ? "FFT: BẬT" : "FFT: TẮT";
+  } else if (actId == ACT_ID_NIGHT_MODE) {
+    bgCol = isNightLamp ? lcd.color565(45, 55, 130) : (isLampOn ? lcd.color565(180, 110, 20) : desc.color);
+    line1 = isNightLamp ? "NGỦ ĐÊM" : "ĐÈN MAX";
+    line2 = isNightLamp ? "ĐANG BẬT" : (isLampOn ? "ĐANG SÁNG" : "NGỦ/MAX");
   }
 
   lcd.fillRoundRect(bx, by, bw, bh, 6, bgCol);
@@ -562,7 +574,7 @@ inline void drawDashboard(
     bool fanOn,
     const WeatherInfo& w,
     const char* modeName, bool isManual, bool autoEnabled,
-    const SystemSettings& cfg) 
+    const SystemSettings& cfg, bool fftAutoEn = true) 
 {
   const uint16_t topBg  = lcd.color565(12, 16, 24);
   const uint16_t cardBg = lcd.color565(18, 22, 28);
@@ -857,13 +869,19 @@ inline void drawDashboard(
   }
 
   bool isFftOn = lastFftTelemetry.isMatrixOn;
-  if (firstDraw || isLampOn != uiCache.isLampOn || fanOn != uiCache.fanOn || isFftOn != uiCache.isFftOn || autoEnabled != uiCache.autoModeEnabled || slotsChanged) {
+  bool curFftAuto = fftAutoEn;
+  bool curNightLamp = isLampOn && (targetBr <= cfg.nightModeBr + 5);
+  if (firstDraw || isLampOn != uiCache.isLampOn || fanOn != uiCache.fanOn || isFftOn != uiCache.isFftOn ||
+      autoEnabled != uiCache.autoModeEnabled || curFftAuto != uiCache.fftAutoEnabled ||
+      curNightLamp != uiCache.isNightMode || slotsChanged) {
     for (int s = 0; s < 5; s++) {
-      drawDashboardSlot(s, dashboardSlots[s], isLampOn, fanOn, isFftOn, autoEnabled);
+      drawDashboardSlot(s, dashboardSlots[s], isLampOn, fanOn, isFftOn, autoEnabled, curFftAuto, curNightLamp);
     }
     uiCache.isLampOn = isLampOn;
     uiCache.fanOn = fanOn;
     uiCache.isFftOn = isFftOn;
+    uiCache.fftAutoEnabled = curFftAuto;
+    uiCache.isNightMode = curNightLamp;
   }
 
   uiCache.initialized = true;
@@ -983,7 +1001,7 @@ inline void drawSettingsTab(const SystemSettings& cfg, uint16_t liveRadarDistCm,
     settingsCache.initialized = false;
   }
 
-  bool bannerActive = (millis() < saveBannerUntilMs);
+  bool bannerActive = (saveBannerUntilMs > 0 && (int32_t)(millis() - saveBannerUntilMs) < 0);
   uint16_t roundedDist = (liveRadarDistCm / 5) * 5;
   uint16_t badgeKey = (settingsSubTab == 1)
                       ? (uint16_t)(10000 + (fftNodeOnline ? 100 : 0) + (lastFftTelemetry.isMatrixOn ? 1 : 0))
@@ -1028,8 +1046,8 @@ inline void drawFftControlTab(bool fftAutoEn) {
   const uint16_t border = lcd.color565(60, 70, 85);
 
   unsigned long nowMs = millis();
-  bool online = fftNodeOnline && lastFftTelemetryMs > 0 && nowMs >= lastFftTelemetryMs &&
-                (nowMs - lastFftTelemetryMs < ESPNOW_TELEM_TIMEOUT_MS);
+  bool online = fftNodeOnline && lastFftTelemetryMs > 0 &&
+                (int32_t)(nowMs - lastFftTelemetryMs) < (int32_t)ESPNOW_TELEM_TIMEOUT_MS;
   bool fullRedraw = fftTabDirtyRedraw || !fftCache.initialized;
 
   char l1[40], l2[40];
@@ -1334,13 +1352,10 @@ inline void drawRemoteSetupTab() {
     lcd.fillRect(0, 32, 320, 18, cardBg);
     lcd.drawFastHLine(0, 50, 320, lcd.color565(40, 50, 65));
     useVnFont();
-    if (editorSaveBannerUntilMs > 0 && now < editorSaveBannerUntilMs) {
+    if (editorSaveBannerUntilMs > 0 && (int32_t)(now - editorSaveBannerUntilMs) < 0) {
       lcd.setTextColor(TFT_GREEN, cardBg);
       lcd.drawCenterString(">>> ĐÃ LƯU 30 PHÍM REMOTE VÀO FLASH! <<<", 160, 34);
-    } else if (irHasUnsavedChanges) {
-      lcd.setTextColor(TFT_YELLOW, cardBg);
-      lcd.drawCenterString("* CÓ THAY ĐỔI CHƯA LƯU! Nhớ bấm [LƯU]", 160, 34);
-    } else if (lastLearnFeedbackMs > 0 && (now - lastLearnFeedbackMs < 2200) && lastLearnedKeyIndex >= 0) {
+    } else if (lastLearnFeedbackMs > 0 && (uint32_t)(now - lastLearnFeedbackMs) < 2200 && lastLearnedKeyIndex >= 0) {
       char fMsg[96];
       if (lastLearnedCode == 0) {
         lcd.setTextColor(TFT_ORANGE, cardBg);
@@ -1350,6 +1365,9 @@ inline void drawRemoteSetupTab() {
         snprintf(fMsg, sizeof(fMsg), "ĐÃ HỌC [%s]: 0x%08X (Bấm [LƯU])", irKeys[lastLearnedKeyIndex].label, (unsigned int)lastLearnedCode);
       }
       lcd.drawCenterString(fMsg, 160, 34);
+    } else if (irHasUnsavedChanges) {
+      lcd.setTextColor(TFT_YELLOW, cardBg);
+      lcd.drawCenterString("* CÓ THAY ĐỔI CHƯA LƯU! Nhớ bấm [LƯU]", 160, 34);
     } else {
       lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
       if (irSubTab == 0) {
@@ -1842,8 +1860,8 @@ inline void drawHealthMonitorTab() {
 
   // --- CARD PHẢI: FFT MATRIX ---
   unsigned long nowMs = millis();
-  bool fftOn = fftHealthOnline && lastFftHealthMs > 0 && nowMs >= lastFftHealthMs &&
-               (nowMs - lastFftHealthMs < ESPNOW_HEALTH_TIMEOUT_MS);
+  bool fftOn = fftHealthOnline && lastFftHealthMs > 0 &&
+               (int32_t)(nowMs - lastFftHealthMs) < (int32_t)ESPNOW_HEALTH_TIMEOUT_MS;
   drawRowFast(168, 38, 144, fftOn ? "2. FFT 32x16 [ONLINE]" : "2. FFT 32x16 [CHỜ]",
               fftOn ? TFT_GREEN : TFT_ORANGE, prevFftTitle, sizeof(prevFftTitle), prevFftTitleCol);
 

@@ -121,7 +121,7 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
       </div>
       <div class="rbar"><div class="rfill" id="rFill" style="width:0%"></div><div class="rmark" id="rMark" title="Ngưỡng tối đa"></div></div>
       <div class="note" id="rDistTxt">Khoảng cách: -- cm</div>
-      <div class="row"><span class="note">Độ sáng đèn: <b id="lampPct">0%</b></span><input id="lampSlider" type="range" min="0" max="255" value="0" oninput="onSlide('lamp',this.value)" onchange="ctrl({lamp:this.value})"></div>
+      <div class="row"><span class="note">Độ sáng đèn: <b id="lampPct">0%</b></span><input id="lampSlider" type="range" min="0" max="255" value="0" oninput="onSlide('lamp',this.value)" onchange="ctrl({lamp:Number(this.value)})"></div>
       <div class="row">
         <button id="autoModeBtn" class="b-on" onclick="ctrl({action:26})">Tự động Đèn: ĐANG BẬT</button>
         <button class="b-acc" onclick="ctrl({action:1})">Bật/Tắt Đèn</button>
@@ -138,8 +138,8 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
         <div>Chủ đề: <b id="fftTheme">--</b></div>
       </div>
       <div class="row" style="font-size:13px;color:#fde047">Đang phát: <b id="fftTrack">--</b></div>
-      <div class="row"><span class="note">Độ sáng LED: <b id="fftBrLbl">180</b></span><input id="fftBr" type="range" min="10" max="255" value="180" oninput="onSlide('fft_br',this.value)" onchange="ctrl({fft_br:this.value})"></div>
-      <div class="row"><span class="note">Tốc độ hiệu ứng: <b id="fftSpdLbl">100%</b></span><input id="fftSpd" type="range" min="10" max="200" value="100" oninput="onSlide('fft_spd',this.value)" onchange="ctrl({fft_spd:this.value})"></div>
+      <div class="row"><span class="note">Độ sáng LED: <b id="fftBrLbl">180</b></span><input id="fftBr" type="range" min="10" max="255" value="180" oninput="onSlide('fft_br',this.value)" onchange="ctrl({fft_br:Number(this.value)})"></div>
+      <div class="row"><span class="note">Tốc độ hiệu ứng: <b id="fftSpdLbl">100%</b></span><input id="fftSpd" type="range" min="10" max="200" value="100" oninput="onSlide('fft_spd',this.value)" onchange="ctrl({fft_spd:Number(this.value)})"></div>
       <div class="row">
         <button class="b-acc" onclick="ctrl({fft_power:'toggle'})">Bật/Tắt FFT</button>
         <button id="fftAutoBtn" class="b-on" onclick="ctrl({action:11})">Tự động FFT: ĐANG BẬT</button>
@@ -289,7 +289,7 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
         <div>Sáng Ban ngày (0..255, 0=Tắt) <b id="cFftDayPct" style="color:var(--acc)">--</b><br><input id="cFftDayBr" type="number" min="0" max="255" step="1" style="width:100%" oninput="$('cFftDayPct').textContent=this.value==0?'Tắt':Math.round(this.value*100/255)+'%'"></div>
         <div>Sáng Chiều tối (0..255, 0=Tắt) <b id="cFftEvePct" style="color:var(--acc)">--</b><br><input id="cFftEveBr" type="number" min="0" max="255" step="1" style="width:100%" oninput="$('cFftEvePct').textContent=this.value==0?'Tắt':Math.round(this.value*100/255)+'%'"></div>
         <div>Sáng Ban đêm (0..255, cap 18) <b id="cFftNightPct" style="color:var(--acc)">--</b><br><input id="cFftNightBr" type="number" min="0" max="255" step="1" style="width:100%" oninput="$('cFftNightPct').textContent=this.value==0?'Tắt':Math.round(this.value*100/255)+'%'"></div>
-        <div>Tốc độ hiệu ứng (%) <b id="cFftSpdPct" style="color:var(--acc)">--</b><br><input id="cFftSpdIn" type="number" min="10" max="200" step="5" style="width:100%" onchange="ctrl({fft_spd:this.value})"></div>
+        <div>Tốc độ hiệu ứng (%) <b id="cFftSpdPct" style="color:var(--acc)">--</b><br><input id="cFftSpdIn" type="number" min="10" max="200" step="5" style="width:100%" onchange="ctrl({fft_spd:Number(this.value)})"></div>
       </div>
       <div class="row">
         <button class="b-on" onclick="saveFftSettings(false)">Lưu cài đặt FFT</button>
@@ -384,7 +384,7 @@ const ACTIONS = [
 ];
 let cachedRows = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0;
 let homeLoc = { lat: '10.7492', lon: '106.6425', name: 'P. Bình Tiên, Q.6' };
-let homeLocHoldUntil = 0, phoneWxTimer = null, phoneWxBusy = false, phoneLast = null, favLocs = [];
+let homeLocHoldUntil = 0, phoneWxTimer = null, phoneWxBusy = false, phoneLast = null, favLocs = [], favUpdatedAt = 0;
 
 function escH(s){ return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function showTab(idx, btn){
@@ -504,7 +504,7 @@ function applyStatus(d){
   $('sdStat').textContent = d.sd ? 'Đã kết nối' : 'Đã ngắt / Không có';
   $('sdCap').textContent = d.sd ? `${d.sdUsedMb} / ${d.sdTotalMb} MB` : '--';
   $('sdBtn').textContent = d.sd ? 'Tháo Thẻ SD' : 'Đọc lại Thẻ SD';
-  $('sysHealth').innerHTML = `<div>Thời gian chạy: <b>${fmtUptime(d.uptimeSec||0)}</b></div><div>RAM trống: <b>${d.freeHeapKb} KB</b></div><div>Wi-Fi RSSI: <b>${d.rssi} dBm</b></div><div>Nhiệt độ chip: <b>${Number(d.chipTemp||0).toFixed(1)} °C</b></div><div>Tên miền: <b>${d.host}.local</b></div><div>Địa chỉ IP: <b>${d.ip}</b></div>`;
+  $('sysHealth').innerHTML = `<div>Thời gian chạy: <b>${fmtUptime(d.uptimeSec||0)}</b></div><div>RAM trống: <b>${Number(d.freeHeapKb||0)} KB</b></div><div>Wi-Fi RSSI: <b>${Number(d.rssi||0)} dBm</b></div><div>Nhiệt độ chip: <b>${Number(d.chipTemp||0).toFixed(1)} °C</b></div><div>Tên miền: <b>${escH(d.host)}.local</b></div><div>Địa chỉ IP: <b>${escH(d.ip)}</b></div>`;
 
   if(!cfgInit && d.settings){
     cfgInit = true;
@@ -633,7 +633,10 @@ function getPhonePos(fresh){
 }
 
 async function loadWeather(force){
-  if(force) await scr('wx_refresh');
+  if(force){
+    await scr('wx_refresh');
+    setTimeout(()=>loadWeather(false), 1800);
+  }
   const r = await fetch('/api/weather'); const w = await r.json();
   if(!w.valid){ $('wxHourly').innerHTML='<div class="note">Đang tải dữ liệu thời tiết...</div>'; $('wxDaily').innerHTML=''; return; }
   if(Date.now()>=homeLocHoldUntil && w.lat && w.lon){
@@ -678,12 +681,14 @@ async function loadFavLocs(){
     const r = await fetch('/api/favorites');
     const d = await r.json();
     if(d && Array.isArray(d.items)) favLocs = d.items;
+    if(d && d.updatedAt !== undefined) favUpdatedAt = Math.max(favUpdatedAt, Number(d.updatedAt)||0);
   }catch(e){}
   renderFavCards();
 }
 
 async function saveFavLocs(items){
-  const r = await fetch('/api/favorites',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({updatedAt:Math.floor(Date.now()/1000),items})});
+  favUpdatedAt = Math.max(Math.floor(Date.now()/1000), favUpdatedAt + 1);
+  const r = await fetch('/api/favorites',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({updatedAt:favUpdatedAt,items})});
   if(r.ok){ favLocs = items; renderFavCards(); refreshFavsWeather(); }
   return r.ok;
 }
@@ -695,8 +700,8 @@ function renderFavCards(){
   g.innerHTML = favLocs.map((f,i)=>`<div class="card" style="background:var(--card2)">
     <h2><span>#${i+1}: ${escH(f.name)}</span><span style="display:flex;gap:4px">
       <button onclick="scr('wx_loc',${i+1})">LCD</button>
-      <button onclick="renameFavLoc('${escH(f.id)}')">Đổi tên</button>
-      <button class="b-off" onclick="delFavLoc('${escH(f.id)}')">Xóa</button>
+      <button data-id="${escH(f.id)}" onclick="renameFavLoc(this.dataset.id)">Đổi tên</button>
+      <button class="b-off" data-id="${escH(f.id)}" onclick="delFavLoc(this.dataset.id)">Xóa</button>
     </span></h2>
     <div class="note" style="margin-bottom:6px">${escH(f.lat)}, ${escH(f.lon)} · Cách nhà ${distText(parseFloat(f.lat),parseFloat(f.lon),parseFloat(homeLoc.lat),parseFloat(homeLoc.lon))}</div>
     <div class="kv" id="favCur_${escH(f.id)}"><div class="note">Đang tải...</div></div>
@@ -752,9 +757,10 @@ async function delFavLoc(id){
 }
 
 async function syncHomeToPhone(){
-  const msgEl = $('homeSyncMsg') || $('locMsg');
+  const msgEl = $('p1')?.classList.contains('active') ? ($('locMsg') || $('homeSyncMsg')) : ($('homeSyncMsg') || $('locMsg'));
+  const setMsg = txt => { if($('homeSyncMsg')) $('homeSyncMsg').textContent = txt; if($('locMsg')) $('locMsg').textContent = txt; };
   try{
-    if(msgEl) msgEl.textContent = 'Đang lấy vị trí GPS chính xác từ điện thoại...';
+    if(msgEl) setMsg('Đang lấy vị trí GPS chính xác từ điện thoại...');
     const pos = await getPhonePos(true);
     const lat = pos.coords.latitude.toFixed(5), lon = pos.coords.longitude.toFixed(5), acc = Math.round(pos.coords.accuracy||0);
     const name = await revGeo(pos.coords.latitude, pos.coords.longitude);
@@ -768,11 +774,11 @@ async function syncHomeToPhone(){
     if($('locNameIn')) $('locNameIn').value = name;
     if($('homeWxName')) $('homeWxName').textContent = name;
     if($('homeWxMeta')) $('homeWxMeta').textContent = `${lat}, ${lon} · Đang đồng bộ ESP32...`;
-    if(msgEl) msgEl.textContent = `Đã cập nhật Nhà thành ${name} (${lat}, ${lon})!`;
+    if(msgEl) setMsg(`Đã cập nhật Nhà thành ${name} (${lat}, ${lon})!`);
     setTimeout(()=>loadWeather(false), 2200);
     setTimeout(()=>loadWeather(false), 5000);
   }catch(e){
-    if(msgEl) msgEl.textContent = 'Lỗi cập nhật Nhà: ' + (e?.message||e);
+    if(msgEl) setMsg('Lỗi cập nhật Nhà: ' + (e?.message||e));
   }
 }
 
@@ -821,7 +827,7 @@ async function loadIrList(){
   $('irStatusMsg').textContent = d.learnIdx>=0 ? `>>> ĐANG CHỜ BẤM REMOTE CHO PHÍM #${d.learnIdx+1} <<<` :
     (d.unsaved ? '* CÓ THAY ĐỔI CHƯA LƯU FLASH! Nhớ bấm [Lưu 30 phím vào Flash].' : 'Sẵn sàng. Bấm [Học] hoặc sửa mã HEX rồi bấm [Lưu].');
   $('irStatusMsg').style.color = (d.learnIdx>=0||d.unsaved) ? 'var(--warn)' : 'var(--mut)';
-  $('irList').innerHTML = d.keys.map(k=>`<div class="ir-row"><b>${k.label}</b><input id="irh${k.index}" type="text" value="${k.codeHex}" onchange="irSet(${k.index},this.value)"><button class="${d.learnIdx===k.index?'b-warn':'b-acc'}" onclick="irOp('learn',${k.index})">${d.learnIdx===k.index?'Hủy học':'Học'}</button><button onclick="irOp('test',${k.index})">Thử</button><button class="b-off" onclick="irOp('clear',${k.index})">Xóa</button></div>`).join('');
+  $('irList').innerHTML = d.keys.map(k=>`<div class="ir-row"><b>${escH(k.label)}</b><input id="irh${Number(k.index)}" type="text" value="${escH(k.codeHex)}" onchange="irSet(${Number(k.index)},this.value)"><button class="${d.learnIdx===k.index?'b-warn':'b-acc'}" onclick="irOp('learn',${Number(k.index)})">${d.learnIdx===k.index?'Hủy học':'Học'}</button><button onclick="irOp('test',${Number(k.index)})">Thử</button><button class="b-off" onclick="irOp('clear',${Number(k.index)})">Xóa</button></div>`).join('');
 }
 async function irOp(op, idx){ await postForm('/api/ir/action', idx!==undefined?{op,idx}:{op}); loadIrList(); }
 async function irSet(idx, hex){ await postForm('/api/ir/action', {op:'set',idx,hex}); loadIrList(); }
@@ -837,23 +843,25 @@ async function loadGifs(){
   const el = $('gifList');
   if(!d.mounted){ el.innerHTML='<div class="note">Chưa cắm thẻ microSD.</div>'; return; }
   if(!d.files.length){ el.innerHTML='<div class="note">Chưa có tệp .gif nào trong /gifs.</div>'; return; }
-  el.innerHTML = d.files.map(f=>`<div class="gif-card"><img src="/api/gifs/raw?name=${encodeURIComponent(f.name)}" loading="lazy" alt="${f.name}"><div style="font-size:12px;word-break:break-all"><b>${f.name}</b> <span class="note">(${Math.round(f.size/1024)}KB)</span></div><div class="row" style="justify-content:center;margin:2px 0"><button class="b-acc" onclick="playGif('${f.name}')">Phát</button><button class="b-off" onclick="delGif('${f.name}')">Xóa</button></div></div>`).join('');
+  el.innerHTML = d.files.map(f=>`<div class="gif-card"><img src="/api/gifs/raw?name=${encodeURIComponent(f.name)}" loading="lazy" alt="${escH(f.name)}"><div style="font-size:12px;word-break:break-all"><b>${escH(f.name)}</b> <span class="note">(${Math.round(f.size/1024)}KB)</span></div><div class="row" style="justify-content:center;margin:2px 0"><button class="b-acc" data-gif="${escH(f.name)}" onclick="playGif(this.dataset.gif)">Phát</button><button class="b-off" data-gif="${escH(f.name)}" onclick="delGif(this.dataset.gif)">Xóa</button></div></div>`).join('');
 }
 async function uploadGifs(){
   const files = Array.from($('gifFile').files||[]);
   if(!files.length){ alert('Chọn ít nhất 1 tệp .gif!'); return; }
+  let okCount = 0, failCount = 0;
   for(let i=0;i<files.length;i++){
     const f = files[i];
-    await new Promise(res=>{
+    const ok = await new Promise(res=>{
       const fd = new FormData(); fd.append('file', f, f.name);
       const xhr = new XMLHttpRequest();
       xhr.upload.onprogress = e => { if(e.lengthComputable) $('upProg').textContent = `Đang tải (${i+1}/${files.length}) ${f.name}: ${Math.round(e.loaded*100/e.total)}%`; };
-      xhr.onload = () => res();
-      xhr.onerror = () => res();
+      xhr.onload = () => res(xhr.status >= 200 && xhr.status < 300);
+      xhr.onerror = () => res(false);
       xhr.open('POST','/api/gifs/upload'); xhr.send(fd);
     });
+    if(ok) okCount++; else failCount++;
   }
-  $('upProg').textContent = `Đã tải lên xong ${files.length} tệp GIF!`;
+  $('upProg').textContent = failCount ? `Đã tải ${okCount}/${files.length} tệp GIF (lỗi ${failCount} tệp).` : `Đã tải lên xong ${okCount} tệp GIF!`;
   $('gifFile').value = '';
   loadGifs();
 }
@@ -1023,15 +1031,15 @@ inline String buildStatusJson() {
   String wxLatCopy = WEATHER_LAT;
   String wxLonCopy = WEATHER_LON;
   String wxNameCopy = WEATHER_LOC_NAME;
-  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+  if (!netCfgMutex) {
+    wxLatCopy = netCfg.weatherLat;
+    wxLonCopy = netCfg.weatherLon;
+    wxNameCopy = netCfg.weatherName;
+  } else if (xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
     wxLatCopy = netCfg.weatherLat;
     wxLonCopy = netCfg.weatherLon;
     wxNameCopy = netCfg.weatherName;
     xSemaphoreGive(netCfgMutex);
-  } else {
-    wxLatCopy = netCfg.weatherLat;
-    wxLonCopy = netCfg.weatherLon;
-    wxNameCopy = netCfg.weatherName;
   }
   doc["lat"] = wxLatCopy;
   doc["lon"] = wxLonCopy;
@@ -1093,8 +1101,8 @@ inline String buildHealthJson() {
 
   JsonObject f = doc["fft"].to<JsonObject>();
   unsigned long nowMs = millis();
-  bool fftOn = fftHealthOnline && lastFftHealthMs > 0 && nowMs >= lastFftHealthMs &&
-               (nowMs - lastFftHealthMs < ESPNOW_HEALTH_TIMEOUT_MS);
+  bool fftOn = fftHealthOnline && lastFftHealthMs > 0 &&
+               (int32_t)(nowMs - lastFftHealthMs) < (int32_t)ESPNOW_HEALTH_TIMEOUT_MS;
   f["online"] = fftOn;
   f["bootCount"] = lastFftHealth.bootCount;
   f["uptimeSec"] = lastFftHealth.uptimeSec;
@@ -1126,11 +1134,11 @@ inline String buildHealthJson() {
       eo["msg"] = healthLogBuf[idx].msg;
     }
   };
-  if (healthMutex && xSemaphoreTake(healthMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+  if (!healthMutex) {
+    fillEvents();
+  } else if (xSemaphoreTake(healthMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
     fillEvents();
     xSemaphoreGive(healthMutex);
-  } else {
-    fillEvents();
   }
 
   String out;
@@ -1154,15 +1162,15 @@ inline String buildWeatherJson() {
   String wxLatCopy = WEATHER_LAT;
   String wxLonCopy = WEATHER_LON;
   String wxNameCopy = WEATHER_LOC_NAME;
-  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+  if (!netCfgMutex) {
+    wxLatCopy = netCfg.weatherLat;
+    wxLonCopy = netCfg.weatherLon;
+    wxNameCopy = netCfg.weatherName;
+  } else if (xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
     wxLatCopy = netCfg.weatherLat;
     wxLonCopy = netCfg.weatherLon;
     wxNameCopy = netCfg.weatherName;
     xSemaphoreGive(netCfgMutex);
-  } else {
-    wxLatCopy = netCfg.weatherLat;
-    wxLonCopy = netCfg.weatherLon;
-    wxNameCopy = netCfg.weatherName;
   }
   doc["lat"] = wxLatCopy;
   doc["lon"] = wxLonCopy;
@@ -1334,7 +1342,8 @@ inline bool applyScreenCmd(const String& c, int val) {
     weatherRefreshingBadge = true;
     weatherTabDirtyRedraw = true;
   } else if (c == "wx_loc") {
-    weatherViewIndex = constrain(val, 0, favLocCount);
+    stopGifPlayer();
+    weatherViewIndex = constrain(val, 0, getFavLocCountSafe());
     currentTab = 5;
     wakeScreen();
     if (weatherViewIndex > 0 && !getFavWeatherSnapshot(weatherViewIndex - 1).valid) {
@@ -1342,6 +1351,7 @@ inline bool applyScreenCmd(const String& c, int val) {
       favWeatherForceIdx = weatherViewIndex - 1;
     }
     weatherTabDirtyRedraw = true;
+    lastUIDrawTime = 0;
   } else if (c == "reboot") {
     return true;
   }
@@ -1401,7 +1411,7 @@ inline void handleWebSlots() {
   for (int i = 0; i < 5; i++) {
     if (webServer.hasArg(keys[i])) {
       int v = webServer.arg(keys[i]).toInt();
-      if (v >= 1 && v <= 30) dashboardSlots[i] = (uint8_t)v;
+      if (v >= 1 && v <= ACT_ID_TOGGLE_HEALTH) dashboardSlots[i] = (uint8_t)v;
     }
   }
   saveButtonSlotsToNVS();
@@ -1780,7 +1790,14 @@ inline bool saveLocationConfigToSD(const String& lat, const String& lon, const S
 
   String ssidCopy = ssid;
   String passCopy = pass;
-  if (netCfgMutex && xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+  if (!netCfgMutex) {
+    netCfg.weatherLat = lat;
+    netCfg.weatherLon = lon;
+    netCfg.weatherName = cleanName;
+    netCfg.hasNvsWeatherLoc = true;
+    ssidCopy = netCfg.wifiSsid;
+    passCopy = netCfg.wifiPass;
+  } else if (xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
     netCfg.weatherLat = lat;
     netCfg.weatherLon = lon;
     netCfg.weatherName = cleanName;
@@ -1789,12 +1806,7 @@ inline bool saveLocationConfigToSD(const String& lat, const String& lon, const S
     passCopy = netCfg.wifiPass;
     xSemaphoreGive(netCfgMutex);
   } else {
-    netCfg.weatherLat = lat;
-    netCfg.weatherLon = lon;
-    netCfg.weatherName = cleanName;
-    netCfg.hasNvsWeatherLoc = true;
-    ssidCopy = netCfg.wifiSsid;
-    passCopy = netCfg.wifiPass;
+    return false;
   }
 
   saveWeatherLocToNVS(lat, lon, cleanName);
@@ -1837,7 +1849,12 @@ inline void handleWebLocation() {
 }
 
 inline void handleWebFavoritesGet() {
-  webServer.send(200, "application/json; charset=utf-8", buildFavoritesJson());
+  String fj = buildFavoritesJson();
+  if (fj.length() < 2) {
+    webServer.send(503, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"Busy\"}");
+    return;
+  }
+  webServer.send(200, "application/json; charset=utf-8", fj);
 }
 
 inline void handleWebFavoritesPost() {
@@ -1905,6 +1922,15 @@ inline void handleWebIrImport() {
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
+inline int wdJsonInt(JsonVariantConst v, int defVal = 0) {
+  if (v.isNull()) return defVal;
+  if (v.is<const char*>()) {
+    const char* s = v.as<const char*>();
+    return (s && s[0] != '\0') ? atoi(s) : defVal;
+  }
+  return v.as<int>();
+}
+
 inline void handleWebSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length) {
   if (type == WStype_CONNECTED) {
     String snap = buildStatusJson();
@@ -1921,22 +1947,22 @@ inline void handleWebSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, s
     String fftPwr = doc["fft_power"].is<const char*>() ? String(doc["fft_power"].as<const char*>())
                   : (doc["fft_power"].is<int>() ? String(doc["fft_power"].as<int>()) : "");
     applyControlArgs(
-      !doc["lamp"].isNull(), doc["lamp"] | 0,
-      !doc["fan"].isNull(), doc["fan"] | 0,
-      !doc["action"].isNull(), doc["action"] | 0,
+      !doc["lamp"].isNull(), wdJsonInt(doc["lamp"], 0),
+      !doc["fan"].isNull(), wdJsonInt(doc["fan"], 0),
+      !doc["action"].isNull(), wdJsonInt(doc["action"], 0),
       !doc["fft_power"].isNull() ? &fftPwr : nullptr,
-      !doc["fft_br"].isNull(), doc["fft_br"] | 180,
-      !doc["fft_spd"].isNull(), doc["fft_spd"] | 100,
-      !doc["fft_theme"].isNull(), doc["fft_theme"] | 0
+      !doc["fft_br"].isNull(), wdJsonInt(doc["fft_br"], 180),
+      !doc["fft_spd"].isNull(), wdJsonInt(doc["fft_spd"], 100),
+      !doc["fft_theme"].isNull(), wdJsonInt(doc["fft_theme"], 0)
     );
   } else if (strcmp(t, "scene") == 0) {
     applySceneCmd(String(doc["scene"] | ""));
   } else if (strcmp(t, "sleep") == 0) {
-    setSleepTimerMinutes(constrain((int)(doc["min"] | 0), 0, 180));
+    setSleepTimerMinutes(constrain(wdJsonInt(doc["min"], 0), 0, 180));
     webStatusDirty = true;
   } else if (strcmp(t, "screen") == 0) {
     String cmd = doc["cmd"] | "";
-    int val = doc["val"] | 0;
+    int val = wdJsonInt(doc["val"], 0);
     if (applyScreenCmd(cmd, val)) {
       delay(150);
       ESP.restart();

@@ -268,7 +268,14 @@ inline void performCloudBackupToPsram(WiFiClientSecure& fbClient, HTTPClient& fb
   buf[used++] = '}';
   buf[used] = 0;
 
-  if (backupHandoffMutex && xSemaphoreTake(backupHandoffMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+  if (!backupHandoffMutex) {
+    pendingCloudBackupBuf = buf;
+    pendingCloudBackupLen = used;
+    pendingCloudBackupSlot = slot;
+    pendingCloudBackupIso = isoNow;
+    pendingCloudBackupEpoch = epochNow;
+    pendingCloudBackupReady = true;
+  } else if (xSemaphoreTake(backupHandoffMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
     pendingCloudBackupBuf = buf;
     pendingCloudBackupLen = used;
     pendingCloudBackupSlot = slot;
@@ -277,12 +284,9 @@ inline void performCloudBackupToPsram(WiFiClientSecure& fbClient, HTTPClient& fb
     pendingCloudBackupReady = true;
     xSemaphoreGive(backupHandoffMutex);
   } else {
-    pendingCloudBackupBuf = buf;
-    pendingCloudBackupLen = used;
-    pendingCloudBackupSlot = slot;
-    pendingCloudBackupIso = isoNow;
-    pendingCloudBackupEpoch = epochNow;
-    pendingCloudBackupReady = true;
+    free(buf);
+    failBackup("Hệ thống đang bận");
+    return;
   }
 
   Serial.printf("[SD-BACKUP] Da tai xong Cloud vault (%u bytes) -> Cho Core 1 ghi SD...\n", (unsigned int)used);
@@ -318,6 +322,8 @@ inline void firebaseBridgeTask(void* pvParameters) {
   unsigned long lastStatusPushMs = 0;
   unsigned long lastHealthPushMs = 0;
   unsigned long lastFavPullMs = 0;
+  unsigned long lastPutFailMs = 0;
+  String lastPulledFavPayload = "";
 
   // Chờ kết nối WiFi ổn định lúc boot
   vTaskDelay(pdMS_TO_TICKS(2500));
@@ -349,24 +355,31 @@ inline void firebaseBridgeTask(void* pvParameters) {
             if (!deserializeJson(cmdsDoc, payload) && cmdsDoc.is<JsonObject>()) {
               for (JsonPair kv : cmdsDoc.as<JsonObject>()) {
                 String kName = kv.key().c_str();
+                bool deleteKey = true;
                 if (kv.value().is<JsonObject>()) {
                   String itemJson;
                   serializeJson(kv.value(), itemJson);
                   JsonObject itemObj = kv.value().as<JsonObject>();
                   String idStr = String(itemObj["id"] | "");
                   if (!seenCmdId(idStr)) {
+                    if (!fbEnqueueCmd(itemJson.c_str())) {
+                      deleteKey = false;
+                      Serial.println("[FIREBASE] Queue full, deferring remaining /cmds");
+                      break;
+                    }
                     rememberCmdId(idStr);
-                    fbEnqueueCmd(itemJson.c_str());
                     fbForceFastPollUntilMs = millis() + 20000UL;
                     Serial.printf("[FIREBASE] Queue cmd op=%s (key=%s)\n",
                                   (const char*)(itemObj["op"] | "?"), kName.c_str());
                   }
                 }
-                // Chỉ xóa đúng key đã đọc để không làm rơi lệnh vừa POST sau đó
-                String delUrl = String(FIREBASE_RTDB_BASE) + "/cmds/" + kName + ".json";
-                if (fbHttp.begin(fbClient, delUrl)) {
-                  fbHttp.sendRequest("DELETE");
-                  fbHttp.end();
+                if (deleteKey) {
+                  // Chỉ xóa đúng key đã đọc để không làm rơi lệnh vừa POST sau đó
+                  String delUrl = String(FIREBASE_RTDB_BASE) + "/cmds/" + kName + ".json";
+                  if (fbHttp.begin(fbClient, delUrl)) {
+                    fbHttp.sendRequest("DELETE");
+                    fbHttp.end();
+                  }
                 }
               }
             }
@@ -390,21 +403,24 @@ inline void firebaseBridgeTask(void* pvParameters) {
             payload.trim();
             if (payload.length() > 2 && payload != "null" && payload[0] == '{') {
               fbHttp.end();
-              if (fbHttp.begin(fbClient, cmdUrl)) {
-                fbHttp.sendRequest("DELETE");
-                fbHttp.end();
-              }
-
+              bool deleteLegacy = true;
               JsonDocument cmdDoc;
               if (!deserializeJson(cmdDoc, payload)) {
                 String idStr = String(cmdDoc["id"] | "");
                 if (!seenCmdId(idStr)) {
-                  rememberCmdId(idStr);
-                  fbEnqueueCmd(payload.c_str());
-                  fbForceFastPollUntilMs = millis() + 20000UL;
-                  Serial.printf("[FIREBASE] Nhan lenh op=%s (id=%s)\n",
-                                (const char*)(cmdDoc["op"] | "?"), idStr.c_str());
+                  if (fbEnqueueCmd(payload.c_str())) {
+                    rememberCmdId(idStr);
+                    fbForceFastPollUntilMs = millis() + 20000UL;
+                    Serial.printf("[FIREBASE] Nhan lenh op=%s (id=%s)\n",
+                                  (const char*)(cmdDoc["op"] | "?"), idStr.c_str());
+                  } else {
+                    deleteLegacy = false;
+                  }
                 }
+              }
+              if (deleteLegacy && fbHttp.begin(fbClient, cmdUrl)) {
+                fbHttp.sendRequest("DELETE");
+                fbHttp.end();
               }
             } else {
               fbHttp.end();
@@ -421,6 +437,7 @@ inline void firebaseBridgeTask(void* pvParameters) {
 
     // 1C. Đồng bộ danh sách Vị trí ưa thích từ Firebase (/favorites.json)
     if (firebaseFavoritesPullNow || (now - lastFavPullMs >= 60000UL)) {
+      bool wasForced = firebaseFavoritesPullNow;
       firebaseFavoritesPullNow = false;
       lastFavPullMs = now;
       String favUrl = String(FIREBASE_RTDB_BASE) + "/favorites.json";
@@ -431,10 +448,13 @@ inline void firebaseBridgeTask(void* pvParameters) {
           payload.trim();
           fbHttp.end();
           if (payload.length() > 2 && payload != "null" && (payload[0] == '{' || payload[0] == '[')) {
-            if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-              fbInFavorites = payload;
-              fbHasInFavorites = true;
-              xSemaphoreGive(fbMutex);
+            if (wasForced || payload != lastPulledFavPayload) {
+              lastPulledFavPayload = payload;
+              if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                fbInFavorites = payload;
+                fbHasInFavorites = true;
+                xSemaphoreGive(fbMutex);
+              }
             }
           }
         } else {
@@ -449,6 +469,7 @@ inline void firebaseBridgeTask(void* pvParameters) {
     // 2. Lấy các gói JSON cần đẩy lên Firebase do Core 1 chuẩn bị
     String pStatus, pWeather, pIr, pGifs, pLogs, pBackups, pHealth, pFavorites;
     bool pushStatus = false, pushWeather = false, pushIr = false, pushGifs = false, pushLogs = false, pushBackups = false, pushHealth = false, pushFavorites = false;
+    bool canPushDirty = (lastPutFailMs == 0 || (uint32_t)(now - lastPutFailMs) >= 8000UL);
 
     if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
       if (fbOutStatus.length() > 0 && (fbDirtyStatus || (now - lastStatusPushMs >= 10000UL))) {
@@ -456,27 +477,27 @@ inline void firebaseBridgeTask(void* pvParameters) {
         fbDirtyStatus = false;
         pushStatus = true;
       }
-      if (fbDirtyWeather && fbOutWeather.length() > 0) {
+      if (canPushDirty && fbDirtyWeather && fbOutWeather.length() > 0) {
         pWeather = fbOutWeather;
         fbDirtyWeather = false;
         pushWeather = true;
       }
-      if (fbDirtyIr && fbOutIr.length() > 0) {
+      if (canPushDirty && fbDirtyIr && fbOutIr.length() > 0) {
         pIr = fbOutIr;
         fbDirtyIr = false;
         pushIr = true;
       }
-      if (fbDirtyGifs && fbOutGifs.length() > 0) {
+      if (canPushDirty && fbDirtyGifs && fbOutGifs.length() > 0) {
         pGifs = fbOutGifs;
         fbDirtyGifs = false;
         pushGifs = true;
       }
-      if (fbDirtyLogs && fbOutLogsJson.length() > 0) {
+      if (canPushDirty && fbDirtyLogs && fbOutLogsJson.length() > 0) {
         pLogs = fbOutLogsJson;
         fbDirtyLogs = false;
         pushLogs = true;
       }
-      if (fbDirtyBackups && fbOutBackups.length() > 0) {
+      if (canPushDirty && fbDirtyBackups && fbOutBackups.length() > 0) {
         pBackups = fbOutBackups;
         fbDirtyBackups = false;
         pushBackups = true;
@@ -486,7 +507,7 @@ inline void firebaseBridgeTask(void* pvParameters) {
         fbDirtyHealth = false;
         pushHealth = true;
       }
-      if (fbDirtyFavorites && fbOutFavorites.length() > 0) {
+      if (canPushDirty && fbDirtyFavorites && fbOutFavorites.length() > 0) {
         pFavorites = fbOutFavorites;
         fbDirtyFavorites = false;
         pushFavorites = true;
@@ -505,22 +526,45 @@ inline void firebaseBridgeTask(void* pvParameters) {
       return ok;
     };
 
+    bool failWeather = false, failIr = false, failGifs = false, failLogs = false, failBackups = false, failFavorites = false;
     if (pushStatus) {
       if (putJson("/status.json", pStatus)) {
         lastStatusPushMs = millis();
+      } else {
+        lastPutFailMs = millis();
       }
     }
-    if (pushWeather) putJson("/weather.json", pWeather);
-    if (pushIr)      putJson("/ir.json", pIr);
-    if (pushGifs)    putJson("/gifs.json", pGifs);
-    if (pushLogs)    putJson("/logs.json", pLogs);
-    if (pushBackups) putJson("/backups.json", pBackups);
+    if (pushWeather && !putJson("/weather.json", pWeather)) failWeather = true;
+    if (pushIr      && !putJson("/ir.json", pIr))           failIr = true;
+    if (pushGifs    && !putJson("/gifs.json", pGifs))       failGifs = true;
+    if (pushLogs    && !putJson("/logs.json", pLogs))       failLogs = true;
+    if (pushBackups && !putJson("/backups.json", pBackups)) failBackups = true;
     if (pushHealth) {
       if (putJson("/health.json", pHealth)) {
         lastHealthPushMs = millis();
+      } else {
+        lastPutFailMs = millis();
       }
     }
-    if (pushFavorites) putJson("/favorites.json", pFavorites);
+    if (pushFavorites) {
+      if (putJson("/favorites.json", pFavorites)) {
+        lastPulledFavPayload = pFavorites;
+      } else {
+        failFavorites = true;
+      }
+    }
+    if (failWeather || failIr || failGifs || failLogs || failBackups || failFavorites) {
+      lastPutFailMs = millis();
+      if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        if (failWeather)   fbDirtyWeather = true;
+        if (failIr)        fbDirtyIr = true;
+        if (failGifs)      fbDirtyGifs = true;
+        if (failLogs)      fbDirtyLogs = true;
+        if (failBackups)   fbDirtyBackups = true;
+        if (failFavorites) fbDirtyFavorites = true;
+        xSemaphoreGive(fbMutex);
+      }
+    }
 
     // 3. Kéo bản sao lưu Cloud vào PSRAM theo lệnh từ Core 1 (chạy hoàn toàn trên Core 0, không đụng SD_MMC)
     if (cloudBackupRequestNow && sdCardMounted && !pendingCloudBackupReady && !cloudBackupInProgress) {
@@ -609,7 +653,7 @@ inline void processPendingFirebaseCommands() {
       for (int i = 0; i < 5; i++) {
         if (!doc[keys[i]].isNull()) {
           int v = fbJsonInt(doc[keys[i]], 0);
-          if (v >= 1 && v <= 30) dashboardSlots[i] = (uint8_t)v;
+          if (v >= 1 && v <= ACT_ID_TOGGLE_HEALTH) dashboardSlots[i] = (uint8_t)v;
         }
       }
       saveButtonSlotsToNVS();
@@ -845,11 +889,11 @@ inline void syncFirebaseOutgoingSnapshots() {
 
   // 8. Danh sách Vị trí ưa thích (đẩy lên khi vừa chỉnh sửa ở LAN Web)
   if (firebaseFavoritesDirtyFlag) {
-    firebaseFavoritesDirtyFlag = false;
     String fJson = buildFavoritesJson();
-    if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+    if (fJson.length() > 2 && fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
       fbOutFavorites = fJson;
       fbDirtyFavorites = true;
+      firebaseFavoritesDirtyFlag = false;
       xSemaphoreGive(fbMutex);
     }
   }

@@ -179,6 +179,8 @@ inline void loadConfigFromSD() {
   File f = SD_MMC.open("/config.txt", FILE_READ);
   if (!f) return;
 
+  String sdSsid = "";
+  String sdPass = "";
   String sdLat = "";
   String sdLon = "";
   String sdLocName = "";
@@ -196,41 +198,72 @@ inline void loadConfigFromSD() {
     key.trim();
     val.trim();
 
-    if (key.equalsIgnoreCase("ssid") && val.length() > 0) netCfg.wifiSsid = val;
-    else if (key.equalsIgnoreCase("pass") && val.length() > 0) netCfg.wifiPass = val;
+    if (key.equalsIgnoreCase("ssid") && val.length() > 0) sdSsid = val;
+    else if (key.equalsIgnoreCase("pass") && val.length() > 0) sdPass = val;
     else if (key.equalsIgnoreCase("lat") && val.length() > 0)  sdLat = val;
     else if (key.equalsIgnoreCase("lon") && val.length() > 0)  sdLon = val;
     else if (key.equalsIgnoreCase("locName") && val.length() > 0) sdLocName = sanitizeWeatherLocName(val);
   }
   f.close();
 
-  if (!netCfg.hasNvsWeatherLoc) {
-    if (sdLat.length() > 0) netCfg.weatherLat = sdLat;
-    if (sdLon.length() > 0) netCfg.weatherLon = sdLon;
-    if (sdLocName.length() > 0) netCfg.weatherName = sdLocName;
+  String logSsid, logName, logLat, logLon;
+  String migSsid, migPass, migLat, migLon, migName;
+  bool needMigrate = false;
 
-    // Tự động migrate tọa độ cũ sang Phường Bình Tiên (Quận 6, TP.HCM)
-    if (netCfg.weatherLat == "10.82" && netCfg.weatherLon == "106.63") {
-      netCfg.weatherLat = WEATHER_LAT;
-      netCfg.weatherLon = WEATHER_LON;
-      netCfg.weatherName = WEATHER_LOC_NAME;
-      File wf = SD_MMC.open("/config.txt", FILE_WRITE);
-      if (wf) {
-        wf.println("# Cau hinh WiFi va Toa do Thoi tiet Open-Meteo");
-        wf.printf("ssid=%s\n", netCfg.wifiSsid.c_str());
-        wf.printf("pass=%s\n", netCfg.wifiPass.c_str());
-        wf.printf("lat=%s\n", netCfg.weatherLat.c_str());
-        wf.printf("lon=%s\n", netCfg.weatherLon.c_str());
-        wf.printf("locName=%s\n", netCfg.weatherName.c_str());
-        wf.close();
+  auto applyCfg = [&]() {
+    if (sdSsid.length() > 0) netCfg.wifiSsid = sdSsid;
+    if (sdPass.length() > 0) netCfg.wifiPass = sdPass;
+
+    if (!netCfg.hasNvsWeatherLoc) {
+      if (sdLat.length() > 0) netCfg.weatherLat = sdLat;
+      if (sdLon.length() > 0) netCfg.weatherLon = sdLon;
+      if (sdLocName.length() > 0) netCfg.weatherName = sdLocName;
+
+      // Tự động migrate tọa độ cũ sang Phường Bình Tiên (Quận 6, TP.HCM)
+      if (netCfg.weatherLat == "10.82" && netCfg.weatherLon == "106.63") {
+        netCfg.weatherLat = WEATHER_LAT;
+        netCfg.weatherLon = WEATHER_LON;
+        netCfg.weatherName = WEATHER_LOC_NAME;
+        migSsid = netCfg.wifiSsid;
+        migPass = netCfg.wifiPass;
+        migLat = netCfg.weatherLat;
+        migLon = netCfg.weatherLon;
+        migName = netCfg.weatherName;
+        needMigrate = true;
       }
-      Serial.println("[SD] Da tu dong cap nhat toa do /config.txt sang Phuong Binh Tien, Quan 6!");
     }
+    logSsid = netCfg.wifiSsid;
+    logName = netCfg.weatherName;
+    logLat = netCfg.weatherLat;
+    logLon = netCfg.weatherLon;
+  };
+
+  if (!netCfgMutex) {
+    applyCfg();
+  } else if (xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+    applyCfg();
+    xSemaphoreGive(netCfgMutex);
+  } else {
+    Serial.println("[SD] Bo qua load /config.txt do netCfgMutex ban");
+    return;
+  }
+
+  if (needMigrate) {
+    File wf = SD_MMC.open("/config.txt", FILE_WRITE);
+    if (wf) {
+      wf.println("# Cau hinh WiFi va Toa do Thoi tiet Open-Meteo");
+      wf.printf("ssid=%s\n", migSsid.c_str());
+      wf.printf("pass=%s\n", migPass.c_str());
+      wf.printf("lat=%s\n", migLat.c_str());
+      wf.printf("lon=%s\n", migLon.c_str());
+      wf.printf("locName=%s\n", migName.c_str());
+      wf.close();
+    }
+    Serial.println("[SD] Da tu dong cap nhat toa do /config.txt sang Phuong Binh Tien, Quan 6!");
   }
 
   Serial.printf("[SD] Nap /config.txt: WiFi='%s', Nha='%s' (%s, %s)\n",
-                netCfg.wifiSsid.c_str(), netCfg.weatherName.c_str(),
-                netCfg.weatherLat.c_str(), netCfg.weatherLon.c_str());
+                logSsid.c_str(), logName.c_str(), logLat.c_str(), logLon.c_str());
 }
 
 inline bool initSDCard() {
@@ -577,17 +610,21 @@ inline void processPendingHealthLogWrites() {
   while (true) {
     HealthLogEntry item = {};
     bool hasItem = false;
-    if (healthMutex && xSemaphoreTake(healthMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+    if (!healthMutex) {
+      if (healthSdTail != healthSdHead) {
+        item = healthSdQueue[healthSdTail];
+        healthSdTail = (healthSdTail + 1) % HEALTH_SD_Q_CAP;
+        hasItem = true;
+      }
+    } else if (xSemaphoreTake(healthMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
       if (healthSdTail != healthSdHead) {
         item = healthSdQueue[healthSdTail];
         healthSdTail = (healthSdTail + 1) % HEALTH_SD_Q_CAP;
         hasItem = true;
       }
       xSemaphoreGive(healthMutex);
-    } else if (healthSdTail != healthSdHead) {
-      item = healthSdQueue[healthSdTail];
-      healthSdTail = (healthSdTail + 1) % HEALTH_SD_Q_CAP;
-      hasItem = true;
+    } else {
+      break;
     }
     if (!hasItem) break;
 
@@ -617,17 +654,19 @@ inline void processPendingHealthLogWrites() {
 }
 
 inline void clearHealthLogsAll() {
-  if (healthMutex && xSemaphoreTake(healthMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+  if (!healthMutex) {
+    healthLogCount = 0;
+    healthLogHead = 0;
+    healthSdHead = 0;
+    healthSdTail = 0;
+  } else if (xSemaphoreTake(healthMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
     healthLogCount = 0;
     healthLogHead = 0;
     healthSdHead = 0;
     healthSdTail = 0;
     xSemaphoreGive(healthMutex);
   } else {
-    healthLogCount = 0;
-    healthLogHead = 0;
-    healthSdHead = 0;
-    healthSdTail = 0;
+    return;
   }
   if (sdCardMounted && SD_MMC.exists("/logs/health.csv")) {
     SD_MMC.remove("/logs/health.csv");
@@ -652,21 +691,21 @@ inline String   cloudBackupLastStatus = "Chưa chạy";
 inline String   lastAutoCloudSlotStamp = "";
 
 inline void setCloudBackupStatus(const String& status) {
-  if (backupHandoffMutex && xSemaphoreTake(backupHandoffMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+  if (!backupHandoffMutex) {
+    cloudBackupLastStatus = status;
+  } else if (xSemaphoreTake(backupHandoffMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
     cloudBackupLastStatus = status;
     xSemaphoreGive(backupHandoffMutex);
-  } else {
-    cloudBackupLastStatus = status;
   }
 }
 
 inline String getCloudBackupStatus() {
-  String out;
-  if (backupHandoffMutex && xSemaphoreTake(backupHandoffMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+  String out = "Đang bận...";
+  if (!backupHandoffMutex) {
+    out = cloudBackupLastStatus;
+  } else if (xSemaphoreTake(backupHandoffMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
     out = cloudBackupLastStatus;
     xSemaphoreGive(backupHandoffMutex);
-  } else {
-    out = cloudBackupLastStatus;
   }
   return out;
 }
@@ -956,7 +995,18 @@ inline void processPendingCloudBackupWrite() {
   String slot, isoStr;
   uint32_t epoch = 0;
 
-  if (backupHandoffMutex && xSemaphoreTake(backupHandoffMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+  if (!backupHandoffMutex) {
+    if (pendingCloudBackupReady) {
+      buf = pendingCloudBackupBuf;
+      len = pendingCloudBackupLen;
+      slot = pendingCloudBackupSlot;
+      isoStr = pendingCloudBackupIso;
+      epoch = pendingCloudBackupEpoch;
+      pendingCloudBackupBuf = nullptr;
+      pendingCloudBackupLen = 0;
+      pendingCloudBackupReady = false;
+    }
+  } else if (xSemaphoreTake(backupHandoffMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
     if (pendingCloudBackupReady) {
       buf = pendingCloudBackupBuf;
       len = pendingCloudBackupLen;
@@ -968,20 +1018,23 @@ inline void processPendingCloudBackupWrite() {
       pendingCloudBackupReady = false;
     }
     xSemaphoreGive(backupHandoffMutex);
-  } else if (pendingCloudBackupReady) {
-    buf = pendingCloudBackupBuf;
-    len = pendingCloudBackupLen;
-    slot = pendingCloudBackupSlot;
-    isoStr = pendingCloudBackupIso;
-    epoch = pendingCloudBackupEpoch;
-    pendingCloudBackupBuf = nullptr;
-    pendingCloudBackupLen = 0;
-    pendingCloudBackupReady = false;
+  } else {
+    return;
   }
 
   if (!buf || len == 0 || !sdCardMounted) {
     if (buf) free(buf);
     setCloudBackupStatus("Lỗi: Thẻ SD không sẵn sàng");
+    cloudBackupInProgress = false;
+    firebaseBackupsDirtyFlag = true;
+    return;
+  }
+
+  uint64_t totalB = SD_MMC.totalBytes();
+  uint64_t usedB = SD_MMC.usedBytes();
+  if (totalB > 0 && (totalB <= usedB || (totalB - usedB) < (uint64_t)len + 65536ULL)) {
+    free(buf);
+    setCloudBackupStatus("Lỗi: Thẻ SD không đủ dung lượng");
     cloudBackupInProgress = false;
     firebaseBackupsDirtyFlag = true;
     return;

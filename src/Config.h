@@ -24,8 +24,17 @@
 // =============================================================================
 // --- 1. THÔNG TIN WIFI, OTA & ĐỒNG BỘ GIỜ NTP (CÓ THỂ GHI ĐÈ TỪ /config.txt) ---
 // =============================================================================
-inline const char* ssid = "Vinh Phu";
-inline const char* pass = "apua2007";
+#if __has_include("Secrets.h")
+#include "Secrets.h"
+#endif
+#ifndef WIFI_DEFAULT_SSID
+#define WIFI_DEFAULT_SSID ""
+#endif
+#ifndef WIFI_DEFAULT_PASS
+#define WIFI_DEFAULT_PASS ""
+#endif
+inline const char* ssid = WIFI_DEFAULT_SSID;
+inline const char* pass = WIFI_DEFAULT_PASS;
 #define OTA_HOSTNAME        "esp32-s3-bedlight"
 #define WIFI_RETRY_MS       60000  // Kiểm tra kết nối lại WiFi mỗi 60 giây
 
@@ -335,11 +344,18 @@ inline void appendHealthEvent(const char* dev, const char* lvl, const char* msg)
     }
   };
 
-  if (healthMutex && xSemaphoreTake(healthMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+  bool appended = false;
+  if (!healthMutex) {
+    pushIntoBuffers();
+    appended = true;
+  } else if (xSemaphoreTake(healthMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
     pushIntoBuffers();
     xSemaphoreGive(healthMutex);
-  } else {
-    pushIntoBuffers();
+    appended = true;
+  }
+  if (!appended) {
+    Serial.printf("[HEALTH][%s][%s] (mutex busy) %s\n", e.dev, e.lvl, e.msg);
+    return;
   }
   firebaseHealthDirtyFlag = true;
   healthTabDataDirty = true;
