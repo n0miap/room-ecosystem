@@ -452,6 +452,7 @@ void setup() {
   // 4. Khởi tạo thẻ nhớ microSD (đọc /config.txt và quét /gifs, /icons)
   initSDCard();
   loadFavoritesFromSDIfEmpty();
+  loadWeatherCacheOnCore1();
   esp_task_wdt_reset();
 
   {
@@ -530,7 +531,7 @@ void setup() {
     saveBedWifiChannelIfChanged((uint8_t)WiFi.channel());
     syncNTPTime();
     setupOTA();
-    fetchWeather();
+    weatherForceRefresh = true;
   } else {
     wifiConnected = false;
     WiFi.disconnect(false);
@@ -557,7 +558,7 @@ void setup() {
   xTaskCreatePinnedToCore(
     networkBackgroundWorker,
     "NetWorker",
-    6144,
+    10240,
     NULL,
     1,
     NULL,
@@ -1365,7 +1366,11 @@ void loop() {
     }
   }
 
-  // 8. Ghi log giấc ngủ & môi trường vào thẻ SD mỗi 5 phút
+  // 8. Lưu cache thời tiết & ghi log giấc ngủ vào thẻ SD
+  if (weatherCacheSavePending) {
+    weatherCacheSavePending = false;
+    saveWeatherCacheOnCore1();
+  }
   WeatherInfo wLog = getWeatherSnapshot();
   logSleepAndEnvironmentCSV(hasTime, timeinfo, wLog, radarTargetType, radarLiveDistCm, currentBrightness, fanState);
   updateRainAlertRgbPulse(currentMinOfDay, wLog);

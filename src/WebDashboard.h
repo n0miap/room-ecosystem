@@ -581,22 +581,92 @@ function renderWxCards(curId, hId, dId, bId, w){
   }).join('');
 }
 
-async function fetchOpenMeteoWx(lat, lon){
-  const u = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,relative_humidity_2m,rain,weather_code&hourly=temperature_2m,precipitation_probability,weather_code&forecast_hours=16&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&timezone=auto`;
-  const r = await fetch(u); const j = await r.json();
-  const h = j.hourly||{}, d = j.daily||{}, c = j.current||{};
+let omBlockedUntil = 0;
+function metSymToWmo(s){
+  s = String(s||'');
+  if(s.includes('thunder')) return 95;
+  if(s.includes('heavyrain')) return 65;
+  if(s.includes('rain')||s.includes('sleet')) return 61;
+  if(s.includes('drizzle')) return 51;
+  if(s.includes('fog')) return 45;
+  if(s.includes('cloudy')) return 3;
+  if(s.includes('fair')||s.includes('partly')) return 1;
+  if(s.includes('clearsky')) return 0;
+  return 3;
+}
+function metRainProb(mm, s){
+  if(mm>=2.0) return 90; if(mm>=0.8) return 75; if(mm>=0.3) return 55; if(mm>=0.1) return 35;
+  s = String(s||'');
+  if(s.includes('thunder')) return 80;
+  if(s.includes('rain')||s.includes('sleet')) return 60;
+  return 0;
+}
+async function fetchMetNorwayWx(lat, lon){
+  const u = `https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${Number(lat).toFixed(4)}&lon=${Number(lon).toFixed(4)}`;
+  const r = await fetch(u);
+  if(!r.ok) throw new Error('MET HTTP '+r.status);
+  const j = await r.json();
+  const ts = j?.properties?.timeseries || [];
+  if(!ts.length) throw new Error('MET empty');
+  const f0 = ts[0], i0 = f0?.data?.instant?.details || {};
+  const n1 = f0?.data?.next_1_hours, n6 = f0?.data?.next_6_hours;
+  const sym0 = n1?.summary?.symbol_code || n6?.summary?.symbol_code || '';
+  const pr0 = Number(n1?.details?.precipitation_amount ?? n6?.details?.precipitation_amount ?? 0);
   const hourly = [];
-  for(let idx=0; idx<16 && hourly.length<6; idx+=3){
-    if(h.time && h.time[idx]){
-      hourly.push({ hour: parseInt(String(h.time[idx]).slice(11,13),10)||0, temp: Math.round(h.temperature_2m[idx]||0), rain: Math.round(h.precipitation_probability[idx]||0), code: h.weather_code[idx]||0 });
-    }
+  for(let idx=0; idx<ts.length && hourly.length<6; idx+=3){
+    const e = ts[idx], dt = new Date(e.time);
+    const e1 = e?.data?.next_1_hours, e6 = e?.data?.next_6_hours;
+    const sym = e1?.summary?.symbol_code || e6?.summary?.symbol_code || '';
+    const pr = Number(e1?.details?.precipitation_amount ?? e6?.details?.precipitation_amount ?? 0);
+    hourly.push({ hour: dt.getHours(), temp: Math.round(Number(e?.data?.instant?.details?.air_temperature||0)), rain: metRainProb(pr, sym), code: metSymToWmo(sym) });
   }
-  const daily = (d.time||[]).slice(0,7).map((ds,i)=>{
-    const p = String(ds).split('-').map(Number);
-    const dt = new Date(p[0], (p[1]||1)-1, p[2]||1);
-    return { month:p[1]||1, day:p[2]||1, dow:dt.getDay(), min:Math.round(d.temperature_2m_min[i]||0), max:Math.round(d.temperature_2m_max[i]||0), rain:Math.round(d.precipitation_probability_max[i]||0), code:d.weather_code[i]||0 };
+  const dMap = new Map();
+  ts.forEach(e=>{
+    const dt = new Date(e.time), k = `${dt.getFullYear()}-${dt.getMonth()+1}-${dt.getDate()}`;
+    if(!dMap.has(k)){
+      if(dMap.size>=7) return;
+      dMap.set(k, { month:dt.getMonth()+1, day:dt.getDate(), dow:dt.getDay(), min:999, max:-999, rain:0, code:0, hasDay:false });
+    }
+    const o = dMap.get(k), t = Number(e?.data?.instant?.details?.air_temperature||0), h = dt.getHours();
+    if(t<o.min) o.min=t; if(t>o.max) o.max=t;
+    const e6 = e?.data?.next_6_hours, e1 = e?.data?.next_1_hours;
+    const sym = e6?.summary?.symbol_code || e1?.summary?.symbol_code || '';
+    const pr = Number(e6?.details?.precipitation_amount ?? e1?.details?.precipitation_amount ?? 0);
+    const rp = metRainProb(pr, sym), wmo = metSymToWmo(sym);
+    if(rp>o.rain) o.rain=rp;
+    if(!o.hasDay || (h>=10&&h<=16) || wmo>o.code){ if(h>=10&&h<=16) o.hasDay=true; if(wmo>=o.code||(h>=10&&h<=16)) o.code=wmo; }
   });
-  return { valid:true, temp:c.temperature_2m||0, hum:c.relative_humidity_2m||0, rainProb:hourly[0]?.rain||0, rainMm:c.rain||0, weatherCode:c.weather_code||0, hourly, daily };
+  const daily = Array.from(dMap.values()).map(o=>({ month:o.month, day:o.day, dow:o.dow, min:Math.round(o.min<900?o.min:0), max:Math.round(o.max>-900?o.max:0), rain:o.rain, code:o.code }));
+  return { valid:true, temp:Number(i0.air_temperature||0), hum:Math.round(Number(i0.relative_humidity||0)), rainProb:metRainProb(pr0, sym0), rainMm:pr0, weatherCode:metSymToWmo(sym0), hourly, daily };
+}
+async function fetchOpenMeteoWx(lat, lon){
+  if(Date.now() >= omBlockedUntil){
+    try{
+      const u = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,relative_humidity_2m,rain,weather_code&hourly=temperature_2m,precipitation_probability,weather_code&forecast_hours=16&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&timezone=auto`;
+      const r = await fetch(u);
+      if(r.status === 429){
+        const ra = parseInt(r.headers.get('Retry-After')||'1800',10);
+        omBlockedUntil = Date.now() + Math.max(900, Math.min(21600, isFinite(ra)?ra:1800))*1000;
+        throw new Error('429');
+      }
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      const j = await r.json();
+      const h = j.hourly||{}, d = j.daily||{}, c = j.current||{};
+      const hourly = [];
+      for(let idx=0; idx<16 && hourly.length<6; idx+=3){
+        if(h.time && h.time[idx]){
+          hourly.push({ hour: parseInt(String(h.time[idx]).slice(11,13),10)||0, temp: Math.round(h.temperature_2m[idx]||0), rain: Math.round(h.precipitation_probability[idx]||0), code: h.weather_code[idx]||0 });
+        }
+      }
+      const daily = (d.time||[]).slice(0,7).map((ds,i)=>{
+        const p = String(ds).split('-').map(Number);
+        const dt = new Date(p[0], (p[1]||1)-1, p[2]||1);
+        return { month:p[1]||1, day:p[2]||1, dow:dt.getDay(), min:Math.round(d.temperature_2m_min[i]||0), max:Math.round(d.temperature_2m_max[i]||0), rain:Math.round(d.precipitation_probability_max[i]||0), code:d.weather_code[i]||0 };
+      });
+      return { valid:true, temp:c.temperature_2m||0, hum:c.relative_humidity_2m||0, rainProb:hourly[0]?.rain||0, rainMm:c.rain||0, weatherCode:c.weather_code||0, hourly, daily };
+    }catch(e){}
+  }
+  return fetchMetNorwayWx(lat, lon);
 }
 
 function distText(lat1, lon1, lat2, lon2){
