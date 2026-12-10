@@ -227,6 +227,7 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
     <div class="row">
       <button class="b-on" onclick="saveClimateSettings(false)">Lưu Auto Quạt</button>
       <button class="b-warn" onclick="if(confirm('Khôi phục cài đặt Auto Quạt về mặc định?'))saveClimateSettings(true)">Mặc định Auto</button>
+      <button class="b-acc" onclick="calibrateScd40()">Hiệu chuẩn SCD40 (400 ppm)</button>
     </div>
     <div class="note" id="fanCliSaveMsg"></div>
     <div class="note" style="margin-top:4px">Tự tắt khi mát &lt;= (Ngưỡng - 1.0°C) và thoáng &lt;= (Ngưỡng - 150 ppm), giữ tối thiểu 3 phút chống đảo relay.</div>
@@ -297,13 +298,15 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
         </select>
         <button onclick="loadLogs()">Tải lại</button>
         <a class="btn b-acc" href="/api/logs?download=1" download="sleep.csv">Tải CSV</a>
-        <button class="b-off" onclick="clearLogs()">Xóa nhật ký cũ</button>
+        <a class="btn b-on" href="/api/sleep_sessions?download=1" download="sleep_sessions.csv">Tải Lịch sử Ngủ</a>
+        <button class="b-off" onclick="clearLogs()">Xóa log thô</button>
+        <button class="b-off" onclick="clearSleepSessions()">Xóa LS Ngủ</button>
       </span>
     </h2>
     <div class="kv" id="logStats" style="margin-bottom:8px"></div>
     <canvas id="logChart" width="960" height="240"></canvas>
-    <div class="note" id="logInfo" style="margin-top:6px">Vàng: Nhiệt độ (°C) | Xanh dương: Độ ẩm (%) | Nền xanh: Radar có người | Vạch cam: Đèn | Vạch ngọc: Quạt</div>
-    <div class="kv" id="sleepSummary" style="margin-top:8px"></div>
+    <div class="note" id="logInfo" style="margin-top:6px">Vàng: Nhiệt độ (°C) | Xanh dương: Độ ẩm (%) | Tím: CO2 (ppm) | Nền xanh: Có người | Vạch cam: Đèn | Vạch ngọc: Quạt</div>
+    <div id="sleepSummary" style="margin-top:10px"></div>
   </div>
 </div>
 
@@ -409,7 +412,7 @@ const ACTIONS = [
   [27,'27. Màn hình < Trái'],[28,'28. Màn hình Phải >'],[29,'29. Chủ đề 6: Sao băng'],[30,'30. Chủ đề 7: Phòng ngủ'],
   [31,'31. Bảng Trạng thái']
 ];
-let cachedRows = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0;
+let cachedRows = [], cachedSessions = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0;
 let homeLoc = { lat: '10.7492', lon: '106.6425', name: 'P. Bình Tiên, Q.6' };
 let homeLocHoldUntil = 0, phoneWxTimer = null, phoneWxBusy = false, phoneLast = null, favLocs = [], favUpdatedAt = 0;
 
@@ -933,6 +936,11 @@ async function saveClimateSettings(reset){
   cfgInit = false;
   $('fanCliSaveMsg').textContent = r.ok ? 'Đã lưu cài đặt Auto Quạt vào Flash NVS!' : 'Lỗi lưu cài đặt Auto Quạt!';
 }
+async function calibrateScd40(){
+  if(!confirm('Đưa cụm cảm biến ra nơi thoáng khí (~400 ppm) 2-3 phút rồi bấm OK để hiệu chuẩn SCD40?')) return;
+  const r = await postForm('/api/scd40/calibrate', {});
+  $('fanCliSaveMsg').textContent = r.ok ? 'Đã gửi lệnh hiệu chuẩn SCD40 (400 ppm) sang node FFT!' : 'Lỗi gửi lệnh hiệu chuẩn!';
+}
 async function saveSlots(){
   const body = {s0:$('slot0').value,s1:$('slot1').value,s2:$('slot2').value,s3:$('slot3').value,s4:$('slot4').value};
   const r = await postForm('/api/slots', body);
@@ -997,13 +1005,24 @@ async function delGif(n){ if(confirm('Xóa '+n+' khỏi thẻ SD?')){ await post
 function playGif(n){ return postForm('/api/gifs/play',{name:n}); }
 
 async function loadLogs(){
-  const r = await fetch('/api/logs'); const txt = await r.text();
+  const [r1, r2] = await Promise.all([fetch('/api/logs'), fetch('/api/sleep_sessions')]);
+  const txt = await r1.text(), sTxt = r2.ok ? await r2.text() : '';
   cachedRows = txt.trim().split('\n').slice(1).filter(Boolean).map(l=>{
     const p=l.split(',');
     const rs=(p[4]||'').trim();
     const occ=(rs!=='' && rs!=='NONE' && rs!=='0');
-    return {ts:p[0],t:parseFloat(p[1])||0,h:parseFloat(p[2])||0,occ,lampBr:(parseInt(p[6])||0),lamp:(parseInt(p[6])||0)>0,fan:(parseInt(p[7])||0)>0};
+    const outT=parseFloat(p[1])||0, outH=parseFloat(p[2])||0;
+    const rt=(p.length>=9 && p[8].trim()!=='')?parseFloat(p[8]):NaN;
+    const rh=(p.length>=10 && p[9].trim()!=='')?parseFloat(p[9]):NaN;
+    const co2=(p.length>=11 && p[10].trim()!=='')?(parseInt(p[10],10)||0):0;
+    return {ts:p[0],t:isNaN(rt)?outT:rt,h:isNaN(rh)?outH:rh,co2,occ,lampBr:(parseInt(p[6])||0),lamp:(parseInt(p[6])||0)>0,fan:(parseInt(p[7])||0)>0};
   });
+  cachedSessions = sTxt.trim().split('\n').slice(1).filter(Boolean).map(l=>{
+    const p=l.split(','); if(p.length<4) return null;
+    const sMs=new Date(p[0].replace(' ','T')).getTime(), eMs=new Date(p[1].replace(' ','T')).getTime();
+    if(isNaN(sMs)||isNaN(eMs)) return null;
+    return {startTS:p[0],endTS:p[1],sMs,eMs,durMin:parseInt(p[2],10)||0,type:(p[3]||'SHORT').trim(),avgT:parseFloat(p[4])||0,avgH:parseInt(p[5],10)||0,avgCo2:parseInt(p[6],10)||0,maxCo2:parseInt(p[7],10)||0,fanPct:parseInt(p[8],10)||0,saved:true};
+  }).filter(Boolean);
   drawLogs();
 }
 function drawLogs(){
@@ -1011,65 +1030,79 @@ function drawLogs(){
   const rows = cachedRows.slice(-span);
   const c = $('logChart'), ctx = c.getContext('2d');
   ctx.clearRect(0,0,c.width,c.height);
-  if(rows.length < 2){ $('logStats').innerHTML=''; $('logInfo').textContent='Chưa đủ dữ liệu trong /logs/sleep.csv'; return; }
-  let tSum=0,hSum=0,tMin=99,tMax=-99,occN=0,lampN=0,fanN=0;
-  rows.forEach(r=>{ tSum+=r.t; hSum+=r.h; if(r.t<tMin)tMin=r.t; if(r.t>tMax)tMax=r.t; if(r.occ)occN++; if(r.lamp)lampN++; if(r.fan)fanN++; });
-  $('logStats').innerHTML = `<div>Nhiệt độ TB: <b>${(tSum/rows.length).toFixed(1)}°C</b> (${tMin.toFixed(1)}-${tMax.toFixed(1)}°C)</div><div>Độ ẩm TB: <b>${Math.round(hSum/rows.length)}%</b></div><div>Có người: <b>${Math.round(occN*100/rows.length)}%</b></div><div>Đèn / Quạt bật: <b>${Math.round(lampN*100/rows.length)}% / ${Math.round(fanN*100/rows.length)}%</b></div>`;
-  const padL=38,padR=38,padT=16,padB=30,W=c.width-padL-padR,H=c.height-padT-padB;
-  rows.forEach((rw,i)=>{
-    const x=padL+(i*W)/Math.max(1,rows.length-1), bw=Math.max(2,W/rows.length);
-    if(rw.occ){ ctx.fillStyle='rgba(34,197,94,0.14)'; ctx.fillRect(x,padT,bw,H); }
-    if(rw.lamp){ ctx.fillStyle='#f59e0b'; ctx.fillRect(x,padT+H+2,bw,3); }
-    if(rw.fan){ ctx.fillStyle='#00d2ff'; ctx.fillRect(x,padT+H+6,bw,3); }
-  });
-  ctx.strokeStyle='#223047'; ctx.beginPath(); ctx.rect(padL,padT,W,H); ctx.stroke();
-  const plot = (vals,mn,mx,col)=>{
-    ctx.strokeStyle=col; ctx.lineWidth=2; ctx.beginPath();
-    vals.forEach((v,i)=>{ const x=padL+(i*W)/(vals.length-1), y=padT+H-((Math.max(mn,Math.min(mx,v))-mn)/Math.max(1,mx-mn))*H; i?ctx.lineTo(x,y):ctx.moveTo(x,y); });
-    ctx.stroke();
-  };
-  plot(rows.map(x=>x.h),20,100,'#38bdf8');
-  plot(rows.map(x=>x.t),18,42,'#facc15');
-  ctx.fillStyle='#8fa1bc'; ctx.font='11px sans-serif';
-  ctx.fillText('42°C',4,padT+8); ctx.fillText('18°C',4,padT+H);
-  ctx.fillText('100%',c.width-34,padT+8); ctx.fillText('20%',c.width-30,padT+H);
-  ctx.fillText(rows[0].ts.slice(5,16),padL,c.height-4);
-  ctx.fillText(rows[rows.length-1].ts.slice(5,16),c.width-padR-74,c.height-4);
-  $('logInfo').textContent = `Hiển thị ${rows.length} mẫu (${rows[0].ts} -> ${rows[rows.length-1].ts})`;
+  if(rows.length >= 2){
+    let tSum=0,hSum=0,tMin=99,tMax=-99,occN=0,lampN=0,fanN=0,co2Sum=0,co2N=0,co2Max=0;
+    rows.forEach(r=>{ tSum+=r.t; hSum+=r.h; if(r.t<tMin)tMin=r.t; if(r.t>tMax)tMax=r.t; if(r.occ)occN++; if(r.lamp)lampN++; if(r.fan)fanN++; if(r.co2>0){co2Sum+=r.co2;co2N++;if(r.co2>co2Max)co2Max=r.co2;} });
+    const co2Str = co2N ? ` | CO2 TB: <b>${Math.round(co2Sum/co2N)} ppm</b> (Đỉnh ${co2Max})` : '';
+    $('logStats').innerHTML = `<div>Nhiệt độ TB: <b>${(tSum/rows.length).toFixed(1)}°C</b> (${tMin.toFixed(1)}-${tMax.toFixed(1)}°C)</div><div>Độ ẩm TB: <b>${Math.round(hSum/rows.length)}%</b>${co2Str}</div><div>Có người: <b>${Math.round(occN*100/rows.length)}%</b></div><div>Đèn / Quạt bật: <b>${Math.round(lampN*100/rows.length)}% / ${Math.round(fanN*100/rows.length)}%</b></div>`;
+    const padL=38,padR=38,padT=16,padB=30,W=c.width-padL-padR,H=c.height-padT-padB;
+    rows.forEach((rw,i)=>{
+      const x=padL+(i*W)/Math.max(1,rows.length-1), bw=Math.max(2,W/rows.length);
+      if(rw.occ){ ctx.fillStyle='rgba(34,197,94,0.14)'; ctx.fillRect(x,padT,bw,H); }
+      if(rw.lamp){ ctx.fillStyle='#f59e0b'; ctx.fillRect(x,padT+H+2,bw,3); }
+      if(rw.fan){ ctx.fillStyle='#00d2ff'; ctx.fillRect(x,padT+H+6,bw,3); }
+    });
+    ctx.strokeStyle='#223047'; ctx.beginPath(); ctx.rect(padL,padT,W,H); ctx.stroke();
+    const plot = (vals,mn,mx,col)=>{
+      ctx.strokeStyle=col; ctx.lineWidth=2; ctx.beginPath(); let started=false;
+      vals.forEach((v,i)=>{ if(v===null){started=false;return;} const x=padL+(i*W)/(vals.length-1), y=padT+H-((Math.max(mn,Math.min(mx,v))-mn)/Math.max(1,mx-mn))*H; started?ctx.lineTo(x,y):ctx.moveTo(x,y); started=true; });
+      ctx.stroke();
+    };
+    plot(rows.map(x=>x.h),20,100,'#38bdf8');
+    plot(rows.map(x=>x.t),18,42,'#facc15');
+    if(co2N) plot(rows.map(x=>x.co2>0?x.co2:null),400,2000,'#c084fc');
+    ctx.fillStyle='#8fa1bc'; ctx.font='11px sans-serif';
+    ctx.fillText('42°C',4,padT+8); ctx.fillText('18°C',4,padT+H);
+    ctx.fillText('100%',c.width-34,padT+8); ctx.fillText('20%',c.width-30,padT+H);
+    ctx.fillText(rows[0].ts.slice(5,16),padL,c.height-4);
+    ctx.fillText(rows[rows.length-1].ts.slice(5,16),c.width-padR-74,c.height-4);
+    $('logInfo').textContent = `Hiển thị ${rows.length} mẫu (${rows[0].ts} -> ${rows[rows.length-1].ts})`;
+  } else {
+    $('logStats').innerHTML=''; $('logInfo').textContent='Chưa đủ dữ liệu trong /logs/sleep.csv';
+  }
   const ss = $('sleepSummary');
   if(ss){
-    const nights={}; let lMin=0, fMin=0;
+    let lMin=0, fMin=0; const blocks=[]; let cur=null;
     cachedRows.forEach((rw, idx)=>{
       const dt = new Date(rw.ts.replace(' ','T')); if(isNaN(dt)) return;
+      const ms = dt.getTime();
       let step = 5;
       if(idx>0){ const p=new Date(cachedRows[idx-1].ts.replace(' ','T')); const d=(dt-p)/60000; if(d>=1&&d<=15)step=d; }
       if(rw.lamp) lMin+=step; if(rw.fan) fMin+=step;
-      const h = dt.getHours() + dt.getMinutes()/60;
-      if(h>=20 || h<=11.5){
-        const nd = new Date(dt); if(h<=11.5) nd.setDate(nd.getDate()-1);
-        const k = nd.toISOString().slice(0,10);
-        if(!nights[k]) nights[k]=[];
-        if(rw.occ && rw.lampBr<=65) nights[k].push({t:dt.getTime()});
+      if(rw.occ && rw.lampBr<=65){
+        if(cur && (ms - cur.eMs) <= 20*60000){
+          cur.eMs=ms; cur.tSum+=rw.t; cur.hSum+=rw.h; cur.n++;
+          if(rw.co2>0){ cur.cSum+=rw.co2; cur.cN++; if(rw.co2>cur.cMax)cur.cMax=rw.co2; }
+          if(rw.fan) cur.fN++;
+        } else {
+          if(cur) blocks.push(cur);
+          cur={sMs:ms,eMs:ms,tSum:rw.t,hSum:rw.h,n:1,cSum:rw.co2>0?rw.co2:0,cN:rw.co2>0?1:0,cMax:rw.co2||0,fN:rw.fan?1:0};
+        }
       }
     });
-    const nk = Object.keys(nights).sort().slice(-1)[0];
-    let lastSleep='--';
-    if(nk && nights[nk].length>=3){
-      const pts=nights[nk]; let best=null, cur={s:pts[0].t,e:pts[0].t};
-      for(let i=1;i<pts.length;i++){
-        if((pts[i].t-cur.e)<=20*60000) cur.e=pts[i].t;
-        else{ if(!best||(cur.e-cur.s)>(best.e-best.s))best=cur; cur={s:pts[i].t,e:pts[i].t}; }
-      }
-      if(!best||(cur.e-cur.s)>(best.e-best.s))best=cur;
-      if(best && (best.e-best.s)>=30*60000){
-        const f=ms=>new Date(ms).toTimeString().slice(0,5), dm=Math.round((best.e-best.s)/60000);
-        lastSleep = `${f(best.s)} - ${f(best.e)} (${Math.floor(dm/60)}g ${dm%60}p)`;
-      }
-    }
-    ss.innerHTML = `<div>Ngủ đêm gần nhất: <b>${lastSleep}</b></div><div>Tổng Đèn ON (CSV): <b>${(lMin/60).toFixed(1)} giờ</b></div><div>Tổng Quạt ON (CSV): <b>${(fMin/60).toFixed(1)} giờ</b></div>`;
+    if(cur) blocks.push(cur);
+    const pad2=n=>String(n).padStart(2,'0');
+    const fmtDT=ms=>{ const d=new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+    const merged = cachedSessions.slice();
+    blocks.forEach(b=>{
+      const durMin = Math.round((b.eMs - b.sMs)/60000);
+      if(durMin < 25) return;
+      const dup = merged.some(m=> !(b.eMs < m.sMs - 15*60000 || b.sMs > m.eMs + 15*60000));
+      if(dup) return;
+      const stH = new Date(b.sMs).getHours();
+      const type = (durMin >= 240 || stH >= 20 || stH <= 5) ? 'NIGHT' : ((stH >= 11 && stH <= 16) ? 'NAP' : 'SHORT');
+      merged.push({startTS:fmtDT(b.sMs),endTS:fmtDT(b.eMs),sMs:b.sMs,eMs:b.eMs,durMin,type,avgT:b.tSum/b.n,avgH:Math.round(b.hSum/b.n),avgCo2:b.cN?Math.round(b.cSum/b.cN):0,maxCo2:b.cMax,fanPct:Math.round(b.fN*100/b.n),saved:false});
+    });
+    merged.sort((a,b)=>b.sMs-a.sMs);
+    const typeLbl = t => t==='NIGHT'?'Ngủ đêm':(t==='NAP'?'Ngủ trưa':'Ngủ ngắn');
+    const fmtDur = m => { const h=Math.floor(m/60), r=m%60; return h?`${h}g ${r}p`:`${r}p`; };
+    const rowsHtml = merged.slice(0,50).map(x=>`<tr><td>${escH(x.startTS.slice(5,16))} → ${escH(x.endTS.slice(11,16))}</td><td>${typeLbl(x.type)}</td><td><b>${fmtDur(x.durMin)}</b></td><td>${x.avgT>0?x.avgT.toFixed(1)+'°C':'--'} / ${x.avgH>0?x.avgH+'%':'--'}</td><td>${x.avgCo2>0?x.avgCo2+' ('+x.maxCo2+')':'--'}</td><td>${x.fanPct}%</td></tr>`).join('');
+    ss.innerHTML = `<div class="kv" style="margin-bottom:8px"><div>Tổng phiên lưu: <b>${merged.length} phiên (24/7)</b></div><div>Phiên gần nhất: <b>${merged[0]?`${merged[0].startTS.slice(5,16)} (${fmtDur(merged[0].durMin)}, ${typeLbl(merged[0].type)})`:'--'}</b></div><div>Tổng Đèn ON (CSV): <b>${(lMin/60).toFixed(1)} giờ</b></div><div>Tổng Quạt ON (CSV): <b>${(fMin/60).toFixed(1)} giờ</b></div></div>` +
+      (merged.length ? `<div style="max-height:220px;overflow:auto;border:1px solid #223047;border-radius:8px;padding:6px"><table style="width:100%;font-size:12px;border-collapse:collapse;text-align:left"><thead><tr style="color:#8fa1bc"><th>Thời gian</th><th>Loại</th><th>Thời lượng</th><th>Nhiệt / Ẩm</th><th>CO2 TB (Đỉnh)</th><th>Quạt</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>` : '');
   }
 }
-async function clearLogs(){ if(confirm('Xóa toàn bộ tệp /logs/sleep.csv trên thẻ SD?')){ await postForm('/api/logs/clear',{}); cachedRows=[]; drawLogs(); } }
+async function clearLogs(){ if(confirm('Xóa tệp log thô /logs/sleep.csv (vẫn giữ lịch sử các giấc ngủ đã lưu)?')){ await postForm('/api/logs/clear',{scope:'raw'}); cachedRows=[]; drawLogs(); } }
+async function clearSleepSessions(){ if(confirm('Xóa toàn bộ lịch sử các giấc ngủ đã lưu (/logs/sleep_sessions.csv)?')){ await postForm('/api/logs/clear',{scope:'sessions'}); cachedSessions=[]; drawLogs(); } }
 
 refreshStatus(); connectWS(); loadWeather(false); loadGifs(); loadLogs();
 setInterval(()=>{ if(!ws || ws.readyState !== 1) refreshStatus(); }, 2000);
@@ -1806,12 +1839,11 @@ inline void handleWebGifPlay() {
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
-inline String readSleepLogsTailText(size_t maxTail = 24576) {
-  const char* header = "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn\n";
-  if (!sdCardMounted || !SD_MMC.exists("/logs/sleep.csv")) {
+inline String readCsvTailText(const char* path, const char* header, size_t maxTail) {
+  if (!sdCardMounted || !SD_MMC.exists(path)) {
     return String(header);
   }
-  File f = SD_MMC.open("/logs/sleep.csv", FILE_READ);
+  File f = SD_MMC.open(path, FILE_READ);
   if (!f) return String(header);
 
   size_t sz = f.size();
@@ -1833,8 +1865,20 @@ inline String readSleepLogsTailText(size_t maxTail = 24576) {
   return out;
 }
 
+inline String readSleepLogsTailText(size_t maxTail = 49152) {
+  return readCsvTailText("/logs/sleep.csv",
+    "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm\n",
+    maxTail);
+}
+
+inline String readSleepSessionsTailText(size_t maxTail = 32768) {
+  return readCsvTailText("/logs/sleep_sessions.csv",
+    "StartTS,EndTS,DurMin,Type,AvgTempC,AvgHumPct,AvgCo2Ppm,MaxCo2Ppm,FanPct\n",
+    maxTail);
+}
+
 inline void handleWebLogs() {
-  const char* header = "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn\n";
+  const char* header = "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm\n";
   if (!sdCardMounted || !SD_MMC.exists("/logs/sleep.csv")) {
     webServer.send(200, "text/csv", header);
     return;
@@ -1850,12 +1894,40 @@ inline void handleWebLogs() {
     f.close();
     return;
   }
-  webServer.send(200, "text/csv", readSleepLogsTailText(24576));
+  webServer.send(200, "text/csv", readSleepLogsTailText(49152));
+}
+
+inline void handleWebSleepSessions() {
+  const char* header = "StartTS,EndTS,DurMin,Type,AvgTempC,AvgHumPct,AvgCo2Ppm,MaxCo2Ppm,FanPct\n";
+  if (!sdCardMounted || !SD_MMC.exists("/logs/sleep_sessions.csv")) {
+    webServer.send(200, "text/csv", header);
+    return;
+  }
+  if (webServer.hasArg("download")) {
+    File f = SD_MMC.open("/logs/sleep_sessions.csv", FILE_READ);
+    if (!f) {
+      webServer.send(200, "text/csv", header);
+      return;
+    }
+    webServer.sendHeader("Content-Disposition", "attachment; filename=sleep_sessions.csv");
+    webServer.streamFile(f, "text/csv");
+    f.close();
+    return;
+  }
+  webServer.send(200, "text/csv", readSleepSessionsTailText(32768));
 }
 
 inline void handleWebLogsClear() {
-  if (sdCardMounted && SD_MMC.exists("/logs/sleep.csv")) {
-    SD_MMC.remove("/logs/sleep.csv");
+  String scope = webServer.hasArg("scope") ? webServer.arg("scope") : "raw";
+  if (sdCardMounted) {
+    if (scope == "sessions") {
+      if (SD_MMC.exists("/logs/sleep_sessions.csv")) SD_MMC.remove("/logs/sleep_sessions.csv");
+    } else if (scope == "all") {
+      if (SD_MMC.exists("/logs/sleep.csv")) SD_MMC.remove("/logs/sleep.csv");
+      if (SD_MMC.exists("/logs/sleep_sessions.csv")) SD_MMC.remove("/logs/sleep_sessions.csv");
+    } else {
+      if (SD_MMC.exists("/logs/sleep.csv")) SD_MMC.remove("/logs/sleep.csv");
+    }
   }
   firebaseLogsDirtyFlag = true;
   webServer.send(200, "application/json", "{\"ok\":true}");
@@ -2399,7 +2471,13 @@ inline void initWebDashboard() {
   webServer.on("/api/gifs/delete", HTTP_POST, handleWebGifDelete);
   webServer.on("/api/gifs/play", HTTP_POST, handleWebGifPlay);
   webServer.on("/api/logs", HTTP_GET, handleWebLogs);
+  webServer.on("/api/sleep_sessions", HTTP_GET, handleWebSleepSessions);
   webServer.on("/api/logs/clear", HTTP_POST, handleWebLogsClear);
+  webServer.on("/api/scd40/calibrate", HTTP_POST, []() {
+    sendFftCommand(CMD_SCD40_FRC, 0);
+    appendHealthEvent("BED", "INFO", "Gui lenh hieu chuan SCD40 400ppm");
+    webServer.send(200, "application/json", "{\"ok\":true,\"message\":\"Da gui lenh hieu chuan SCD40 (400 ppm) sang FFT!\"}");
+  });
   webServer.on("/api/health", HTTP_GET, []() {
     webServer.send(200, "application/json", buildHealthJson());
   });

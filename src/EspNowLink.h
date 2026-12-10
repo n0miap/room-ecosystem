@@ -34,7 +34,8 @@ enum EspNowCmdType : uint8_t {
   CMD_SET_BRIGHTNESS  = 2, // Đặt độ sáng logic (0..255)
   CMD_SET_SPEED       = 3, // Đặt tốc độ hiệu ứng (10..200%)
   CMD_SET_THEME       = 4, // Chọn trực tiếp Theme (0..7)
-  CMD_STEP_THEME      = 5  // Nhảy theme (-1: trước, +1: sau)
+  CMD_STEP_THEME      = 5, // Nhảy theme (-1: trước, +1: sau)
+  CMD_SCD40_FRC       = 6  // Hiệu chuẩn cưỡng bức SCD40 ở 400 ppm
 };
 
 // Chế độ nguồn

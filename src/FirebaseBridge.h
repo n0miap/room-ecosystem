@@ -727,10 +727,21 @@ inline void processPendingFirebaseCommands() {
         startSpecificGifPath("/gifs/" + clean);
       }
     } else if (strcmp(op, "logs_clear") == 0) {
-      if (sdCardMounted && SD_MMC.exists("/logs/sleep.csv")) {
-        SD_MMC.remove("/logs/sleep.csv");
+      const char* scope = doc["scope"] | "raw";
+      if (sdCardMounted) {
+        if (strcmp(scope, "sessions") == 0) {
+          if (SD_MMC.exists("/logs/sleep_sessions.csv")) SD_MMC.remove("/logs/sleep_sessions.csv");
+        } else if (strcmp(scope, "all") == 0) {
+          if (SD_MMC.exists("/logs/sleep.csv")) SD_MMC.remove("/logs/sleep.csv");
+          if (SD_MMC.exists("/logs/sleep_sessions.csv")) SD_MMC.remove("/logs/sleep_sessions.csv");
+        } else {
+          if (SD_MMC.exists("/logs/sleep.csv")) SD_MMC.remove("/logs/sleep.csv");
+        }
       }
       firebaseLogsDirtyFlag = true;
+    } else if (strcmp(op, "scd40_frc") == 0) {
+      sendFftCommand(CMD_SCD40_FRC, 0);
+      appendHealthEvent("BED", "INFO", "Gui lenh hieu chuan SCD40 400ppm");
     } else if (strcmp(op, "logs_refresh") == 0) {
       firebaseLogsDirtyFlag = true;
     } else if (strcmp(op, "backup_cloud") == 0) {
@@ -874,7 +885,8 @@ inline void syncFirebaseOutgoingSnapshots() {
     lastLogStampSeen = lastSleepLogMs;
     JsonDocument lDoc;
     lDoc["updatedAt"] = (uint32_t)time(nullptr);
-    lDoc["csv"] = readSleepLogsTailText(8192);
+    lDoc["csv"] = readSleepLogsTailText(16384);
+    lDoc["sessions"] = readSleepSessionsTailText(16384);
     String lJson;
     serializeJson(lDoc, lJson);
     if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {

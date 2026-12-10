@@ -1441,7 +1441,19 @@ void loop() {
     saveWeatherCacheOnCore1();
   }
   WeatherInfo wLog = getWeatherSnapshot();
-  logSleepAndEnvironmentCSV(hasTime, timeinfo, wLog, radarTargetType, radarLiveDistCm, currentBrightness, fanState);
+  bool roomEnvOk = fftEnvOnline && lastFftEnvMs > 0 &&
+                   (int32_t)(now - lastFftEnvMs) < (int32_t)ESPNOW_ENV_TIMEOUT_MS &&
+                   (lastFftEnv.roomTempX10 != -32768 || lastFftEnv.co2Ppm > 0);
+  float rTemp = (roomEnvOk && lastFftEnv.roomTempX10 != -32768) ? (lastFftEnv.roomTempX10 / 10.0f) : -100.0f;
+  float rHum  = (roomEnvOk && lastFftEnv.roomHumX10 != 0xFFFF) ? (lastFftEnv.roomHumX10 / 10.0f) : 0.0f;
+  uint16_t rCo2 = roomEnvOk ? lastFftEnv.co2Ppm : 0;
+  logSleepAndEnvironmentCSV(hasTime, timeinfo, wLog, radarTargetType, radarLiveDistCm,
+                            currentBrightness, fanState, roomEnvOk, rTemp, rHum, rCo2);
+  if (updateSleepSessionTracker(hasTime, timeinfo, radarOccupied, targetBrightness, fanState,
+                                wLog, roomEnvOk, rTemp, rHum, rCo2)) {
+    firebaseLogsDirtyFlag = true;
+    appendHealthEvent("BED", "INFO", "Luu phien giac ngu (24/7) vao SD");
+  }
   updateRainAlertRgbPulse(currentMinOfDay, wLog);
 
   // 9. Xử lý Sleep Timer & Tự động chuyển GIF / giảm sáng / tắt đèn nền LCD

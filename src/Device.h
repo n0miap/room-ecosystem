@@ -1626,7 +1626,7 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param) {
       cmd.autoTargetOn = 0;
       cmd.autoBrightness255 = 0;
     } else {
-      // Từ đêm tới giờ tắt: chế độ Đồng hồ đêm tối giản (autoTargetOn=2) + ánh sáng ngủ trong giới hạn đêm
+      // Từ đêm tới giờ tắt: giữ nguyên theme hiện tại, chỉ giảm độ sáng ngủ (autoTargetOn=2 -> cap maxHw=18)
       cmd.autoTargetOn = 2;
       cmd.autoBrightness255 = settings.fftNightBr;
     }
@@ -2610,7 +2610,7 @@ inline void updateScreenBrightness(int curMinOfDay = -2) {
   }
 }
 
-// Nháy dịu LED RGB màu xanh dương khi xác suất mưa sắp tới >= 70% (trừ giờ ngủ sâu)
+// Nháy dịu LED RGB khi mưa >= 70% (xanh dương) hoặc CO2 >= 1200 ppm (cam-đỏ ấm), trừ giờ ngủ sâu
 inline void updateRainAlertRgbPulse(int curMinOfDay, const WeatherInfo& w) {
   static unsigned long lastPulseStepMs = 0;
   static bool wasPulsing = false;
@@ -2618,7 +2618,9 @@ inline void updateRainAlertRgbPulse(int curMinOfDay, const WeatherInfo& w) {
   if (now - lastPulseStepMs < 60) return;
   lastPulseStepMs = now;
 
-  bool canPulse = (getUpcomingRainAlertPct(w) >= 70) && !isDeepSleepTime(curMinOfDay);
+  bool rainAlert = (getUpcomingRainAlertPct(w) >= 70);
+  bool co2Alert  = hasValidRoomClimateSensors() && (lastFftEnv.co2Ppm >= 1200);
+  bool canPulse  = (rainAlert || co2Alert) && !isDeepSleepTime(curMinOfDay);
   if (!canPulse) {
     if (wasPulsing) {
       wasPulsing = false;
@@ -2633,9 +2635,16 @@ inline void updateRainAlertRgbPulse(int curMinOfDay, const WeatherInfo& w) {
   wasPulsing = true;
   uint32_t phase = now % 3200UL;
   uint32_t half = (phase < 1600UL) ? phase : (3200UL - phase);
-  uint8_t blue = (uint8_t)(8 + (half * 52UL) / 1600UL);
-  uint8_t green = (uint8_t)(2 + (half * 12UL) / 1600UL);
-  setRgb(0, green, blue);
+  bool showRain = rainAlert && (!co2Alert || ((now / 3200UL) % 2 == 0));
+  if (showRain) {
+    uint8_t blue = (uint8_t)(8 + (half * 52UL) / 1600UL);
+    uint8_t green = (uint8_t)(2 + (half * 12UL) / 1600UL);
+    setRgb(0, green, blue);
+  } else {
+    uint8_t red = (uint8_t)(14 + (half * 54UL) / 1600UL);
+    uint8_t green = (uint8_t)(4 + (half * 14UL) / 1600UL);
+    setRgb(red, green, 0);
+  }
 }
 
 #endif
