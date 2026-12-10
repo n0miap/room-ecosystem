@@ -72,7 +72,14 @@ input[type=text],input[type=number],input[type=file],select{background:var(--car
 .gif-card img{width:100%;height:105px;object-fit:contain;background:#000;border-radius:4px}
 .ir-tbl{display:grid;gap:6px;max-height:460px;overflow:auto}
 .ir-row{display:grid;grid-template-columns:155px 108px repeat(3,auto);gap:6px;align-items:center;background:var(--card2);padding:6px 8px;border-radius:6px;font-size:12px}
-canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;border-radius:8px;display:block}
+canvas{width:100%;background:var(--card2);border:1px solid #1e2738;border-radius:8px;display:block;cursor:crosshair}
+.ch1{height:200px}.ch2{height:170px}.ch3{height:165px}.ch-sm{height:185px;cursor:default}
+.ch-box{background:var(--card2);border:1px solid #1e2738;border-radius:8px;padding:8px;display:grid;gap:6px}
+.ch-hdr{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px;font-weight:600}
+.chip{font-size:11px;padding:2px 7px;border-radius:999px;background:#0b1019;border:1px solid #2b3a52;color:#cbd5e1;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+.chip.off{opacity:.45}.chip.act{border-color:var(--acc);color:#67e8f9;background:rgba(0,210,255,.12)}
+.charts-wrap{position:relative;display:grid;gap:8px}
+#chartTip{position:absolute;z-index:20;display:none;pointer-events:none;min-width:195px;max-width:255px;background:rgba(9,13,22,.96);border:1px solid rgba(0,210,255,.45);border-radius:8px;padding:7px 9px;font-size:11px;line-height:1.4;color:#e2e8f0;box-shadow:0 8px 24px rgba(0,0,0,.55)}
 .note{font-size:12px;color:var(--mut)}
 @media(max-width:600px){.wx-h{grid-template-columns:repeat(3,1fr)}.ir-row{grid-template-columns:1fr 100px auto auto auto}}
 </style></head><body><div class="wrap">
@@ -291,10 +298,13 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
     <h2><span>Nhật ký Giấc ngủ &amp; Môi trường (/logs/sleep.csv)</span>
       <span>
         <select id="logSpan" onchange="drawLogs()">
+          <option value="36">3 giờ gần nhất</option>
           <option value="72">6 giờ gần nhất</option>
           <option value="144">12 giờ gần nhất</option>
           <option value="288" selected>24 giờ gần nhất</option>
-          <option value="2000">Tất cả</option>
+          <option value="864">3 ngày gần nhất</option>
+          <option value="2016">7 ngày gần nhất</option>
+          <option value="5000">Tất cả</option>
         </select>
         <button onclick="loadLogs()">Tải lại</button>
         <a class="btn b-acc" href="/api/logs?download=1" download="sleep.csv">Tải CSV</a>
@@ -303,10 +313,24 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
         <button class="b-off" onclick="clearSleepSessions()">Xóa LS Ngủ</button>
       </span>
     </h2>
-    <div class="kv" id="logStats" style="margin-bottom:8px"></div>
-    <canvas id="logChart" width="960" height="240"></canvas>
-    <div class="note" id="logInfo" style="margin-top:6px">Vàng: Nhiệt độ (°C) | Xanh dương: Độ ẩm (%) | Tím: CO2 (ppm) | Nền xanh: Có người | Vạch cam: Đèn | Vạch ngọc: Quạt</div>
-    <div id="sleepSummary" style="margin-top:10px"></div>
+    <div class="kv" id="logStats" style="margin-bottom:8px;grid-template-columns:repeat(auto-fit,minmax(145px,1fr))"></div>
+    <div class="charts-wrap" id="chartsWrap">
+      <div id="chartTip"></div>
+      <div class="ch-box">
+        <div class="ch-hdr"><span style="color:#facc15">1. Nhiệt độ &amp; Độ ẩm (Phòng SHT45 vs Ngoài trời)</span><span id="leg1" style="display:flex;gap:4px;flex-wrap:wrap"></span></div>
+        <canvas id="logChart1" class="ch1" width="960" height="200"></canvas>
+      </div>
+      <div class="ch-box">
+        <div class="ch-hdr"><span style="color:#c084fc">2. CO₂ Phòng (SCD40) &amp; Quạt Senko</span><span id="leg2" style="display:flex;gap:4px;flex-wrap:wrap"></span></div>
+        <canvas id="logChart2" class="ch2" width="960" height="170"></canvas>
+      </div>
+      <div class="ch-box">
+        <div class="ch-hdr"><span style="color:#22c55e">3. Radar Hiện diện (Nằm yên / Di chuyển / Khoảng cách) &amp; Đèn</span><span id="leg3" style="display:flex;gap:4px;flex-wrap:wrap"></span></div>
+        <canvas id="logChart3" class="ch3" width="960" height="165"></canvas>
+      </div>
+    </div>
+    <div class="note" id="logInfo" style="margin-top:6px">Đang chờ dữ liệu...</div>
+    <div id="sleepSummary" style="margin-top:10px;display:grid;gap:10px"></div>
   </div>
 </div>
 
@@ -412,7 +436,10 @@ const ACTIONS = [
   [27,'27. Màn hình < Trái'],[28,'28. Màn hình Phải >'],[29,'29. Chủ đề 6: Sao băng'],[30,'30. Chủ đề 7: Phòng ngủ'],
   [31,'31. Bảng Trạng thái']
 ];
-let cachedRows = [], cachedSessions = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0;
+let cachedRows = [], cachedSessions = [], activeRows = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0;
+let logVis = { roomT: true, outT: true, roomH: true, outH: false, rain: true, thresh: true, dist: true, lamp: true };
+let logHoverIdx = -1, sleepFilter = 'ALL', hourlyMetric = 'temp';
+let lastThresh = { fanTempOn: 28.5, fanCo2On: 1000, maxDist: 250 };
 let homeLoc = { lat: '10.7492', lon: '106.6425', name: 'P. Bình Tiên, Q.6' };
 let homeLocHoldUntil = 0, phoneWxTimer = null, phoneWxBusy = false, phoneLast = null, favLocs = [], favUpdatedAt = 0;
 
@@ -550,6 +577,11 @@ function applyStatus(d){
   $('sdBtn').textContent = d.sd ? 'Tháo Thẻ SD' : 'Đọc lại Thẻ SD';
   $('sysHealth').innerHTML = `<div>Thời gian chạy: <b>${fmtUptime(d.uptimeSec||0)}</b></div><div>RAM trống: <b>${Number(d.freeHeapKb||0)} KB</b></div><div>Wi-Fi RSSI: <b>${Number(d.rssi||0)} dBm</b></div><div>Nhiệt độ chip: <b>${Number(d.chipTemp||0).toFixed(1)} °C</b></div><div>Tên miền: <b>${escH(d.host)}.local</b></div><div>Địa chỉ IP: <b>${escH(d.ip)}</b></div>`;
 
+  if(d.settings){
+    if(d.settings.fanTempOn!=null) lastThresh.fanTempOn = Number(d.settings.fanTempOn)||28.5;
+    if(d.settings.fanCo2On!=null) lastThresh.fanCo2On = Number(d.settings.fanCo2On)||1000;
+    if(d.settings.maxDist!=null) lastThresh.maxDist = Number(d.settings.maxDist)||250;
+  }
   if(!cfgInit && d.settings){
     cfgInit = true;
     const fmtHM = (h,m) => String(Math.max(0,Math.min(23,Number(h)||0))).padStart(2,'0')+':'+String(Math.max(0,Math.min(59,Number(m)||0))).padStart(2,'0');
@@ -914,6 +946,7 @@ async function saveSettings(reset){
   };
   const r = await postForm('/api/settings', body);
   cfgInit = false;
+  if(r.ok && !reset){ lastThresh.maxDist = parseInt($('cMaxDist').value,10)||250; if(cachedRows.length) drawLogs(); }
   $('cfgSaveMsg').textContent = r.ok ? 'Đã lưu cấu hình vào Flash NVS!' : 'Lỗi lưu cấu hình!';
 }
 async function saveFftSettings(reset){
@@ -934,6 +967,7 @@ async function saveClimateSettings(reset){
   };
   const r = await postForm('/api/settings', body);
   cfgInit = false;
+  if(r.ok && !reset){ lastThresh.fanTempOn = tOn; lastThresh.fanCo2On = parseInt($('cFanCo2On').value,10)||1000; if(cachedRows.length) drawLogs(); }
   $('fanCliSaveMsg').textContent = r.ok ? 'Đã lưu cài đặt Auto Quạt vào Flash NVS!' : 'Lỗi lưu cài đặt Auto Quạt!';
 }
 async function calibrateScd40(){
@@ -1011,11 +1045,23 @@ async function loadLogs(){
     const p=l.split(',');
     const rs=(p[4]||'').trim();
     const occ=(rs!=='' && rs!=='NONE' && rs!=='0');
-    const outT=parseFloat(p[1])||0, outH=parseFloat(p[2])||0;
-    const rt=(p.length>=9 && p[8].trim()!=='')?parseFloat(p[8]):NaN;
-    const rh=(p.length>=10 && p[9].trim()!=='')?parseFloat(p[9]):NaN;
+    const outTR=parseFloat(p[1]), outHR=parseFloat(p[2]);
+    const outT=isNaN(outTR)?null:outTR, outH=isNaN(outHR)?null:outHR;
+    const rtR=(p.length>=9 && p[8].trim()!=='')?parseFloat(p[8]):NaN;
+    const rhR=(p.length>=10 && p[9].trim()!=='')?parseFloat(p[9]):NaN;
+    const roomT=isNaN(rtR)?null:rtR, roomH=isNaN(rhR)?null:rhR;
     const co2=(p.length>=11 && p[10].trim()!=='')?(parseInt(p[10],10)||0):0;
-    return {ts:p[0],t:isNaN(rt)?outT:rt,h:isNaN(rh)?outH:rh,co2,occ,lampBr:(parseInt(p[6])||0),lamp:(parseInt(p[6])||0)>0,fan:(parseInt(p[7])||0)>0};
+    const lampBr=parseInt(p[6],10)||0;
+    return {
+      ts:(p[0]||'').trim(), outT, outH, rain:parseInt(p[3],10)||0,
+      rState:rs, rDist:parseInt(p[5],10)||0,
+      isStatic:rs==='STATIC_SLEEP', isMoving:rs==='MOVING'||rs==='BOTH',
+      roomT, roomH,
+      t:roomT!==null?roomT:(outT!==null?outT:0),
+      h:roomH!==null?roomH:(outH!==null?outH:0),
+      co2, occ, lampBr, lampPct:Math.round(Math.min(255,Math.max(0,lampBr))*100/255),
+      lamp:lampBr>0, fan:(parseInt(p[7],10)||0)>0
+    };
   });
   cachedSessions = sTxt.trim().split('\n').slice(1).filter(Boolean).map(l=>{
     const p=l.split(','); if(p.length<4) return null;
@@ -1023,82 +1069,312 @@ async function loadLogs(){
     if(isNaN(sMs)||isNaN(eMs)) return null;
     return {startTS:p[0],endTS:p[1],sMs,eMs,durMin:parseInt(p[2],10)||0,type:(p[3]||'SHORT').trim(),avgT:parseFloat(p[4])||0,avgH:parseInt(p[5],10)||0,avgCo2:parseInt(p[6],10)||0,maxCo2:parseInt(p[7],10)||0,fanPct:parseInt(p[8],10)||0,saved:true};
   }).filter(Boolean);
+  logHoverIdx = -1;
   drawLogs();
+}
+function getThresholds(){
+  const tE=$('cFanTempOn'), cE=$('cFanCo2On'), dE=$('cMaxDist');
+  return {
+    fanTempOn: (tE && tE.value!=='' && !isNaN(parseFloat(tE.value))) ? parseFloat(tE.value) : lastThresh.fanTempOn,
+    fanCo2On:  (cE && cE.value!=='' && !isNaN(parseInt(cE.value,10))) ? parseInt(cE.value,10) : lastThresh.fanCo2On,
+    maxDist:   (dE && dE.value!=='' && !isNaN(parseInt(dE.value,10))) ? parseInt(dE.value,10) : lastThresh.maxDist
+  };
+}
+function autoRange(vals, minSpan, padFrac, cMin, cMax){
+  let mn=Infinity, mx=-Infinity;
+  vals.forEach(v=>{ if(v!==null && v!==undefined && isFinite(v)){ if(v<mn)mn=v; if(v>mx)mx=v; } });
+  if(!isFinite(mn)||!isFinite(mx)) return [cMin??0, cMax??100];
+  let sp=mx-mn;
+  if(sp<minSpan){ const mid=(mn+mx)/2; mn=mid-minSpan/2; mx=mid+minSpan/2; sp=minSpan; }
+  const p=sp*(padFrac||0.12); mn-=p; mx+=p;
+  if(cMin!==undefined && mn<cMin) mn=cMin;
+  if(cMax!==undefined && mx>cMax) mx=cMax;
+  if(mx<=mn) mx=mn+minSpan;
+  return [mn, mx];
+}
+function toggleVis(k){ if(k in logVis){ logVis[k]=!logVis[k]; renderLogLegends(); renderChartsOnly(); } }
+function setSleepFilter(f){ sleepFilter=f||'ALL'; renderSleepSection(); }
+function setHourlyMetric(m){ hourlyMetric=m||'temp'; renderSleepSection(); }
+function renderLogLegends(){
+  const chip=(k,lbl,col,d)=>`<button type="button" class="chip ${logVis[k]?'':'off'}" onclick="toggleVis('${k}')"><span style="width:10px;border-top:2px ${d?'dashed':'solid'} ${col}"></span>${lbl}</button>`;
+  if($('leg1')) $('leg1').innerHTML = chip('roomT','Nhiệt phòng','#facc15',0)+chip('outT','Nhiệt ngoài','#fb923c',1)+chip('roomH','Ẩm phòng','#38bdf8',0)+chip('outH','Ẩm ngoài','#94a3b8',1)+chip('rain','Mưa %','#3b82f6',0)+chip('thresh','Ngưỡng','#f43f5e',1);
+  if($('leg2')) $('leg2').innerHTML = `<span class="chip"><span style="width:9px;border-top:2px solid #c084fc"></span>CO₂</span>`+chip('thresh','Ngưỡng/1200','#f59e0b',1)+`<span class="chip"><span style="width:9px;border-top:4px solid #22d3ee"></span>Quạt ON</span>`;
+  if($('leg3')) $('leg3').innerHTML = chip('dist','Khoảng cách','#22d3ee',0)+chip('lamp','Đèn %','#f59e0b',0)+`<span class="chip" style="border-color:#6366f1;color:#a5b4fc">Nằm yên</span><span class="chip" style="border-color:#22c55e;color:#86efac">Di chuyển</span>`;
+}
+function bindChartEvents(){
+  const padL=46, padR=44;
+  let touchHideT=null;
+  const mv=(e,c)=>{
+    if(touchHideT){clearTimeout(touchHideT);touchHideT=null;}
+    if(!activeRows || activeRows.length<2) return;
+    const r=c.getBoundingClientRect(); if(!r.width) return;
+    const t=e.touches&&e.touches[0]?e.touches[0]:null;
+    const cx=t?t.clientX:e.clientX, cy=t?t.clientY:e.clientY;
+    const x=((cx-r.left)/r.width)*c.width, W=c.width-padL-padR;
+    const idx=Math.round(Math.max(0,Math.min(1,(x-padL)/Math.max(1,W)))*(activeRows.length-1));
+    if(idx!==logHoverIdx){ logHoverIdx=idx; renderChartsOnly(); }
+    const rw=activeRows[idx], tip=$('chartTip'), wr=$('chartsWrap');
+    if(!tip||!wr||!rw) return;
+    const rs=rw.isStatic?'Nằm yên (STATIC)':(rw.isMoving?'Di chuyển':'Không người');
+    tip.innerHTML=`<div style="color:#00d2ff;font-weight:700;margin-bottom:3px">${escH(rw.ts)}</div>`
+      +`<div>Phòng: <b style="color:#facc15">${rw.roomT!==null?rw.roomT.toFixed(1)+'°C':'--'} · ${rw.roomH!==null?Math.round(rw.roomH)+'%':'--'}</b></div>`
+      +`<div>Ngoài / Mưa: ${rw.outT!==null?rw.outT.toFixed(1)+'°C':'--'} · ${rw.outH!==null?Math.round(rw.outH)+'%':'--'} · ${rw.rain}%</div>`
+      +`<div>CO₂ / Quạt: <b>${rw.co2>0?rw.co2+' ppm':'--'}</b> (${rw.fan?'Quạt BẬT':'Tắt'})</div>`
+      +`<div>Radar: ${rs}${rw.occ?' ('+rw.rDist+'cm)':''} · Đèn ${rw.lampPct}%</div>`;
+    tip.style.display='block';
+    const wR=wr.getBoundingClientRect(), tw=tip.offsetWidth||210, th=tip.offsetHeight||95;
+    let lx=cx-wR.left+14; if(lx+tw>wR.width-6) lx=Math.max(6,cx-wR.left-tw-14);
+    const ty=Math.max(4,Math.min(wR.height-th-4,cy-wR.top-th/2));
+    tip.style.left=Math.round(lx)+'px'; tip.style.top=Math.round(ty)+'px';
+  };
+  const lv=()=>{ if(touchHideT){clearTimeout(touchHideT);touchHideT=null;} if(logHoverIdx!==-1){logHoverIdx=-1;renderChartsOnly();} const t=$('chartTip'); if(t)t.style.display='none'; };
+  ['logChart1','logChart2','logChart3'].forEach(id=>{
+    const c=$(id); if(!c||c.dataset.b==='1')return; c.dataset.b='1';
+    c.addEventListener('mousemove',e=>mv(e,c)); c.addEventListener('mouseleave',lv);
+    c.addEventListener('touchstart',e=>mv(e,c),{passive:true}); c.addEventListener('touchmove',e=>mv(e,c),{passive:true});
+    c.addEventListener('touchend',()=>{if(touchHideT)clearTimeout(touchHideT);touchHideT=setTimeout(lv,1500);},{passive:true});
+  });
+}
+function renderChartsOnly(){
+  const rows=activeRows, c1=$('logChart1'), c2=$('logChart2'), c3=$('logChart3');
+  if(!c1||!c2||!c3) return;
+  const clr=(c,msg)=>{ const x=c.getContext('2d'); x.clearRect(0,0,c.width,c.height); x.fillStyle='#64748b'; x.font='12px sans-serif'; x.fillText(msg,48,Math.round(c.height/2)); };
+  if(!rows||rows.length<2){ clr(c1,'Chưa đủ dữ liệu (/logs/sleep.csv)'); clr(c2,'Chưa đủ dữ liệu CO₂'); clr(c3,'Chưa đủ dữ liệu Radar & Đèn'); return; }
+  const thr=getThresholds(), padL=46, padR=44, padT=14, padB=24, n=rows.length;
+  const xAt=(i,W)=>padL+(i*W)/Math.max(1,n-1);
+  const grid=(ctx,c,mnL,mxL,fL,cL,mnR,mxR,fR,cR)=>{
+    const W=c.width-padL-padR, H=c.height-padT-padB;
+    ctx.strokeStyle='#1e293b'; ctx.lineWidth=1; ctx.strokeRect(padL,padT,W,H);
+    ctx.font='10px monospace';
+    for(let s=0;s<=4;s++){
+      const rt=s/4, y=padT+H-rt*H;
+      if(s>0&&s<4){ ctx.save(); ctx.setLineDash([3,4]); ctx.strokeStyle='rgba(148,163,184,0.16)'; ctx.beginPath(); ctx.moveTo(padL,y); ctx.lineTo(padL+W,y); ctx.stroke(); ctx.restore(); }
+      if(fL){ ctx.fillStyle=cL||'#94a3b8'; ctx.textAlign='right'; ctx.fillText(fL(mnL+rt*(mxL-mnL)),padL-5,y+3); }
+      if(fR){ ctx.fillStyle=cR||'#94a3b8'; ctx.textAlign='left'; ctx.fillText(fR(mnR+rt*(mxR-mnR)),padL+W+5,y+3); }
+    }
+    const tc=Math.min(6,Math.max(2,Math.floor(n/6)));
+    ctx.fillStyle='#64748b'; ctx.font='10px sans-serif';
+    for(let t=0;t<tc;t++){
+      const idx=Math.round(t*(n-1)/Math.max(1,tc-1));
+      ctx.textAlign=t===0?'left':(t===tc-1?'right':'center');
+      ctx.fillText(String(rows[idx].ts).slice(5,16),xAt(idx,W),c.height-6);
+    }
+    ctx.textAlign='left'; return {W,H};
+  };
+  const hLine=(ctx,W,H,v,mn,mx,col,lbl,ar)=>{
+    if(v<mn||v>mx) return;
+    const y=padT+H-((v-mn)/Math.max(1e-6,mx-mn))*H;
+    ctx.save(); ctx.setLineDash([5,4]); ctx.strokeStyle=col; ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.moveTo(padL,y); ctx.lineTo(padL+W,y); ctx.stroke();
+    ctx.fillStyle=col; ctx.font='bold 10px sans-serif'; ctx.textAlign=ar?'right':'left';
+    ctx.fillText(lbl, ar?(padL+W-4):(padL+4), Math.max(padT+10,y-3)); ctx.restore();
+  };
+  const line=(ctx,W,H,vals,mn,mx,col,dsh,fill)=>{
+    ctx.save(); ctx.strokeStyle=col; ctx.lineWidth=dsh?1.5:2; if(dsh) ctx.setLineDash([4,3]);
+    ctx.beginPath(); let st=false, fx=0, lx=0, cnt=0;
+    vals.forEach((v,i)=>{
+      if(v===null||v===undefined||!isFinite(v)){st=false;return;}
+      const x=xAt(i,W), y=padT+H-((Math.max(mn,Math.min(mx,v))-mn)/Math.max(1e-6,mx-mn))*H;
+      if(!st){ctx.moveTo(x,y);fx=x;} else ctx.lineTo(x,y); lx=x; cnt++; st=true;
+    });
+    ctx.stroke();
+    if(fill && cnt>=2){ ctx.setLineDash([]); ctx.lineTo(lx,padT+H); ctx.lineTo(fx,padT+H); ctx.closePath(); ctx.fillStyle=fill; ctx.fill(); }
+    ctx.restore();
+  };
+  const xhair=(ctx,W,H,mk)=>{
+    if(logHoverIdx<0||logHoverIdx>=n) return;
+    const x=xAt(logHoverIdx,W);
+    ctx.save(); ctx.strokeStyle='rgba(226,232,240,0.65)'; ctx.setLineDash([3,3]);
+    ctx.beginPath(); ctx.moveTo(x,padT); ctx.lineTo(x,padT+H); ctx.stroke(); ctx.setLineDash([]);
+    mk.forEach(m=>{ if(m.v===null||m.v===undefined||!isFinite(m.v))return; const y=padT+H-((Math.max(m.mn,Math.min(m.mx,m.v))-m.mn)/Math.max(1e-6,m.mx-m.mn))*H; ctx.fillStyle=m.col; ctx.beginPath(); ctx.arc(x,y,3.6,0,6.29); ctx.fill(); });
+    ctx.restore();
+  };
+  {
+    const ctx=c1.getContext('2d'); ctx.clearRect(0,0,c1.width,c1.height);
+    const tV=[], hV=[];
+    if(logVis.roomT) rows.forEach(r=>{if(r.roomT!==null)tV.push(r.roomT);});
+    if(logVis.outT) rows.forEach(r=>{if(r.outT!==null)tV.push(r.outT);});
+    if(logVis.thresh && tV.length) tV.push(thr.fanTempOn, thr.fanTempOn-1);
+    const [tMn,tMx]=autoRange(tV.length?tV:[22,34],4,0.12,10,46);
+    if(logVis.roomH) rows.forEach(r=>{if(r.roomH!==null)hV.push(r.roomH);});
+    if(logVis.outH) rows.forEach(r=>{if(r.outH!==null)hV.push(r.outH);});
+    const [hMn,hMx]=autoRange(hV.length?hV:[30,95],16,0.1,0,100);
+    const W=c1.width-padL-padR, H=c1.height-padT-padB;
+    if(logVis.rain){ ctx.save(); ctx.beginPath(); ctx.rect(padL,padT,W,H); ctx.clip(); const bw=Math.max(2,W/n); rows.forEach((rw,i)=>{ if(rw.rain>0){ const rh=(Math.min(100,rw.rain)/100)*H*0.45; ctx.fillStyle=rw.rain>=70?'rgba(59,130,246,0.3)':'rgba(59,130,246,0.16)'; ctx.fillRect(xAt(i,W),padT+H-rh,bw,rh); } }); ctx.restore(); }
+    grid(ctx,c1,tMn,tMx,v=>v.toFixed(1)+'°','#facc15',hMn,hMx,v=>Math.round(v)+'%','#38bdf8');
+    if(logVis.thresh){ hLine(ctx,W,H,thr.fanTempOn,tMn,tMx,'rgba(244,63,94,0.75)',`Bật Quạt ${thr.fanTempOn.toFixed(1)}°`,0); hLine(ctx,W,H,thr.fanTempOn-1,tMn,tMx,'rgba(56,189,248,0.45)',`Tắt ${(thr.fanTempOn-1).toFixed(1)}°`,1); }
+    if(logVis.outH) line(ctx,W,H,rows.map(r=>r.outH),hMn,hMx,'#94a3b8',1);
+    if(logVis.roomH) line(ctx,W,H,rows.map(r=>r.roomH),hMn,hMx,'#38bdf8',0);
+    if(logVis.outT) line(ctx,W,H,rows.map(r=>r.outT),tMn,tMx,'#fb923c',1);
+    if(logVis.roomT) line(ctx,W,H,rows.map(r=>r.roomT),tMn,tMx,'#facc15',0);
+    if(logHoverIdx>=0 && logHoverIdx<n){ const hr=rows[logHoverIdx]; xhair(ctx,W,H,[logVis.roomT?{v:hr.roomT,mn:tMn,mx:tMx,col:'#facc15'}:{},logVis.outT?{v:hr.outT,mn:tMn,mx:tMx,col:'#fb923c'}:{},logVis.roomH?{v:hr.roomH,mn:hMn,mx:hMx,col:'#38bdf8'}:{},logVis.outH?{v:hr.outH,mn:hMn,mx:hMx,col:'#94a3b8'}:{}]); }
+  }
+  {
+    const ctx=c2.getContext('2d'); ctx.clearRect(0,0,c2.width,c2.height);
+    const W=c2.width-padL-padR, H=c2.height-padT-padB;
+    const cV=rows.filter(r=>r.co2>0).map(r=>r.co2);
+    const [cMn,cMx]=autoRange(cV.length?[...cV,400,thr.fanCo2On,1200]:[400,1400],400,0.08,350,5000);
+    const bnd=(a,b,cl)=>{ const l=Math.max(cMn,a),h=Math.min(cMx,b); if(h<=l)return; const y1=padT+H-((h-cMn)/(cMx-cMn))*H, y2=padT+H-((l-cMn)/(cMx-cMn))*H; ctx.fillStyle=cl; ctx.fillRect(padL,y1,W,Math.max(1,y2-y1)); };
+    bnd(350,800,'rgba(16,185,129,0.06)'); bnd(800,1200,'rgba(245,158,11,0.07)'); bnd(1200,5000,'rgba(244,63,94,0.09)');
+    ctx.save(); ctx.beginPath(); ctx.rect(padL,padT,W,H); ctx.clip();
+    const bw=Math.max(2,W/n); rows.forEach((rw,i)=>{ if(rw.fan){ ctx.fillStyle='rgba(34,211,238,0.85)'; ctx.fillRect(xAt(i,W),padT+H-6,bw,5); } });
+    ctx.restore();
+    grid(ctx,c2,cMn,cMx,v=>String(Math.round(v)),'#c084fc');
+    if(logVis.thresh){ hLine(ctx,W,H,thr.fanCo2On,cMn,cMx,'rgba(245,158,11,0.8)',`Bật Quạt ${thr.fanCo2On} ppm`,0); hLine(ctx,W,H,1200,cMn,cMx,'rgba(244,63,94,0.75)','Cảnh báo 1200 ppm',1); }
+    if(cV.length){ const g=ctx.createLinearGradient(0,padT,0,padT+H); g.addColorStop(0,'rgba(192,132,252,0.28)'); g.addColorStop(1,'rgba(192,132,252,0.02)'); line(ctx,W,H,rows.map(r=>r.co2>0?r.co2:null),cMn,cMx,'#c084fc',0,g); }
+    if(logHoverIdx>=0 && logHoverIdx<n){ const hr=rows[logHoverIdx]; xhair(ctx,W,H,[{v:hr.co2>0?hr.co2:null,mn:cMn,mx:cMx,col:'#c084fc'}]); }
+  }
+  {
+    const ctx=c3.getContext('2d'); ctx.clearRect(0,0,c3.width,c3.height);
+    const W=c3.width-padL-padR, H=c3.height-padT-padB, bw=Math.max(2,W/n);
+    ctx.save(); ctx.beginPath(); ctx.rect(padL,padT,W,H); ctx.clip();
+    rows.forEach((rw,i)=>{ if(rw.isStatic){ctx.fillStyle='rgba(99,102,241,0.20)';ctx.fillRect(xAt(i,W),padT,bw,H);} else if(rw.occ){ctx.fillStyle='rgba(34,197,94,0.18)';ctx.fillRect(xAt(i,W),padT,bw,H);} });
+    ctx.restore();
+    const dV=rows.filter(r=>r.occ&&r.rDist>0).map(r=>r.rDist); dV.push(thr.maxDist);
+    const [dMn,dMx]=autoRange(dV,100,0.1,0,600);
+    grid(ctx,c3,dMn,dMx,v=>Math.round(v)+'cm','#22d3ee',0,100,v=>Math.round(v)+'%','#f59e0b');
+    if(logVis.thresh && logVis.dist) hLine(ctx,W,H,thr.maxDist,dMn,dMx,'rgba(34,211,238,0.5)',`Ngưỡng Radar ${thr.maxDist}cm`,0);
+    if(logVis.lamp) line(ctx,W,H,rows.map(r=>r.lampPct),0,100,'#f59e0b',0,'rgba(245,158,11,0.12)');
+    if(logVis.dist) line(ctx,W,H,rows.map(r=>(r.occ&&r.rDist>0)?r.rDist:null),dMn,dMx,'#22d3ee',0);
+    if(logHoverIdx>=0 && logHoverIdx<n){ const hr=rows[logHoverIdx]; xhair(ctx,W,H,[logVis.dist?{v:(hr.occ&&hr.rDist>0)?hr.rDist:null,mn:dMn,mx:dMx,col:'#22d3ee'}:{},logVis.lamp?{v:hr.lampPct,mn:0,mx:100,col:'#f59e0b'}:{}]); }
+  }
 }
 function drawLogs(){
   const span = parseInt($('logSpan').value)||288;
   const rows = cachedRows.slice(-span);
-  const c = $('logChart'), ctx = c.getContext('2d');
-  ctx.clearRect(0,0,c.width,c.height);
+  activeRows = rows;
+  if(logHoverIdx >= rows.length) logHoverIdx = -1;
+  renderLogLegends(); bindChartEvents(); renderChartsOnly();
+  const thr = getThresholds();
   if(rows.length >= 2){
-    let tSum=0,hSum=0,tMin=99,tMax=-99,occN=0,lampN=0,fanN=0,co2Sum=0,co2N=0,co2Max=0;
-    rows.forEach(r=>{ tSum+=r.t; hSum+=r.h; if(r.t<tMin)tMin=r.t; if(r.t>tMax)tMax=r.t; if(r.occ)occN++; if(r.lamp)lampN++; if(r.fan)fanN++; if(r.co2>0){co2Sum+=r.co2;co2N++;if(r.co2>co2Max)co2Max=r.co2;} });
-    const co2Str = co2N ? ` | CO2 TB: <b>${Math.round(co2Sum/co2N)} ppm</b> (Đỉnh ${co2Max})` : '';
-    $('logStats').innerHTML = `<div>Nhiệt độ TB: <b>${(tSum/rows.length).toFixed(1)}°C</b> (${tMin.toFixed(1)}-${tMax.toFixed(1)}°C)</div><div>Độ ẩm TB: <b>${Math.round(hSum/rows.length)}%</b>${co2Str}</div><div>Có người: <b>${Math.round(occN*100/rows.length)}%</b></div><div>Đèn / Quạt bật: <b>${Math.round(lampN*100/rows.length)}% / ${Math.round(fanN*100/rows.length)}%</b></div>`;
-    const padL=38,padR=38,padT=16,padB=30,W=c.width-padL-padR,H=c.height-padT-padB;
-    rows.forEach((rw,i)=>{
-      const x=padL+(i*W)/Math.max(1,rows.length-1), bw=Math.max(2,W/rows.length);
-      if(rw.occ){ ctx.fillStyle='rgba(34,197,94,0.14)'; ctx.fillRect(x,padT,bw,H); }
-      if(rw.lamp){ ctx.fillStyle='#f59e0b'; ctx.fillRect(x,padT+H+2,bw,3); }
-      if(rw.fan){ ctx.fillStyle='#00d2ff'; ctx.fillRect(x,padT+H+6,bw,3); }
+    let rTS=0,rTN=0,rTMin=99,rTMax=-99,oTS=0,oTN=0,rHS=0,rHN=0,oHS=0,oHN=0,cS=0,cN=0,cMax=0,cOver=0,occM=0,stM=0,mvM=0,lM=0,fM=0,tM=0;
+    rows.forEach((r,i)=>{
+      let step=5;
+      if(i>0){ const dt=new Date(r.ts.replace(' ','T')), pv=new Date(rows[i-1].ts.replace(' ','T')), d=(dt-pv)/60000; if(d>=1&&d<=15)step=d; }
+      tM+=step;
+      if(r.roomT!==null){rTS+=r.roomT;rTN++;if(r.roomT<rTMin)rTMin=r.roomT;if(r.roomT>rTMax)rTMax=r.roomT;}
+      if(r.outT!==null){oTS+=r.outT;oTN++;}
+      if(r.roomH!==null){rHS+=r.roomH;rHN++;}
+      if(r.outH!==null){oHS+=r.outH;oHN++;}
+      if(r.co2>0){cS+=r.co2;cN++;if(r.co2>cMax)cMax=r.co2;if(r.co2>=thr.fanCo2On)cOver+=step;}
+      if(r.occ){occM+=step;if(r.isStatic)stM+=step;else mvM+=step;}
+      if(r.lamp)lM+=step; if(r.fan)fM+=step;
     });
-    ctx.strokeStyle='#223047'; ctx.beginPath(); ctx.rect(padL,padT,W,H); ctx.stroke();
-    const plot = (vals,mn,mx,col)=>{
-      ctx.strokeStyle=col; ctx.lineWidth=2; ctx.beginPath(); let started=false;
-      vals.forEach((v,i)=>{ if(v===null){started=false;return;} const x=padL+(i*W)/(vals.length-1), y=padT+H-((Math.max(mn,Math.min(mx,v))-mn)/Math.max(1,mx-mn))*H; started?ctx.lineTo(x,y):ctx.moveTo(x,y); started=true; });
-      ctx.stroke();
-    };
-    plot(rows.map(x=>x.h),20,100,'#38bdf8');
-    plot(rows.map(x=>x.t),18,42,'#facc15');
-    if(co2N) plot(rows.map(x=>x.co2>0?x.co2:null),400,2000,'#c084fc');
-    ctx.fillStyle='#8fa1bc'; ctx.font='11px sans-serif';
-    ctx.fillText('42°C',4,padT+8); ctx.fillText('18°C',4,padT+H);
-    ctx.fillText('100%',c.width-34,padT+8); ctx.fillText('20%',c.width-30,padT+H);
-    ctx.fillText(rows[0].ts.slice(5,16),padL,c.height-4);
-    ctx.fillText(rows[rows.length-1].ts.slice(5,16),c.width-padR-74,c.height-4);
-    $('logInfo').textContent = `Hiển thị ${rows.length} mẫu (${rows[0].ts} -> ${rows[rows.length-1].ts})`;
+    const avgT=rTN?(rTS/rTN):(oTN?oTS/oTN:0), avgOT=oTN?(oTS/oTN):null, dlt=(rTN&&avgOT!==null)?(avgT-avgOT):null;
+    const avgH=rHN?Math.round(rHS/rHN):(oHN?Math.round(oHS/oHN):0);
+    const fmtM=m=>{const x=Math.round(m),h=Math.floor(x/60),rm=x%60;return h?`${h}g ${rm}p`:`${rm}p`;};
+    $('logStats').innerHTML = `<div>Nhiệt phòng (SHT45)<br><b style="color:#facc15">${avgT.toFixed(1)}°C</b> <span class="note">${rTN?`${rTMin.toFixed(1)}–${rTMax.toFixed(1)}°`:'Ngoài'}${dlt!==null?` (Δ${dlt>=0?'+':''}${dlt.toFixed(1)}°)`:''}</span></div>`
+      +`<div>Độ ẩm phòng<br><b style="color:#38bdf8">${avgH}%</b> <span class="note">${oHN?`Ngoài ${Math.round(oHS/oHN)}%`:''}</span></div>`
+      +`<div>CO₂ (SCD40)<br><b style="color:${cMax>=1200?'#fb7185':'#c084fc'}">${cN?`${Math.round(cS/cN)} / Đỉnh ${cMax}`:'--'}</b> <span class="note">${cN?`>=${thr.fanCo2On}: ${fmtM(cOver)}`:''}</span></div>`
+      +`<div>Radar hiện diện<br><b style="color:#22c55e">${Math.round(occM*100/Math.max(1,tM))}%</b> <span class="note">Yên ${Math.round(stM*100/Math.max(1,tM))}% · Động ${Math.round(mvM*100/Math.max(1,tM))}%</span></div>`
+      +`<div>Đèn chính<br><b style="color:#f59e0b">${Math.round(lM*100/Math.max(1,tM))}%</b> <span class="note">${(lM/60).toFixed(1)} giờ</span></div>`
+      +`<div>Quạt Senko<br><b style="color:#00d2ff">${Math.round(fM*100/Math.max(1,tM))}%</b> <span class="note">${(fM/60).toFixed(1)} giờ</span></div>`;
+    $('logInfo').textContent = `Hiển thị ${rows.length} mẫu (${rows[0].ts} → ${rows[rows.length-1].ts}) · Rê/chạm lên biểu đồ để soi đồng bộ`;
   } else {
     $('logStats').innerHTML=''; $('logInfo').textContent='Chưa đủ dữ liệu trong /logs/sleep.csv';
   }
-  const ss = $('sleepSummary');
-  if(ss){
-    let lMin=0, fMin=0; const blocks=[]; let cur=null;
-    cachedRows.forEach((rw, idx)=>{
-      const dt = new Date(rw.ts.replace(' ','T')); if(isNaN(dt)) return;
-      const ms = dt.getTime();
-      let step = 5;
-      if(idx>0){ const p=new Date(cachedRows[idx-1].ts.replace(' ','T')); const d=(dt-p)/60000; if(d>=1&&d<=15)step=d; }
-      if(rw.lamp) lMin+=step; if(rw.fan) fMin+=step;
-      if(rw.occ && rw.lampBr<=65){
-        if(cur && (ms - cur.eMs) <= 20*60000){
-          cur.eMs=ms; cur.tSum+=rw.t; cur.hSum+=rw.h; cur.n++;
-          if(rw.co2>0){ cur.cSum+=rw.co2; cur.cN++; if(rw.co2>cur.cMax)cur.cMax=rw.co2; }
-          if(rw.fan) cur.fN++;
-        } else {
-          if(cur) blocks.push(cur);
-          cur={sMs:ms,eMs:ms,tSum:rw.t,hSum:rw.h,n:1,cSum:rw.co2>0?rw.co2:0,cN:rw.co2>0?1:0,cMax:rw.co2||0,fN:rw.fan?1:0};
-        }
+  renderSleepSection();
+}
+function renderSleepSection(){
+  const ss = $('sleepSummary'); if(!ss) return;
+  let lMin=0, fMin=0; const daily={}, blocks=[]; let cur=null;
+  const pad2=n=>String(n).padStart(2,'0');
+  cachedRows.forEach((rw, idx)=>{
+    const dt = new Date(rw.ts.replace(' ','T')); if(isNaN(dt)) return;
+    const ms = dt.getTime();
+    let step = 5;
+    if(idx>0){ const p=new Date(cachedRows[idx-1].ts.replace(' ','T')); const d=(dt-p)/60000; if(d>=1&&d<=15)step=d; }
+    const dk=`${dt.getFullYear()}-${pad2(dt.getMonth()+1)}-${pad2(dt.getDate())}`;
+    if(!daily[dk]) daily[dk]={l:0,f:0};
+    if(rw.lamp){ lMin+=step; daily[dk].l+=step; }
+    if(rw.fan){ fMin+=step; daily[dk].f+=step; }
+    if(rw.occ && rw.lampBr<=65){
+      if(cur && (ms - cur.eMs) <= 20*60000){
+        cur.eMs=ms; cur.tSum+=rw.t; cur.hSum+=rw.h; cur.n++;
+        if(rw.co2>0){ cur.cSum+=rw.co2; cur.cN++; if(rw.co2>cur.cMax)cur.cMax=rw.co2; }
+        if(rw.fan) cur.fN++;
+      } else {
+        if(cur) blocks.push(cur);
+        cur={sMs:ms,eMs:ms,tSum:rw.t,hSum:rw.h,n:1,cSum:rw.co2>0?rw.co2:0,cN:rw.co2>0?1:0,cMax:rw.co2||0,fN:rw.fan?1:0};
       }
-    });
-    if(cur) blocks.push(cur);
-    const pad2=n=>String(n).padStart(2,'0');
-    const fmtDT=ms=>{ const d=new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
-    const merged = cachedSessions.slice();
-    blocks.forEach(b=>{
-      const durMin = Math.round((b.eMs - b.sMs)/60000);
-      if(durMin < 25) return;
-      const dup = merged.some(m=> !(b.eMs < m.sMs - 15*60000 || b.sMs > m.eMs + 15*60000));
-      if(dup) return;
-      const stH = new Date(b.sMs).getHours();
-      const type = (durMin >= 240 || stH >= 20 || stH <= 5) ? 'NIGHT' : ((stH >= 11 && stH <= 16) ? 'NAP' : 'SHORT');
-      merged.push({startTS:fmtDT(b.sMs),endTS:fmtDT(b.eMs),sMs:b.sMs,eMs:b.eMs,durMin,type,avgT:b.tSum/b.n,avgH:Math.round(b.hSum/b.n),avgCo2:b.cN?Math.round(b.cSum/b.cN):0,maxCo2:b.cMax,fanPct:Math.round(b.fN*100/b.n),saved:false});
-    });
-    merged.sort((a,b)=>b.sMs-a.sMs);
-    const typeLbl = t => t==='NIGHT'?'Ngủ đêm':(t==='NAP'?'Ngủ trưa':'Ngủ ngắn');
-    const fmtDur = m => { const h=Math.floor(m/60), r=m%60; return h?`${h}g ${r}p`:`${r}p`; };
-    const rowsHtml = merged.slice(0,50).map(x=>`<tr><td>${escH(x.startTS.slice(5,16))} → ${escH(x.endTS.slice(11,16))}</td><td>${typeLbl(x.type)}</td><td><b>${fmtDur(x.durMin)}</b></td><td>${x.avgT>0?x.avgT.toFixed(1)+'°C':'--'} / ${x.avgH>0?x.avgH+'%':'--'}</td><td>${x.avgCo2>0?x.avgCo2+' ('+x.maxCo2+')':'--'}</td><td>${x.fanPct}%</td></tr>`).join('');
-    ss.innerHTML = `<div class="kv" style="margin-bottom:8px"><div>Tổng phiên lưu: <b>${merged.length} phiên (24/7)</b></div><div>Phiên gần nhất: <b>${merged[0]?`${merged[0].startTS.slice(5,16)} (${fmtDur(merged[0].durMin)}, ${typeLbl(merged[0].type)})`:'--'}</b></div><div>Tổng Đèn ON (CSV): <b>${(lMin/60).toFixed(1)} giờ</b></div><div>Tổng Quạt ON (CSV): <b>${(fMin/60).toFixed(1)} giờ</b></div></div>` +
-      (merged.length ? `<div style="max-height:220px;overflow:auto;border:1px solid #223047;border-radius:8px;padding:6px"><table style="width:100%;font-size:12px;border-collapse:collapse;text-align:left"><thead><tr style="color:#8fa1bc"><th>Thời gian</th><th>Loại</th><th>Thời lượng</th><th>Nhiệt / Ẩm</th><th>CO2 TB (Đỉnh)</th><th>Quạt</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>` : '');
+    }
+  });
+  if(cur) blocks.push(cur);
+  const fmtDT=ms=>{ const d=new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+  const merged = cachedSessions.slice();
+  blocks.forEach(b=>{
+    const durMin = Math.round((b.eMs - b.sMs)/60000);
+    if(durMin < 25) return;
+    const dup = merged.some(m=> !(b.eMs < m.sMs - 15*60000 || b.sMs > m.eMs + 15*60000));
+    if(dup) return;
+    const stH = new Date(b.sMs).getHours();
+    const type = (durMin >= 240 || stH >= 20 || stH <= 5) ? 'NIGHT' : ((stH >= 11 && stH <= 16) ? 'NAP' : 'SHORT');
+    merged.push({startTS:fmtDT(b.sMs),endTS:fmtDT(b.eMs),sMs:b.sMs,eMs:b.eMs,durMin,type,avgT:b.tSum/b.n,avgH:Math.round(b.hSum/b.n),avgCo2:b.cN?Math.round(b.cSum/b.cN):0,maxCo2:b.cMax,fanPct:Math.round(b.fN*100/b.n),saved:false});
+  });
+  merged.sort((a,b)=>b.sMs-a.sMs);
+  const typeLbl = t => t==='NIGHT'?'Ngủ đêm':(t==='NAP'?'Ngủ trưa':'Ngủ ngắn');
+  const fmtDur = m => { const x=Math.max(0,Math.round(m)), h=Math.floor(x/60), r=x%60; return h?`${h}g ${r}p`:`${r}p`; };
+  const nightOnly = merged.filter(x=>x.type==='NIGHT'||x.durMin>=180);
+  const avgSlp = nightOnly.length ? nightOnly.reduce((a,b)=>a+b.durMin,0)/nightOnly.length : (merged.length ? merged.reduce((a,b)=>a+b.durMin,0)/merged.length : 0);
+  let pkS=null; merged.forEach(s=>{if((s.maxCo2||0)>(pkS?pkS.maxCo2:0))pkS=s;});
+  const filt = merged.filter(s=>sleepFilter==='ALL'||s.type===sleepFilter);
+  const fB=(k,lbl)=>`<button type="button" class="chip ${sleepFilter===k?'act':''}" onclick="setSleepFilter('${k}')">${lbl} (${k==='ALL'?merged.length:merged.filter(x=>x.type===k).length})</button>`;
+  const hB=(k,lbl)=>`<button type="button" class="chip ${hourlyMetric===k?'act':''}" onclick="setHourlyMetric('${k}')">${lbl}</button>`;
+  const co2Td=(a,m)=>{ if(!a&&!m)return'--'; const c=(m>=1200||a>=1100)?'#fb7185':((m>=900||a>=800)?'#fbbf24':'#34d399'); const txt=(m>=1200||a>=1100)?'Bí':((m>=900||a>=800)?'Hơi bí':'Tốt'); return `<span style="color:${c}">${a} (${m}) · ${txt}</span>`; };
+  const rowsHtml = filt.slice(0,70).map(x=>`<tr><td>${escH(x.startTS.slice(5,16))} → ${escH(x.endTS.slice(11,16))}</td><td>${typeLbl(x.type)}</td><td><b>${fmtDur(x.durMin)}</b></td><td>${x.avgT>0?x.avgT.toFixed(1)+'°C':'--'} / ${x.avgH>0?x.avgH+'%':'--'}</td><td>${co2Td(x.avgCo2,x.maxCo2)}</td><td>${x.fanPct}%</td></tr>`).join('');
+  ss.innerHTML = `<div class="kv"><div>Ngủ TB / đêm (${merged.length} phiên)<br><b style="color:#22c55e">${avgSlp?fmtDur(avgSlp):'--'}</b></div><div>Phiên gần nhất (24/7)<br><b>${merged[0]?`${escH(merged[0].startTS.slice(5,16))} (${fmtDur(merged[0].durMin)})`:'--'}</b></div><div>Đỉnh CO₂ lúc ngủ<br><b style="color:${pkS&&pkS.maxCo2>=1200?'#fb7185':'#c084fc'}">${pkS?`${pkS.maxCo2} ppm (${escH(pkS.startTS.slice(5,10))})`:'--'}</b></div><div>Tổng Đèn / Quạt (CSV)<br><b style="color:#00d2ff">${(lMin/60).toFixed(1)}g / ${(fMin/60).toFixed(1)}g</b></div></div>`
+    + `<div class="grid"><div class="ch-box"><div class="ch-hdr"><span style="color:#818cf8">Xu hướng Giấc ngủ (14 ngày)</span><span class="note">Đêm / Trưa / Ngắn · Mục tiêu 8g</span></div><canvas id="sleepTrendChart" class="ch-sm" width="480" height="185"></canvas></div>`
+    + `<div class="ch-box"><div class="ch-hdr"><span style="color:#c084fc">Phân bố 24 khung giờ</span><span style="display:flex;gap:4px;flex-wrap:wrap">${hB('temp','Nhiệt')}${hB('co2','CO₂')}${hB('occ','Có người')}${hB('dev','Quạt/Đèn')}</span></div><canvas id="hourlyChart" class="ch-sm" width="480" height="185"></canvas></div></div>`
+    + `<div class="ch-box"><div class="ch-hdr"><span style="color:#22c55e">Lịch sử Giấc ngủ (24/7)</span><span style="display:flex;gap:4px;flex-wrap:wrap">${fB('ALL','Tất cả')}${fB('NIGHT','Ngủ đêm')}${fB('NAP','Ngủ trưa')}${fB('SHORT','Ngủ ngắn')}</span></div>`
+    + (filt.length ? `<div style="max-height:220px;overflow:auto"><table style="width:100%;font-size:12px;border-collapse:collapse;text-align:left"><thead><tr style="color:#8fa1bc"><th>Thời gian</th><th>Loại</th><th>Thời lượng</th><th>Nhiệt / Ẩm</th><th>CO₂ (Chất lượng)</th><th>Quạt</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>` : '<div class="note">Không có phiên ngủ nào khớp bộ lọc.</div>') + `</div>`;
+
+  // Vẽ Xu hướng 14 ngày
+  const tc=$('sleepTrendChart');
+  if(tc){
+    const ctx=tc.getContext('2d'); ctx.clearRect(0,0,tc.width,tc.height);
+    const byD={}; merged.forEach(s=>{ const d=String(s.startTS||'').slice(0,10); if(d.length<10)return; if(!byD[d])byD[d]={n:0,p:0,s:0,mc:0}; if(s.type==='NIGHT')byD[d].n+=s.durMin/60; else if(s.type==='NAP')byD[d].p+=s.durMin/60; else byD[d].s+=s.durMin/60; if((s.maxCo2||0)>byD[d].mc)byD[d].mc=s.maxCo2; });
+    const days=Object.keys(byD).sort().slice(-14);
+    if(days.length){
+      const mx=Math.max(9.5,...days.map(d=>byD[d].n+byD[d].p+byD[d].s+0.8)), pL=30,pR=10,pT=14,pB=24,W=tc.width-pL-pR,H=tc.height-pT-pB;
+      ctx.strokeStyle='#1e293b'; ctx.strokeRect(pL,pT,W,H);
+      const y8=pT+H-(8/mx)*H; ctx.save(); ctx.setLineDash([4,3]); ctx.strokeStyle='rgba(34,197,94,0.65)'; ctx.beginPath(); ctx.moveTo(pL,y8); ctx.lineTo(pL+W,y8); ctx.stroke(); ctx.restore();
+      const sw=W/days.length, bw=Math.max(8,Math.min(26,sw*0.62));
+      days.forEach((d,i)=>{
+        const b=byD[d], x=pL+i*sw+(sw-bw)/2; let cy=pT+H;
+        const sg=(h,cl)=>{if(h<=0)return;const sh=(h/mx)*H;ctx.fillStyle=cl;ctx.fillRect(x,cy-sh,bw,sh);cy-=sh;};
+        sg(b.n,'#818cf8'); sg(b.p,'#fbbf24'); sg(b.s,'#22d3ee');
+        ctx.fillStyle='#cbd5e1'; ctx.font='9px sans-serif'; ctx.textAlign='center'; ctx.fillText((b.n+b.p+b.s).toFixed(1),x+bw/2,Math.max(pT+9,cy-4));
+        if(b.mc>=1200){ctx.fillStyle='#fb7185';ctx.beginPath();ctx.arc(x+bw/2,Math.max(pT+4,cy-13),3,0,6.29);ctx.fill();}
+        ctx.fillStyle='#64748b'; ctx.font='9px monospace'; ctx.fillText(d.slice(8),x+bw/2,tc.height-6);
+      });
+      ctx.textAlign='left';
+    }
+  }
+  // Vẽ Phân bố 24 khung giờ
+  const hc=$('hourlyChart');
+  if(hc){
+    const ctx=hc.getContext('2d'); ctx.clearRect(0,0,hc.width,hc.height);
+    const bk=Array.from({length:24},()=>({ts:0,tn:0,cs:0,cn:0,oc:0,fn:0,ln:0,n:0}));
+    cachedRows.forEach(r=>{ const dt=new Date(r.ts.replace(' ','T')); if(isNaN(dt))return; const b=bk[dt.getHours()]; b.n++; const tv=r.roomT!==null?r.roomT:r.outT; if(tv!==null&&isFinite(tv)){b.ts+=tv;b.tn++;} if(r.co2>0){b.cs+=r.co2;b.cn++;} if(r.occ)b.oc++; if(r.fan)b.fn++; if(r.lamp)b.ln++; });
+    if(bk.some(b=>b.n>0)){
+      const thr=getThresholds(), m=hourlyMetric;
+      const v1=bk.map(b=>m==='temp'?(b.tn?b.ts/b.tn:null):(m==='co2'?(b.cn?b.cs/b.cn:null):(m==='occ'?(b.n?b.oc*100/b.n:null):(b.n?b.fn*100/b.n:0))));
+      const v2=(m==='dev')?bk.map(b=>b.n?b.ln*100/b.n:0):null;
+      let mn=0,mx=100;
+      if(m==='temp')[mn,mx]=autoRange([...v1.filter(v=>v!==null),thr.fanTempOn],4,0.14,15,45);
+      else if(m==='co2')[mn,mx]=autoRange([...v1.filter(v=>v!==null),400,thr.fanCo2On],350,0.1,350,3000);
+      const pL=36,pR=8,pT=14,pB=24,W=hc.width-pL-pR,H=hc.height-pT-pB,sw=W/24;
+      ctx.strokeStyle='#1e293b'; ctx.strokeRect(pL,pT,W,H);
+      ctx.font='9px monospace'; ctx.fillStyle='#64748b'; ctx.textAlign='right';
+      [0,0.5,1].forEach(rt=>{ const v=mn+rt*(mx-mn), y=pT+H-rt*H; ctx.fillText(m==='temp'?v.toFixed(0)+'°':(m==='co2'?String(Math.round(v)):Math.round(v)+'%'),pL-4,y+3); });
+      for(let h=0;h<24;h++){
+        const x=pL+h*sw;
+        if(m==='dev'){ const bw=Math.max(3,sw*0.36); ctx.fillStyle='#22d3ee'; ctx.fillRect(x+2,pT+H-(v1[h]/100)*H,bw,(v1[h]/100)*H); ctx.fillStyle='#f59e0b'; ctx.fillRect(x+2+bw+1,pT+H-(v2[h]/100)*H,bw,(v2[h]/100)*H); }
+        else if(v1[h]!==null){ const bw=Math.max(5,sw*0.68), bh=Math.max(0.02,Math.min(1,(v1[h]-mn)/Math.max(1e-6,mx-mn)))*H; ctx.fillStyle=m==='temp'?(v1[h]>=thr.fanTempOn?'#fb7185':'#fbbf24'):(m==='co2'?(v1[h]>=1200?'#fb7185':(v1[h]>=thr.fanCo2On?'#fbbf24':'#c084fc')):'#22c55e'); ctx.fillRect(x+(sw-bw)/2,pT+H-bh,bw,bh); }
+        if(h%3===0){ ctx.fillStyle='#64748b'; ctx.textAlign='center'; ctx.fillText(h+'h',x+sw/2,hc.height-6); }
+      }
+      ctx.textAlign='left';
+    }
   }
 }
 async function clearLogs(){ if(confirm('Xóa tệp log thô /logs/sleep.csv (vẫn giữ lịch sử các giấc ngủ đã lưu)?')){ await postForm('/api/logs/clear',{scope:'raw'}); cachedRows=[]; drawLogs(); } }
@@ -1865,6 +2141,61 @@ inline String readCsvTailText(const char* path, const char* header, size_t maxTa
   return out;
 }
 
+inline void streamCsvTailResponse(const char* path, const char* header, size_t maxTail) {
+  if (!sdCardMounted || !SD_MMC.exists(path)) {
+    webServer.send(200, "text/csv", header);
+    return;
+  }
+  File f = SD_MMC.open(path, FILE_READ);
+  if (!f) {
+    webServer.send(200, "text/csv", header);
+    return;
+  }
+
+  size_t sz = f.size();
+  bool trimmed = (sz > maxTail);
+  if (trimmed) {
+    f.seek(sz - maxTail);
+    f.readStringUntil('\n');
+  }
+  size_t hdrBytes = trimmed ? strlen(header) : 0;
+  size_t pos = f.position();
+  size_t bodyBytes = (sz > pos) ? (sz - pos) : 0;
+  webServer.setContentLength(hdrBytes + bodyBytes);
+  webServer.send(200, "text/csv", "");
+
+  WiFiClient client = webServer.client();
+  auto writeAll = [&](const uint8_t* data, size_t len) -> bool {
+    size_t sent = 0;
+    unsigned long stallStart = millis();
+    while (sent < len && client.connected()) {
+      size_t w = client.write(data + sent, len - sent);
+      if (w > 0) {
+        sent += w;
+        stallStart = millis();
+      } else {
+        if (millis() - stallStart > 3000UL) return false;
+        delay(2);
+      }
+    }
+    return (sent == len);
+  };
+
+  if (trimmed && hdrBytes > 0) {
+    if (!writeAll((const uint8_t*)header, hdrBytes)) {
+      f.close();
+      return;
+    }
+  }
+  uint8_t buf[2048];
+  while (f.available() && client.connected()) {
+    size_t n = f.read(buf, sizeof(buf));
+    if (n == 0) break;
+    if (!writeAll(buf, n)) break;
+  }
+  f.close();
+}
+
 inline String readSleepLogsTailText(size_t maxTail = 49152) {
   return readCsvTailText("/logs/sleep.csv",
     "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm\n",
@@ -1894,7 +2225,7 @@ inline void handleWebLogs() {
     f.close();
     return;
   }
-  webServer.send(200, "text/csv", readSleepLogsTailText(49152));
+  streamCsvTailResponse("/logs/sleep.csv", header, 143360);
 }
 
 inline void handleWebSleepSessions() {
@@ -1914,7 +2245,7 @@ inline void handleWebSleepSessions() {
     f.close();
     return;
   }
-  webServer.send(200, "text/csv", readSleepSessionsTailText(32768));
+  streamCsvTailResponse("/logs/sleep_sessions.csv", header, 65536);
 }
 
 inline void handleWebLogsClear() {

@@ -518,9 +518,12 @@ inline void firebaseBridgeTask(void* pvParameters) {
     auto putJson = [&](const char* suffix, const String& body) -> bool {
       String url = String(FIREBASE_RTDB_BASE) + suffix;
       if (!fbHttp.begin(fbClient, url)) { bedFbFails++; return false; }
+      bool longPayload = (body.length() > 20000);
+      if (longPayload) fbHttp.setTimeout(15000);
       fbHttp.addHeader("Content-Type", "application/json");
       int c = fbHttp.PUT(body);
       fbHttp.end();
+      if (longPayload) fbHttp.setTimeout(5000);
       bool ok = (c >= 200 && c < 300);
       if (!ok) bedFbFails++;
       return ok;
@@ -876,7 +879,7 @@ inline void syncFirebaseOutgoingSnapshots() {
     }
   }
 
-  // 5. Nhật ký giấc ngủ (/logs/sleep.csv tail 8KB)
+  // 5. Nhật ký giấc ngủ (/logs/sleep.csv tail 56KB ~3 ngày & /logs/sleep_sessions.csv 24KB ~1 năm)
   static bool logsSyncedOnce = false;
   static unsigned long lastLogStampSeen = 0;
   if ((sdCardMounted && (!logsSyncedOnce || lastSleepLogMs != lastLogStampSeen)) || firebaseLogsDirtyFlag) {
@@ -885,8 +888,8 @@ inline void syncFirebaseOutgoingSnapshots() {
     lastLogStampSeen = lastSleepLogMs;
     JsonDocument lDoc;
     lDoc["updatedAt"] = (uint32_t)time(nullptr);
-    lDoc["csv"] = readSleepLogsTailText(16384);
-    lDoc["sessions"] = readSleepSessionsTailText(16384);
+    lDoc["csv"] = readSleepLogsTailText(57344);
+    lDoc["sessions"] = readSleepSessionsTailText(24576);
     String lJson;
     serializeJson(lDoc, lJson);
     if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
