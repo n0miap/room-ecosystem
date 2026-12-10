@@ -46,9 +46,9 @@ inline void renderStandbyDashboard() {
     textColor = matrix.Color(0, 255, 200); 
     struct tm timeinfo;
     if (getFastLocalTime(&timeinfo)) {
-      char tBuf[50]; 
-      sprintf(tBuf, "%02d:%02d - %02d/%02d/%04d - %dC (Mua %d%%)", 
-              timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_mday, timeinfo.tm_mon + 1, timeinfo.tm_year + 1900, currentTemp, rainChance);
+      char tBuf[56]; 
+      snprintf(tBuf, sizeof(tBuf), "%02d:%02d - %02d/%02d/%04d - %dC (Mua %d%%)", 
+               timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_mday, timeinfo.tm_mon + 1, timeinfo.tm_year + 1900, currentTemp, rainChance);
       currentText = String(tBuf);
     } else {
       char fbBuf[48];
@@ -661,11 +661,13 @@ inline void renderBedroomEnvEffect() {
   } else if (co2 >= 800) {
     co2Col = matrix.Color(255, 185, 35);
   } else if (co2 == 0) {
-    co2Col = matrix.Color(95, 115, 140);
+    co2Col = (flags & ENV_FLAG_SCD40_OK) ? matrix.Color(80, 175, 220) : matrix.Color(180, 65, 65);
   }
   if (flags & ENV_FLAG_SCD40_OK) {
     matrix.drawPixel(31, 0, co2Col);
     matrix.drawPixel(31, 1, co2Col);
+  } else {
+    matrix.drawPixel(31, 0, matrix.Color(160, 45, 45));
   }
 
   // 2. Hàng dưới (y = 9..14): Luân phiên mỗi 4s giữa Nhiệt+Ẩm và CO2
@@ -685,7 +687,8 @@ inline void renderBedroomEnvEffect() {
   } else {
     char co2Str[16];
     if (co2 > 0) snprintf(co2Str, sizeof(co2Str), "CO2 %u", (unsigned int)co2);
-    else snprintf(co2Str, sizeof(co2Str), "CO2 --");
+    else if (flags & ENV_FLAG_SCD40_OK) snprintf(co2Str, sizeof(co2Str), "CO2 ...");
+    else snprintf(co2Str, sizeof(co2Str), "CO2 ERR");
     int cw = mini3x5TextWidth(co2Str);
     drawMini3x5Text(max(0, (32 - cw) / 2), 9, co2Str, co2Col);
   }

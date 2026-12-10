@@ -260,7 +260,10 @@ void processPendingEspNow() {
       if ((uint32_t)time(nullptr) < 1700000000UL) {
         applySystemEpochUtc(cfgCopy.ntpEpoch);
       }
+      portENTER_CRITICAL(&fftEnvMux);
       pendingRtcSyncEpoch = cfgCopy.ntpEpoch;
+      pendingRtcSyncAtMs = millis();
+      portEXIT_CRITICAL(&fftEnvMux);
     }
   }
 
@@ -561,6 +564,7 @@ void setup() {
     ntpConfigured = true;
   } else {
     Serial.println("⚠️ WiFi timeout at boot -> Running offline + ESP-NOW mode");
+    WiFi.setAutoReconnect(false);
     WiFi.disconnect(false);
     if (fftSavedWifiChannel >= 1 && fftSavedWifiChannel <= 13) {
       esp_wifi_set_channel(fftSavedWifiChannel, WIFI_SECOND_CHAN_NONE);
@@ -649,8 +653,14 @@ void loop() {
   unsigned long now = millis();
 
   // Theo dõi sự kiện mất/có lại Wi-Fi & tự reconnect + đồng bộ NTP nếu mất lúc boot
+  static bool wifiReconnecting = false;
+  static unsigned long wifiReconnectStartMs = 0;
   bool wifiNow = (WiFi.status() == WL_CONNECTED);
   if (wifiNow) {
+    if (wifiReconnecting || !prevWifiConnected) {
+      WiFi.setAutoReconnect(true);
+      wifiReconnecting = false;
+    }
     if (!ntpConfigured) {
       configTime(gmtOffset_sec, daylightOffset_sec, ntpServer, "time.nist.gov");
       ntpConfigured = true;
@@ -673,17 +683,36 @@ void loop() {
       uint32_t sysNow = (uint32_t)time(nullptr);
       if (sysNow >= 1700000000UL) {
         lastNtpToRtcRequestMs = now;
+        portENTER_CRITICAL(&fftEnvMux);
         pendingRtcSyncEpoch = sysNow;
+        pendingRtcSyncAtMs = now;
+        portEXIT_CRITICAL(&fftEnvMux);
       }
     }
   }
   if (prevWifiConnected && !wifiNow) {
     fftWifiDrops++;
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false);
+    if (fftSavedWifiChannel >= 1 && fftSavedWifiChannel <= 13) {
+      esp_wifi_set_channel(fftSavedWifiChannel, WIFI_SECOND_CHAN_NONE);
+    }
   }
   prevWifiConnected = wifiNow;
-  if (!wifiNow && (now - lastWifiReconnectMs >= 60000)) {
-    lastWifiReconnectMs = now;
-    WiFi.reconnect();
+  if (!wifiNow) {
+    if (wifiReconnecting && (now - wifiReconnectStartMs >= 8000UL)) {
+      wifiReconnecting = false;
+      WiFi.setAutoReconnect(false);
+      WiFi.disconnect(false);
+      if (fftSavedWifiChannel >= 1 && fftSavedWifiChannel <= 13) {
+        esp_wifi_set_channel(fftSavedWifiChannel, WIFI_SECOND_CHAN_NONE);
+      }
+    } else if (!wifiReconnecting && (now - lastWifiReconnectMs >= 60000UL)) {
+      lastWifiReconnectMs = now;
+      wifiReconnectStartMs = now;
+      wifiReconnecting = true;
+      WiFi.reconnect();
+    }
   }
 
   // Xử lý toàn bộ gói ESP-NOW nhận được trên Core 1 (thread-safe)

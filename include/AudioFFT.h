@@ -135,7 +135,7 @@ inline void processAudioFFT() {
   // 1. Khử NaN + tính DC trung bình
   double sumDc = 0.0;
   for (int i = 0; i < SAMPLES; i++) {
-    float s = isfinite(vReal[i]) ? vReal[i] : 0.0f;
+    float s = isfinite(vReal[i]) ? constrain(vReal[i], -1000.0f, 1000.0f) : 0.0f;
     vReal[i] = s;
     sumDc += (double)s;
   }
@@ -214,6 +214,8 @@ inline void processAudioFFT() {
 
   // 4. Dual-Speed AGC theo thang Decibel (20*log10)
   float framePeakDb = 20.0f * log10f(max(frameMaxClean, 1e-5f));
+  if (!isfinite(framePeakDb)) framePeakDb = -42.0f;
+  if (!isfinite(agcPeakDb)) agcPeakDb = -18.0f;
   if (framePeakDb > agcPeakDb) {
     float atk = 1.0f - expf(-dtSec / 0.060f);
     agcPeakDb += (framePeakDb - agcPeakDb) * atk;

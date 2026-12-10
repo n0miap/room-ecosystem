@@ -133,6 +133,7 @@ inline void fetchF1DataFromWeb() {
   WiFiClientSecure client; client.setInsecure(); client.setTimeout(6);
   HTTPClient http;
   http.setTimeout(6000);
+  http.useHTTP10(true);
   String baseUrl = "https://api.jolpi.ca/ergast/f1/current";
 
   if (http.begin(client, baseUrl + "/last/results.json")) {
@@ -141,7 +142,7 @@ inline void fetchF1DataFromWeb() {
       filter["MRData"]["RaceTable"]["Races"][0]["raceName"] = true;
       filter["MRData"]["RaceTable"]["Races"][0]["Results"][0]["Driver"]["code"] = true;
       JsonDocument doc;
-      if (!deserializeJson(doc, http.getString(), DeserializationOption::Filter(filter))) {
+      if (!deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter))) {
         JsonArray races = doc["MRData"]["RaceTable"]["Races"].as<JsonArray>();
         if (races.size() > 0) {
           JsonObject race = races[0];
@@ -170,7 +171,7 @@ inline void fetchF1DataFromWeb() {
       filter["MRData"]["RaceTable"]["Races"][0]["date"] = true;
       filter["MRData"]["RaceTable"]["Races"][0]["time"] = true;
       JsonDocument doc;
-      if (!deserializeJson(doc, http.getString(), DeserializationOption::Filter(filter))) {
+      if (!deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter))) {
         JsonArray races = doc["MRData"]["RaceTable"]["Races"].as<JsonArray>();
         if (races.size() > 0) {
           JsonObject race = races[0];
@@ -181,20 +182,21 @@ inline void fetchF1DataFromWeb() {
           int y = 0, m = 0, d = 0, H = 0, M = 0, S = 0;
           if (raceName.length() > 0 && sscanf(dateStr.c_str(), "%d-%d-%d", &y, &m, &d) == 3) {
             sscanf(timeStr.c_str(), "%d:%d:%d", &H, &M, &S);
-            struct tm raceTm = {0};
-            raceTm.tm_year = y - 1900; raceTm.tm_mon = m - 1; raceTm.tm_mday = d;
-            raceTm.tm_hour = H; raceTm.tm_min = M; raceTm.tm_sec = S;
-            time_t raceTime = mktime(&raceTm) + gmtOffset_sec;
-            time_t nowTime; time(&nowTime);
-            double diffSec = difftime(raceTime, nowTime);
+            uint32_t raceEpoch = civilUtcToEpoch(y, m, d, H, M, S);
+            time_t nowTime = time(nullptr);
             String s;
-            if (diffSec > 0) {
-              long days = (long)(diffSec / 86400);
-              long hours = ((long)diffSec % 86400) / 3600;
-              long mins = ((long)diffSec % 3600) / 60;
-              s = "NEXT: " + raceName + " (" + String(days) + "d " + String(hours) + "h " + String(mins) + "m)";
+            if ((uint32_t)nowTime < 1700000000UL || raceEpoch == 0) {
+              s = "NEXT: " + raceName;
             } else {
-              s = "RACE WEEKEND: " + raceName;
+              int64_t diffSec = (int64_t)raceEpoch - (int64_t)nowTime;
+              if (diffSec > 0) {
+                long days = (long)(diffSec / 86400LL);
+                long hours = (long)((diffSec % 86400LL) / 3600LL);
+                long mins = (long)((diffSec % 3600LL) / 60LL);
+                s = "NEXT: " + raceName + " (" + String(days) + "d " + String(hours) + "h " + String(mins) + "m)";
+              } else {
+                s = "RACE WEEKEND: " + raceName;
+              }
             }
             setF1Texts(nullptr, &s, nullptr, nullptr);
           }
@@ -212,7 +214,7 @@ inline void fetchF1DataFromWeb() {
       filter["MRData"]["StandingsTable"]["StandingsLists"][0]["DriverStandings"][0]["points"] = true;
       filter["MRData"]["StandingsTable"]["StandingsLists"][0]["DriverStandings"][0]["Driver"]["code"] = true;
       JsonDocument doc;
-      if (!deserializeJson(doc, http.getString(), DeserializationOption::Filter(filter))) {
+      if (!deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter))) {
         JsonArray lists = doc["MRData"]["StandingsTable"]["StandingsLists"].as<JsonArray>();
         if (lists.size() > 0) {
           JsonArray standings = lists[0]["DriverStandings"].as<JsonArray>();
@@ -237,7 +239,7 @@ inline void fetchF1DataFromWeb() {
       filter["MRData"]["StandingsTable"]["StandingsLists"][0]["ConstructorStandings"][0]["Constructor"]["constructorId"] = true;
       filter["MRData"]["StandingsTable"]["StandingsLists"][0]["ConstructorStandings"][0]["Constructor"]["name"] = true;
       JsonDocument doc;
-      if (!deserializeJson(doc, http.getString(), DeserializationOption::Filter(filter))) {
+      if (!deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter))) {
         JsonArray lists = doc["MRData"]["StandingsTable"]["StandingsLists"].as<JsonArray>();
         if (lists.size() > 0) {
           JsonArray cStandings = lists[0]["ConstructorStandings"].as<JsonArray>();

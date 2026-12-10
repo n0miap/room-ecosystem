@@ -16,7 +16,7 @@
 | File | Lines | Role & Key Sections (Approximate Ranges) |
 | :--- | :--- | :--- |
 | `platformio.ini` | ~25 | Env `esp32-s3-n16r8`, `lib_deps` (`Adafruit NeoPixel/NeoMatrix`, `arduinoFFT`, `PAJ7620`), `espota` `192.168.100.145` |
-| `include/Config.h` | ~630 | Wi-Fi/static IP/pins/brightness caps (`L1-L90`), `ScreenPowerState`, queued commands, env globals (`L92-L195`), weather & favorite location ticker (`L204-L328`), F1 texts & gamma/fade math (`L330-L435`), `showMatrixSafe` current limiter & NVS helpers (`L539-L630`). |
+| `include/Config.h` | ~534 | Wi-Fi/static IP/pins/brightness caps (`L1-L90`), `ScreenPowerState`, queued commands, env globals (`L92-L196`), favorite location ticker (`L205-L234`), F1 texts & gamma/fade math (`L236-L340`), `showMatrixSafe` current limiter & NVS helpers (`L442-L534`). |
 | `include/EspNowLink.h` | ~135 | Shared binary protocol with `bedlight`: `ENV_FLAG_*`, `EspNowCmdType`, `EspNowPowerMode`, `EspNowCommandPacket`, `EspNowTelemetryPacket`, `EspNowConfigPacket`, `EspNowHealthPacket`, `EspNowEnvPacket` (`#pragma pack(push,1)`). |
 | `include/RoomSensors.h` | ~292 | Sensirion CRC-8 & UTC epoch helpers (`L17-L77`), `readSht45` (`L82-L102`), `initScd40`/`scd40DataReady`/`readScd40`/`scd40ForcedRecalibrate` (`L107-L197`), `readDs3231Epoch`/`writeDs3231Epoch` (`L202-L292`). |
 | `include/AudioFFT.h` | ~458 | 16-band logarithmic FFT bins & pink-noise weights (`L6-L69`), HSV/particle helpers (`L71-L128`), `processAudioFFT` (`L130-L272`), `renderVisualizerFrame` multi-layer spectrum + peak caps + fireworks (`L274-L456`). |

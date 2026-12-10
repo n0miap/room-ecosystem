@@ -252,6 +252,8 @@ inline void gestureTask(void * pvParameters) {
             roomHumX10 = scdHumX10;
             envTempSource = 2;
           } else {
+            roomTempX10 = -32768;
+            roomHumX10 = 0xFFFF;
             envTempSource = 0;
           }
           portEXIT_CRITICAL(&fftEnvMux);
@@ -293,12 +295,15 @@ inline void gestureTask(void * pvParameters) {
     } else if (nowMs - lastScdPollMs >= 1500UL) {
       lastScdPollMs = nowMs;
       bool ready = false;
+      bool scdCommOk = false;
       if (scd40DataReady(ready)) {
-        scdErrCount = 0;
-        if (ready) {
+        if (!ready) {
+          scdCommOk = true;
+        } else {
           uint16_t co2 = 0;
           float t = 0.0f, h = 0.0f;
           if (readScd40(co2, t, h)) {
+            scdCommOk = true;
             portENTER_CRITICAL(&fftEnvMux);
             if (co2 > 0) roomCo2Ppm = co2;
             scdTempX10 = (int16_t)roundf(t * 10.0f);
@@ -312,6 +317,9 @@ inline void gestureTask(void * pvParameters) {
             portEXIT_CRITICAL(&fftEnvMux);
           }
         }
+      }
+      if (scdCommOk) {
+        scdErrCount = 0;
       } else {
         scdErrCount++;
         if (scdErrCount >= 4) {
@@ -319,6 +327,14 @@ inline void gestureTask(void * pvParameters) {
           lastScdReprobeMs = nowMs;
           portENTER_CRITICAL(&fftEnvMux);
           envSensorFlags &= ~ENV_FLAG_SCD40_OK;
+          roomCo2Ppm = 0;
+          scdTempX10 = -32768;
+          scdHumX10 = 0xFFFF;
+          if (envTempSource == 2) {
+            roomTempX10 = -32768;
+            roomHumX10 = 0xFFFF;
+            envTempSource = 0;
+          }
           portEXIT_CRITICAL(&fftEnvMux);
           Serial.println("⚠️ [SCD40] Loi giao tiep I2C -> cho khoi tao lai.");
         }
@@ -326,25 +342,38 @@ inline void gestureTask(void * pvParameters) {
     }
 
     // --- D. ĐỌC & ĐỒNG BỘ DS3231 RTC (MỖI 30 GIÂY HOẶC KHI CÓ YÊU CẦU NTP) ---
-    uint32_t reqSyncEpoch = pendingRtcSyncEpoch;
+    uint32_t reqSyncEpoch = 0;
+    unsigned long reqAtMs = 0;
+    portENTER_CRITICAL(&fftEnvMux);
+    reqSyncEpoch = pendingRtcSyncEpoch;
+    reqAtMs = pendingRtcSyncAtMs;
+    pendingRtcSyncEpoch = 0;
+    pendingRtcSyncAtMs = 0;
+    portEXIT_CRITICAL(&fftEnvMux);
+
+    unsigned long rtcNowMs = millis();
+    int32_t rtcReqAgeMs = (int32_t)(rtcNowMs - reqAtMs);
+    if (rtcReqAgeMs < 0) rtcReqAgeMs = 0;
+
     if (reqSyncEpoch >= 1700000000UL && rtcOk &&
-        (lastRtcWriteMs == 0 || (nowMs - lastRtcWriteMs >= 12UL * 3600UL * 1000UL))) {
+        rtcReqAgeMs <= 5000 &&
+        (lastRtcWriteMs == 0 || (rtcNowMs - lastRtcWriteMs >= 12UL * 3600UL * 1000UL))) {
+      uint32_t adjEpoch = reqSyncEpoch + (uint32_t)(rtcReqAgeMs / 1000);
       uint32_t curRtc = 0;
       bool osc = true;
       bool readOk = readDs3231Epoch(curRtc, osc);
-      int64_t drift = (int64_t)reqSyncEpoch - (int64_t)curRtc;
+      int64_t drift = (int64_t)adjEpoch - (int64_t)curRtc;
       if (!readOk || osc || curRtc < 1700000000UL || llabs(drift) > 3) {
-        if (writeDs3231Epoch(reqSyncEpoch)) {
-          lastRtcWriteMs = nowMs;
+        if (writeDs3231Epoch(adjEpoch)) {
+          lastRtcWriteMs = rtcNowMs;
           portENTER_CRITICAL(&fftEnvMux);
-          ds3231Epoch = reqSyncEpoch;
+          ds3231Epoch = adjEpoch;
           envSensorFlags |= (ENV_FLAG_DS3231_OK | ENV_FLAG_RTC_VALID);
           portEXIT_CRITICAL(&fftEnvMux);
           Serial.printf("🕒 [DS3231] Da dong bo chuan NTP -> RTC (epoch=%lu, lech=%llds)\n",
-                        (unsigned long)reqSyncEpoch, (long long)drift);
+                        (unsigned long)adjEpoch, (long long)drift);
         }
       }
-      pendingRtcSyncEpoch = 0;
     } else if (!rtcOk) {
       if (nowMs - lastRtcReprobeMs >= 10000UL) {
         lastRtcReprobeMs = nowMs;
@@ -367,6 +396,9 @@ inline void gestureTask(void * pvParameters) {
         if (valid) envSensorFlags |= ENV_FLAG_RTC_VALID;
         else envSensorFlags &= ~ENV_FLAG_RTC_VALID;
         portEXIT_CRITICAL(&fftEnvMux);
+        if (valid && (uint32_t)time(nullptr) < 1700000000UL) {
+          applySystemEpochUtc(curRtc);
+        }
       } else {
         rtcErrCount++;
         if (rtcErrCount >= 3) {

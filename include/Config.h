@@ -163,6 +163,7 @@ inline int8_t envTempSource = 0;
 inline uint16_t envPacketSeq = 0;
 inline char fftI2cScanStr[64] = "";
 inline volatile uint32_t pendingRtcSyncEpoch = 0;
+inline volatile unsigned long pendingRtcSyncAtMs = 0;
 inline volatile bool pendingScd40Frc = false;
 inline volatile int8_t lastScd40FrcStatus = 0; // 0=idle, 1=running, 2=ok, -1=fail
 inline volatile int16_t lastScd40FrcCorr = 0;
@@ -200,104 +201,6 @@ inline volatile bool fftFavForceRefresh = false;
 inline char fftWxActiveTag[18] = "NHA";
 inline volatile int fftWxActiveTemp = 28;
 inline volatile int fftWxActiveRain = 0;
-
-inline void getActiveFftWeatherDisplay(
-    char* outTag, size_t tagSz,
-    int* outTemp, int* outRain,
-    bool* outShowTagPhase, int* outSlotIdx,
-    int* outTotalSlots, unsigned long* outElapsedMs)
-{
-  struct WxSlot {
-    char tag[18];
-    int temp;
-    int rain;
-  };
-  WxSlot slots[1 + FFT_MAX_FAV_LOCS];
-  int total = 0;
-  char modeCopy[40] = "cycle";
-  uint8_t cycleSec = 6;
-  bool onlyPinned = false;
-
-  auto buildSlots = [&]() {
-    strlcpy(modeCopy, fftWxMode, sizeof(modeCopy));
-    cycleSec = (uint8_t)constrain((int)fftWxCycleSec, 3, 30);
-
-    if (strcmp(modeCopy, "home") == 0) {
-      strlcpy(slots[0].tag, "NHA", sizeof(slots[0].tag));
-      slots[0].temp = currentTemp;
-      slots[0].rain = rainChance;
-      total = 1;
-      return;
-    }
-
-    if (strcmp(modeCopy, "cycle") == 0) {
-      strlcpy(slots[0].tag, "NHA", sizeof(slots[0].tag));
-      slots[0].temp = currentTemp;
-      slots[0].rain = rainChance;
-      total = 1;
-      for (int i = 0; i < fftFavLocCount && i < FFT_MAX_FAV_LOCS; i++) {
-        if (fftFavLocs[i].showOnFft && fftFavLocs[i].weatherValid) {
-          strlcpy(slots[total].tag, fftFavLocs[i].tag, sizeof(slots[total].tag));
-          slots[total].temp = fftFavLocs[i].tempC;
-          slots[total].rain = fftFavLocs[i].rainProb;
-          total++;
-        }
-      }
-      return;
-    }
-
-    // Ghim 1 vị trí cụ thể theo id
-    for (int i = 0; i < fftFavLocCount && i < FFT_MAX_FAV_LOCS; i++) {
-      if (strcmp(fftFavLocs[i].id, modeCopy) == 0 && fftFavLocs[i].weatherValid) {
-        strlcpy(slots[0].tag, fftFavLocs[i].tag, sizeof(slots[0].tag));
-        slots[0].temp = fftFavLocs[i].tempC;
-        slots[0].rain = fftFavLocs[i].rainProb;
-        total = 1;
-        onlyPinned = true;
-        return;
-      }
-    }
-
-    // Fallback về Ở nhà nếu chưa tìm thấy hoặc chưa tải xong
-    strlcpy(slots[0].tag, "NHA", sizeof(slots[0].tag));
-    slots[0].temp = currentTemp;
-    slots[0].rain = rainChance;
-    total = 1;
-  };
-
-  if (fftWxMutex && xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
-    buildSlots();
-    xSemaphoreGive(fftWxMutex);
-  } else if (!fftWxMutex) {
-    buildSlots();
-  } else {
-    strlcpy(slots[0].tag, "NHA", sizeof(slots[0].tag));
-    slots[0].temp = currentTemp;
-    slots[0].rain = rainChance;
-    total = 1;
-  }
-
-  unsigned long slotMs = (unsigned long)cycleSec * 1000UL;
-  unsigned long nowMs = millis();
-  int idx = (total > 1) ? (int)((nowMs / slotMs) % (unsigned long)total) : 0;
-  unsigned long elapsed = nowMs % slotMs;
-  bool showTag = (total > 1) || onlyPinned;
-
-  strlcpy(outTag, slots[idx].tag, tagSz);
-  *outTemp = slots[idx].temp;
-  *outRain = slots[idx].rain;
-  *outShowTagPhase = showTag;
-  *outSlotIdx = idx;
-  *outTotalSlots = total;
-  *outElapsedMs = elapsed;
-
-  if (fftWxMutex && xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
-    strlcpy(fftWxActiveTag, slots[idx].tag, sizeof(fftWxActiveTag));
-    fftWxActiveTemp = slots[idx].temp;
-    fftWxActiveRain = slots[idx].rain;
-    xSemaphoreGive(fftWxMutex);
-  }
-}
 
 inline String buildFftFavoritesTickerLine() {
   String out = "";
@@ -373,10 +276,11 @@ inline void markFftNvsDirty();
 
 // --- HÀM THỜI GIAN NHANH ---
 inline bool getFastLocalTime(struct tm * timeinfo) {
+  if (!timeinfo) return false;
   time_t now; time(&now);
-  struct tm *timeData = localtime(&now);
-  if (timeData != nullptr && timeData->tm_year > 120) {
-    *timeinfo = *timeData;
+  struct tm tmBuf = {};
+  if (localtime_r(&now, &tmBuf) != nullptr && tmBuf.tm_year > 120) {
+    *timeinfo = tmBuf;
     return true;
   }
   return false;
@@ -564,12 +468,12 @@ inline void showMatrixSafe() {
     uint32_t budgetMa = FFT_MAX_LED_MA - 100UL;
     uint32_t rawMa = estMa - 100UL;
     uint32_t scale256 = (budgetMa * 256UL) / rawMa;
-    if (scale256 < 64UL) scale256 = 64UL;
+    if (scale256 < 1UL) scale256 = 1UL;
     if (scale256 > 256UL) scale256 = 256UL;
     for (uint16_t i = 0; i < nBytes; i++) {
       px[i] = (uint8_t)(((uint32_t)px[i] * scale256) >> 8);
     }
-    fftPowerScalePct = (uint8_t)constrain((int)((scale256 * 100UL) / 256UL), 25, 100);
+    fftPowerScalePct = (uint8_t)constrain((int)((scale256 * 100UL) / 256UL), 1, 100);
     fftEstCurrentMa = (uint16_t)(100UL + ((rawMa * scale256) >> 8));
   } else {
     fftPowerScalePct = 100;
