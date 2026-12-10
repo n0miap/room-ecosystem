@@ -1,9 +1,11 @@
 #include "Config.h"
+#include "RoomSensors.h"
 #include "AudioFFT.h"
 #include "APIFetch.h"
 #include "GestureControl.h"
 #include "Effects.h"
 #include <esp_now.h>
+#include <esp_sntp.h>
 
 WebServer fftWebServer(80);
 bool fftWebOtaOk = false;
@@ -11,6 +13,7 @@ String fftWebOtaErr = "";
 bool fftWebOtaRebootPending = false;
 unsigned long lastTelemetrySendMs = 0;
 unsigned long lastHealthSendMs = 0;
+unsigned long lastEnvSendMs = 0;
 unsigned long lastWifiReconnectMs = 0;
 bool prevWifiConnected = false;
 bool wasMatrixOff = false;
@@ -74,6 +77,27 @@ void sendHealthPacket() {
   bool useBroadcast = (!bedlightPeerAdded || fftEspNowConsecFails >= ESPNOW_FALLBACK_FAIL_TH);
   const uint8_t* targetMac = useBroadcast ? ESPNOW_BROADCAST_MAC : bedlightMac;
   if (esp_now_send(targetMac, (const uint8_t*)&hp, sizeof(hp)) != ESP_OK) {
+    fftEspNowTotalFails++;
+    if (fftEspNowConsecFails < 255) fftEspNowConsecFails++;
+  }
+}
+
+void sendEnvPacket() {
+  EspNowEnvPacket env = {};
+  env.magic = ESPNOW_ENV_MAGIC;
+  portENTER_CRITICAL(&fftEnvMux);
+  env.roomTempX10 = roomTempX10;
+  env.roomHumX10  = roomHumX10;
+  env.co2Ppm      = roomCo2Ppm;
+  env.rtcEpoch    = ds3231Epoch;
+  env.sensorFlags = envSensorFlags;
+  env.tempSource  = envTempSource;
+  env.seq         = ++envPacketSeq;
+  portEXIT_CRITICAL(&fftEnvMux);
+
+  bool useBroadcast = (!bedlightPeerAdded || fftEspNowConsecFails >= ESPNOW_FALLBACK_FAIL_TH);
+  const uint8_t* targetMac = useBroadcast ? ESPNOW_BROADCAST_MAC : bedlightMac;
+  if (esp_now_send(targetMac, (const uint8_t*)&env, sizeof(env)) != ESP_OK) {
     fftEspNowTotalFails++;
     if (fftEspNowConsecFails < 255) fftEspNowConsecFails++;
   }
@@ -151,6 +175,18 @@ void sendTelemetryPacket() {
     } else if (standbyTheme == 7) {
       snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 7: SAO BANG");
       snprintf(telem.infoLine2, sizeof(telem.infoLine2), "Meteor & Soft Snowfall");
+    } else if (standbyTheme == 8) {
+      int16_t tX10; uint16_t hX10; uint16_t co2;
+      portENTER_CRITICAL(&fftEnvMux);
+      tX10 = roomTempX10; hX10 = roomHumX10; co2 = roomCo2Ppm;
+      portEXIT_CRITICAL(&fftEnvMux);
+      snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 8: PHONG NGU");
+      if (tX10 != -32768) {
+        snprintf(telem.infoLine2, sizeof(telem.infoLine2), "%.1fC | %d%% | CO2:%uppm",
+                 tX10 / 10.0f, (hX10 != 0xFFFF) ? (int)roundf(hX10 / 10.0f) : 0, (unsigned int)co2);
+      } else {
+        snprintf(telem.infoLine2, sizeof(telem.infoLine2), "CO2:%uppm | Cho SHT45...", (unsigned int)co2);
+      }
     }
   }
 
@@ -235,6 +271,12 @@ void processPendingEspNow() {
       bedlightFftEveBr = cfgCopy.fftEveBr;
       bedlightFftNightBr = cfgCopy.fftNightBr;
     }
+    if (cfgLen >= (int)sizeof(EspNowConfigPacket) && cfgCopy.ntpEpoch >= 1700000000UL) {
+      if ((uint32_t)time(nullptr) < 1700000000UL) {
+        applySystemEpochUtc(cfgCopy.ntpEpoch);
+      }
+      pendingRtcSyncEpoch = cfgCopy.ntpEpoch;
+    }
   }
 
   // 2. Xử lý hàng đợi lệnh điều khiển từ Bedlight trên Core 1
@@ -306,7 +348,7 @@ void processPendingEspNow() {
 
       case CMD_SET_THEME:
         portENTER_CRITICAL(&fftStateMux);
-        standbyTheme = constrain((int)item.pkt.themeIndex, 0, 7);
+        standbyTheme = constrain((int)item.pkt.themeIndex, 0, FFT_THEME_COUNT - 1);
         if (currentPowerMode == PWR_OFF) {
           currentPowerMode = PWR_FORCE_ON;
           isScreenOffByGesture = false;
@@ -318,7 +360,7 @@ void processPendingEspNow() {
 
       case CMD_STEP_THEME:
         portENTER_CRITICAL(&fftStateMux);
-        standbyTheme = (standbyTheme + item.pkt.themeIndex + 8) % 8;
+        standbyTheme = (standbyTheme + item.pkt.themeIndex + FFT_THEME_COUNT) % FFT_THEME_COUNT;
         if (currentPowerMode == PWR_OFF) {
           currentPowerMode = PWR_FORCE_ON;
           isScreenOffByGesture = false;
@@ -364,6 +406,25 @@ void initFftWebServer() {
     doc["bedlightLinked"] = (bool)(lastBedlightPacketMs > 0 && (millis() - lastBedlightPacketMs < 10000));
     doc["tempC"] = (int)currentTemp;
     doc["rainProb"] = (int)rainChance;
+    {
+      int16_t tX10; uint16_t hX10; uint16_t co2; uint32_t rtcEp; uint8_t flags; int8_t src; char scanCopy[64];
+      portENTER_CRITICAL(&fftEnvMux);
+      tX10 = roomTempX10; hX10 = roomHumX10; co2 = roomCo2Ppm; rtcEp = ds3231Epoch;
+      flags = envSensorFlags; src = envTempSource;
+      strlcpy(scanCopy, fftI2cScanStr, sizeof(scanCopy));
+      portEXIT_CRITICAL(&fftEnvMux);
+      doc["roomValid"] = (tX10 != -32768 || co2 > 0);
+      doc["roomTemp"] = (tX10 != -32768) ? (tX10 / 10.0f) : 0.0f;
+      doc["roomHum"] = (hX10 != 0xFFFF) ? (hX10 / 10.0f) : 0.0f;
+      doc["co2Ppm"] = co2;
+      doc["shtOk"] = (bool)(flags & ENV_FLAG_SHT45_OK);
+      doc["scdOk"] = (bool)(flags & ENV_FLAG_SCD40_OK);
+      doc["rtcOk"] = (bool)(flags & ENV_FLAG_DS3231_OK);
+      doc["rtcValid"] = (bool)(flags & ENV_FLAG_RTC_VALID);
+      doc["rtcEpoch"] = rtcEp;
+      doc["tempSource"] = src;
+      doc["i2cScan"] = scanCopy;
+    }
     if (fftWxMutex && xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
       doc["fftWxMode"] = fftWxMode;
       doc["fftFavCount"] = fftFavLocCount;
@@ -570,10 +631,11 @@ void setup() {
 
   // KHỞI TẠO CÁC TASK CHẠY NGẦM TRÊN CORE 0
   xTaskCreatePinnedToCore(f1FetchTask, "F1FetchTask", 12288, NULL, 1, NULL, 0);
-  xTaskCreatePinnedToCore(gestureTask, "GestureTask", 4096, NULL, 1, NULL, 0);
+  xTaskCreatePinnedToCore(gestureTask, "GestureTask", 6144, NULL, 1, NULL, 0);
 
   sendTelemetryPacket();
   sendHealthPacket();
+  sendEnvPacket();
 }
 
 void loop() {
@@ -604,6 +666,15 @@ void loop() {
     }
     if (!prevWifiConnected) {
       fftTelemetryImmediate = true;
+    }
+    static unsigned long lastNtpToRtcRequestMs = 0;
+    if (sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED &&
+        (lastNtpToRtcRequestMs == 0 || (now - lastNtpToRtcRequestMs >= 12UL * 3600UL * 1000UL))) {
+      uint32_t sysNow = (uint32_t)time(nullptr);
+      if (sysNow >= 1700000000UL) {
+        lastNtpToRtcRequestMs = now;
+        pendingRtcSyncEpoch = sysNow;
+      }
     }
   }
   if (prevWifiConnected && !wifiNow) {
@@ -690,6 +761,10 @@ void loop() {
   if (now - lastHealthSendMs >= 2000) {
     lastHealthSendMs = now;
     sendHealthPacket();
+  }
+  if (now - lastEnvSendMs >= 2000) {
+    lastEnvSendMs = now;
+    sendEnvPacket();
   }
 
   // 3. Render hiệu ứng hiển thị + đo thời gian frame

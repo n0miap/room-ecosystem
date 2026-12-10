@@ -12,10 +12,20 @@
 #define ESPNOW_TELEM_MAGIC  0xF770
 #define ESPNOW_CFG_MAGIC    0xCF60
 #define ESPNOW_HEALTH_MAGIC 0x48E10001UL
+#define ESPNOW_ENV_MAGIC    0xE1700001UL
 
 #define ESPNOW_TELEM_TIMEOUT_MS   8000UL
 #define ESPNOW_HEALTH_TIMEOUT_MS  12000UL
+#define ESPNOW_ENV_TIMEOUT_MS     15000UL
 #define ESPNOW_FALLBACK_FAIL_TH   4
+
+#define FFT_THEME_COUNT           9
+
+#define ENV_FLAG_SHT45_OK         (1 << 0)
+#define ENV_FLAG_SCD40_OK         (1 << 1)
+#define ENV_FLAG_DS3231_OK        (1 << 2)
+#define ENV_FLAG_RTC_VALID        (1 << 3)
+#define ENV_FLAG_PAJ_OK           (1 << 4)
 
 // Loại lệnh điều khiển
 enum EspNowCmdType : uint8_t {
@@ -80,6 +90,7 @@ struct EspNowConfigPacket {
   uint8_t  fftEveBr;            // Độ sáng FFT chiều tối (0..255)
   uint8_t  fftNightBr;          // Độ sáng FFT ban đêm (0..255, trong cap đêm)
   uint8_t  reserved;
+  uint32_t ntpEpoch;            // Epoch UTC chuẩn NTP từ Bedlight (0 nếu chưa có NTP)
 };
 
 // 4. Gói Sức khỏe & Giám sát Nguồn từ ESP32-S3 FFT -> Bedlight (32 bytes)
@@ -102,6 +113,18 @@ struct EspNowHealthPacket {
   uint8_t  hwBrightness;        // Độ sáng phần cứng (0..80)
   uint8_t  pajOk;               // 1 = PAJ7620 OK
   uint8_t  reserved;
+};
+
+// 5. Gói Cảm biến Phòng & RTC từ ESP32-S3 FFT -> Bedlight (16 bytes)
+struct EspNowEnvPacket {
+  uint32_t magic;               // ESPNOW_ENV_MAGIC (0xE1700001)
+  int16_t  roomTempX10;         // SHT45 temp * 10 (hoặc SCD40), -32768 nếu không hợp lệ
+  uint16_t roomHumX10;          // SHT45 hum * 10 (hoặc SCD40), 0xFFFF nếu không hợp lệ
+  uint16_t co2Ppm;              // SCD40 CO2 ppm (0 nếu chưa sẵn sàng / lỗi)
+  uint32_t rtcEpoch;            // DS3231 UTC epoch (0 nếu chưa hợp lệ)
+  uint8_t  sensorFlags;         // Bitmask ENV_FLAG_*
+  int8_t   tempSource;          // 0=none, 1=SHT45, 2=SCD40
+  uint16_t seq;
 };
 
 #pragma pack(pop)

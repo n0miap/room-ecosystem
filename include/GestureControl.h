@@ -2,41 +2,107 @@
 #define GESTURE_CONTROL_H
 
 #include "Config.h"
+#include "RoomSensors.h"
 
-inline bool probeAndInitGesture(bool reinitWire) {
-  if (reinitWire) {
-    Wire.end();
-    delay(10);
-    Wire.begin(SDA_PIN, SCL_PIN);
-    Wire.setTimeOut(50);
-  }
-  Wire.beginTransmission(0x73);
-  if (Wire.endTransmission() != 0) {
-    return false;
-  }
+inline bool probeAndInitGesture() {
+  if (!probeI2cAddress(I2C_ADDR_PAJ7620)) return false;
   return gestureSensor.init();
 }
 
+// Task I2C dùng chung duy nhất (sở hữu trọn quyền bus Wire IO8/IO9 ở 100kHz)
+// Đọc: PAJ7620 (0x73), SHT45 (0x44), SCD40 (0x62), DS3231 (0x68)
 inline void gestureTask(void * pvParameters) {
-#if !USE_GESTURE_SENSOR
-  Serial.println("ℹ️ Cảm biến cử chỉ PAJ7620 đã được tắt trong Config.h.");
-  vTaskDelete(NULL);
-  return;
-#endif
-
+  (void)pvParameters;
   Wire.begin(SDA_PIN, SCL_PIN);
+  Wire.setClock(100000);
   Wire.setTimeOut(50);
-  isPajOK = probeAndInitGesture(false);
-  if (isPajOK) {
-    Serial.println("✅ PAJ7620U2 Đã Sẵn Sàng!");
+
+  char scanBuf[64] = "";
+  scanI2cBusInto(scanBuf, sizeof(scanBuf));
+  portENTER_CRITICAL(&fftEnvMux);
+  strlcpy(fftI2cScanStr, scanBuf, sizeof(fftI2cScanStr));
+  portEXIT_CRITICAL(&fftEnvMux);
+  Serial.printf("🔍 [I2C Scan] Tim thay: %s\n", strlen(scanBuf) ? scanBuf : "(khong co thiet bi)");
+
+  // 1. Đọc DS3231 ngay khi khởi động để có giờ đúng kể cả khi chưa có Wi-Fi/NTP
+  bool rtcOk = probeI2cAddress(I2C_ADDR_DS3231);
+  if (rtcOk) {
+    uint32_t epoch = 0;
+    bool oscStopped = true;
+    if (readDs3231Epoch(epoch, oscStopped)) {
+      bool rtcValid = (!oscStopped && epoch >= 1700000000UL);
+      portENTER_CRITICAL(&fftEnvMux);
+      ds3231Epoch = epoch;
+      envSensorFlags |= ENV_FLAG_DS3231_OK;
+      if (rtcValid) envSensorFlags |= ENV_FLAG_RTC_VALID;
+      else envSensorFlags &= ~ENV_FLAG_RTC_VALID;
+      portEXIT_CRITICAL(&fftEnvMux);
+      if (rtcValid && (uint32_t)time(nullptr) < 1700000000UL) {
+        applySystemEpochUtc(epoch);
+        Serial.printf("🕒 [DS3231] Khoi phuc gio he thong tu RTC: epoch=%lu\n", (unsigned long)epoch);
+      } else {
+        Serial.printf("🕒 [DS3231] Phat hien (OSF=%d, epoch=%lu)\n", oscStopped ? 1 : 0, (unsigned long)epoch);
+      }
+    }
   } else {
-    Serial.println("⚠️ Chưa thấy PAJ7620U2 — sẽ tự dò lại định kỳ mỗi 4 giây.");
+    Serial.println("⚠️ Chua thay DS3231 (0x68)");
   }
 
-  int errorCount = 0;
-  const int MAX_I2C_ERRORS = 3;
-  bool needWireReinit = false;
-  unsigned long lastReprobeMs = millis();
+  // 2. Dò SHT45 (0x44)
+  bool shtOk = probeI2cAddress(I2C_ADDR_SHT45);
+  if (shtOk) {
+    float t = 0.0f, h = 0.0f;
+    if (readSht45(t, h)) {
+      portENTER_CRITICAL(&fftEnvMux);
+      roomTempX10 = (int16_t)roundf(t * 10.0f);
+      roomHumX10 = (uint16_t)roundf(h * 10.0f);
+      envSensorFlags |= ENV_FLAG_SHT45_OK;
+      envTempSource = 1;
+      portEXIT_CRITICAL(&fftEnvMux);
+      Serial.printf("🌡️ [SHT45] San sang: %.1fC | %.1f%%\n", t, h);
+    }
+  } else {
+    Serial.println("⚠️ Chua thay SHT45 (0x44)");
+  }
+
+  // 3. Khởi tạo SCD40 (0x62)
+  bool scdOk = initScd40();
+  if (scdOk) {
+    portENTER_CRITICAL(&fftEnvMux);
+    envSensorFlags |= ENV_FLAG_SCD40_OK;
+    portEXIT_CRITICAL(&fftEnvMux);
+    Serial.println("🫁 [SCD40] Khoi dong do dinh ky 5s/lan thanh cong!");
+  } else {
+    Serial.println("⚠️ Chua thay SCD40 (0x62)");
+  }
+
+  // 4. Khởi tạo PAJ7620 (0x73)
+#if USE_GESTURE_SENSOR
+  isPajOK = probeAndInitGesture();
+  portENTER_CRITICAL(&fftEnvMux);
+  if (isPajOK) envSensorFlags |= ENV_FLAG_PAJ_OK;
+  else envSensorFlags &= ~ENV_FLAG_PAJ_OK;
+  portEXIT_CRITICAL(&fftEnvMux);
+  Serial.println(isPajOK ? "✅ PAJ7620U2 Đã Sẵn Sàng (Flip 180)!" : "⚠️ Chưa thấy PAJ7620U2 (0x73)");
+#else
+  isPajOK = false;
+#endif
+
+  int pajErrCount = 0;
+  int shtErrCount = 0;
+  int scdErrCount = 0;
+  int rtcErrCount = 0;
+  int allBusFailCount = 0;
+
+  unsigned long lastPajReprobeMs = millis();
+  unsigned long lastShtMs = 0;
+  unsigned long lastShtReprobeMs = millis();
+  unsigned long lastScdPollMs = 0;
+  unsigned long lastScdReprobeMs = millis();
+  unsigned long lastRtcReadMs = millis();
+  unsigned long lastRtcReprobeMs = millis();
+  unsigned long lastRtcWriteMs = 0;
+  unsigned long lastScanMs = millis();
 
   for (;;) {
     if (isOtaUpdating) {
@@ -44,105 +110,289 @@ inline void gestureTask(void * pvParameters) {
       continue;
     }
 
-    if (!isPajOK) {
-      unsigned long nowMs = millis();
-      if (nowMs - lastReprobeMs >= 4000) {
-        lastReprobeMs = nowMs;
-        if (probeAndInitGesture(needWireReinit)) {
-          isPajOK = true;
-          needWireReinit = false;
-          errorCount = 0;
-          Serial.println("✅ [PAJ7620] Đã phục hồi kết nối I2C!");
-        } else {
-          needWireReinit = true;
-        }
-      }
-      vTaskDelay(pdMS_TO_TICKS(250));
-      continue;
-    }
+    unsigned long nowMs = millis();
 
-    // Ping nhanh kiểm tra đường truyền I2C trước khi đọc thanh ghi
-    Wire.beginTransmission(0x73);
-    if (Wire.endTransmission() != 0) {
-      errorCount++;
-      if (errorCount >= MAX_I2C_ERRORS) {
-        fftI2cRecoveries++;
-        Serial.println("⚠️ [PAJ7620] Lỗi I2C tạm thời -> chuyển sang chờ phục hồi.");
-        isPajOK = false;
-        needWireReinit = true;
-        lastReprobeMs = millis();
+    // --- A. ĐỌC CỬ CHỈ PAJ7620 (MỖI ~55ms) ---
+#if USE_GESTURE_SENSOR
+    if (!isPajOK) {
+      if (nowMs - lastPajReprobeMs >= 5000UL) {
+        lastPajReprobeMs = nowMs;
+        if (probeAndInitGesture()) {
+          isPajOK = true;
+          pajErrCount = 0;
+          portENTER_CRITICAL(&fftEnvMux);
+          envSensorFlags |= ENV_FLAG_PAJ_OK;
+          portEXIT_CRITICAL(&fftEnvMux);
+          Serial.println("✅ [PAJ7620] Đã phục hồi kết nối I2C!");
+        }
       }
     } else {
-      errorCount = 0;
-      paj7620_gesture_t result;
-      if (gestureSensor.getResult(result)) {
-        switch (result) {
-          case UP:
-            portENTER_CRITICAL(&fftStateMux);
-            standbyTheme = (standbyTheme - 1 + 8) % 8;
-            if (screenPowerMode == SCREEN_FORCE_OFF) {
+      if (!probeI2cAddress(I2C_ADDR_PAJ7620)) {
+        pajErrCount++;
+        if (pajErrCount >= 3) {
+          fftI2cRecoveries++;
+          isPajOK = false;
+          lastPajReprobeMs = nowMs;
+          portENTER_CRITICAL(&fftEnvMux);
+          envSensorFlags &= ~ENV_FLAG_PAJ_OK;
+          portEXIT_CRITICAL(&fftEnvMux);
+          Serial.println("⚠️ [PAJ7620] Mat phan hoi I2C -> cho do lai.");
+        }
+      } else {
+        pajErrCount = 0;
+        paj7620_gesture_t result;
+        if (gestureSensor.getResult(result)) {
+#if PAJ7620_ROTATE_180
+          if (result == UP) result = DOWN;
+          else if (result == DOWN) result = UP;
+          else if (result == LEFT) result = RIGHT;
+          else if (result == RIGHT) result = LEFT;
+#endif
+          switch (result) {
+            case UP:
+              portENTER_CRITICAL(&fftStateMux);
+              standbyTheme = (standbyTheme - 1 + FFT_THEME_COUNT) % FFT_THEME_COUNT;
+              if (screenPowerMode == SCREEN_FORCE_OFF) {
+                screenPowerMode = SCREEN_FORCE_ON;
+                isScreenOffByGesture = false;
+              }
+              markFftNvsDirty();
+              fftTelemetryImmediate = true;
+              portEXIT_CRITICAL(&fftStateMux);
+              Serial.printf("👆 [Gesture] Theme truoc -> %d\n", standbyTheme);
+              break;
+            case DOWN:
+              portENTER_CRITICAL(&fftStateMux);
+              standbyTheme = (standbyTheme + 1) % FFT_THEME_COUNT;
+              if (screenPowerMode == SCREEN_FORCE_OFF) {
+                screenPowerMode = SCREEN_FORCE_ON;
+                isScreenOffByGesture = false;
+              }
+              markFftNvsDirty();
+              fftTelemetryImmediate = true;
+              portEXIT_CRITICAL(&fftStateMux);
+              Serial.printf("👇 [Gesture] Theme sau -> %d\n", standbyTheme);
+              break;
+            case RIGHT:
+              portENTER_CRITICAL(&fftStateMux);
               screenPowerMode = SCREEN_FORCE_ON;
               isScreenOffByGesture = false;
-            }
-            markFftNvsDirty();
-            fftTelemetryImmediate = true;
-            portEXIT_CRITICAL(&fftStateMux);
-            Serial.println("👆 [Gesture] Đổi Theme trước!");
-            break;
-          case DOWN:
-            portENTER_CRITICAL(&fftStateMux);
-            standbyTheme = (standbyTheme + 1) % 8;
-            if (screenPowerMode == SCREEN_FORCE_OFF) {
+              markFftNvsDirty();
+              fftTelemetryImmediate = true;
+              portEXIT_CRITICAL(&fftStateMux);
+              Serial.println("👉 [Gesture] BẬT màn hình (Ghi đè AutoSleep)!");
+              break;
+            case LEFT:
+              portENTER_CRITICAL(&fftStateMux);
+              screenPowerMode = SCREEN_FORCE_OFF;
+              isScreenOffByGesture = true;
+              markFftNvsDirty();
+              fftTelemetryImmediate = true;
+              portEXIT_CRITICAL(&fftStateMux);
+              Serial.println("👈 [Gesture] TẮT màn hình!");
+              break;
+            case CLOCKWISE:
+              portENTER_CRITICAL(&fftStateMux);
+              currentLogicBrightness = (uint8_t)constrain((int)currentLogicBrightness + 25, 10, 255);
               screenPowerMode = SCREEN_FORCE_ON;
               isScreenOffByGesture = false;
-            }
-            markFftNvsDirty();
-            fftTelemetryImmediate = true;
-            portEXIT_CRITICAL(&fftStateMux);
-            Serial.println("👇 [Gesture] Đổi Theme sau!");
-            break;
-          case RIGHT:
-            portENTER_CRITICAL(&fftStateMux);
-            screenPowerMode = SCREEN_FORCE_ON;
-            isScreenOffByGesture = false;
-            markFftNvsDirty();
-            fftTelemetryImmediate = true;
-            portEXIT_CRITICAL(&fftStateMux);
-            Serial.println("👉 [Gesture] BẬT màn hình (Ghi đè AutoSleep)!");
-            break;
-          case LEFT:
-            portENTER_CRITICAL(&fftStateMux);
-            screenPowerMode = SCREEN_FORCE_OFF;
-            isScreenOffByGesture = true;
-            markFftNvsDirty();
-            fftTelemetryImmediate = true;
-            portEXIT_CRITICAL(&fftStateMux);
-            Serial.println("👈 [Gesture] TẮT màn hình!");
-            break;
-          case CLOCKWISE:
-            portENTER_CRITICAL(&fftStateMux);
-            currentLogicBrightness = (uint8_t)constrain((int)currentLogicBrightness + 25, 10, 255);
-            screenPowerMode = SCREEN_FORCE_ON;
-            isScreenOffByGesture = false;
-            markFftNvsDirty();
-            fftTelemetryImmediate = true;
-            portEXIT_CRITICAL(&fftStateMux);
-            Serial.printf("🔄 [Gesture] Tăng sáng = %u\n", currentLogicBrightness);
-            break;
-          case ANTI_CLOCKWISE:
-            portENTER_CRITICAL(&fftStateMux);
-            currentLogicBrightness = (uint8_t)constrain((int)currentLogicBrightness - 25, 10, 255);
-            screenPowerMode = SCREEN_FORCE_ON;
-            isScreenOffByGesture = false;
-            markFftNvsDirty();
-            fftTelemetryImmediate = true;
-            portEXIT_CRITICAL(&fftStateMux);
-            Serial.printf("🔄 [Gesture] Giảm sáng = %u\n", currentLogicBrightness);
-            break;
-          default: break;
+              markFftNvsDirty();
+              fftTelemetryImmediate = true;
+              portEXIT_CRITICAL(&fftStateMux);
+              Serial.printf("🔄 [Gesture] Tăng sáng = %u\n", currentLogicBrightness);
+              break;
+            case ANTI_CLOCKWISE:
+              portENTER_CRITICAL(&fftStateMux);
+              currentLogicBrightness = (uint8_t)constrain((int)currentLogicBrightness - 25, 10, 255);
+              screenPowerMode = SCREEN_FORCE_ON;
+              isScreenOffByGesture = false;
+              markFftNvsDirty();
+              fftTelemetryImmediate = true;
+              portEXIT_CRITICAL(&fftStateMux);
+              Serial.printf("🔄 [Gesture] Giảm sáng = %u\n", currentLogicBrightness);
+              break;
+            default: break;
+          }
         }
       }
     }
+#endif
+
+    // --- B. ĐỌC SHT45 (MỖI 2 GIÂY) ---
+    if (!shtOk) {
+      if (nowMs - lastShtReprobeMs >= 5000UL) {
+        lastShtReprobeMs = nowMs;
+        if (probeI2cAddress(I2C_ADDR_SHT45)) {
+          shtOk = true;
+          shtErrCount = 0;
+          lastShtMs = 0;
+          Serial.println("✅ [SHT45] Da ket noi lai I2C!");
+        }
+      }
+    } else if (nowMs - lastShtMs >= 2000UL) {
+      lastShtMs = nowMs;
+      float t = 0.0f, h = 0.0f;
+      if (readSht45(t, h)) {
+        shtErrCount = 0;
+        portENTER_CRITICAL(&fftEnvMux);
+        roomTempX10 = (int16_t)roundf(t * 10.0f);
+        roomHumX10 = (uint16_t)roundf(h * 10.0f);
+        envSensorFlags |= ENV_FLAG_SHT45_OK;
+        envTempSource = 1;
+        portEXIT_CRITICAL(&fftEnvMux);
+      } else {
+        shtErrCount++;
+        if (shtErrCount >= 3) {
+          shtOk = false;
+          lastShtReprobeMs = nowMs;
+          portENTER_CRITICAL(&fftEnvMux);
+          envSensorFlags &= ~ENV_FLAG_SHT45_OK;
+          if (scdTempX10 != -32768 && (envSensorFlags & ENV_FLAG_SCD40_OK)) {
+            roomTempX10 = scdTempX10;
+            roomHumX10 = scdHumX10;
+            envTempSource = 2;
+          } else {
+            envTempSource = 0;
+          }
+          portEXIT_CRITICAL(&fftEnvMux);
+          Serial.println("⚠️ [SHT45] Loi doc I2C 3 lan -> cho do lai.");
+        }
+      }
+    }
+
+    // --- C. ĐỌC SCD40 CO2 (KIỂM TRA DATA READY MỖI 1.5 GIÂY) ---
+    if (!scdOk) {
+      if (nowMs - lastScdReprobeMs >= 10000UL) {
+        lastScdReprobeMs = nowMs;
+        if (initScd40()) {
+          scdOk = true;
+          scdErrCount = 0;
+          portENTER_CRITICAL(&fftEnvMux);
+          envSensorFlags |= ENV_FLAG_SCD40_OK;
+          portEXIT_CRITICAL(&fftEnvMux);
+          Serial.println("✅ [SCD40] Da phuc hoi ket noi I2C!");
+        }
+      }
+    } else if (nowMs - lastScdPollMs >= 1500UL) {
+      lastScdPollMs = nowMs;
+      bool ready = false;
+      if (scd40DataReady(ready)) {
+        scdErrCount = 0;
+        if (ready) {
+          uint16_t co2 = 0;
+          float t = 0.0f, h = 0.0f;
+          if (readScd40(co2, t, h)) {
+            portENTER_CRITICAL(&fftEnvMux);
+            if (co2 > 0) roomCo2Ppm = co2;
+            scdTempX10 = (int16_t)roundf(t * 10.0f);
+            scdHumX10 = (uint16_t)roundf(constrain(h, 0.0f, 100.0f) * 10.0f);
+            envSensorFlags |= ENV_FLAG_SCD40_OK;
+            if (!shtOk) {
+              roomTempX10 = scdTempX10;
+              roomHumX10 = scdHumX10;
+              envTempSource = 2;
+            }
+            portEXIT_CRITICAL(&fftEnvMux);
+          }
+        }
+      } else {
+        scdErrCount++;
+        if (scdErrCount >= 4) {
+          scdOk = false;
+          lastScdReprobeMs = nowMs;
+          portENTER_CRITICAL(&fftEnvMux);
+          envSensorFlags &= ~ENV_FLAG_SCD40_OK;
+          portEXIT_CRITICAL(&fftEnvMux);
+          Serial.println("⚠️ [SCD40] Loi giao tiep I2C -> cho khoi tao lai.");
+        }
+      }
+    }
+
+    // --- D. ĐỌC & ĐỒNG BỘ DS3231 RTC (MỖI 30 GIÂY HOẶC KHI CÓ YÊU CẦU NTP) ---
+    uint32_t reqSyncEpoch = pendingRtcSyncEpoch;
+    if (reqSyncEpoch >= 1700000000UL && rtcOk &&
+        (lastRtcWriteMs == 0 || (nowMs - lastRtcWriteMs >= 12UL * 3600UL * 1000UL))) {
+      uint32_t curRtc = 0;
+      bool osc = true;
+      bool readOk = readDs3231Epoch(curRtc, osc);
+      int64_t drift = (int64_t)reqSyncEpoch - (int64_t)curRtc;
+      if (!readOk || osc || curRtc < 1700000000UL || llabs(drift) > 3) {
+        if (writeDs3231Epoch(reqSyncEpoch)) {
+          lastRtcWriteMs = nowMs;
+          portENTER_CRITICAL(&fftEnvMux);
+          ds3231Epoch = reqSyncEpoch;
+          envSensorFlags |= (ENV_FLAG_DS3231_OK | ENV_FLAG_RTC_VALID);
+          portEXIT_CRITICAL(&fftEnvMux);
+          Serial.printf("🕒 [DS3231] Da dong bo chuan NTP -> RTC (epoch=%lu, lech=%llds)\n",
+                        (unsigned long)reqSyncEpoch, (long long)drift);
+        }
+      }
+      pendingRtcSyncEpoch = 0;
+    } else if (!rtcOk) {
+      if (nowMs - lastRtcReprobeMs >= 10000UL) {
+        lastRtcReprobeMs = nowMs;
+        if (probeI2cAddress(I2C_ADDR_DS3231)) {
+          rtcOk = true;
+          rtcErrCount = 0;
+          lastRtcReadMs = 0;
+        }
+      }
+    } else if (nowMs - lastRtcReadMs >= 30000UL) {
+      lastRtcReadMs = nowMs;
+      uint32_t curRtc = 0;
+      bool osc = true;
+      if (readDs3231Epoch(curRtc, osc)) {
+        rtcErrCount = 0;
+        bool valid = (!osc && curRtc >= 1700000000UL);
+        portENTER_CRITICAL(&fftEnvMux);
+        ds3231Epoch = curRtc;
+        envSensorFlags |= ENV_FLAG_DS3231_OK;
+        if (valid) envSensorFlags |= ENV_FLAG_RTC_VALID;
+        else envSensorFlags &= ~ENV_FLAG_RTC_VALID;
+        portEXIT_CRITICAL(&fftEnvMux);
+      } else {
+        rtcErrCount++;
+        if (rtcErrCount >= 3) {
+          rtcOk = false;
+          lastRtcReprobeMs = nowMs;
+          portENTER_CRITICAL(&fftEnvMux);
+          envSensorFlags &= ~(ENV_FLAG_DS3231_OK | ENV_FLAG_RTC_VALID);
+          portEXIT_CRITICAL(&fftEnvMux);
+        }
+      }
+    }
+
+    // --- E. PHỤC HỒI TOÀN BUS CHỈ KHI TẤT CẢ CẢM BIẾN ĐỀU MẤT KẾT NỐI ---
+    if (!isPajOK && !shtOk && !scdOk && !rtcOk) {
+      if (nowMs - lastScanMs >= 15000UL) {
+        lastScanMs = nowMs;
+        allBusFailCount++;
+        if (allBusFailCount >= 2) {
+          allBusFailCount = 0;
+          fftI2cRecoveries++;
+          Serial.println("🔄 [I2C] Khoi dong lai bus Wire (tat ca thiet bi im lang)...");
+          Wire.end();
+          vTaskDelay(pdMS_TO_TICKS(15));
+          Wire.begin(SDA_PIN, SCL_PIN);
+          Wire.setClock(100000);
+          Wire.setTimeOut(50);
+          scanI2cBusInto(scanBuf, sizeof(scanBuf));
+          portENTER_CRITICAL(&fftEnvMux);
+          strlcpy(fftI2cScanStr, scanBuf, sizeof(fftI2cScanStr));
+          portEXIT_CRITICAL(&fftEnvMux);
+        }
+      }
+    } else {
+      allBusFailCount = 0;
+      if (nowMs - lastScanMs >= 30000UL) {
+        lastScanMs = nowMs;
+        scanI2cBusInto(scanBuf, sizeof(scanBuf));
+        portENTER_CRITICAL(&fftEnvMux);
+        strlcpy(fftI2cScanStr, scanBuf, sizeof(fftI2cScanStr));
+        portEXIT_CRITICAL(&fftEnvMux);
+      }
+    }
+
     vTaskDelay(pdMS_TO_TICKS(GES_REACTION_TIME));
   }
 }

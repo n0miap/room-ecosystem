@@ -728,6 +728,88 @@ inline void renderMeteorSnowEffect() {
   showMatrixSafe();
 }
 
+// --- THEME 8: TRẠM PHÒNG NGỦ (GIỜ + NHIỆT/ẨM SHT45 + CO2 SCD40) ---
+inline void renderBedroomEnvEffect() {
+  matrix.fillScreen(0);
+  struct tm ti;
+  bool hasTime = getFastLocalTime(&ti);
+
+  int16_t tX10;
+  uint16_t hX10;
+  uint16_t co2;
+  uint8_t flags;
+  portENTER_CRITICAL(&fftEnvMux);
+  tX10 = roomTempX10;
+  hX10 = roomHumX10;
+  co2 = roomCo2Ppm;
+  flags = envSensorFlags;
+  portEXIT_CRITICAL(&fftEnvMux);
+
+  // 1. Hàng trên: Đồng hồ HH:MM
+  char hhStr[4] = "--", mmStr[4] = "--";
+  if (hasTime) {
+    snprintf(hhStr, sizeof(hhStr), "%02d", ti.tm_hour);
+    snprintf(mmStr, sizeof(mmStr), "%02d", ti.tm_min);
+  }
+  matrix.setTextSize(1);
+  matrix.setTextColor(matrix.Color(190, 245, 255));
+  matrix.setCursor(3, 1);
+  matrix.print(hhStr);
+  matrix.setCursor(17, 1);
+  matrix.print(mmStr);
+
+  bool colonOn = ((millis() / 800) % 2 == 0);
+  uint16_t colonCol = colonOn ? matrix.Color(0, 225, 255) : matrix.Color(0, 65, 95);
+  matrix.drawPixel(15, 3, colonCol);
+  matrix.drawPixel(15, 5, colonCol);
+
+  // Chấm báo trạng thái CO2 góc trên phải
+  uint16_t co2Col = matrix.Color(70, 240, 120);
+  if (co2 >= 1200) {
+    co2Col = (((millis() / 500) % 2) == 0) ? matrix.Color(255, 55, 55) : matrix.Color(110, 20, 20);
+  } else if (co2 >= 800) {
+    co2Col = matrix.Color(255, 185, 35);
+  } else if (co2 == 0) {
+    co2Col = matrix.Color(95, 115, 140);
+  }
+  if (flags & ENV_FLAG_SCD40_OK) {
+    matrix.drawPixel(31, 0, co2Col);
+    matrix.drawPixel(31, 1, co2Col);
+  }
+
+  // 2. Hàng dưới (y = 9..14): Luân phiên mỗi 4s giữa Nhiệt+Ẩm và CO2
+  bool showCo2Phase = ((millis() / 4000UL) % 2 == 1);
+  if (!showCo2Phase) {
+    char tempStr[12] = "--oC";
+    char humStr[12] = "--%";
+    if (tX10 != -32768) {
+      snprintf(tempStr, sizeof(tempStr), "%doC", (int)roundf(tX10 / 10.0f));
+    }
+    if (hX10 != 0xFFFF) {
+      snprintf(humStr, sizeof(humStr), "%d%%", constrain((int)roundf(hX10 / 10.0f), 0, 100));
+    }
+    drawMini3x5Text(1, 9, tempStr, matrix.Color(255, 190, 45));
+    int hw = mini3x5TextWidth(humStr);
+    drawMini3x5Text(max(16, 32 - hw), 9, humStr, matrix.Color(75, 220, 255));
+  } else {
+    char co2Str[16];
+    if (co2 > 0) snprintf(co2Str, sizeof(co2Str), "CO2 %u", (unsigned int)co2);
+    else snprintf(co2Str, sizeof(co2Str), "CO2 --");
+    int cw = mini3x5TextWidth(co2Str);
+    drawMini3x5Text(max(0, (32 - cw) / 2), 9, co2Str, co2Col);
+  }
+
+  // Thanh tiến độ giây + chỉ báo SHT45
+  if (hasTime) {
+    int secPx = (ti.tm_sec * 32) / 59;
+    if (secPx > 0) matrix.drawFastHLine(0, 15, min(32, secPx), co2Col);
+  }
+  if (flags & ENV_FLAG_SHT45_OK) {
+    matrix.drawPixel(0, 0, matrix.Color(0, 210, 170));
+  }
+  showMatrixSafe();
+}
+
 inline void renderStandbyThemeManager() {
   if (isNightClockModeActive()) {
     renderNightClockEffect();
@@ -742,6 +824,7 @@ inline void renderStandbyThemeManager() {
     case 5: renderBirthdayCakeEffect(); break;
     case 6: renderClockWeatherMinimalEffect(); break;
     case 7: renderMeteorSnowEffect(); break;
+    case 8: renderBedroomEnvEffect(); break;
   }
 }
 

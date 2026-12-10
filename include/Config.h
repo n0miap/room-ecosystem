@@ -48,10 +48,11 @@ inline IPAddress secondaryDNS(1, 1, 1, 1);   // DNS Cloudflare
 
 // --- I2C & PINOUT ---
 #define USE_GESTURE_SENSOR true // Đặt thành false nếu không cắm hoặc muốn tắt hoàn toàn cảm biến cử chỉ
+#define PAJ7620_ROTATE_180 true // Lật 180 độ trục UP<->DOWN và LEFT<->RIGHT cho PAJ7620 gắn ngược
 #define SDA_PIN 8
 #define SCL_PIN 9
 #define LED_PIN 10   
-#define GES_REACTION_TIME 60 
+#define GES_REACTION_TIME 55 
 
 // --- ĐỘ SÁNG MA TRẬN & BÙ GAMMA 1.85 (512 LED WS2812B) ---
 #define FFT_MAX_HW_BRIGHTNESS_DAY   80   // Giới hạn an toàn dòng điện ban ngày (~15-30% LED duty)
@@ -112,6 +113,7 @@ inline paj7620 gestureSensor;
 inline SemaphoreHandle_t f1TextMutex = nullptr;
 inline portMUX_TYPE fftRxMux = portMUX_INITIALIZER_UNLOCKED;
 inline portMUX_TYPE fftStateMux = portMUX_INITIALIZER_UNLOCKED;
+inline portMUX_TYPE fftEnvMux = portMUX_INITIALIZER_UNLOCKED;
 
 #define FFT_CMD_Q_SIZE 8
 struct FftQueuedCmd {
@@ -146,8 +148,21 @@ inline volatile uint8_t bedlightFftNightBr = 160;
 
 // --- BIẾN TRẠNG THÁI DÙNG CHUNG ---
 inline volatile bool isScreenOffByGesture = false; 
-inline volatile int standbyTheme = 0; // 0: F1, 1: Fire, 2: Rain, 3: Ocean Waves, 4: Nyan Cat, 5: Cake, 6: Clock+Weather, 7: Meteor/Snow
+inline volatile int standbyTheme = 0; // 0: F1, 1: Fire, 2: Rain, 3: Ocean Waves, 4: Nyan Cat, 5: Cake, 6: Clock+Weather, 7: Meteor/Snow, 8: Bedroom Env
 inline volatile bool isPajOK = false;
+
+// Dữ liệu cụm cảm biến môi trường & RTC I2C (SHT45 + SCD40 + DS3231)
+inline int16_t roomTempX10 = -32768;
+inline uint16_t roomHumX10 = 0xFFFF;
+inline uint16_t roomCo2Ppm = 0;
+inline int16_t scdTempX10 = -32768;
+inline uint16_t scdHumX10 = 0xFFFF;
+inline uint32_t ds3231Epoch = 0;
+inline uint8_t envSensorFlags = 0;
+inline int8_t envTempSource = 0;
+inline uint16_t envPacketSeq = 0;
+inline char fftI2cScanStr[64] = "";
+inline volatile uint32_t pendingRtcSyncEpoch = 0;
 
 inline String currentTrack    = "";
 inline String f1LastWinText   = "LAST: FETCHING...";
@@ -593,7 +608,7 @@ inline void markFftNvsDirty() {
 
 inline void loadFftStateFromNVS() {
   fftPrefs.begin("fftcfg", false);
-  standbyTheme = constrain((int)fftPrefs.getUChar("theme", 0), 0, 7);
+  standbyTheme = constrain((int)fftPrefs.getUChar("theme", 0), 0, FFT_THEME_COUNT - 1);
   currentLogicBrightness = constrain((int)fftPrefs.getUChar("br", 180), 10, 255);
   currentSpeedPercent = constrain((int)fftPrefs.getUChar("spd", 100), 10, 200);
   speedFactor = currentSpeedPercent / 100.0f;
