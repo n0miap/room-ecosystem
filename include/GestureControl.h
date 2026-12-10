@@ -261,6 +261,23 @@ inline void gestureTask(void * pvParameters) {
     }
 
     // --- C. ĐỌC SCD40 CO2 (KIỂM TRA DATA READY MỖI 1.5 GIÂY) ---
+    if (pendingScd40Frc) {
+      pendingScd40Frc = false;
+      int16_t corr = 0;
+      bool frcOk = scd40ForcedRecalibrate(400, corr);
+      lastScd40FrcCorr = corr;
+      lastScd40FrcStatus = frcOk ? 2 : -1;
+      if (frcOk) {
+        scdOk = true;
+        scdErrCount = 0;
+        portENTER_CRITICAL(&fftEnvMux);
+        envSensorFlags |= ENV_FLAG_SCD40_OK;
+        portEXIT_CRITICAL(&fftEnvMux);
+      }
+      lastScdPollMs = nowMs;
+      Serial.printf("🔧 [SCD40] FRC 400ppm %s (corr=%d)\n", frcOk ? "OK" : "FAIL", (int)corr);
+    }
+
     if (!scdOk) {
       if (nowMs - lastScdReprobeMs >= 10000UL) {
         lastScdReprobeMs = nowMs;

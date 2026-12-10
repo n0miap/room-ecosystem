@@ -354,6 +354,13 @@ void processPendingEspNow() {
         portEXIT_CRITICAL(&fftStateMux);
         Serial.printf("[ESP-NOW] Cmd: Step Theme (%+d) -> %d (PowerMode=%d)\n", item.pkt.themeIndex, standbyTheme, currentPowerMode);
         break;
+
+      case CMD_SCD40_FRC:
+        lastScd40FrcStatus = 1;
+        pendingScd40Frc = true;
+        shouldReply = false;
+        Serial.println("[ESP-NOW] Cmd: SCD40 Forced Recalibration (400 ppm)");
+        break;
     }
 
     if (shouldReply) fftTelemetryImmediate = true;
@@ -409,6 +416,8 @@ void initFftWebServer() {
       doc["rtcEpoch"] = rtcEp;
       doc["tempSource"] = src;
       doc["i2cScan"] = scanCopy;
+      doc["scdFrcStatus"] = (int)lastScd40FrcStatus;
+      doc["scdFrcCorr"] = (int)lastScd40FrcCorr;
     }
     if (fftWxMutex && xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
       doc["fftWxMode"] = fftWxMode;
@@ -425,6 +434,12 @@ void initFftWebServer() {
 
   fftWebServer.on("/api/weather/refresh", HTTP_POST, []() {
     fftFavForceRefresh = true;
+    fftWebServer.send(200, "application/json", "{\"ok\":true}");
+  });
+
+  fftWebServer.on("/api/scd40/calibrate", HTTP_POST, []() {
+    lastScd40FrcStatus = 1;
+    pendingScd40Frc = true;
     fftWebServer.send(200, "application/json", "{\"ok\":true}");
   });
 

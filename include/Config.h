@@ -163,6 +163,9 @@ inline int8_t envTempSource = 0;
 inline uint16_t envPacketSeq = 0;
 inline char fftI2cScanStr[64] = "";
 inline volatile uint32_t pendingRtcSyncEpoch = 0;
+inline volatile bool pendingScd40Frc = false;
+inline volatile int8_t lastScd40FrcStatus = 0; // 0=idle, 1=running, 2=ok, -1=fail
+inline volatile int16_t lastScd40FrcCorr = 0;
 
 inline String currentTrack    = "";
 inline String f1LastWinText   = "LAST: FETCHING...";

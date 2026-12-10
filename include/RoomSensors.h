@@ -155,6 +155,47 @@ inline bool readScd40(uint16_t& outCo2, float& outTempC, float& outHumPct) {
   return true;
 }
 
+// Hiệu chuẩn cưỡng bức (FRC) ở môi trường thoáng ngoài trời (targetPpm = 400).
+// Chỉ gọi từ task sở hữu bus Wire. Tự dừng đo định kỳ và bật lại trước khi trả về.
+inline bool scd40ForcedRecalibrate(uint16_t targetPpm, int16_t& outCorrection) {
+  outCorrection = 0;
+  if (!probeI2cAddress(I2C_ADDR_SCD40)) return false;
+
+  scd40SendCmd(0x3F86); // stop_periodic_measurement
+  vTaskDelay(pdMS_TO_TICKS(500));
+
+  uint8_t arg[2] = {(uint8_t)(targetPpm >> 8), (uint8_t)(targetPpm & 0xFF)};
+  uint8_t crc = sensirionCrc8(arg, 2);
+  Wire.beginTransmission(I2C_ADDR_SCD40);
+  Wire.write((uint8_t)0x36);
+  Wire.write((uint8_t)0x2F);
+  Wire.write(arg[0]);
+  Wire.write(arg[1]);
+  Wire.write(crc);
+  if (Wire.endTransmission() != 0) {
+    scd40SendCmd(0x21B1);
+    return false;
+  }
+
+  vTaskDelay(pdMS_TO_TICKS(420)); // Datasheet: 400ms max cho FRC
+  bool ok = false;
+  if (Wire.requestFrom((uint8_t)I2C_ADDR_SCD40, (uint8_t)3) == 3) {
+    uint8_t buf[3];
+    for (int i = 0; i < 3; i++) buf[i] = Wire.read();
+    if (sensirionCrc8(buf, 2) == buf[2]) {
+      uint16_t raw = ((uint16_t)buf[0] << 8) | buf[1];
+      if (raw != 0xFFFF) {
+        outCorrection = (int16_t)((int32_t)raw - 0x8000);
+        ok = true;
+      }
+    }
+  }
+
+  scd40SendCmd(0x21B1); // Khởi động lại đo định kỳ 5s/mẫu
+  vTaskDelay(pdMS_TO_TICKS(5));
+  return ok;
+}
+
 // =============================================================================
 // --- DRIVER DS3231 RTC (0x68): GIỮ GIỜ CHUẨN UTC ---
 // =============================================================================
