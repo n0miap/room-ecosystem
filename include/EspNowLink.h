@@ -132,24 +132,4 @@ struct EspNowEnvPacket {
 
 inline const uint8_t ESPNOW_BROADCAST_MAC[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
-// Trạng thái Node FFT lưu trên bộ nhớ Bedlight
-inline uint8_t fftMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-inline bool fftPeerAdded = false;
-inline bool fftNodeOnline = false;
-inline unsigned long lastFftTelemetryMs = 0;
-inline EspNowTelemetryPacket lastFftTelemetry = {};
-inline uint8_t fftPowerMode = PWR_AUTO_SYNC;
-inline uint8_t fftManualBrightness = 180;
-inline uint8_t fftSpeedPercent = 100;
-inline int8_t fftThemeIndex = 0;
-inline unsigned long lastFftHeartbeatMs = 0;
-inline EspNowHealthPacket lastFftHealth = {};
-inline unsigned long lastFftHealthMs = 0;
-inline bool fftHealthOnline = false;
-inline volatile uint8_t bedEspNowConsecFails = 0;
-inline uint8_t bedSavedWifiChannel = 0;
-inline EspNowEnvPacket lastFftEnv = {};
-inline unsigned long lastFftEnvMs = 0;
-inline bool fftEnvOnline = false;
-
 #endif // ESP_NOW_LINK_H

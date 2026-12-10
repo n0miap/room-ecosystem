@@ -237,7 +237,10 @@ inline bool fetchWeatherForCoords(const String& latCopy, const String& lonCopy, 
   if (WiFi.status() != WL_CONNECTED) return false;
   if (!parseValidLatLon(latCopy, lonCopy)) return false;
 
-  bool omBlocked = (openMeteoBlockedUntilMs > 0 && (int32_t)(millis() - openMeteoBlockedUntilMs) < 0);
+  if (openMeteoBlockedUntilMs != 0 && (int32_t)(millis() - openMeteoBlockedUntilMs) >= 0) {
+    openMeteoBlockedUntilMs = 0;
+  }
+  bool omBlocked = (openMeteoBlockedUntilMs != 0);
   if (!omBlocked) {
     HTTPClient http;
     String url = String("http://api.open-meteo.com/v1/forecast?latitude=") + latCopy +

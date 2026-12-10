@@ -134,7 +134,8 @@ inline void scanGifDirectory() {
   if (!sdCardMounted) return;
 
   File dir = SD_MMC.open("/gifs");
-  if (!dir || !dir.isDirectory()) return;
+  if (!dir) return;
+  if (!dir.isDirectory()) { dir.close(); return; }
 
   File entry = dir.openNextFile();
   while (entry) {
@@ -522,7 +523,7 @@ inline void updateGifScreen(int hour, int min, int sec, const WeatherInfo& w) {
   }
 
   // Chưa đến thời điểm vẽ frame tiếp theo -> Trả quyền ngay cho loop()
-  if (now < nextGifFrameDueMs) return;
+  if (nextGifFrameDueMs != 0 && (int32_t)(now - nextGifFrameDueMs) < 0) return;
 
   int frameDelayMs = 0;
   int result = gif.playFrame(false, &frameDelayMs);

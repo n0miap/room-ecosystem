@@ -1531,30 +1531,37 @@ inline void drawHealthMonitorTab() {
       snap[i] = healthLogBuf[idx];
     }
   };
-  if (healthMutex && xSemaphoreTake(healthMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+  bool gotSnap = false;
+  if (!healthMutex) {
+    grabRecent();
+    gotSnap = true;
+  } else if (xSemaphoreTake(healthMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
     grabRecent();
     xSemaphoreGive(healthMutex);
-  } else {
-    grabRecent();
+    gotSnap = true;
   }
 
-  for (int i = 0; i < 5; i++) {
-    int ly = 154 + i * 16;
-    if (nShow == 0) {
-      if (i == 0) {
-        drawRowFast(10, ly, 300, "Chưa có sự cố nào được ghi nhận.", TFT_DARKGRAY, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
+  if (gotSnap) {
+    for (int i = 0; i < 5; i++) {
+      int ly = 154 + i * 16;
+      if (nShow == 0) {
+        if (i == 0) {
+          drawRowFast(10, ly, 300, "Chưa có sự cố nào được ghi nhận.", TFT_DARKGRAY, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
+        } else {
+          drawRowFast(10, ly, 300, "", cardBg, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
+        }
+      } else if (i < nShow) {
+        uint16_t col = (strcmp(snap[i].lvl, "CRIT") == 0) ? TFT_RED
+                     : ((strcmp(snap[i].lvl, "WARN") == 0) ? TFT_YELLOW : lcd.color565(175, 200, 220));
+        char line[72];
+        snprintf(line, sizeof(line), "%s [%s] %.36s", snap[i].ts, snap[i].dev, snap[i].msg);
+        drawRowFast(10, ly, 300, line, col, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
       } else {
         drawRowFast(10, ly, 300, "", cardBg, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
       }
-    } else if (i < nShow) {
-      uint16_t col = (strcmp(snap[i].lvl, "CRIT") == 0) ? TFT_RED
-                   : ((strcmp(snap[i].lvl, "WARN") == 0) ? TFT_YELLOW : lcd.color565(175, 200, 220));
-      char line[72];
-      snprintf(line, sizeof(line), "%s [%s] %.36s", snap[i].ts, snap[i].dev, snap[i].msg);
-      drawRowFast(10, ly, 300, line, col, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
-    } else {
-      drawRowFast(10, ly, 300, "", cardBg, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
     }
+  } else {
+    healthTabDataDirty = true;
   }
 
   lcd.endWrite();

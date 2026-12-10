@@ -635,23 +635,25 @@ inline String buildGifListJson() {
   JsonArray arr = doc["files"].to<JsonArray>();
   if (sdCardMounted) {
     File dir = SD_MMC.open("/gifs");
-    if (dir && dir.isDirectory()) {
-      File entry = dir.openNextFile();
-      while (entry) {
-        if (!entry.isDirectory()) {
-          String nm = String(entry.name());
-          int sl = nm.lastIndexOf('/');
-          if (sl >= 0) nm = nm.substring(sl + 1);
-          String lower = nm;
-          lower.toLowerCase();
-          if (!nm.startsWith(".") && lower.endsWith(".gif")) {
-            JsonObject o = arr.add<JsonObject>();
-            o["name"] = nm;
-            o["size"] = (uint32_t)entry.size();
+    if (dir) {
+      if (dir.isDirectory()) {
+        File entry = dir.openNextFile();
+        while (entry) {
+          if (!entry.isDirectory()) {
+            String nm = String(entry.name());
+            int sl = nm.lastIndexOf('/');
+            if (sl >= 0) nm = nm.substring(sl + 1);
+            String lower = nm;
+            lower.toLowerCase();
+            if (!nm.startsWith(".") && lower.endsWith(".gif")) {
+              JsonObject o = arr.add<JsonObject>();
+              o["name"] = nm;
+              o["size"] = (uint32_t)entry.size();
+            }
           }
+          entry.close();
+          entry = dir.openNextFile();
         }
-        entry.close();
-        entry = dir.openNextFile();
       }
       dir.close();
     }
@@ -765,32 +767,6 @@ inline void handleWebGifPlay() {
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
-inline String readCsvTailText(const char* path, const char* header, size_t maxTail) {
-  if (!sdCardMounted || !SD_MMC.exists(path)) {
-    return String(header);
-  }
-  File f = SD_MMC.open(path, FILE_READ);
-  if (!f) return String(header);
-
-  size_t sz = f.size();
-  String out;
-  if (sz > maxTail) {
-    f.seek(sz - maxTail);
-    f.readStringUntil('\n');
-    out = String(header);
-  }
-  out.reserve(min(sz, maxTail) + 96);
-  char chunk[1025];
-  while (f.available()) {
-    size_t n = f.read((uint8_t*)chunk, 1024);
-    if (n == 0) break;
-    chunk[n] = '\0';
-    out += chunk;
-  }
-  f.close();
-  return out;
-}
-
 inline void streamCsvTailResponse(const char* path, const char* header, size_t maxTail) {
   if (!sdCardMounted || !SD_MMC.exists(path)) {
     webServer.send(200, "text/csv", header);
@@ -844,18 +820,6 @@ inline void streamCsvTailResponse(const char* path, const char* header, size_t m
     if (!writeAll(buf, n)) break;
   }
   f.close();
-}
-
-inline String readSleepLogsTailText(size_t maxTail = 49152) {
-  return readCsvTailText("/logs/sleep.csv",
-    "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm\n",
-    maxTail);
-}
-
-inline String readSleepSessionsTailText(size_t maxTail = 32768) {
-  return readCsvTailText("/logs/sleep_sessions.csv",
-    "StartTS,EndTS,DurMin,Type,AvgTempC,AvgHumPct,AvgCo2Ppm,MaxCo2Ppm,FanPct\n",
-    maxTail);
 }
 
 inline void handleWebLogs() {
@@ -1377,10 +1341,17 @@ inline void handleWebWwwUploadData() {
 
 inline void handleWebOtaUploadData() {
   HTTPUpload& upload = webServer.upload();
+  static uint32_t webOtaLastDrawnBytes = 0;
+  static int webOtaExpectedLen = 0;
+  static int webOtaLastPct = -1;
+
   if (upload.status == UPLOAD_FILE_START) {
     otaUploadOk = false;
     otaUploadErr = "";
     otaRestartPending = false;
+    webOtaLastDrawnBytes = 0;
+    webOtaLastPct = -1;
+    webOtaExpectedLen = webServer.hasHeader("Content-Length") ? webServer.header("Content-Length").toInt() : 0;
     String fn = upload.filename;
     fn.toLowerCase();
     if (!fn.endsWith(".bin")) {
@@ -1395,11 +1366,43 @@ inline void handleWebOtaUploadData() {
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
       otaUploadErr = Update.errorString();
       isOtaUpdating = false;
+      lcd.fillScreen(TFT_BLACK);
+      lcd.setTextSize(2);
+      lcd.setTextColor(TFT_RED, TFT_BLACK);
+      lcd.drawCenterString("WEB OTA LOI KHOI TAO", 160, 105);
+    } else {
+      lcd.fillScreen(TFT_BLACK);
+      lcd.setTextSize(2);
+      lcd.setTextColor(TFT_CYAN, TFT_BLACK);
+      lcd.drawCenterString("DANG CAP NHAT WEB OTA", 160, 80);
+      lcd.fillRect(40, 120, 240, 24, lcd.color565(20, 25, 35));
     }
   } else if (upload.status == UPLOAD_FILE_WRITE) {
     if (otaUploadErr.length() == 0) {
       if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
         otaUploadErr = Update.errorString();
+        Update.abort();
+        isOtaUpdating = false;
+        lcd.fillScreen(TFT_BLACK);
+        lcd.setTextSize(2);
+        lcd.setTextColor(TFT_RED, TFT_BLACK);
+        lcd.drawCenterString("WEB OTA LOI GHI FLASH", 160, 105);
+      } else {
+        uint32_t totalWritten = (uint32_t)upload.totalSize;
+        if (webOtaExpectedLen > 0) {
+          int pct = constrain((int)((totalWritten * 100ULL) / (uint32_t)webOtaExpectedLen), 0, 100);
+          if (pct - webOtaLastPct >= 5 || pct == 100) {
+            webOtaLastPct = pct;
+            lcd.fillRect(42, 122, map(pct, 0, 100, 0, 236), 20, TFT_GREEN);
+          }
+        } else if (totalWritten - webOtaLastDrawnBytes >= 32768UL) {
+          webOtaLastDrawnBytes = totalWritten;
+          char kbBuf[24];
+          snprintf(kbBuf, sizeof(kbBuf), "%lu KB...", (unsigned long)(totalWritten / 1024UL));
+          lcd.setTextSize(2);
+          lcd.setTextColor(TFT_GREEN, TFT_BLACK);
+          lcd.drawCenterString(kbBuf, 160, 156);
+        }
       }
       esp_task_wdt_reset();
     }
@@ -1408,16 +1411,31 @@ inline void handleWebOtaUploadData() {
       if (Update.end(true)) {
         otaUploadOk = true;
         otaRestartPending = true;
+        lcd.fillScreen(TFT_BLACK);
+        lcd.setTextSize(2);
+        lcd.setTextColor(TFT_GREEN, TFT_BLACK);
+        lcd.drawCenterString("WEB OTA OK! KHOI DONG", 160, 110);
         Serial.printf("[WEB OTA] Thanh cong (%u bytes)!\n", (unsigned int)upload.totalSize);
       } else {
         otaUploadErr = Update.errorString();
+        if (Update.isRunning()) Update.abort();
       }
+    } else if (Update.isRunning()) {
+      Update.abort();
     }
-    if (!otaUploadOk) isOtaUpdating = false;
+    if (!otaUploadOk) {
+      isOtaUpdating = false;
+      lcd.fillScreen(TFT_BLACK);
+      lcd.setTextSize(2);
+      lcd.setTextColor(TFT_RED, TFT_BLACK);
+      lcd.drawCenterString("WEB OTA THAT BAI", 160, 110);
+      resetDashboardCache();
+    }
   } else if (upload.status == UPLOAD_FILE_ABORTED) {
-    Update.abort();
+    if (Update.isRunning()) Update.abort();
     otaUploadErr = "Upload aborted";
     isOtaUpdating = false;
+    resetDashboardCache();
   }
 }
 

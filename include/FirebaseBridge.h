@@ -337,7 +337,8 @@ inline void firebaseBridgeTask(void* pvParameters) {
     }
 
     unsigned long now = millis();
-    bool fastWindow = ((long)(fbForceFastPollUntilMs - now) > 0);
+    bool fastWindow = (fbForceFastPollUntilMs != 0 && (int32_t)(fbForceFastPollUntilMs - now) > 0);
+    if (!fastWindow) fbForceFastPollUntilMs = 0;
     unsigned long pollInterval = fastWindow ? 450UL : 1400UL;
 
     // 1. Poll lệnh điều khiển từ Firebase: GET /cmd.json
@@ -369,7 +370,8 @@ inline void firebaseBridgeTask(void* pvParameters) {
                       break;
                     }
                     rememberCmdId(idStr);
-                    fbForceFastPollUntilMs = millis() + 20000UL;
+                    unsigned long fastUntil = millis() + 20000UL;
+                    fbForceFastPollUntilMs = (fastUntil == 0) ? 1UL : fastUntil;
                     Serial.printf("[FIREBASE] Queue cmd op=%s (key=%s)\n",
                                   (const char*)(itemObj["op"] | "?"), kName.c_str());
                   }
@@ -411,7 +413,8 @@ inline void firebaseBridgeTask(void* pvParameters) {
                 if (!seenCmdId(idStr)) {
                   if (fbEnqueueCmd(payload.c_str())) {
                     rememberCmdId(idStr);
-                    fbForceFastPollUntilMs = millis() + 20000UL;
+                    unsigned long fastUntil = millis() + 20000UL;
+                    fbForceFastPollUntilMs = (fastUntil == 0) ? 1UL : fastUntil;
                     Serial.printf("[FIREBASE] Nhan lenh op=%s (id=%s)\n",
                                   (const char*)(cmdDoc["op"] | "?"), idStr.c_str());
                   } else {
@@ -450,8 +453,8 @@ inline void firebaseBridgeTask(void* pvParameters) {
           fbHttp.end();
           if (payload.length() > 2 && payload != "null" && (payload[0] == '{' || payload[0] == '[')) {
             if (wasForced || payload != lastPulledFavPayload) {
-              lastPulledFavPayload = payload;
               if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                lastPulledFavPayload = payload;
                 fbInFavorites = payload;
                 fbHasInFavorites = true;
                 xSemaphoreGive(fbMutex);

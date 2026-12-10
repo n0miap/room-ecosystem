@@ -689,13 +689,13 @@ void loop() {
       broadcastWebStatus();
     }
     processPendingFirebaseCommands();
-    processPendingCloudBackupWrite();
     processPendingHealthLogWrites();
     syncFirebaseOutgoingSnapshots();
   } else {
     wifiConnected = false;
     processPendingHealthLogWrites();
   }
+  processPendingCloudBackupWrite();
 
   struct tm timeinfo;
   bool hasTime = fetchCurrentTime(&timeinfo);
