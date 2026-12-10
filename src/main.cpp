@@ -29,6 +29,9 @@ inline uint8_t fftRxMac[6] = {0};
 inline volatile bool fftHealthRxPending = false;
 inline EspNowHealthPacket fftHealthStage = {};
 inline uint8_t fftHealthRxMac[6] = {0};
+inline volatile bool fftEnvRxPending = false;
+inline EspNowEnvPacket fftEnvStage = {};
+inline uint8_t fftEnvRxMac[6] = {0};
 inline bool fftEverOnline = false;
 
 // Callback nhận Telemetry & Health ESP-NOW từ ESP32-S3 FFT (chỉ copy POD vào staging buffer)
@@ -48,6 +51,12 @@ void onFftTelemetryRecv(const uint8_t* mac_addr, const uint8_t* data, int data_l
     memcpy(fftHealthRxMac, mac_addr, 6);
     memcpy(&fftHealthStage, data, sizeof(EspNowHealthPacket));
     fftHealthRxPending = true;
+    portEXIT_CRITICAL(&fftRxMux);
+  } else if (magic == ESPNOW_ENV_MAGIC && data_len >= (int)sizeof(EspNowEnvPacket)) {
+    portENTER_CRITICAL(&fftRxMux);
+    memcpy(fftEnvRxMac, mac_addr, 6);
+    memcpy(&fftEnvStage, data, sizeof(EspNowEnvPacket));
+    fftEnvRxPending = true;
     portEXIT_CRITICAL(&fftRxMux);
   }
 }
@@ -237,6 +246,50 @@ void processPendingFftTelemetry() {
         }
       }
       healthTabDataDirty = true;
+    }
+  }
+
+  if (fftEnvRxPending) {
+    EspNowEnvPacket envCopy;
+    uint8_t eMac[6];
+    portENTER_CRITICAL(&fftRxMux);
+    bool hasEnv = fftEnvRxPending;
+    if (hasEnv) {
+      memcpy(eMac, fftEnvRxMac, 6);
+      memcpy(&envCopy, &fftEnvStage, sizeof(EspNowEnvPacket));
+      fftEnvRxPending = false;
+    }
+    portEXIT_CRITICAL(&fftRxMux);
+
+    if (hasEnv) {
+      ensureFftPeerPaired(eMac);
+      unsigned long now = millis();
+      bool changed = (!fftEnvOnline) ||
+                     (abs((int)envCopy.roomTempX10 - (int)lastFftEnv.roomTempX10) >= 1) ||
+                     (abs((int)envCopy.roomHumX10 - (int)lastFftEnv.roomHumX10) >= 5) ||
+                     (abs((int)envCopy.co2Ppm - (int)lastFftEnv.co2Ppm) >= 5) ||
+                     (envCopy.sensorFlags != lastFftEnv.sensorFlags);
+      lastFftEnv = envCopy;
+      lastFftEnvMs = now;
+      fftEnvOnline = true;
+      bedEspNowConsecFails = 0;
+
+      // Nếu Bedlight chưa sync NTP khi mới boot/mất Wi-Fi, nhận giờ dự phòng từ DS3231 bên FFT
+      if (envCopy.rtcEpoch >= 1700000000UL && (envCopy.sensorFlags & ENV_FLAG_RTC_VALID) &&
+          (uint32_t)time(nullptr) < 1700000000UL) {
+        setenv("TZ", "ICT-7", 1);
+        tzset();
+        struct timeval tv = {};
+        tv.tv_sec = (time_t)envCopy.rtcEpoch;
+        tv.tv_usec = 0;
+        settimeofday(&tv, nullptr);
+        Serial.printf("[RTC] Dong bo gio du phong tu DS3231 FFT: epoch=%lu\n", (unsigned long)envCopy.rtcEpoch);
+      }
+
+      if (changed) {
+        webStatusDirty = true;
+        healthTabDataDirty = true;
+      }
     }
   }
 }
@@ -596,6 +649,12 @@ void loop() {
   if (fftHealthOnline && lastFftHealthMs > 0 &&
       (int32_t)(now - lastFftHealthMs) > (int32_t)ESPNOW_HEALTH_TIMEOUT_MS) {
     fftHealthOnline = false;
+    healthTabDataDirty = true;
+  }
+  if (fftEnvOnline && lastFftEnvMs > 0 &&
+      (int32_t)(now - lastFftEnvMs) > (int32_t)ESPNOW_ENV_TIMEOUT_MS) {
+    fftEnvOnline = false;
+    webStatusDirty = true;
     healthTabDataDirty = true;
   }
 

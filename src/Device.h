@@ -178,7 +178,7 @@ inline void loadSettingsFromNVS() {
   if (prefs.getBytes("btnSlots", loadedSlots, 5) == 5) {
     bool valid = true;
     for (int i = 0; i < 5; i++) {
-      if (loadedSlots[i] == 0 || loadedSlots[i] > 31) { valid = false; break; }
+      if (loadedSlots[i] == 0 || loadedSlots[i] > ACT_ID_FFT_THEME_8) { valid = false; break; }
     }
     if (valid) memcpy(dashboardSlots, loadedSlots, 5);
   }
@@ -1529,6 +1529,8 @@ inline void sendFftConfigSyncPacket(bool force = false) {
   cfg.fftDayBr = settings.fftDayBr;
   cfg.fftEveBr = settings.fftEveBr;
   cfg.fftNightBr = settings.fftNightBr;
+  uint32_t sysNow = (uint32_t)time(nullptr);
+  cfg.ntpEpoch = (wifiConnected && sysNow >= 1700000000UL) ? sysNow : 0;
 
   bool useBroadcast = (!fftPeerAdded || bedEspNowConsecFails >= ESPNOW_FALLBACK_FAIL_TH);
   const uint8_t* targetMac = useBroadcast ? ESPNOW_BROADCAST_MAC : fftMac;
@@ -1895,6 +1897,10 @@ inline void executeAction(uint8_t actionId) {
 
     case ACT_ID_FFT_THEME_7:
       sendFftCommand(CMD_SET_THEME, 7);
+      break;
+
+    case ACT_ID_FFT_THEME_8:
+      sendFftCommand(CMD_SET_THEME, 8);
       break;
 
     case ACT_ID_FFT_NIGHT:

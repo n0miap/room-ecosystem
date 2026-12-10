@@ -382,6 +382,10 @@ struct DashboardCache {
   bool sdMounted = false;
   bool musicActive = false;
   char trackName[48] = "";
+  bool roomValid = false;
+  int16_t roomTempX10 = -32768;
+  uint16_t roomHumX10 = 0xFFFF;
+  uint16_t roomCo2 = 0;
 };
 
 inline DashboardCache uiCache;
@@ -448,6 +452,7 @@ inline ActionDesc getActionDesc(uint8_t id) {
     case ACT_ID_FFT_THEME_5:    return {"CHỦ ĐỀ 5", "BÁNH KEM", "T5:BÁNH", 0xD1CA};
     case ACT_ID_FFT_THEME_6:    return {"CHỦ ĐỀ 6", "GIỜ+TT", "T6:GIỜ", 0x0394};
     case ACT_ID_FFT_THEME_7:    return {"CHỦ ĐỀ 7", "SAO BĂNG", "T7:SB", 0x41B3};
+    case ACT_ID_FFT_THEME_8:    return {"CHỦ ĐỀ 8", "PHÒNG NGỦ", "T8:PHÒNG", 0x0554};
     case ACT_ID_AUTO_TOGGLE:    return {"TỰ ĐỘNG", "ĐÈN", "TĐ ĐÈN", 0x14A8};
     case ACT_ID_SCREEN_LEFT:    return {"MÀN", "< TRÁI", "MH <", 0x2355};
     case ACT_ID_SCREEN_RIGHT:   return {"MÀN", "PHẢI >", "MH >", 0x2355};
@@ -785,18 +790,103 @@ inline void drawDashboard(
     snprintf(uiCache.trackName, sizeof(uiCache.trackName), "%s", curTrack);
   }
 
-  // 3. CARD THỜI TIẾT REAL-TIME
+  // 3. CARD PHẢI: PHÒNG NGỦ (SHT45 + SCD40) KẾT HỢP THỜI TIẾT REAL-TIME
   int curPeriod = getDayPeriod(hour);
   uint8_t rainAlert = getUpcomingRainAlertPct(w);
-  if (firstDraw || w.valid != uiCache.weatherValid ||
+  bool roomValid = fftEnvOnline &&
+                   lastFftEnvMs > 0 &&
+                   (int32_t)(millis() - lastFftEnvMs) < (int32_t)ESPNOW_ENV_TIMEOUT_MS &&
+                   (lastFftEnv.roomTempX10 != -32768 || lastFftEnv.co2Ppm > 0);
+  if (firstDraw || roomValid != uiCache.roomValid ||
+      (roomValid && (lastFftEnv.roomTempX10 != uiCache.roomTempX10 ||
+                     lastFftEnv.roomHumX10 != uiCache.roomHumX10 ||
+                     lastFftEnv.co2Ppm != uiCache.roomCo2)) ||
+      w.valid != uiCache.weatherValid ||
       w.lastUpdate != uiCache.weatherLastUpdate ||
       rainAlert != uiCache.rainAlertPct ||
       curPeriod != uiCache.dayPeriod) 
   {
+    if (firstDraw || roomValid != uiCache.roomValid) {
+      lcd.fillRect(184, 35, 126, 15, cardBg);
+      useVnFont();
+      lcd.setTextColor(roomValid ? TFT_CYAN : lcd.color565(255, 170, 50), cardBg);
+      lcd.drawString(roomValid ? "PHÒNG NGỦ" : "THỜI TIẾT", 186, 37);
+    }
+
     lcd.fillRect(184, 53, 126, 84, cardBg);
     drawDayPeriodIcon(280, 54, hour, cardBg);
 
-    if (w.valid) {
+    if (roomValid) {
+      if (w.valid) {
+        drawWeatherConditionIcon(280, 84, w.weatherCode, cardBg);
+      }
+
+      if (lastFftEnv.roomTempX10 != -32768) {
+        char tempBuf[16];
+        snprintf(tempBuf, sizeof(tempBuf), "%.1fC", lastFftEnv.roomTempX10 / 10.0f);
+        useMonoFont(2);
+        lcd.setTextColor(lcd.color565(255, 215, 60), cardBg);
+        lcd.drawString(tempBuf, 186, 56);
+
+        useVnFont();
+        char humBuf[28];
+        if (lastFftEnv.roomHumX10 != 0xFFFF) {
+          snprintf(humBuf, sizeof(humBuf), "Ẩm: %.0f%%", lastFftEnv.roomHumX10 / 10.0f);
+        } else {
+          snprintf(humBuf, sizeof(humBuf), "Ẩm: --%%");
+        }
+        lcd.setTextColor(lcd.color565(80, 200, 255), cardBg);
+        lcd.drawString(humBuf, 186, 78);
+      } else {
+        useVnFont();
+        lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
+        lcd.drawString("Đang đọc SHT45...", 186, 66);
+      }
+
+      useVnFont();
+      char outBuf[32];
+      if (w.valid) {
+        snprintf(outBuf, sizeof(outBuf), "Ngoài: %.0fC | M:%d%%", w.temp, (int)w.rainProb);
+        lcd.setTextColor(lcd.color565(165, 185, 205), cardBg);
+      } else {
+        snprintf(outBuf, sizeof(outBuf), "Ngoài: --");
+        lcd.setTextColor(TFT_DARKGRAY, cardBg);
+      }
+      lcd.drawString(outBuf, 186, 94);
+
+      if (rainAlert >= 70) {
+        uint16_t alertBg = lcd.color565(12, 72, 145);
+        lcd.fillRoundRect(185, 112, 124, 21, 4, alertBg);
+        lcd.drawRoundRect(185, 112, 124, 21, 4, TFT_CYAN);
+        char alertBuf[28];
+        snprintf(alertBuf, sizeof(alertBuf), "SẮP MƯA %u%%!", rainAlert);
+        lcd.setTextColor(TFT_WHITE, alertBg);
+        lcd.drawCenterString(alertBuf, 247, 115);
+      } else {
+        uint16_t co2Bg = lcd.color565(18, 65, 38);
+        uint16_t co2Brd = TFT_GREEN;
+        char co2Buf[28];
+        if (lastFftEnv.co2Ppm == 0) {
+          co2Bg = lcd.color565(30, 38, 52);
+          co2Brd = lcd.color565(90, 110, 135);
+          snprintf(co2Buf, sizeof(co2Buf), "CO2: đang đo...");
+        } else if (lastFftEnv.co2Ppm >= 1200) {
+          co2Bg = lcd.color565(140, 22, 22);
+          co2Brd = TFT_RED;
+          snprintf(co2Buf, sizeof(co2Buf), "CO2: %u ppm!", (unsigned int)lastFftEnv.co2Ppm);
+        } else if (lastFftEnv.co2Ppm >= 800) {
+          co2Bg = lcd.color565(130, 78, 8);
+          co2Brd = TFT_YELLOW;
+          snprintf(co2Buf, sizeof(co2Buf), "CO2: %u ppm", (unsigned int)lastFftEnv.co2Ppm);
+        } else {
+          snprintf(co2Buf, sizeof(co2Buf), "CO2: %u ppm", (unsigned int)lastFftEnv.co2Ppm);
+        }
+        lcd.fillRoundRect(185, 112, 124, 21, 4, co2Bg);
+        lcd.drawRoundRect(185, 112, 124, 21, 4, co2Brd);
+        lcd.setTextColor(TFT_WHITE, co2Bg);
+        lcd.drawCenterString(co2Buf, 247, 115);
+      }
+    } else if (w.valid) {
       drawWeatherConditionIcon(280, 84, w.weatherCode, cardBg);
 
       char tempBuf[16];
@@ -842,6 +932,10 @@ inline void drawDashboard(
       lcd.drawString("Đang tải", 186, 73);
       lcd.drawString("dữ liệu...", 186, 90);
     }
+    uiCache.roomValid = roomValid;
+    uiCache.roomTempX10 = lastFftEnv.roomTempX10;
+    uiCache.roomHumX10 = lastFftEnv.roomHumX10;
+    uiCache.roomCo2 = lastFftEnv.co2Ppm;
     uiCache.weatherValid = w.valid;
     uiCache.weatherLastUpdate = w.lastUpdate;
     uiCache.rainAlertPct = rainAlert;
@@ -1152,12 +1246,12 @@ inline void drawFftControlTab(bool fftAutoEn) {
         lcd.drawString("ĐANG NHÁY NHẠC UDP", 12, 34);
       } else {
         char thmTitle[44];
-        const char* tNames[8] = {
+        const char* tNames[9] = {
           "F1 DASHBOARD", "LỬA (FIRE)", "MƯA (RAIN)", "SÓNG (WAVES)",
-          "NYAN CAT", "BÁNH KEM 19", "GIỜ + THỜI TIẾT", "SAO BĂNG / TUYẾT"
+          "NYAN CAT", "BÁNH KEM 19", "GIỜ + THỜI TIẾT", "SAO BĂNG / TUYẾT", "PHÒNG NGỦ (ENV)"
         };
         snprintf(thmTitle, sizeof(thmTitle), "CHỦ ĐỀ %d: %s", lastFftTelemetry.activeTheme,
-                 (lastFftTelemetry.activeTheme < 8) ? tNames[lastFftTelemetry.activeTheme] : "---");
+                 (lastFftTelemetry.activeTheme < 9) ? tNames[lastFftTelemetry.activeTheme] : "---");
         lcd.setTextColor(lcd.color565(255, 215, 60), cardBg);
         lcd.drawString(thmTitle, 12, 34);
       }
@@ -1240,13 +1334,13 @@ inline void drawFftControlTab(bool fftAutoEn) {
     lcd.drawCenterString(fftAutoEn ? "ĐANG BẬT" : "ĐANG TẮT", 120, 170);
   }
 
-  // Cập nhật Lưới 8 nút chọn Theme trực tiếp (4 cột x 2 hàng, Y=190..236)
+  // Cập nhật Lưới 9 nút chọn Theme trực tiếp (5 cột x 2 hàng, Y=190..236)
   if (themesChanged) {
-    const char* themeNames[8] = {
-      "0:F1", "1:LỬA", "2:MƯA", "3:SÓNG",
-      "4:NYAN", "5:BÁNH", "6:GIỜ+TT", "7:S.BĂNG"
+    const char* themeNames[9] = {
+      "0:F1", "1:LỬA", "2:MƯA", "3:SÓNG", "4:NYAN",
+      "5:BÁNH", "6:GIỜ", "7:BĂNG", "8:PHÒNG"
     };
-    const uint16_t themeCols[8] = {
+    const uint16_t themeCols[9] = {
       lcd.color565(0, 140, 180),
       lcd.color565(200, 70, 20),
       lcd.color565(20, 140, 70),
@@ -1254,24 +1348,25 @@ inline void drawFftControlTab(bool fftAutoEn) {
       lcd.color565(160, 40, 140),
       lcd.color565(180, 130, 20),
       lcd.color565(0, 115, 165),
-      lcd.color565(65, 55, 155)
+      lcd.color565(65, 55, 155),
+      lcd.color565(15, 135, 115)
     };
 
-    for (int t = 0; t < 8; t++) {
-      int col = t % 4;
-      int row = t / 4;
-      int tx = 6 + col * 78;
+    for (int t = 0; t < 9; t++) {
+      int col = t % 5;
+      int row = t / 5;
+      int tx = 5 + col * 62;
       int ty = 190 + row * 24;
       bool sel = (online && lastFftTelemetry.activeTheme == t);
       uint16_t bg = themeCols[t];
-      lcd.fillRoundRect(tx, ty, 74, 21, 4, bg);
-      lcd.drawRoundRect(tx, ty, 74, 21, 4, sel ? TFT_YELLOW : TFT_WHITE);
+      lcd.fillRoundRect(tx, ty, 59, 21, 4, bg);
+      lcd.drawRoundRect(tx, ty, 59, 21, 4, sel ? TFT_YELLOW : TFT_WHITE);
       if (sel) {
-        lcd.drawRoundRect(tx + 1, ty + 1, 72, 19, 3, TFT_YELLOW);
+        lcd.drawRoundRect(tx + 1, ty + 1, 57, 19, 3, TFT_YELLOW);
       }
       useVnFont();
       lcd.setTextColor(TFT_WHITE, bg);
-      lcd.drawCenterString(themeNames[t], tx + 37, ty + 4);
+      lcd.drawCenterString(themeNames[t], tx + 29, ty + 4);
     }
   }
 
@@ -1879,8 +1974,19 @@ inline void drawHealthMonitorTab() {
     snprintf(bBuf, sizeof(bBuf), "LED:%umA (%u%%) %ums", lastFftHealth.estCurrentMa, lastFftHealth.powerScalePct, lastFftHealth.maxFrameMs);
     drawRowFast(168, 98, 144, bBuf, (lastFftHealth.powerScalePct < 90) ? TFT_YELLOW : TFT_CYAN, prevFft[3], sizeof(prevFft[3]), prevFftCol[3]);
 
-    snprintf(bBuf, sizeof(bBuf), "Drop WF:%u NOW:%u I2C:%u", lastFftHealth.wifiDrops, lastFftHealth.espNowFails, lastFftHealth.i2cRecoveries);
-    drawRowFast(168, 113, 144, bBuf, lcd.color565(140, 165, 190), prevFft[4], sizeof(prevFft[4]), prevFftCol[4]);
+    if (fftEnvOnline && (int32_t)(nowMs - lastFftEnvMs) < (int32_t)ESPNOW_ENV_TIMEOUT_MS) {
+      snprintf(bBuf, sizeof(bBuf), "SHT:%s SCD:%s RTC:%s",
+               (lastFftEnv.sensorFlags & ENV_FLAG_SHT45_OK) ? "OK" : "--",
+               (lastFftEnv.sensorFlags & ENV_FLAG_SCD40_OK) ? "OK" : "--",
+               (lastFftEnv.sensorFlags & ENV_FLAG_DS3231_OK) ? ((lastFftEnv.sensorFlags & ENV_FLAG_RTC_VALID) ? "OK" : "0") : "--");
+      bool allSensOk = (lastFftEnv.sensorFlags & ENV_FLAG_SHT45_OK) &&
+                       (lastFftEnv.sensorFlags & ENV_FLAG_SCD40_OK) &&
+                       (lastFftEnv.sensorFlags & ENV_FLAG_RTC_VALID);
+      drawRowFast(168, 113, 144, bBuf, allSensOk ? TFT_GREEN : TFT_YELLOW, prevFft[4], sizeof(prevFft[4]), prevFftCol[4]);
+    } else {
+      snprintf(bBuf, sizeof(bBuf), "Drop WF:%u NOW:%u I2C:%u", lastFftHealth.wifiDrops, lastFftHealth.espNowFails, lastFftHealth.i2cRecoveries);
+      drawRowFast(168, 113, 144, bBuf, lcd.color565(140, 165, 190), prevFft[4], sizeof(prevFft[4]), prevFftCol[4]);
+    }
   } else {
     drawRowFast(168, 53, 144, "", cardBg, prevFft[0], sizeof(prevFft[0]), prevFftCol[0]);
     drawRowFast(168, 68, 144, "Chưa nhận gói Health FFT", TFT_DARKGRAY, prevFft[1], sizeof(prevFft[1]), prevFftCol[1]);
@@ -2097,14 +2203,16 @@ inline TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam = null
       if (x >= 160 && x <= 238) return ACT_FFT_THEME_PREV;
       if (x >= 240 && x <= 318) return ACT_FFT_THEME_NEXT;
     }
-    // Lưới 8 nút chọn Theme trực tiếp (4 cột x 2 hàng, Y = 190..238)
+    // Lưới 9 nút chọn Theme trực tiếp (5 cột x 2 hàng, Y = 190..238)
     if (y >= 190 && y <= 238) {
       int row = (y < 213) ? 0 : 1;
-      int col = ((int)x - 6) / 78;
-      if (col >= 0 && col < 4) {
-        int thm = row * 4 + col;
-        if (outParam) *outParam = thm;
-        return ACT_FFT_SELECT_THEME;
+      int col = ((int)x - 5) / 62;
+      if (col >= 0 && col < 5) {
+        int thm = row * 5 + col;
+        if (thm >= 0 && thm < FFT_THEME_COUNT) {
+          if (outParam) *outParam = thm;
+          return ACT_FFT_SELECT_THEME;
+        }
       }
     }
   } else if (currentTab == 4) {

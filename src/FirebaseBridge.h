@@ -653,7 +653,7 @@ inline void processPendingFirebaseCommands() {
       for (int i = 0; i < 5; i++) {
         if (!doc[keys[i]].isNull()) {
           int v = fbJsonInt(doc[keys[i]], 0);
-          if (v >= 1 && v <= ACT_ID_TOGGLE_HEALTH) dashboardSlots[i] = (uint8_t)v;
+          if (v >= 1 && v <= ACT_ID_FFT_THEME_8) dashboardSlots[i] = (uint8_t)v;
         }
       }
       saveButtonSlotsToNVS();

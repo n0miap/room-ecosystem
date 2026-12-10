@@ -404,7 +404,8 @@ enum ButtonActionId : uint8_t {
   ACT_ID_SCREEN_RIGHT   = 28, // Chuyển màn hình sang PHẢI
   ACT_ID_FFT_THEME_6    = 29, // Bật Theme 6: Giờ + Thời tiết
   ACT_ID_FFT_THEME_7    = 30, // Bật Theme 7: Sao băng
-  ACT_ID_TOGGLE_HEALTH  = 31  // Mở / Đóng Bảng Trạng thái (Giám sát 2 ESP32)
+  ACT_ID_TOGGLE_HEALTH  = 31, // Mở / Đóng Bảng Trạng thái (Giám sát 2 ESP32)
+  ACT_ID_FFT_THEME_8    = 32  // Bật Theme 8: Trạm Phòng ngủ (SHT45 + SCD40)
 };
 
 // 5 Ô Nút Bấm tùy biến ở đáy màn hình chính Dashboard (Mặc định: ĐÈN, QUẠT, ĐÊM, -, +)
