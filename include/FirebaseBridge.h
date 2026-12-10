@@ -31,7 +31,8 @@ inline String fbOutStatus   = "";
 inline String fbOutWeather  = "";
 inline String fbOutIr       = "";
 inline String fbOutGifs     = "";
-inline String fbOutLogsJson = "";
+inline uint8_t* fbOutLogsBuf = nullptr;
+inline size_t   fbOutLogsLen = 0;
 inline String fbOutBackups  = "";
 inline String fbOutHealth   = "";
 inline String fbOutFavorites = "";
@@ -467,7 +468,9 @@ inline void firebaseBridgeTask(void* pvParameters) {
     }
 
     // 2. Lấy các gói JSON cần đẩy lên Firebase do Core 1 chuẩn bị
-    String pStatus, pWeather, pIr, pGifs, pLogs, pBackups, pHealth, pFavorites;
+    String pStatus, pWeather, pIr, pGifs, pBackups, pHealth, pFavorites;
+    uint8_t* pLogsBuf = nullptr;
+    size_t   pLogsLen = 0;
     bool pushStatus = false, pushWeather = false, pushIr = false, pushGifs = false, pushLogs = false, pushBackups = false, pushHealth = false, pushFavorites = false;
     bool canPushDirty = (lastPutFailMs == 0 || (uint32_t)(now - lastPutFailMs) >= 8000UL);
 
@@ -492,8 +495,11 @@ inline void firebaseBridgeTask(void* pvParameters) {
         fbDirtyGifs = false;
         pushGifs = true;
       }
-      if (canPushDirty && fbDirtyLogs && fbOutLogsJson.length() > 0) {
-        pLogs = fbOutLogsJson;
+      if (canPushDirty && fbDirtyLogs && fbOutLogsBuf != nullptr && fbOutLogsLen > 0) {
+        pLogsBuf = fbOutLogsBuf;
+        pLogsLen = fbOutLogsLen;
+        fbOutLogsBuf = nullptr;
+        fbOutLogsLen = 0;
         fbDirtyLogs = false;
         pushLogs = true;
       }
@@ -515,18 +521,22 @@ inline void firebaseBridgeTask(void* pvParameters) {
       xSemaphoreGive(fbMutex);
     }
 
-    auto putJson = [&](const char* suffix, const String& body) -> bool {
+    auto putJsonBuf = [&](const char* suffix, uint8_t* data, size_t len) -> bool {
+      if (!data || len == 0) { bedFbFails++; return false; }
       String url = String(FIREBASE_RTDB_BASE) + suffix;
       if (!fbHttp.begin(fbClient, url)) { bedFbFails++; return false; }
-      bool longPayload = (body.length() > 20000);
+      bool longPayload = (len > 20000);
       if (longPayload) fbHttp.setTimeout(15000);
       fbHttp.addHeader("Content-Type", "application/json");
-      int c = fbHttp.PUT(body);
+      int c = fbHttp.PUT(data, len);
       fbHttp.end();
       if (longPayload) fbHttp.setTimeout(5000);
       bool ok = (c >= 200 && c < 300);
       if (!ok) bedFbFails++;
       return ok;
+    };
+    auto putJson = [&](const char* suffix, const String& body) -> bool {
+      return putJsonBuf(suffix, (uint8_t*)body.c_str(), body.length());
     };
 
     bool failWeather = false, failIr = false, failGifs = false, failLogs = false, failBackups = false, failFavorites = false;
@@ -540,7 +550,14 @@ inline void firebaseBridgeTask(void* pvParameters) {
     if (pushWeather && !putJson("/weather.json", pWeather)) failWeather = true;
     if (pushIr      && !putJson("/ir.json", pIr))           failIr = true;
     if (pushGifs    && !putJson("/gifs.json", pGifs))       failGifs = true;
-    if (pushLogs    && !putJson("/logs.json", pLogs))       failLogs = true;
+    if (pushLogs) {
+      if (putJsonBuf("/logs.json", pLogsBuf, pLogsLen)) {
+        free(pLogsBuf);
+        pLogsBuf = nullptr;
+      } else {
+        failLogs = true;
+      }
+    }
     if (pushBackups && !putJson("/backups.json", pBackups)) failBackups = true;
     if (pushHealth) {
       if (putJson("/health.json", pHealth)) {
@@ -562,11 +579,22 @@ inline void firebaseBridgeTask(void* pvParameters) {
         if (failWeather)   fbDirtyWeather = true;
         if (failIr)        fbDirtyIr = true;
         if (failGifs)      fbDirtyGifs = true;
-        if (failLogs)      fbDirtyLogs = true;
+        if (failLogs && pLogsBuf) {
+          if (fbOutLogsBuf == nullptr) {
+            fbOutLogsBuf = pLogsBuf;
+            fbOutLogsLen = pLogsLen;
+            fbDirtyLogs = true;
+            pLogsBuf = nullptr;
+          }
+        }
         if (failBackups)   fbDirtyBackups = true;
         if (failFavorites) fbDirtyFavorites = true;
         xSemaphoreGive(fbMutex);
       }
+    }
+    if (pLogsBuf) {
+      free(pLogsBuf);
+      pLogsBuf = nullptr;
     }
 
     // 3. Kéo bản sao lưu Cloud vào PSRAM theo lệnh từ Core 1 (chạy hoàn toàn trên Core 0, không đụng SD_MMC)
@@ -880,22 +908,117 @@ inline void syncFirebaseOutgoingSnapshots() {
   }
 
   // 5. Nhật ký giấc ngủ (/logs/sleep.csv tail 112KB ~26h & /logs/sleep_sessions.csv 24KB ~1 năm)
+  // Build trực tiếp trong PSRAM (tránh OOM/null trên SRAM 132KB của ArduinoJson + String)
   static bool logsSyncedOnce = false;
   static unsigned long lastLogStampSeen = 0;
   if ((sdCardMounted && (!logsSyncedOnce || lastSleepLogMs != lastLogStampSeen)) || firebaseLogsDirtyFlag) {
-    logsSyncedOnce = true;
-    firebaseLogsDirtyFlag = false;
-    lastLogStampSeen = lastSleepLogMs;
-    JsonDocument lDoc;
-    lDoc["updatedAt"] = (uint32_t)time(nullptr);
-    lDoc["csv"] = readSleepLogsTailText(114688);
-    lDoc["sessions"] = readSleepSessionsTailText(24576);
-    String lJson;
-    serializeJson(lDoc, lJson);
-    if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-      fbOutLogsJson = lJson;
-      fbDirtyLogs = true;
-      xSemaphoreGive(fbMutex);
+    struct PsramJsonBuilder {
+      uint8_t* buf = nullptr;
+      size_t cap = 0;
+      size_t len = 0;
+      bool err = false;
+      bool init(size_t initialCap) {
+        cap = initialCap;
+        buf = (uint8_t*)ps_malloc(cap);
+        if (!buf) buf = (uint8_t*)malloc(cap);
+        if (!buf) { err = true; return false; }
+        return true;
+      }
+      bool ensure(size_t extra) {
+        if (err) return false;
+        if (len + extra + 1 <= cap) return true;
+        size_t newCap = cap + (extra > 16384 ? extra + 8192 : 16384);
+        uint8_t* grown = (uint8_t*)ps_realloc(buf, newCap);
+        if (!grown) { err = true; return false; }
+        buf = grown;
+        cap = newCap;
+        return true;
+      }
+      void appendRaw(const char* s, size_t n) {
+        if (!s || n == 0 || !ensure(n)) return;
+        memcpy(buf + len, s, n);
+        len += n;
+      }
+      void appendStr(const char* s) {
+        if (s) appendRaw(s, strlen(s));
+      }
+      void appendJsonEscaped(const char* s, size_t n) {
+        if (!s || n == 0) return;
+        for (size_t i = 0; i < n && !err; i++) {
+          uint8_t c = (uint8_t)s[i];
+          if (c == '"' || c == '\\') {
+            char esc[2] = {'\\', (char)c};
+            appendRaw(esc, 2);
+          } else if (c == '\n') {
+            appendRaw("\\n", 2);
+          } else if (c == '\r') {
+            appendRaw("\\r", 2);
+          } else if (c == '\t') {
+            appendRaw("\\t", 2);
+          } else if (c < 0x20) {
+            char u[7];
+            snprintf(u, sizeof(u), "\\u%04x", (unsigned int)c);
+            appendRaw(u, 6);
+          } else {
+            if (!ensure(1)) return;
+            buf[len++] = c;
+          }
+        }
+      }
+      void appendCsvTailField(const char* path, const char* header, size_t maxTail) {
+        if (!sdCardMounted || !SD_MMC.exists(path)) {
+          appendJsonEscaped(header, strlen(header));
+          return;
+        }
+        File f = SD_MMC.open(path, FILE_READ);
+        if (!f) {
+          appendJsonEscaped(header, strlen(header));
+          return;
+        }
+        size_t sz = f.size();
+        if (sz > maxTail) {
+          f.seek(sz - maxTail);
+          while (f.available()) {
+            int ch = f.read();
+            if (ch < 0 || ch == '\n') break;
+          }
+          appendJsonEscaped(header, strlen(header));
+        }
+        char chunk[512];
+        while (f.available() && !err) {
+          size_t n = f.read((uint8_t*)chunk, sizeof(chunk));
+          if (n == 0) break;
+          appendJsonEscaped(chunk, n);
+        }
+        f.close();
+      }
+    } jb;
+
+    const char* csvHdr = "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm\n";
+    const char* sessHdr = "StartTS,EndTS,DurMin,Type,AvgTempC,AvgHumPct,AvgCo2Ppm,MaxCo2Ppm,FanPct\n";
+    if (jb.init(155648)) {
+      char headBuf[64];
+      snprintf(headBuf, sizeof(headBuf), "{\"updatedAt\":%lu,\"csv\":\"", (unsigned long)time(nullptr));
+      jb.appendStr(headBuf);
+      jb.appendCsvTailField("/logs/sleep.csv", csvHdr, 114688);
+      jb.appendStr("\",\"sessions\":\"");
+      jb.appendCsvTailField("/logs/sleep_sessions.csv", sessHdr, 24576);
+      jb.appendStr("\"}");
+      if (!jb.err && jb.ensure(1)) {
+        jb.buf[jb.len] = 0;
+        if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+          if (fbOutLogsBuf) { free(fbOutLogsBuf); fbOutLogsBuf = nullptr; }
+          fbOutLogsBuf = jb.buf;
+          fbOutLogsLen = jb.len;
+          fbDirtyLogs = true;
+          xSemaphoreGive(fbMutex);
+          logsSyncedOnce = true;
+          firebaseLogsDirtyFlag = false;
+          lastLogStampSeen = lastSleepLogMs;
+          jb.buf = nullptr;
+        }
+      }
+      if (jb.buf) free(jb.buf);
     }
   }
 
