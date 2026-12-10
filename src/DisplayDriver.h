@@ -51,18 +51,34 @@ public:
 extern LGFX lcd;
 
 // =============================================================================
-// --- 2. QUẢN LÝ ĐÈN NỀN BẰNG LEDC KÊNH 6 ĐỘC LẬP ---
+// --- 2. QUẢN LÝ ĐÈN NỀN BẰNG LEDC KÊNH 6 ĐỘC LẬP (1 kHz / 10-BIT CHỐNG CHỚP) ---
 // =============================================================================
-#define LCD_BL_CHANNEL 6
+#define LCD_BL_CHANNEL           6
+#define LCD_BL_FREQ_HZ           1000
+#define LCD_BL_RES_BITS          10
+#define LCD_BL_MAX_DUTY          1023
+#define LCD_BL_MIN_NONZERO_DUTY  24   // ~23.5 us tối thiểu để BSS138 mở ổn định khi dim thấp
+
+inline int16_t lastAppliedBacklight = -1;
 
 inline void initBacklight() {
-  ledcSetup(LCD_BL_CHANNEL, 5000, 8);
+  ledcSetup(LCD_BL_CHANNEL, LCD_BL_FREQ_HZ, LCD_BL_RES_BITS);
   ledcAttachPin(LCD_BL_PIN, LCD_BL_CHANNEL);
   ledcWrite(LCD_BL_CHANNEL, 0);
+  lastAppliedBacklight = 0;
 }
 
 inline void setBacklight(uint8_t brightness) {
-  ledcWrite(LCD_BL_CHANNEL, brightness);
+  if ((int16_t)brightness == lastAppliedBacklight) return;
+  lastAppliedBacklight = (int16_t)brightness;
+  uint32_t duty = 0;
+  if (brightness >= 255) {
+    duty = LCD_BL_MAX_DUTY;
+  } else if (brightness > 0) {
+    duty = ((uint32_t)brightness * LCD_BL_MAX_DUTY + 127UL) / 255UL;
+    if (duty < LCD_BL_MIN_NONZERO_DUTY) duty = LCD_BL_MIN_NONZERO_DUTY;
+  }
+  ledcWrite(LCD_BL_CHANNEL, duty);
 }
 
 // =============================================================================
@@ -376,6 +392,7 @@ struct DashboardCache {
   bool isNightMode = false;
   const char* modeName = nullptr;
   bool weatherValid = false;
+  int weatherCode = -999;
   unsigned long weatherLastUpdate = 0;
   uint8_t rainAlertPct = 0;
   int dayPeriod = -1;
@@ -385,6 +402,7 @@ struct DashboardCache {
   bool roomValid = false;
   int16_t roomTempX10 = -32768;
   uint16_t roomHumX10 = 0xFFFF;
+  int roomHumInt = -1;
   uint16_t roomCo2 = 0;
 };
 
@@ -789,70 +807,88 @@ inline void drawDashboard(
     snprintf(uiCache.trackName, sizeof(uiCache.trackName), "%s", curTrack);
   }
 
-  // 3. CARD PHẢI: PHÒNG NGỦ (SHT45 + SCD40) KẾT HỢP THỜI TIẾT REAL-TIME
+  // 3. CARD PHẢI: PHÒNG NGỦ (SHT45 + SCD40) KẾT HỢP THỜI TIẾT REAL-TIME (CẬP NHẬT TỪNG DÒNG CHỐNG NHÁY)
   int curPeriod = getDayPeriod(hour);
   uint8_t rainAlert = getUpcomingRainAlertPct(w);
   bool roomValid = fftEnvOnline &&
                    lastFftEnvMs > 0 &&
                    (int32_t)(millis() - lastFftEnvMs) < (int32_t)ESPNOW_ENV_TIMEOUT_MS &&
                    (lastFftEnv.roomTempX10 != -32768 || lastFftEnv.co2Ppm > 0);
-  if (firstDraw || roomValid != uiCache.roomValid ||
-      (roomValid && (lastFftEnv.roomTempX10 != uiCache.roomTempX10 ||
-                     lastFftEnv.roomHumX10 != uiCache.roomHumX10 ||
-                     lastFftEnv.co2Ppm != uiCache.roomCo2)) ||
-      w.valid != uiCache.weatherValid ||
-      w.lastUpdate != uiCache.weatherLastUpdate ||
-      rainAlert != uiCache.rainAlertPct ||
-      curPeriod != uiCache.dayPeriod) 
-  {
-    if (firstDraw || roomValid != uiCache.roomValid) {
-      lcd.fillRect(184, 35, 126, 15, cardBg);
-      useVnFont();
-      lcd.setTextColor(roomValid ? TFT_CYAN : lcd.color565(255, 170, 50), cardBg);
-      lcd.drawString(roomValid ? "PHÒNG NGỦ" : "THỜI TIẾT", 186, 37);
+  int curRoomHumInt = (lastFftEnv.roomHumX10 != 0xFFFF) ? (int)roundf(lastFftEnv.roomHumX10 / 10.0f) : -1;
+
+  if (firstDraw || roomValid != uiCache.roomValid) {
+    lcd.fillRect(184, 35, 126, 15, cardBg);
+    useVnFont();
+    lcd.setTextColor(roomValid ? TFT_CYAN : lcd.color565(255, 170, 50), cardBg);
+    lcd.drawString(roomValid ? "PHÒNG NGỦ" : "THỜI TIẾT", 186, 37);
+  }
+
+  if (roomValid) {
+    bool cardReset = firstDraw || !uiCache.roomValid;
+    if (cardReset) {
+      lcd.fillRect(184, 53, 126, 84, cardBg);
     }
 
-    lcd.fillRect(184, 53, 126, 84, cardBg);
-    drawDayPeriodIcon(280, 54, hour, cardBg);
-
-    if (roomValid) {
+    if (cardReset || curPeriod != uiCache.dayPeriod) {
+      drawDayPeriodIcon(280, 54, hour, cardBg);
+    }
+    if (cardReset || w.valid != uiCache.weatherValid || (w.valid && w.weatherCode != uiCache.weatherCode)) {
       if (w.valid) {
         drawWeatherConditionIcon(280, 84, w.weatherCode, cardBg);
+      } else {
+        lcd.fillRect(280, 84, 28, 28, cardBg);
       }
+    }
 
-      if (lastFftEnv.roomTempX10 != -32768) {
+    bool hasTempNow = (lastFftEnv.roomTempX10 != -32768);
+    bool hasTempPrev = (uiCache.roomTempX10 != -32768);
+    bool tempPresenceChanged = cardReset || (hasTempNow != hasTempPrev);
+    if (tempPresenceChanged || (hasTempNow && lastFftEnv.roomTempX10 != uiCache.roomTempX10)) {
+      lcd.fillRect(184, 54, 94, tempPresenceChanged ? 38 : 22, cardBg);
+      if (hasTempNow) {
         char tempBuf[16];
         snprintf(tempBuf, sizeof(tempBuf), "%.1fC", lastFftEnv.roomTempX10 / 10.0f);
         useMonoFont(2);
         lcd.setTextColor(lcd.color565(255, 215, 60), cardBg);
         lcd.drawString(tempBuf, 186, 56);
-
-        useVnFont();
-        char humBuf[28];
-        if (lastFftEnv.roomHumX10 != 0xFFFF) {
-          snprintf(humBuf, sizeof(humBuf), "Ẩm: %.0f%%", lastFftEnv.roomHumX10 / 10.0f);
-        } else {
-          snprintf(humBuf, sizeof(humBuf), "Ẩm: --%%");
-        }
-        lcd.setTextColor(lcd.color565(80, 200, 255), cardBg);
-        lcd.drawString(humBuf, 186, 78);
       } else {
         useVnFont();
         lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
         lcd.drawString("Đang đọc SHT45...", 186, 66);
       }
+    }
 
+    if (hasTempNow && (tempPresenceChanged || curRoomHumInt != uiCache.roomHumInt)) {
+      lcd.fillRect(184, 77, 94, 15, cardBg);
+      useVnFont();
+      char humBuf[28];
+      if (curRoomHumInt >= 0) {
+        snprintf(humBuf, sizeof(humBuf), "Ẩm: %d%%", curRoomHumInt);
+      } else {
+        snprintf(humBuf, sizeof(humBuf), "Ẩm: --%%");
+      }
+      lcd.setTextColor(lcd.color565(80, 200, 255), cardBg);
+      lcd.drawString(humBuf, 186, 78);
+    }
+
+    if (cardReset || w.valid != uiCache.weatherValid || w.lastUpdate != uiCache.weatherLastUpdate) {
+      lcd.fillRect(184, 93, 94, 16, cardBg);
       useVnFont();
       char outBuf[32];
       if (w.valid) {
-        snprintf(outBuf, sizeof(outBuf), "Ngoài: %.0fC | M:%d%%", w.temp, (int)w.rainProb);
+        snprintf(outBuf, sizeof(outBuf), "Ngoài:%.0fC M:%d%%", w.temp, (int)w.rainProb);
         lcd.setTextColor(lcd.color565(165, 185, 205), cardBg);
       } else {
         snprintf(outBuf, sizeof(outBuf), "Ngoài: --");
         lcd.setTextColor(TFT_DARKGRAY, cardBg);
       }
       lcd.drawString(outBuf, 186, 94);
+    }
 
+    bool needPillRedraw = cardReset || (rainAlert != uiCache.rainAlertPct) ||
+                          (rainAlert < 70 && lastFftEnv.co2Ppm != uiCache.roomCo2);
+    if (needPillRedraw) {
+      useVnFont();
       if (rainAlert >= 70) {
         uint16_t alertBg = lcd.color565(12, 72, 145);
         lcd.fillRoundRect(185, 112, 124, 21, 4, alertBg);
@@ -885,7 +921,28 @@ inline void drawDashboard(
         lcd.setTextColor(TFT_WHITE, co2Bg);
         lcd.drawCenterString(co2Buf, 247, 115);
       }
-    } else if (w.valid) {
+    }
+
+    uiCache.roomValid = true;
+    uiCache.roomTempX10 = lastFftEnv.roomTempX10;
+    uiCache.roomHumX10 = lastFftEnv.roomHumX10;
+    uiCache.roomHumInt = curRoomHumInt;
+    uiCache.roomCo2 = lastFftEnv.co2Ppm;
+    uiCache.weatherValid = w.valid;
+    uiCache.weatherCode = w.weatherCode;
+    uiCache.weatherLastUpdate = w.lastUpdate;
+    uiCache.rainAlertPct = rainAlert;
+    uiCache.dayPeriod = curPeriod;
+  } else if (firstDraw || uiCache.roomValid ||
+             w.valid != uiCache.weatherValid ||
+             w.lastUpdate != uiCache.weatherLastUpdate ||
+             rainAlert != uiCache.rainAlertPct ||
+             curPeriod != uiCache.dayPeriod)
+  {
+    lcd.fillRect(184, 53, 126, 84, cardBg);
+    drawDayPeriodIcon(280, 54, hour, cardBg);
+
+    if (w.valid) {
       drawWeatherConditionIcon(280, 84, w.weatherCode, cardBg);
 
       char tempBuf[16];
@@ -931,11 +988,13 @@ inline void drawDashboard(
       lcd.drawString("Đang tải", 186, 73);
       lcd.drawString("dữ liệu...", 186, 90);
     }
-    uiCache.roomValid = roomValid;
-    uiCache.roomTempX10 = lastFftEnv.roomTempX10;
-    uiCache.roomHumX10 = lastFftEnv.roomHumX10;
-    uiCache.roomCo2 = lastFftEnv.co2Ppm;
+    uiCache.roomValid = false;
+    uiCache.roomTempX10 = -32768;
+    uiCache.roomHumX10 = 0xFFFF;
+    uiCache.roomHumInt = -1;
+    uiCache.roomCo2 = 0;
     uiCache.weatherValid = w.valid;
+    uiCache.weatherCode = w.weatherCode;
     uiCache.weatherLastUpdate = w.lastUpdate;
     uiCache.rainAlertPct = rainAlert;
     uiCache.dayPeriod = curPeriod;
