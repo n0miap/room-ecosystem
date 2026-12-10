@@ -26,5 +26,5 @@
 | `src/main.cpp` | ~793 | ESP-NOW peer/health/env/telemetry TX (`L21-L189`), `onEspNowDataRecv` & `processPendingEspNow` (`L191-L368`), `initFftWebServer` HTTP/OTA (`L370-L520`), `setup` (`L522-L639`), `loop` UDP audio + standby render (`L641-L793`). |
 
 ## Cross-Repo Contracts
-- **ESP-NOW (`EspNowLink.h`)**: Must match `../bedlight/src/EspNowLink.h` byte-for-byte (`#pragma pack(push,1)`, structs, enums, magics).
-- **Theme IDs (0..7) & `EspNowEnvPacket`**: Consumed by `bedlight` (`Device.h`, `DisplayDriver.h`, `WebDashboard.h`) and `vui vui/js/bedlight.js`.
+- **ESP-NOW (`EspNowLink.h`)**: Must match `../bedlight/include/EspNowLink.h` byte-for-byte (`#pragma pack(push,1)`, structs, enums, magics).
+- **Theme IDs (0..7) & `EspNowEnvPacket`**: Consumed by `bedlight` (`include/Device.h`, `include/DisplayTabs.h`, `include/WebDashboard.h`) and `vui vui/js/bedlight*.js`.
