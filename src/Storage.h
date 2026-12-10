@@ -551,7 +551,7 @@ inline void updateGifScreen(int hour, int min, int sec, const WeatherInfo& w) {
 }
 
 // =============================================================================
-// --- 5. GHI NHẬT KÝ GIẤC NGỦ & MÔI TRƯỜNG VÀO /logs/sleep.csv MỖI 5 PHÚT ---
+// --- 5. GHI NHẬT KÝ GIẤC NGỦ & MÔI TRƯỜNG VÀO /logs/sleep.csv MỖI 1 PHÚT ---
 // =============================================================================
 inline void logSleepAndEnvironmentCSV(
     bool hasTime, const struct tm& timeinfo,
@@ -573,7 +573,7 @@ inline void logSleepAndEnvironmentCSV(
     if (chk) {
       size_t sz = chk.size();
       chk.close();
-      if (sz > 524288UL) {
+      if (sz > 1048576UL) {
         if (SD_MMC.exists("/logs/sleep_prev.csv")) SD_MMC.remove("/logs/sleep_prev.csv");
         SD_MMC.rename("/logs/sleep.csv", "/logs/sleep_prev.csv");
       }

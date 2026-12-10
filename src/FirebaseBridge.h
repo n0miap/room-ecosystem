@@ -879,7 +879,7 @@ inline void syncFirebaseOutgoingSnapshots() {
     }
   }
 
-  // 5. Nhật ký giấc ngủ (/logs/sleep.csv tail 56KB ~3 ngày & /logs/sleep_sessions.csv 24KB ~1 năm)
+  // 5. Nhật ký giấc ngủ (/logs/sleep.csv tail 112KB ~26h & /logs/sleep_sessions.csv 24KB ~1 năm)
   static bool logsSyncedOnce = false;
   static unsigned long lastLogStampSeen = 0;
   if ((sdCardMounted && (!logsSyncedOnce || lastSleepLogMs != lastLogStampSeen)) || firebaseLogsDirtyFlag) {
@@ -888,7 +888,7 @@ inline void syncFirebaseOutgoingSnapshots() {
     lastLogStampSeen = lastSleepLogMs;
     JsonDocument lDoc;
     lDoc["updatedAt"] = (uint32_t)time(nullptr);
-    lDoc["csv"] = readSleepLogsTailText(57344);
+    lDoc["csv"] = readSleepLogsTailText(114688);
     lDoc["sessions"] = readSleepSessionsTailText(24576);
     String lJson;
     serializeJson(lDoc, lJson);

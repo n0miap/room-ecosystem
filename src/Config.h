@@ -95,7 +95,7 @@ inline const char* pass = WIFI_DEFAULT_PASS;
 #define LCD_DIM_TIMEOUT_MS  25000  // Sau 25s không thao tác: Ban ngày bật GIF, Ban đêm giảm sáng
 #define GIF_MIN_PLAY_MS     5000   // Mỗi GIF chạy ít nhất 5 giây (và hết vòng lặp) mới đổi bài
 #define GIF_MAX_PLAY_MS     30000  // Giới hạn tối đa 30s nếu gặp GIF dài vô tận
-#define SLEEP_LOG_INTERVAL_MS (5 * 60 * 1000UL) // Ghi log giấc ngủ CSV vào thẻ SD mỗi 5 phút
+#define SLEEP_LOG_INTERVAL_MS (60 * 1000UL) // Ghi log giấc ngủ CSV vào thẻ SD mỗi 1 phút
 
 // =============================================================================
 // --- 4. GIÁ TRỊ MẶC ĐỊNH CHO RADAR & KỊCH BẢN (SỬA Ở ĐÂY HOẶC TRÊN MÀN HÌNH) ---

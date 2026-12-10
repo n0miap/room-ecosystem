@@ -298,13 +298,14 @@ canvas{width:100%;background:var(--card2);border:1px solid #1e2738;border-radius
     <h2><span>Nhật ký Giấc ngủ &amp; Môi trường (/logs/sleep.csv)</span>
       <span>
         <select id="logSpan" onchange="drawLogs()">
-          <option value="36">3 giờ gần nhất</option>
-          <option value="72">6 giờ gần nhất</option>
-          <option value="144">12 giờ gần nhất</option>
-          <option value="288" selected>24 giờ gần nhất</option>
-          <option value="864">3 ngày gần nhất</option>
-          <option value="2016">7 ngày gần nhất</option>
-          <option value="5000">Tất cả</option>
+          <option value="60">1 giờ gần nhất</option>
+          <option value="180">3 giờ gần nhất</option>
+          <option value="360">6 giờ gần nhất</option>
+          <option value="720">12 giờ gần nhất</option>
+          <option value="1440" selected>24 giờ gần nhất</option>
+          <option value="4320">3 ngày gần nhất</option>
+          <option value="10080">7 ngày gần nhất</option>
+          <option value="0">Tất cả</option>
         </select>
         <button onclick="loadLogs()">Tải lại</button>
         <a class="btn b-acc" href="/api/logs?download=1" download="sleep.csv">Tải CSV</a>
@@ -1239,9 +1240,20 @@ function renderChartsOnly(){
     if(logHoverIdx>=0 && logHoverIdx<n){ const hr=rows[logHoverIdx]; xhair(ctx,W,H,[logVis.dist?{v:(hr.occ&&hr.rDist>0)?hr.rDist:null,mn:dMn,mx:dMx,col:'#22d3ee'}:{},logVis.lamp?{v:hr.lampPct,mn:0,mx:100,col:'#f59e0b'}:{}]); }
   }
 }
+function filterRowsBySpan(allRows, spanMin){
+  if(!allRows || !allRows.length || spanMin<=0) return allRows || [];
+  const lastDt = new Date(String(allRows[allRows.length-1].ts||'').replace(' ','T'));
+  if(!isNaN(lastDt.getTime())){
+    const cutoff = lastDt.getTime() - spanMin*60000;
+    const filtered = allRows.filter(r=>{ const dt=new Date(String(r.ts||'').replace(' ','T')); return !isNaN(dt.getTime()) && dt.getTime()>=cutoff; });
+    if(filtered.length>=2) return filtered;
+  }
+  return allRows.slice(-spanMin);
+}
 function drawLogs(){
-  const span = parseInt($('logSpan').value)||288;
-  const rows = cachedRows.slice(-span);
+  const rawVal = $('logSpan').value;
+  const span = rawVal==='0' ? 0 : (parseInt(rawVal,10)||1440);
+  const rows = filterRowsBySpan(cachedRows, span);
   activeRows = rows;
   if(logHoverIdx >= rows.length) logHoverIdx = -1;
   renderLogLegends(); bindChartEvents(); renderChartsOnly();
@@ -1249,8 +1261,8 @@ function drawLogs(){
   if(rows.length >= 2){
     let rTS=0,rTN=0,rTMin=99,rTMax=-99,oTS=0,oTN=0,rHS=0,rHN=0,oHS=0,oHN=0,cS=0,cN=0,cMax=0,cOver=0,occM=0,stM=0,mvM=0,lM=0,fM=0,tM=0;
     rows.forEach((r,i)=>{
-      let step=5;
-      if(i>0){ const dt=new Date(r.ts.replace(' ','T')), pv=new Date(rows[i-1].ts.replace(' ','T')), d=(dt-pv)/60000; if(d>=1&&d<=15)step=d; }
+      let step=1;
+      if(i>0){ const dt=new Date(r.ts.replace(' ','T')), pv=new Date(rows[i-1].ts.replace(' ','T')), d=(dt-pv)/60000; if(d>=0.3&&d<=15)step=d; }
       tM+=step;
       if(r.roomT!==null){rTS+=r.roomT;rTN++;if(r.roomT<rTMin)rTMin=r.roomT;if(r.roomT>rTMax)rTMax=r.roomT;}
       if(r.outT!==null){oTS+=r.outT;oTN++;}
@@ -1282,8 +1294,8 @@ function renderSleepSection(){
   cachedRows.forEach((rw, idx)=>{
     const dt = new Date(rw.ts.replace(' ','T')); if(isNaN(dt)) return;
     const ms = dt.getTime();
-    let step = 5;
-    if(idx>0){ const p=new Date(cachedRows[idx-1].ts.replace(' ','T')); const d=(dt-p)/60000; if(d>=1&&d<=15)step=d; }
+    let step = 1;
+    if(idx>0){ const p=new Date(cachedRows[idx-1].ts.replace(' ','T')); const d=(dt-p)/60000; if(d>=0.3&&d<=15)step=d; }
     const dk=`${dt.getFullYear()}-${pad2(dt.getMonth()+1)}-${pad2(dt.getDate())}`;
     if(!daily[dk]) daily[dk]={l:0,f:0};
     if(rw.lamp){ lMin+=step; daily[dk].l+=step; }
@@ -1383,6 +1395,7 @@ async function clearSleepSessions(){ if(confirm('Xóa toàn bộ lịch sử cá
 refreshStatus(); connectWS(); loadWeather(false); loadGifs(); loadLogs();
 setInterval(()=>{ if(!ws || ws.readyState !== 1) refreshStatus(); }, 2000);
 setInterval(()=>loadWeather(false), 60000);
+setInterval(()=>{ if(!document.hidden && $('p4') && $('p4').classList.contains('act') && logHoverIdx===-1) loadLogs(); }, 60000);
 </script></body></html>
 )rawliteral";
 
@@ -2225,7 +2238,7 @@ inline void handleWebLogs() {
     f.close();
     return;
   }
-  streamCsvTailResponse("/logs/sleep.csv", header, 143360);
+  streamCsvTailResponse("/logs/sleep.csv", header, 524288);
 }
 
 inline void handleWebSleepSessions() {
