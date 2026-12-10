@@ -108,7 +108,7 @@ inline const char* pass = WIFI_DEFAULT_PASS;
 #define AUTO_REENABLE_AWAY_MS       (60UL * 60UL * 1000UL) // Rời vùng radar liên tục 1 giờ -> Tự bật lại Auto (Bedlight & FFT)
 #define FALLBACK_NO_NTP_BR          80     // Độ sáng dự phòng khi chưa đồng bộ giờ NTP (~31%)
 #define DEFAULT_NIGHT_MODE_BR       25  // Độ sáng đèn ngủ dịu ban đêm (thang 0..255, ~10%)
-#define DEFAULT_FFT_DAY_BR          150 // Độ sáng FFT Ban ngày (06h..17h, 0..255; 0 = Tắt)
+#define DEFAULT_FFT_DAY_BR          255 // Ban ngày FFT luôn chạy FULL 100% (từ giờ thức dậy)
 #define DEFAULT_FFT_EVE_BR          255 // Độ sáng FFT Chiều tối (17h..21h, 0..255; 0 = Tắt)
 #define DEFAULT_FFT_NIGHT_BR        160 // Độ sáng FFT Ban đêm (21h..00h, trong cap maxHw=18 -> ~hwBr 8)
 #define DEFAULT_GIO_BAT_DEN_TOI     17  // 17h: Chiều tối (bật sáng MAX)
@@ -116,11 +116,20 @@ inline const char* pass = WIFI_DEFAULT_PASS;
 #define DEFAULT_GIO_TAT_HET         0   // 00h: Giới nghiêm tự tắt đèn & quạt, khóa radar
 #define DEFAULT_GIO_THUC_DAY        6   // 06h: Sáng thức dậy, mở khóa radar
 
+// Tự động bật/tắt Quạt theo Nhiệt độ (SHT45) & CO2 (SCD40) qua Fotek SSR (IO21)
+#define DEFAULT_FAN_CLIMATE_AUTO     true
+#define DEFAULT_FAN_TEMP_ON_X10      285     // 28.5°C -> Bật quạt (tắt khi <= 27.5°C)
+#define DEFAULT_FAN_CO2_ON_PPM       1000    // 1000 ppm -> Bật quạt (tắt khi <= 850 ppm)
+#define DEFAULT_FAN_ALLOW_DEEP_SLEEP false   // Mặc định tôn trọng giờ Ngủ sâu (00h..06h)
+#define FAN_TEMP_HYST_X10            10      // Hysteresis nhiệt độ: 1.0°C
+#define FAN_CO2_HYST_PPM             150     // Hysteresis CO2: 150 ppm
+#define FAN_CLIMATE_MIN_HOLD_MS      180000UL // Chống đảo relay liên tục: giữ tối thiểu 3 phút
+
 struct SystemSettings {
   uint16_t radarMaxDistCm   = DEFAULT_RADAR_MAX_DIST_CM;   // 0 .. 1000 cm
   uint16_t radarOffDelaySec = DEFAULT_RADAR_OFF_DELAY_SEC; // 0 .. 3600 giây
   uint8_t  nightModeBr      = DEFAULT_NIGHT_MODE_BR;       // 0 .. 255
-  uint8_t  fftDayBr         = DEFAULT_FFT_DAY_BR;          // 0 .. 255 (0 = Tắt)
+  uint8_t  fftDayBr         = DEFAULT_FFT_DAY_BR;          // Luôn FULL 255 (giữ đồng bộ struct)
   uint8_t  fftEveBr         = DEFAULT_FFT_EVE_BR;          // 0 .. 255 (0 = Tắt)
   uint8_t  fftNightBr       = DEFAULT_FFT_NIGHT_BR;        // 0 .. 255 (0 = Tắt)
   uint8_t  eveningHour      = DEFAULT_GIO_BAT_DEN_TOI;     // 0 .. 23h
@@ -134,6 +143,10 @@ struct SystemSettings {
   uint8_t  lcdBrightActive  = LCD_BRIGHT_ACTIVE;           // 0 .. 255
   uint8_t  lcdBrightDimmed  = LCD_BRIGHT_DIMMED;           // 0 .. 255
   uint16_t lcdDimTimeoutSec = (LCD_DIM_TIMEOUT_MS / 1000UL); // 0 .. 3600 giây (0 = tắt tự mờ)
+  bool     fanClimateAuto    = DEFAULT_FAN_CLIMATE_AUTO;
+  uint16_t fanTempOnX10      = DEFAULT_FAN_TEMP_ON_X10;   // 200 .. 380 (20.0..38.0°C)
+  uint16_t fanCo2OnPpm       = DEFAULT_FAN_CO2_ON_PPM;    // 600 .. 2500 ppm
+  bool     fanAllowDeepSleep = DEFAULT_FAN_ALLOW_DEEP_SLEEP;
 };
 
 // =============================================================================
@@ -402,10 +415,9 @@ enum ButtonActionId : uint8_t {
   ACT_ID_AUTO_TOGGLE    = 26, // Bật / Tắt Tự động (Đèn ngủ & Quạt)
   ACT_ID_SCREEN_LEFT    = 27, // Chuyển màn hình sang TRÁI
   ACT_ID_SCREEN_RIGHT   = 28, // Chuyển màn hình sang PHẢI
-  ACT_ID_FFT_THEME_6    = 29, // Bật Theme 6: Giờ + Thời tiết
-  ACT_ID_FFT_THEME_7    = 30, // Bật Theme 7: Sao băng
-  ACT_ID_TOGGLE_HEALTH  = 31, // Mở / Đóng Bảng Trạng thái (Giám sát 2 ESP32)
-  ACT_ID_FFT_THEME_8    = 32  // Bật Theme 8: Trạm Phòng ngủ (SHT45 + SCD40)
+  ACT_ID_FFT_THEME_6    = 29, // Bật Theme 6: Sao băng
+  ACT_ID_FFT_THEME_7    = 30, // Bật Theme 7: Trạm Phòng ngủ (SHT45 + SCD40)
+  ACT_ID_TOGGLE_HEALTH  = 31  // Mở / Đóng Bảng Trạng thái (Giám sát 2 ESP32)
 };
 
 // 5 Ô Nút Bấm tùy biến ở đáy màn hình chính Dashboard (Mặc định: ĐÈN, QUẠT, ĐÊM, -, +)
@@ -461,8 +473,8 @@ inline IrKeyItem irKeys[TOTAL_IR_KEYS] = {
   {"Theme 3: Sóng",     0x00000000,     0x00000000,     ACT_ID_FFT_THEME_3},
   {"Theme 4: Nyan",     0x00000000,     0x00000000,     ACT_ID_FFT_THEME_4},
   {"Theme 5: Bánh Kem", 0x00000000,     0x00000000,     ACT_ID_FFT_THEME_5},
-  {"Theme 6: Giờ+TT",   0x00000000,     0x00000000,     ACT_ID_FFT_THEME_6},
-  {"Theme 7: Sao Băng", 0x00000000,     0x00000000,     ACT_ID_FFT_THEME_7}
+  {"Theme 6: Sao Băng",  0x00000000,     0x00000000,     ACT_ID_FFT_THEME_6},
+  {"Theme 7: Phòng Ngủ", 0x00000000,     0x00000000,     ACT_ID_FFT_THEME_7}
 };
 
 #endif

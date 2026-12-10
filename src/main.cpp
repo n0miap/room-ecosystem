@@ -935,6 +935,12 @@ void loop() {
               settingsDirtyRedraw = true;
               break;
 
+            case ACT_CFG_SUBTAB_AUTO:
+              settingsSubTab = 2;
+              selectedSettingRow = 0;
+              settingsDirtyRedraw = true;
+              break;
+
             case ACT_CFG_SELECT_ROW:
               selectedSettingRow = param;
               settingsDirtyRedraw = true;
@@ -958,6 +964,7 @@ void loop() {
 
             case ACT_CFG_DEFAULTS:
               if (settingsSubTab == 1) resetFftSettingsToDefault();
+              else if (settingsSubTab == 2) resetClimateSettingsToDefault();
               else resetSettingsToDefault();
               settingsDirtyRedraw = true;
               break;
@@ -1360,6 +1367,9 @@ void loop() {
   // 6. Kiểm tra chuyển đổi khung giờ (Chiều tối / Ban đêm / Ngủ sâu / Thức dậy)
   processScheduleTransitions(currentMinOfDay);
 
+  // 6B. Tự động bật/tắt Quạt theo Nhiệt độ (SHT45) & CO2 (SCD40)
+  processClimateFanAutomation(currentMinOfDay);
+
   // 7. Cập nhật Màn hình theo Tab hiện tại
   if (currentTab == 2) {
     // Tab 2: Chạy GIF non-blocking theo tốc độ frame thực tế
@@ -1421,7 +1431,7 @@ void loop() {
         fftAutoEnabled
       );
     } else if (currentTab == 1) {
-      drawSettingsTab(settings, radarLiveDistCm, radarOccupied, fftAutoEnabled);
+      drawSettingsTab(settings, radarLiveDistCm, radarOccupied, fftAutoEnabled, fanState, fanAutoReason);
     }
   }
 

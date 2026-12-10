@@ -32,6 +32,10 @@ inline unsigned long lastFadeTime = 0;
 
 inline bool fanState = false;
 inline bool manualFanOverride = false;
+inline bool manualFanOffLock = false;       // Người dùng chủ động tắt quạt khi đang có người -> Climate Auto không bật đè
+inline bool fanClimateDriven = false;       // Quạt đang được bật bởi tự động Nhiệt/CO2
+inline unsigned long lastClimateFanChangeMs = 0;
+inline char fanAutoReason[36] = "Khởi tạo";
 inline bool lampHoldEmpty = false;
 inline bool fanHoldEmpty = false;
 
@@ -150,7 +154,7 @@ inline void loadSettingsFromNVS() {
   settings.radarMaxDistCm   = (uint16_t)constrain((int)prefs.getUShort("maxDist", DEFAULT_RADAR_MAX_DIST_CM), 0, 1000);
   settings.radarOffDelaySec = (uint16_t)constrain((int)prefs.getUShort("offDelay", DEFAULT_RADAR_OFF_DELAY_SEC), 0, 3600);
   settings.nightModeBr      = prefs.getUChar("nightBr", DEFAULT_NIGHT_MODE_BR);
-  settings.fftDayBr         = prefs.getUChar("fftDayBr", DEFAULT_FFT_DAY_BR);
+  settings.fftDayBr         = 255;
   settings.fftEveBr         = prefs.getUChar("fftEveBr", DEFAULT_FFT_EVE_BR);
   settings.fftNightBr       = prefs.getUChar("fftNigBr", DEFAULT_FFT_NIGHT_BR);
   settings.eveningHour      = (uint8_t)constrain((int)prefs.getUChar("eveHour", DEFAULT_GIO_BAT_DEN_TOI), 0, 23);
@@ -164,6 +168,10 @@ inline void loadSettingsFromNVS() {
   settings.lcdBrightActive  = prefs.getUChar("lcdBrAct", LCD_BRIGHT_ACTIVE);
   settings.lcdBrightDimmed  = prefs.getUChar("lcdBrDim", LCD_BRIGHT_DIMMED);
   settings.lcdDimTimeoutSec = (uint16_t)constrain((int)prefs.getUShort("lcdDimS", (LCD_DIM_TIMEOUT_MS / 1000UL)), 0, 3600);
+  settings.fanClimateAuto    = prefs.getBool("fanCliEn", DEFAULT_FAN_CLIMATE_AUTO);
+  settings.fanTempOnX10      = (uint16_t)constrain((int)prefs.getUShort("fanTOn", DEFAULT_FAN_TEMP_ON_X10), 200, 380);
+  settings.fanCo2OnPpm       = (uint16_t)constrain((int)prefs.getUShort("fanCOn", DEFAULT_FAN_CO2_ON_PPM), 600, 2500);
+  settings.fanAllowDeepSleep = prefs.getBool("fanSlpEn", DEFAULT_FAN_ALLOW_DEEP_SLEEP);
   autoModeEnabled           = prefs.getBool("autoEn", true);
   fftAutoEnabled            = prefs.getBool("fftAutoEn", true);
   bedSavedWifiChannel       = prefs.getUChar("wfCh", 0);
@@ -178,7 +186,8 @@ inline void loadSettingsFromNVS() {
   if (prefs.getBytes("btnSlots", loadedSlots, 5) == 5) {
     bool valid = true;
     for (int i = 0; i < 5; i++) {
-      if (loadedSlots[i] == 0 || loadedSlots[i] > ACT_ID_FFT_THEME_8) { valid = false; break; }
+      if (loadedSlots[i] == 32) loadedSlots[i] = ACT_ID_FFT_THEME_7;
+      if (loadedSlots[i] == 0 || loadedSlots[i] > ACT_ID_TOGGLE_HEALTH) { valid = false; break; }
     }
     if (valid) memcpy(dashboardSlots, loadedSlots, 5);
   }
@@ -238,7 +247,7 @@ inline void saveSettingsToNVS() {
   prefs.putUShort("maxDist", settings.radarMaxDistCm);
   prefs.putUShort("offDelay", settings.radarOffDelaySec);
   prefs.putUChar("nightBr", settings.nightModeBr);
-  prefs.putUChar("fftDayBr", settings.fftDayBr);
+  prefs.putUChar("fftDayBr", 255);
   prefs.putUChar("fftEveBr", settings.fftEveBr);
   prefs.putUChar("fftNigBr", settings.fftNightBr);
   prefs.putUChar("eveHour", settings.eveningHour);
@@ -252,6 +261,10 @@ inline void saveSettingsToNVS() {
   prefs.putUChar("lcdBrAct", settings.lcdBrightActive);
   prefs.putUChar("lcdBrDim", settings.lcdBrightDimmed);
   prefs.putUShort("lcdDimS", settings.lcdDimTimeoutSec);
+  prefs.putBool("fanCliEn", settings.fanClimateAuto);
+  prefs.putUShort("fanTOn", settings.fanTempOnX10);
+  prefs.putUShort("fanCOn", settings.fanCo2OnPpm);
+  prefs.putBool("fanSlpEn", settings.fanAllowDeepSleep);
   prefs.putBytes("btnSlots", dashboardSlots, 5);
   prefs.end();
   Serial.println("[NVS] Da luu cau hinh moi vao Flash!");
@@ -296,12 +309,20 @@ inline void resetSettingsToDefault() {
 }
 
 inline void resetFftSettingsToDefault() {
-  settings.fftDayBr   = DEFAULT_FFT_DAY_BR;
+  settings.fftDayBr   = 255;
   settings.fftEveBr   = DEFAULT_FFT_EVE_BR;
   settings.fftNightBr = DEFAULT_FFT_NIGHT_BR;
   fftSpeedPercent     = 100;
   sendFftCommand(CMD_SET_SPEED, fftSpeedPercent);
   sendFftCommand(CMD_SYNC_HEARTBEAT);
+}
+
+inline void resetClimateSettingsToDefault() {
+  settings.fanClimateAuto    = DEFAULT_FAN_CLIMATE_AUTO;
+  settings.fanTempOnX10      = DEFAULT_FAN_TEMP_ON_X10;
+  settings.fanCo2OnPpm       = DEFAULT_FAN_CO2_ON_PPM;
+  settings.fanAllowDeepSleep = DEFAULT_FAN_ALLOW_DEEP_SLEEP;
+  lastClimateFanChangeMs     = 0;
 }
 
 inline void stepScheduleTime15m(uint8_t& hour, uint8_t& min) {
@@ -314,23 +335,46 @@ inline void adjustSettingRow(int row, int dir) {
   if (settingsSubTab == 1) {
     switch (row) {
       case 0:
-        settings.fftDayBr = (uint8_t)constrain((int)settings.fftDayBr + dir * 5, 0, 255);
-        sendFftCommand(CMD_SYNC_HEARTBEAT);
-        break;
-      case 1:
         settings.fftEveBr = (uint8_t)constrain((int)settings.fftEveBr + dir * 5, 0, 255);
         sendFftCommand(CMD_SYNC_HEARTBEAT);
         break;
-      case 2:
+      case 1:
         settings.fftNightBr = (uint8_t)constrain((int)settings.fftNightBr + dir * 5, 0, 255);
         sendFftCommand(CMD_SYNC_HEARTBEAT);
         break;
-      case 3:
+      case 2:
         fftSpeedPercent = (uint8_t)constrain((int)fftSpeedPercent + dir * 5, 10, 200);
         sendFftCommand(CMD_SET_SPEED, fftSpeedPercent);
         break;
-      case 4:
+      case 3:
         setFftAutoEnabled(!fftAutoEnabled);
+        break;
+      case 4:
+        break;
+    }
+    settingsDirtyRedraw = true;
+    return;
+  }
+
+  if (settingsSubTab == 2) {
+    switch (row) {
+      case 0:
+        settings.fanClimateAuto = !settings.fanClimateAuto;
+        lastClimateFanChangeMs = 0;
+        break;
+      case 1:
+        settings.fanTempOnX10 = (uint16_t)constrain((int)settings.fanTempOnX10 + dir * 5, 200, 380);
+        lastClimateFanChangeMs = 0;
+        break;
+      case 2:
+        settings.fanCo2OnPpm = (uint16_t)constrain((int)settings.fanCo2OnPpm + dir * 50, 600, 2500);
+        lastClimateFanChangeMs = 0;
+        break;
+      case 3:
+        settings.fanAllowDeepSleep = !settings.fanAllowDeepSleep;
+        lastClimateFanChangeMs = 0;
+        break;
+      case 4:
         break;
     }
     settingsDirtyRedraw = true;
@@ -458,13 +502,24 @@ inline void setFan(bool on, bool isManual = false, bool wakeLcd = true) {
 
   if (isManual) {
     manualFanOverride = on;
+    manualFanOffLock = (!on && radarOccupied);
+    fanClimateDriven = false;
     fanHoldEmpty = (on && !radarOccupied);
     if (on) manualSleep = false;
     Serial.printf("[MANUAL] Quat: %s\n", on ? "BAT" : "TAT");
   } else {
-    if (!on) fanHoldEmpty = false;
+    if (!on) {
+      fanClimateDriven = false;
+      fanHoldEmpty = false;
+    }
     Serial.printf("[AUTO] Quat: %s\n", on ? "BAT" : "TAT");
   }
+}
+
+inline bool hasValidRoomClimateSensors() {
+  if (!fftEnvOnline || lastFftEnvMs == 0) return false;
+  if ((int32_t)(millis() - lastFftEnvMs) >= (int32_t)ESPNOW_ENV_TIMEOUT_MS) return false;
+  return (lastFftEnv.roomTempX10 != -32768) || (lastFftEnv.co2Ppm > 0);
 }
 
 inline void toggleFan(bool isManual = true) {
@@ -1465,7 +1520,13 @@ inline void systemTurnON(bool isManual = false) {
   if (!isManual && isDeepSleepTime(m)) return;
 
   turnOnLightOnly(isManual);
-  setFan(true, isManual);
+  if (isManual) {
+    setFan(true, true);
+  } else if (!(settings.fanClimateAuto && hasValidRoomClimateSensors())) {
+    if (!manualFanOffLock) setFan(true, false);
+  } else {
+    lastClimateFanChangeMs = 0;
+  }
   systemActive = true;
 }
 
@@ -1474,12 +1535,14 @@ inline void systemTurnOFF(bool isManual = false, bool wakeLcd = true) {
   setFan(false, isManual, wakeLcd);
 
   systemActive = false;
+  fanClimateDriven = false;
   radarAbsentStartMs = 0;
   radarCountdownSec = -1;
 
   if (isManual) {
     manualOverride = false;
     manualFanOverride = false;
+    manualFanOffLock = radarOccupied;
     lampHoldEmpty = false;
     fanHoldEmpty = false;
     if (radarOccupied) {
@@ -1526,7 +1589,7 @@ inline void sendFftConfigSyncPacket(bool force = false) {
   cfg.wakeMin = settings.wakeMin;
   cfg.eveningHour = settings.eveningHour;
   cfg.eveningMin = settings.eveningMin;
-  cfg.fftDayBr = settings.fftDayBr;
+  cfg.fftDayBr = 255;
   cfg.fftEveBr = settings.fftEveBr;
   cfg.fftNightBr = settings.fftNightBr;
   uint32_t sysNow = (uint32_t)time(nullptr);
@@ -1576,13 +1639,9 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param) {
       cmd.autoBrightness255 = settings.fftEveBr;
     }
   } else {
-    if (settings.fftDayBr == 0) {
-      cmd.autoTargetOn = 0;
-      cmd.autoBrightness255 = 0;
-    } else {
-      cmd.autoTargetOn = 1;
-      cmd.autoBrightness255 = settings.fftDayBr;
-    }
+    // Ban ngày (từ giờ thức dậy -> chiều tối): Luôn bật FULL 100% (255)
+    cmd.autoTargetOn = 1;
+    cmd.autoBrightness255 = 255;
   }
 
   cmd.manualBrightness255 = fftManualBrightness;
@@ -1641,6 +1700,8 @@ inline void setAutoModeEnabled(bool enabled) {
   if (enabled) {
     manualOverride = false;
     manualFanOverride = false;
+    manualFanOffLock = false;
+    lastClimateFanChangeMs = 0;
     lampHoldEmpty = false;
     fanHoldEmpty = false;
     manualSleep = false;
@@ -1899,10 +1960,6 @@ inline void executeAction(uint8_t actionId) {
       sendFftCommand(CMD_SET_THEME, 7);
       break;
 
-    case ACT_ID_FFT_THEME_8:
-      sendFftCommand(CMD_SET_THEME, 8);
-      break;
-
     case ACT_ID_FFT_NIGHT:
       // Toggle giữa Độ sáng ngủ đêm (FFT_NIGHT_LOGIC_BR) và Max sáng (255) cho FFT
       setFftManualBrightness((fftManualBrightness >= 220) ? FFT_NIGHT_LOGIC_BR : 255);
@@ -2093,8 +2150,12 @@ inline void processRadarPresenceAndCountdown(int curMinOfDay) {
           if (targetBrightness == 0 && !manualOverride) {
             turnOnLightOnly(false);
           }
-          if (!fanState && !manualFanOverride) {
-            setFan(true, false);
+          if (!fanState && !manualFanOverride && !manualFanOffLock) {
+            if (settings.fanClimateAuto && hasValidRoomClimateSensors()) {
+              lastClimateFanChangeMs = 0;
+            } else {
+              setFan(true, false);
+            }
           }
         }
       }
@@ -2161,6 +2222,9 @@ inline void processRadarPresenceAndCountdown(int curMinOfDay) {
         }
         manualSleep = false;
         fftManualSleep = false;
+        manualFanOffLock = false;
+        fanClimateDriven = false;
+        lastClimateFanChangeMs = 0;
         radarAbsentStartMs = 0;
         radarCountdownSec = -1;
       } else {
@@ -2184,7 +2248,7 @@ inline void processRadarPresenceAndCountdown(int curMinOfDay) {
       radarContinuousAbsentStartMs = now;
     }
 
-    bool needBedReenable = (!autoModeEnabled || manualOverride || manualFanOverride || manualSleep || lampHoldEmpty || fanHoldEmpty);
+    bool needBedReenable = (!autoModeEnabled || manualOverride || manualFanOverride || manualFanOffLock || manualSleep || lampHoldEmpty || fanHoldEmpty);
     bool needFftReenable = (!fftAutoEnabled || fftManualOverride || fftManualSleep || fftHoldEmpty || fftPowerMode != PWR_AUTO_SYNC);
     if (needBedReenable || needFftReenable) {
       if (now - radarContinuousAbsentStartMs >= AUTO_REENABLE_AWAY_MS) {
@@ -2228,6 +2292,9 @@ inline void processScheduleTransitions(int curMinOfDay) {
       lampHoldEmpty = false;
       fanHoldEmpty = false;
     }
+    manualFanOffLock = false;
+    fanClimateDriven = false;
+    lastClimateFanChangeMs = 0;
     if (fftAutoEnabled) {
       fftManualOverride = false;
       fftHoldEmpty = false;
@@ -2247,10 +2314,12 @@ inline void processScheduleTransitions(int curMinOfDay) {
 
   curfewExecuted = false;
 
-  // Rời khung Ngủ sâu (vd 06:00 sáng) hoặc sang Ban ngày -> Reset khóa sleep
+  // Rời khung Ngủ sâu (vd 06:00 sáng) hoặc sang Ban ngày -> Reset khóa sleep & khóa tắt quạt tay
   if (prevPeriod == PERIOD_DEEP_SLEEP || (curPeriod == PERIOD_DAY && (prevPeriod == PERIOD_NIGHT || prevPeriod == PERIOD_EVENING))) {
     manualSleep = false;
     fftManualSleep = false;
+    manualFanOffLock = false;
+    lastClimateFanChangeMs = 0;
   }
 
   bool fftWakeSynced = false;
@@ -2272,8 +2341,12 @@ inline void processScheduleTransitions(int curMinOfDay) {
       setTargetBrightness(0, false, false);
     }
     if (prevPeriod == PERIOD_DEEP_SLEEP && radarOccupied) {
-      if (autoModeEnabled && !fanState && !manualFanOverride) {
-        setFan(true, false, false);
+      if (autoModeEnabled && !fanState && !manualFanOverride && !manualFanOffLock) {
+        if (settings.fanClimateAuto && hasValidRoomClimateSensors()) {
+          lastClimateFanChangeMs = 0;
+        } else {
+          setFan(true, false, false);
+        }
       }
       if (fftAutoEnabled && !fftManualOverride && !fftAutoActive) {
         fftAutoActive = true;
@@ -2287,8 +2360,12 @@ inline void processScheduleTransitions(int curMinOfDay) {
       if (targetBrightness < MAX_BRIGHTNESS) {
         setTargetBrightness(MAX_BRIGHTNESS, false, false);
       }
-      if (!fanState && !manualFanOverride) {
-        setFan(true, false, false);
+      if (!fanState && !manualFanOverride && !manualFanOffLock) {
+        if (settings.fanClimateAuto && hasValidRoomClimateSensors()) {
+          lastClimateFanChangeMs = 0;
+        } else {
+          setFan(true, false, false);
+        }
       }
     }
     if (radarOccupied && fftAutoEnabled && !fftManualSleep && !fftManualOverride) {
@@ -2302,13 +2379,119 @@ inline void processScheduleTransitions(int curMinOfDay) {
       if (targetBrightness != settings.nightModeBr) {
         setTargetBrightness(settings.nightModeBr, false, false);
       }
-      if (!fanState && !manualFanOverride) {
-        setFan(true, false, false);
+      if (!fanState && !manualFanOverride && !manualFanOffLock) {
+        if (settings.fanClimateAuto && hasValidRoomClimateSensors()) {
+          lastClimateFanChangeMs = 0;
+        } else {
+          setFan(true, false, false);
+        }
       }
     }
     if (fftAutoEnabled && !fftManualOverride) {
       if (radarOccupied && !fftManualSleep) fftAutoActive = true;
       if (!fftWakeSynced) sendFftCommand(CMD_SYNC_HEARTBEAT);
+    }
+  }
+}
+
+// =============================================================================
+// --- 11B. TỰ ĐỘNG QUẠT THEO NHIỆT ĐỘ (SHT45) & CO2 (SCD40) ---
+// =============================================================================
+inline void processClimateFanAutomation(int curMinOfDay) {
+  static unsigned long lastEvalMs = 0;
+  unsigned long now = millis();
+  if (lastEvalMs != 0 && (now - lastEvalMs < 500UL)) return;
+  lastEvalMs = now;
+
+  if (!autoModeEnabled) {
+    strlcpy(fanAutoReason, "Tắt Auto chung", sizeof(fanAutoReason));
+    return;
+  }
+  if (!settings.fanClimateAuto) {
+    strlcpy(fanAutoReason, "Chế độ Radar", sizeof(fanAutoReason));
+    return;
+  }
+  if (manualFanOverride) {
+    strlcpy(fanAutoReason, "Khóa tay: BẬT", sizeof(fanAutoReason));
+    return;
+  }
+  if (manualFanOffLock) {
+    strlcpy(fanAutoReason, "Khóa tay: TẮT", sizeof(fanAutoReason));
+    return;
+  }
+  if (!radarOccupied) {
+    strlcpy(fanAutoReason, "Chờ Radar", sizeof(fanAutoReason));
+    return;
+  }
+  bool deepSleep = isDeepSleepTime(curMinOfDay);
+  if ((deepSleep || manualSleep) && !settings.fanAllowDeepSleep) {
+    if (fanClimateDriven && fanState) {
+      setFan(false, false, false);
+      fanClimateDriven = false;
+    }
+    strlcpy(fanAutoReason, deepSleep ? "Khóa Ngủ sâu" : "Khóa Ngủ tay", sizeof(fanAutoReason));
+    return;
+  }
+  if (!hasValidRoomClimateSensors()) {
+    strlcpy(fanAutoReason, "CB Offline (Radar)", sizeof(fanAutoReason));
+    if (!fanState) setFan(true, false, false);
+    return;
+  }
+
+  bool hasTemp = (lastFftEnv.roomTempX10 != -32768);
+  int16_t tX10 = lastFftEnv.roomTempX10;
+  bool hasCo2 = (lastFftEnv.co2Ppm > 0);
+  uint16_t co2 = lastFftEnv.co2Ppm;
+
+  bool tempHot  = hasTemp && (tX10 >= (int16_t)settings.fanTempOnX10);
+  bool tempCool = !hasTemp || (tX10 <= (int16_t)settings.fanTempOnX10 - FAN_TEMP_HYST_X10);
+  bool co2High  = hasCo2 && (co2 >= settings.fanCo2OnPpm);
+  bool co2Ok    = !hasCo2 || ((int32_t)co2 <= (int32_t)settings.fanCo2OnPpm - FAN_CO2_HYST_PPM);
+  bool holdReady = (lastClimateFanChangeMs == 0) || ((now - lastClimateFanChangeMs) >= FAN_CLIMATE_MIN_HOLD_MS);
+
+  if (!fanState) {
+    if (tempHot || co2High) {
+      if (holdReady) {
+        setFan(true, false, false);
+        fanClimateDriven = true;
+        lastClimateFanChangeMs = now ? now : 1;
+        const char* why = (tempHot && co2High) ? "Nhiệt+CO2 -> BẬT"
+                        : (tempHot ? "Nhiệt cao -> BẬT" : "CO2 cao -> BẬT");
+        strlcpy(fanAutoReason, why, sizeof(fanAutoReason));
+        char logMsg[64];
+        snprintf(logMsg, sizeof(logMsg), "Auto Quat ON: %.1fC, CO2 %uppm",
+                 hasTemp ? (tX10 / 10.0f) : 0.0f, (unsigned int)co2);
+        appendHealthEvent("BED", "INFO", logMsg);
+      } else {
+        unsigned long remSec = (FAN_CLIMATE_MIN_HOLD_MS - (now - lastClimateFanChangeMs) + 999UL) / 1000UL;
+        snprintf(fanAutoReason, sizeof(fanAutoReason), "Chờ bật (%lus)", remSec);
+      }
+    } else {
+      strlcpy(fanAutoReason, "Mát & Thoáng (TẮT)", sizeof(fanAutoReason));
+    }
+  } else {
+    if (tempHot && co2High) {
+      strlcpy(fanAutoReason, "Nhiệt+CO2 cao (BẬT)", sizeof(fanAutoReason));
+    } else if (tempHot) {
+      strlcpy(fanAutoReason, "Nhiệt cao (BẬT)", sizeof(fanAutoReason));
+    } else if (co2High) {
+      strlcpy(fanAutoReason, "CO2 cao (BẬT)", sizeof(fanAutoReason));
+    } else if (tempCool && co2Ok) {
+      if (holdReady) {
+        setFan(false, false, false);
+        fanClimateDriven = false;
+        lastClimateFanChangeMs = now ? now : 1;
+        strlcpy(fanAutoReason, "Mát & Thoáng -> TẮT", sizeof(fanAutoReason));
+        char logMsg[64];
+        snprintf(logMsg, sizeof(logMsg), "Auto Quat OFF: %.1fC, CO2 %uppm",
+                 hasTemp ? (tX10 / 10.0f) : 0.0f, (unsigned int)co2);
+        appendHealthEvent("BED", "INFO", logMsg);
+      } else {
+        unsigned long remSec = (FAN_CLIMATE_MIN_HOLD_MS - (now - lastClimateFanChangeMs) + 999UL) / 1000UL;
+        snprintf(fanAutoReason, sizeof(fanAutoReason), "Giữ mát (%lus)", remSec);
+      }
+    } else {
+      strlcpy(fanAutoReason, "Vùng đệm (BẬT)", sizeof(fanAutoReason));
     }
   }
 }

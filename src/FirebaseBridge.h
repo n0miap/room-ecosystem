@@ -619,13 +619,15 @@ inline void processPendingFirebaseCommands() {
       int rstVal = fbJsonInt(doc["reset"], 0);
       if (rstVal == 2 || strcmp(doc["reset"] | "", "fft") == 0) {
         resetFftSettingsToDefault();
+      } else if (rstVal == 3 || strcmp(doc["reset"] | "", "auto") == 0) {
+        resetClimateSettingsToDefault();
       } else if (rstVal != 0) {
         resetSettingsToDefault();
       } else {
         if (!doc["maxDist"].isNull())   settings.radarMaxDistCm   = (uint16_t)constrain(fbJsonInt(doc["maxDist"], 250), 0, 1000);
         if (!doc["offDelay"].isNull())  settings.radarOffDelaySec = (uint16_t)constrain(fbJsonInt(doc["offDelay"], 30), 0, 3600);
         if (!doc["nightBr"].isNull())   settings.nightModeBr      = (uint8_t)constrain(fbJsonInt(doc["nightBr"], 25), 0, 255);
-        if (!doc["fftDayBr"].isNull())  settings.fftDayBr         = (uint8_t)constrain(fbJsonInt(doc["fftDayBr"], DEFAULT_FFT_DAY_BR), 0, 255);
+        settings.fftDayBr = 255;
         if (!doc["fftEveBr"].isNull())  settings.fftEveBr         = (uint8_t)constrain(fbJsonInt(doc["fftEveBr"], DEFAULT_FFT_EVE_BR), 0, 255);
         if (!doc["fftNightBr"].isNull()) settings.fftNightBr      = (uint8_t)constrain(fbJsonInt(doc["fftNightBr"], DEFAULT_FFT_NIGHT_BR), 0, 255);
         if (!doc["eveHour"].isNull())   settings.eveningHour      = (uint8_t)constrain(fbJsonInt(doc["eveHour"], 17), 0, 23);
@@ -639,6 +641,28 @@ inline void processPendingFirebaseCommands() {
         if (!doc["lcdBrAct"].isNull())  settings.lcdBrightActive  = (uint8_t)constrain(fbJsonInt(doc["lcdBrAct"], 220), 0, 255);
         if (!doc["lcdBrDim"].isNull())  settings.lcdBrightDimmed  = (uint8_t)constrain(fbJsonInt(doc["lcdBrDim"], 15), 0, 255);
         if (!doc["lcdDimSec"].isNull()) settings.lcdDimTimeoutSec = (uint16_t)constrain(fbJsonInt(doc["lcdDimSec"], 25), 0, 3600);
+        if (!doc["fanCliEn"].isNull()) {
+          settings.fanClimateAuto = (fbJsonInt(doc["fanCliEn"], 1) != 0);
+          lastClimateFanChangeMs = 0;
+        }
+        if (!doc["fanTempOnX10"].isNull()) {
+          settings.fanTempOnX10 = (uint16_t)constrain(fbJsonInt(doc["fanTempOnX10"], DEFAULT_FAN_TEMP_ON_X10), 200, 380);
+          lastClimateFanChangeMs = 0;
+        } else if (!doc["fanTempOn"].isNull()) {
+          float fv = doc["fanTempOn"].as<float>();
+          if (fv > 0.0f) {
+            settings.fanTempOnX10 = (uint16_t)constrain((int)roundf(fv * 10.0f), 200, 380);
+            lastClimateFanChangeMs = 0;
+          }
+        }
+        if (!doc["fanCo2On"].isNull()) {
+          settings.fanCo2OnPpm = (uint16_t)constrain(fbJsonInt(doc["fanCo2On"], DEFAULT_FAN_CO2_ON_PPM), 600, 2500);
+          lastClimateFanChangeMs = 0;
+        }
+        if (!doc["fanSlpEn"].isNull()) {
+          settings.fanAllowDeepSleep = (fbJsonInt(doc["fanSlpEn"], 0) != 0);
+          lastClimateFanChangeMs = 0;
+        }
       }
       saveSettingsToNVS();
       sendFftConfigSyncPacket(true);
@@ -653,7 +677,8 @@ inline void processPendingFirebaseCommands() {
       for (int i = 0; i < 5; i++) {
         if (!doc[keys[i]].isNull()) {
           int v = fbJsonInt(doc[keys[i]], 0);
-          if (v >= 1 && v <= ACT_ID_FFT_THEME_8) dashboardSlots[i] = (uint8_t)v;
+          if (v == 32) v = ACT_ID_FFT_THEME_7;
+          if (v >= 1 && v <= ACT_ID_TOGGLE_HEALTH) dashboardSlots[i] = (uint8_t)v;
         }
       }
       saveButtonSlotsToNVS();

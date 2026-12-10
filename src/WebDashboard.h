@@ -149,8 +149,7 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
         <button onclick="ctrl({fft_theme:0})">0:F1</button><button onclick="ctrl({fft_theme:1})">1:Lửa</button>
         <button onclick="ctrl({fft_theme:2})">2:Mưa</button><button onclick="ctrl({fft_theme:3})">3:Sóng</button>
         <button onclick="ctrl({fft_theme:4})">4:Nyan</button><button onclick="ctrl({fft_theme:5})">5:Bánh kem</button>
-        <button onclick="ctrl({fft_theme:6})">6:Giờ+TT</button><button onclick="ctrl({fft_theme:7})">7:Sao băng</button>
-        <button onclick="ctrl({fft_theme:8})">8:Phòng</button>
+        <button onclick="ctrl({fft_theme:6})">6:Sao băng</button><button onclick="ctrl({fft_theme:7})">7:Phòng</button>
       </div>
     </div>
   </div>
@@ -162,6 +161,7 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
       <div>Độ ẩm phòng: <b id="roomHum">--</b></div>
       <div>Nồng độ CO2: <b id="roomCo2">--</b></div>
       <div>Cảm biến FFT: <b id="roomSens">--</b></div>
+      <div>Auto Quạt (Nh/CO2): <b id="fanAutoLbl">--</b></div>
     </div>
   </div>
 
@@ -214,6 +214,22 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
       <div class="kv" id="slotGrid"></div>
       <div class="note" id="slotMsg" style="margin-top:8px"></div>
     </div>
+  </div>
+
+  <div class="card" style="margin-bottom:12px">
+    <h2><span>Tự động Quạt theo Môi trường (SHT45 + SCD40)</span><span class="pill" id="fanCliBadge">--</span></h2>
+    <div class="kv">
+      <div><label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input id="cFanCliEn" type="checkbox"> Bật Auto Quạt Nhiệt/CO2</label></div>
+      <div><label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input id="cFanSlpEn" type="checkbox"> Cho phép chạy lúc Ngủ sâu</label></div>
+      <div>Ngưỡng Nhiệt BẬT (°C)<br><input id="cFanTempOn" type="number" min="20" max="38" step="0.5" style="width:100%"></div>
+      <div>Ngưỡng CO2 BẬT (ppm)<br><input id="cFanCo2On" type="number" min="600" max="2500" step="50" style="width:100%"></div>
+    </div>
+    <div class="row">
+      <button class="b-on" onclick="saveClimateSettings(false)">Lưu Auto Quạt</button>
+      <button class="b-warn" onclick="if(confirm('Khôi phục cài đặt Auto Quạt về mặc định?'))saveClimateSettings(true)">Mặc định Auto</button>
+    </div>
+    <div class="note" id="fanCliSaveMsg"></div>
+    <div class="note" style="margin-top:4px">Tự tắt khi mát &lt;= (Ngưỡng - 1.0°C) và thoáng &lt;= (Ngưỡng - 150 ppm), giữ tối thiểu 3 phút chống đảo relay.</div>
   </div>
 
   <div class="grid">
@@ -297,7 +313,7 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
     <div class="card">
       <h2><span>Cài đặt Độ sáng Tự động FFT theo Khung giờ (NVS Flash)</span><span class="pill" id="fftCfgBadge">--</span></h2>
       <div class="kv">
-        <div>Sáng Ban ngày (0..255, 0=Tắt) <b id="cFftDayPct" style="color:var(--acc)">--</b><br><input id="cFftDayBr" type="number" min="0" max="255" step="1" style="width:100%" oninput="$('cFftDayPct').textContent=this.value==0?'Tắt':Math.round(this.value*100/255)+'%'"></div>
+        <div>Ban ngày (Từ giờ thức dậy)<br><b style="color:var(--acc)">LUÔN FULL 100% (255)</b></div>
         <div>Sáng Chiều tối (0..255, 0=Tắt) <b id="cFftEvePct" style="color:var(--acc)">--</b><br><input id="cFftEveBr" type="number" min="0" max="255" step="1" style="width:100%" oninput="$('cFftEvePct').textContent=this.value==0?'Tắt':Math.round(this.value*100/255)+'%'"></div>
         <div>Sáng Ban đêm (0..255, cap 18) <b id="cFftNightPct" style="color:var(--acc)">--</b><br><input id="cFftNightBr" type="number" min="0" max="255" step="1" style="width:100%" oninput="$('cFftNightPct').textContent=this.value==0?'Tắt':Math.round(this.value*100/255)+'%'"></div>
         <div>Tốc độ hiệu ứng (%) <b id="cFftSpdPct" style="color:var(--acc)">--</b><br><input id="cFftSpdIn" type="number" min="10" max="200" step="5" style="width:100%" onchange="ctrl({fft_spd:Number(this.value)})"></div>
@@ -307,7 +323,7 @@ canvas{width:100%;height:240px;background:var(--card2);border:1px solid #1e2738;
         <button class="b-warn" onclick="if(confirm('Khôi phục cài đặt FFT về mặc định?'))saveFftSettings(true)">Mặc định FFT</button>
       </div>
       <div class="note" id="fftCfgSaveMsg"></div>
-      <div class="note" id="fftSchedSummary" style="margin-top:6px">Khung giờ dùng chung từ mục Cài đặt Đèn (Chế độ đêm tự chạy Đồng hồ đỏ/cam).</div>
+      <div class="note" id="fftSchedSummary" style="margin-top:6px">Khung giờ dùng chung từ mục Cài đặt Đèn (Ban đêm giữ nguyên Theme hiện tại và chỉ giảm sáng).</div>
     </div>
 
     <div class="card">
@@ -390,8 +406,8 @@ const ACTIONS = [
   [15,'15. FFT Giảm tốc'],[16,'16. FFT Chủ đề <'],[17,'17. FFT Chủ đề >'],[18,'18. Chủ đề 0: F1'],
   [19,'19. Chủ đề 1: Lửa'],[20,'20. Chủ đề 2: Mưa'],[21,'21. Chủ đề 3: Sóng'],[22,'22. Chủ đề 4: Nyan'],
   [23,'23. Chủ đề 5: Bánh kem'],[24,'24. Bật Quạt ON'],[25,'25. FFT Ngủ/Max'],[26,'26. Bật/Tắt Tự động Đèn'],
-  [27,'27. Màn hình < Trái'],[28,'28. Màn hình Phải >'],[29,'29. Chủ đề 6: Giờ + Thời tiết'],[30,'30. Chủ đề 7: Sao băng'],
-  [31,'31. Bảng Trạng thái'],[32,'32. Chủ đề 8: Phòng ngủ']
+  [27,'27. Màn hình < Trái'],[28,'28. Màn hình Phải >'],[29,'29. Chủ đề 6: Sao băng'],[30,'30. Chủ đề 7: Phòng ngủ'],
+  [31,'31. Bảng Trạng thái']
 ];
 let cachedRows = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0;
 let homeLoc = { lat: '10.7492', lon: '106.6425', name: 'P. Bình Tiên, Q.6' };
@@ -479,7 +495,7 @@ function applyStatus(d){
   $('fftBadge').style.color = d.fftOnline ? 'var(--ok)' : 'var(--warn)';
   const fftModeTxt = d.fftMode==2 ? (d.fftOn?'TỰ ĐỘNG SYNC':'TỰ ĐỘNG (TẮT)') : (d.fftMode==1 ? (d.fftAutoMode!==false?'THỦ CÔNG (TẠM)':'THỦ CÔNG') : 'TẮT');
   $('fftMode').textContent = fftModeTxt;
-  const tNm = ['0: F1','1: Lửa','2: Mưa','3: Sóng','4: Nyan','5: Bánh kem','6: Giờ+TT','7: Sao băng','8: Phòng ngủ'];
+  const tNm = ['0: F1','1: Lửa','2: Mưa','3: Sóng','4: Nyan','5: Bánh kem','6: Sao băng','7: Phòng ngủ'];
   $('fftTheme').textContent = tNm[d.fftTheme] || `Chủ đề ${d.fftTheme}`;
   if($('roomBadge')){
     const rm = d.room || {};
@@ -492,6 +508,8 @@ function applyStatus(d){
     $('roomCo2').textContent = co2 > 0 ? (co2 + ' ppm') : '--';
     $('roomCo2').style.color = co2 >= 1200 ? 'var(--bad)' : (co2 >= 800 ? 'var(--warn)' : (co2 > 0 ? 'var(--ok)' : ''));
     $('roomSens').textContent = `SHT:${rm.shtOk?'OK':'--'} SCD:${rm.scdOk?'OK':'--'} RTC:${rm.rtcValid?'OK':(rm.rtcOk?'0':'--')} PAJ:${rm.pajOk?'OK':'--'}`;
+    if($('fanAutoLbl')) $('fanAutoLbl').textContent = d.fanAutoReason || '--';
+    if($('fanCliBadge')) $('fanCliBadge').textContent = d.fanAutoReason || '--';
   }
   const rbBanner = $('rainAlertBanner');
   if(rbBanner){
@@ -541,13 +559,18 @@ function applyStatus(d){
     $('cLcdBrAct').value = d.settings.lcdBrAct ?? 220;
     $('cLcdBrDim').value = d.settings.lcdBrDim ?? 15;
     $('cLcdDimSec').value = d.settings.lcdDimSec ?? 25;
-    if($('cFftDayBr')){
-      const fd = d.settings.fftDayBr ?? 150, fe = d.settings.fftEveBr ?? 255, fn = d.settings.fftNightBr ?? 160;
-      $('cFftDayBr').value = fd; $('cFftEveBr').value = fe; $('cFftNightBr').value = fn;
-      $('cFftDayPct').textContent = fd==0?'Tắt':Math.round(fd*100/255)+'%';
+    if($('cFftEveBr')){
+      const fe = d.settings.fftEveBr ?? 255, fn = d.settings.fftNightBr ?? 160;
+      $('cFftEveBr').value = fe; $('cFftNightBr').value = fn;
       $('cFftEvePct').textContent = fe==0?'Tắt':Math.round(fe*100/255)+'%';
       $('cFftNightPct').textContent = fn==0?'Tắt':Math.round(fn*100/255)+'%';
-      $('fftSchedSummary').textContent = `Khung giờ: Ngày ${fmtHM(d.settings.wakHour,d.settings.wakMin??0)}→${fmtHM(d.settings.eveHour,d.settings.eveMin??0)} | Tối ${fmtHM(d.settings.eveHour,d.settings.eveMin??0)}→${fmtHM(d.settings.nigHour,d.settings.nigMin??0)} | Đêm ${fmtHM(d.settings.nigHour,d.settings.nigMin??0)}→${fmtHM(d.settings.curHour,d.settings.curMin??0)} | Ngủ sâu ${fmtHM(d.settings.curHour,d.settings.curMin??0)}→${fmtHM(d.settings.wakHour,d.settings.wakMin??0)}`;
+      $('fftSchedSummary').textContent = `Khung giờ: Ngày FULL 100% (${fmtHM(d.settings.wakHour,d.settings.wakMin??0)}→${fmtHM(d.settings.eveHour,d.settings.eveMin??0)}) | Tối ${fmtHM(d.settings.eveHour,d.settings.eveMin??0)}→${fmtHM(d.settings.nigHour,d.settings.nigMin??0)} | Đêm giữ Theme & giảm sáng (${fmtHM(d.settings.nigHour,d.settings.nigMin??0)}→${fmtHM(d.settings.curHour,d.settings.curMin??0)})`;
+    }
+    if($('cFanCliEn')){
+      $('cFanCliEn').checked = d.settings.fanCliEn !== false;
+      $('cFanSlpEn').checked = !!d.settings.fanSlpEn;
+      $('cFanTempOn').value = Number(d.settings.fanTempOn ?? 28.5).toFixed(1);
+      $('cFanCo2On').value = Number(d.settings.fanCo2On ?? 1000);
     }
     if($('latIn')) $('latIn').value = d.lat;
     if($('lonIn')) $('lonIn').value = d.lon;
@@ -892,11 +915,23 @@ async function saveSettings(reset){
 }
 async function saveFftSettings(reset){
   const body = reset ? {reset:2} : {
-    fftDayBr:$('cFftDayBr').value, fftEveBr:$('cFftEveBr').value, fftNightBr:$('cFftNightBr').value
+    fftEveBr:$('cFftEveBr').value, fftNightBr:$('cFftNightBr').value
   };
   const r = await postForm('/api/settings', body);
   cfgInit = false;
   $('fftCfgSaveMsg').textContent = r.ok ? 'Đã lưu cài đặt FFT vào Flash NVS!' : 'Lỗi lưu cài đặt FFT!';
+}
+async function saveClimateSettings(reset){
+  const tOn = parseFloat($('cFanTempOn').value) || 28.5;
+  const body = reset ? {reset:3} : {
+    fanCliEn: $('cFanCliEn').checked ? 1 : 0,
+    fanSlpEn: $('cFanSlpEn').checked ? 1 : 0,
+    fanTempOnX10: Math.round(tOn * 10),
+    fanCo2On: parseInt($('cFanCo2On').value, 10) || 1000
+  };
+  const r = await postForm('/api/settings', body);
+  cfgInit = false;
+  $('fanCliSaveMsg').textContent = r.ok ? 'Đã lưu cài đặt Auto Quạt vào Flash NVS!' : 'Lỗi lưu cài đặt Auto Quạt!';
 }
 async function saveSlots(){
   const body = {s0:$('slot0').value,s1:$('slot1').value,s2:$('slot2').value,s3:$('slot3').value,s4:$('slot4').value};
@@ -1146,6 +1181,8 @@ inline String buildStatusJson() {
   doc["fftBr"] = fftManualBrightness;
   doc["fftSpd"] = fftSpeedPercent;
   doc["fftTrack"] = lastFftTelemetry.infoLine1;
+  doc["fanAutoReason"] = fanAutoReason;
+  doc["fanCliDriven"] = fanClimateDriven;
 
   bool roomValid = fftEnvOnline && lastFftEnvMs > 0 &&
                    (int32_t)(millis() - lastFftEnvMs) < (int32_t)ESPNOW_ENV_TIMEOUT_MS &&
@@ -1169,7 +1206,7 @@ inline String buildStatusJson() {
   st["maxDist"] = settings.radarMaxDistCm;
   st["offDelay"] = settings.radarOffDelaySec;
   st["nightBr"] = settings.nightModeBr;
-  st["fftDayBr"] = settings.fftDayBr;
+  st["fftDayBr"] = 255;
   st["fftEveBr"] = settings.fftEveBr;
   st["fftNightBr"] = settings.fftNightBr;
   st["eveHour"] = settings.eveningHour;
@@ -1183,6 +1220,10 @@ inline String buildStatusJson() {
   st["lcdBrAct"] = settings.lcdBrightActive;
   st["lcdBrDim"] = settings.lcdBrightDimmed;
   st["lcdDimSec"] = settings.lcdDimTimeoutSec;
+  st["fanCliEn"] = settings.fanClimateAuto;
+  st["fanTempOn"] = settings.fanTempOnX10 / 10.0f;
+  st["fanCo2On"] = settings.fanCo2OnPpm;
+  st["fanSlpEn"] = settings.fanAllowDeepSleep;
 
   JsonArray sl = doc["slots"].to<JsonArray>();
   for (int i = 0; i < 5; i++) sl.add(dashboardSlots[i]);
@@ -1233,13 +1274,15 @@ inline String buildHealthJson() {
   f["activeTheme"] = lastFftHealth.activeTheme;
   f["hwBrightness"] = lastFftHealth.hwBrightness;
   f["pajOk"] = (lastFftHealth.pajOk != 0);
-  f["shtOk"] = (bool)(lastFftEnv.sensorFlags & ENV_FLAG_SHT45_OK);
-  f["scdOk"] = (bool)(lastFftEnv.sensorFlags & ENV_FLAG_SCD40_OK);
-  f["rtcOk"] = (bool)(lastFftEnv.sensorFlags & ENV_FLAG_DS3231_OK);
-  f["rtcValid"] = (bool)(lastFftEnv.sensorFlags & ENV_FLAG_RTC_VALID);
-  f["roomTemp"] = (lastFftEnv.roomTempX10 != -32768) ? (lastFftEnv.roomTempX10 / 10.0f) : 0.0f;
-  f["roomHum"] = (lastFftEnv.roomHumX10 != 0xFFFF) ? (lastFftEnv.roomHumX10 / 10.0f) : 0.0f;
-  f["co2Ppm"] = lastFftEnv.co2Ppm;
+  bool envOn = fftEnvOnline && lastFftEnvMs > 0 &&
+               (int32_t)(nowMs - lastFftEnvMs) < (int32_t)ESPNOW_ENV_TIMEOUT_MS;
+  f["shtOk"] = envOn && (bool)(lastFftEnv.sensorFlags & ENV_FLAG_SHT45_OK);
+  f["scdOk"] = envOn && (bool)(lastFftEnv.sensorFlags & ENV_FLAG_SCD40_OK);
+  f["rtcOk"] = envOn && (bool)(lastFftEnv.sensorFlags & ENV_FLAG_DS3231_OK);
+  f["rtcValid"] = envOn && (bool)(lastFftEnv.sensorFlags & ENV_FLAG_RTC_VALID);
+  f["roomTemp"] = (envOn && lastFftEnv.roomTempX10 != -32768) ? (lastFftEnv.roomTempX10 / 10.0f) : 0.0f;
+  f["roomHum"] = (envOn && lastFftEnv.roomHumX10 != 0xFFFF) ? (lastFftEnv.roomHumX10 / 10.0f) : 0.0f;
+  f["co2Ppm"] = envOn ? lastFftEnv.co2Ppm : 0;
 
   JsonArray evArr = doc["events"].to<JsonArray>();
   auto fillEvents = [&]() {
@@ -1493,12 +1536,13 @@ inline void handleWebSettings() {
   if (webServer.hasArg("reset")) {
     String rst = webServer.arg("reset");
     if (rst == "fft" || rst == "2") resetFftSettingsToDefault();
+    else if (rst == "auto" || rst == "3") resetClimateSettingsToDefault();
     else resetSettingsToDefault();
   } else {
     if (webServer.hasArg("maxDist"))  settings.radarMaxDistCm = (uint16_t)constrain(webServer.arg("maxDist").toInt(), 0, 1000);
     if (webServer.hasArg("offDelay")) settings.radarOffDelaySec = (uint16_t)constrain(webServer.arg("offDelay").toInt(), 0, 3600);
     if (webServer.hasArg("nightBr"))  settings.nightModeBr = (uint8_t)constrain(webServer.arg("nightBr").toInt(), 0, 255);
-    if (webServer.hasArg("fftDayBr")) settings.fftDayBr = (uint8_t)constrain(webServer.arg("fftDayBr").toInt(), 0, 255);
+    settings.fftDayBr = 255;
     if (webServer.hasArg("fftEveBr")) settings.fftEveBr = (uint8_t)constrain(webServer.arg("fftEveBr").toInt(), 0, 255);
     if (webServer.hasArg("fftNightBr")) settings.fftNightBr = (uint8_t)constrain(webServer.arg("fftNightBr").toInt(), 0, 255);
     if (webServer.hasArg("eveHour"))  settings.eveningHour = (uint8_t)constrain(webServer.arg("eveHour").toInt(), 0, 23);
@@ -1512,6 +1556,32 @@ inline void handleWebSettings() {
     if (webServer.hasArg("lcdBrAct"))  settings.lcdBrightActive = (uint8_t)constrain(webServer.arg("lcdBrAct").toInt(), 0, 255);
     if (webServer.hasArg("lcdBrDim"))  settings.lcdBrightDimmed = (uint8_t)constrain(webServer.arg("lcdBrDim").toInt(), 0, 255);
     if (webServer.hasArg("lcdDimSec")) settings.lcdDimTimeoutSec = (uint16_t)constrain(webServer.arg("lcdDimSec").toInt(), 0, 3600);
+    if (webServer.hasArg("fanCliEn")) {
+      String s = webServer.arg("fanCliEn");
+      s.toLowerCase();
+      settings.fanClimateAuto = (s == "1" || s == "true" || s == "on");
+      lastClimateFanChangeMs = 0;
+    }
+    if (webServer.hasArg("fanTempOnX10")) {
+      settings.fanTempOnX10 = (uint16_t)constrain((int)webServer.arg("fanTempOnX10").toInt(), 200, 380);
+      lastClimateFanChangeMs = 0;
+    } else if (webServer.hasArg("fanTempOn")) {
+      float fv = webServer.arg("fanTempOn").toFloat();
+      if (fv > 0.0f) {
+        settings.fanTempOnX10 = (uint16_t)constrain((int)roundf(fv * 10.0f), 200, 380);
+        lastClimateFanChangeMs = 0;
+      }
+    }
+    if (webServer.hasArg("fanCo2On")) {
+      settings.fanCo2OnPpm = (uint16_t)constrain((int)webServer.arg("fanCo2On").toInt(), 600, 2500);
+      lastClimateFanChangeMs = 0;
+    }
+    if (webServer.hasArg("fanSlpEn")) {
+      String s = webServer.arg("fanSlpEn");
+      s.toLowerCase();
+      settings.fanAllowDeepSleep = (s == "1" || s == "true" || s == "on");
+      lastClimateFanChangeMs = 0;
+    }
   }
   saveSettingsToNVS();
   sendFftConfigSyncPacket(true);
@@ -1529,7 +1599,8 @@ inline void handleWebSlots() {
   for (int i = 0; i < 5; i++) {
     if (webServer.hasArg(keys[i])) {
       int v = webServer.arg(keys[i]).toInt();
-      if (v >= 1 && v <= ACT_ID_FFT_THEME_8) dashboardSlots[i] = (uint8_t)v;
+      if (v == 32) v = ACT_ID_FFT_THEME_7;
+      if (v >= 1 && v <= ACT_ID_TOGGLE_HEALTH) dashboardSlots[i] = (uint8_t)v;
     }
   }
   saveButtonSlotsToNVS();
@@ -2096,6 +2167,7 @@ inline void broadcastWebStatus() {
   static int lastIrIdx = -99;
   static uint32_t lastIrCode = 0;
   static uint16_t lastEnvSeq = 0;
+  static char lastFanReason[36] = "";
 
   if (targetBrightness != lastBr || (int)fanState != lastFan || (int)autoModeEnabled != lastAuto ||
       (int)fftAutoEnabled != lastFftAuto ||
@@ -2103,7 +2175,8 @@ inline void broadcastWebStatus() {
       radarCountdownSec != lastCd || currentTab != lastTab || (int)fftManualBrightness != lastFftBr ||
       (int)fftSpeedPercent != lastFftSpd || (int)lastFftTelemetry.activeTheme != lastFftThm ||
       (int)lastFftTelemetry.powerMode != lastFftPwr || (int)lastFftTelemetry.isMatrixOn != lastFftOn ||
-      webIrLearnIndex != lastIrIdx || lastIrAnyCode != lastIrCode || lastFftEnv.seq != lastEnvSeq) {
+      webIrLearnIndex != lastIrIdx || lastIrAnyCode != lastIrCode || lastFftEnv.seq != lastEnvSeq ||
+      strncmp(lastFanReason, fanAutoReason, sizeof(lastFanReason)) != 0) {
     lastBr = targetBrightness;
     lastFan = (int)fanState;
     lastAuto = (int)autoModeEnabled;
@@ -2119,6 +2192,7 @@ inline void broadcastWebStatus() {
     lastIrIdx = webIrLearnIndex;
     lastIrCode = lastIrAnyCode;
     lastEnvSeq = lastFftEnv.seq;
+    strlcpy(lastFanReason, fanAutoReason, sizeof(lastFanReason));
     webStatusDirty = true;
   }
 
