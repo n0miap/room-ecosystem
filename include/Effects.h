@@ -417,36 +417,7 @@ inline void renderBirthdayCakeEffect() {
   showMatrixSafe();
 }
 
-// --- CHẾ ĐỘ ĐÊM TỐI GIẢN: ĐỒNG HỒ ĐỎ/CAM ẤM (BLUE = 0) ---
-inline void renderNightClockEffect() {
-  matrix.fillScreen(0);
-  struct tm timeinfo;
-  if (getFastLocalTime(&timeinfo)) {
-    char hhStr[4], mmStr[4];
-    snprintf(hhStr, sizeof(hhStr), "%02d", timeinfo.tm_hour);
-    snprintf(mmStr, sizeof(mmStr), "%02d", timeinfo.tm_min);
-
-    uint16_t amberCol = matrix.Color(255, 55, 0); // Đỏ cam ấm, không ánh sáng xanh
-    matrix.setTextSize(1);
-    matrix.setTextColor(amberCol);
-    matrix.setCursor(3, 4);
-    matrix.print(hhStr);
-    matrix.setCursor(18, 4);
-    matrix.print(mmStr);
-
-    // Dấu hai chấm ở giữa nhấp nháy dịu mỗi giây
-    bool colonBright = ((millis() / 1000) % 2 == 0);
-    uint16_t colonCol = colonBright ? matrix.Color(255, 65, 0) : matrix.Color(80, 12, 0);
-    matrix.drawPixel(15, 6, colonCol);
-    matrix.drawPixel(15, 10, colonCol);
-  } else {
-    matrix.drawPixel(15, 7, matrix.Color(120, 20, 0));
-    matrix.drawPixel(16, 7, matrix.Color(120, 20, 0));
-  }
-  showMatrixSafe();
-}
-
-// --- MINI FONT 3x5 CHO THEME 6 ---
+// --- MINI FONT 3x5 CHO THEME PHÒNG NGỦ ---
 inline void drawMini3x5Char(int x, int y, char c, uint16_t col) {
   uint8_t rows[5] = {0, 0, 0, 0, 0}; // 3 bit thấp mỗi hàng
   if (c == 'o') {
@@ -535,87 +506,7 @@ inline void drawMini3x5Text(int x, int y, const char* s, uint16_t col) {
   }
 }
 
-// --- THEME 6: ĐỒNG HỒ + NHIỆT ĐỘ / MƯA (XOAY VÒNG Ở NHÀ & VỊ TRÍ ƯA THÍCH) ---
-inline void renderClockWeatherMinimalEffect() {
-  matrix.fillScreen(0);
-  struct tm ti;
-  bool hasTime = getFastLocalTime(&ti);
-
-  char hhStr[4] = "--", mmStr[4] = "--";
-  if (hasTime) {
-    snprintf(hhStr, sizeof(hhStr), "%02d", ti.tm_hour);
-    snprintf(mmStr, sizeof(mmStr), "%02d", ti.tm_min);
-  }
-
-  uint16_t clockCol = matrix.Color(200, 242, 255);
-  matrix.setTextSize(1);
-  matrix.setTextColor(clockCol);
-  matrix.setCursor(3, 1);
-  matrix.print(hhStr);
-  matrix.setCursor(17, 1);
-  matrix.print(mmStr);
-
-  bool colonOn = ((millis() / 800) % 2 == 0);
-  uint16_t colonCol = colonOn ? matrix.Color(0, 220, 255) : matrix.Color(0, 65, 95);
-  matrix.drawPixel(15, 3, colonCol);
-  matrix.drawPixel(15, 5, colonCol);
-
-  char tag[18] = "NHA";
-  int dispTemp = currentTemp;
-  int dispRain = rainChance;
-  bool showTagPhase = false;
-  int slotIdx = 0;
-  int totalSlots = 1;
-  unsigned long elapsedMs = 0;
-  getActiveFftWeatherDisplay(tag, sizeof(tag), &dispTemp, &dispRain, &showTagPhase, &slotIdx, &totalSlots, &elapsedMs);
-
-  if (showTagPhase && elapsedMs < 2200UL) {
-    bool isHome = (strcmp(tag, "NHA") == 0);
-    uint16_t tagCol = isHome ? matrix.Color(0, 230, 255) : matrix.Color(70, 255, 175);
-    int tw = mini3x5TextWidth(tag);
-    if (tw <= 32) {
-      drawMini3x5Text((32 - tw) / 2, 9, tag, tagCol);
-    } else {
-      int startX = 2;
-      int endX = 30 - tw;
-      int drawX = startX;
-      if (elapsedMs > 300UL) {
-        if (elapsedMs >= 1900UL) drawX = endX;
-        else {
-          float p = (float)(elapsedMs - 300UL) / 1600.0f;
-          drawX = startX + (int)roundf(p * (float)(endX - startX));
-        }
-      }
-      drawMini3x5Text(drawX, 9, tag, tagCol);
-    }
-  } else {
-    char tempStr[12];
-    snprintf(tempStr, sizeof(tempStr), "%doC", dispTemp);
-    drawMini3x5Text(1, 9, tempStr, matrix.Color(255, 195, 45));
-
-    char rainStr[12];
-    snprintf(rainStr, sizeof(rainStr), "%d%%", constrain(dispRain, 0, 100));
-    int rw = mini3x5TextWidth(rainStr);
-    bool heavyRain = (dispRain >= 70);
-    uint16_t rainCol = heavyRain
-      ? (((millis() / 600) % 2 == 0) ? matrix.Color(60, 200, 255) : matrix.Color(20, 100, 200))
-      : matrix.Color(55, 175, 255);
-    drawMini3x5Text(max(16, 32 - rw), 9, rainStr, rainCol);
-  }
-
-  if (hasTime) {
-    int secPx = (ti.tm_sec * 32) / 59;
-    if (secPx > 0) matrix.drawFastHLine(0, 15, min(32, secPx), matrix.Color(0, 75, 95));
-  }
-  if (totalSlots > 1) {
-    int dotX = (slotIdx * 30) / max(1, totalSlots - 1);
-    matrix.drawPixel(constrain(dotX, 0, 30), 15, matrix.Color(70, 255, 175));
-    matrix.drawPixel(constrain(dotX + 1, 1, 31), 15, matrix.Color(70, 255, 175));
-  }
-  showMatrixSafe();
-}
-
-// --- THEME 7: SAO BĂNG / TUYẾT RƠI DỊU MẮT ---
+// --- THEME 6: SAO BĂNG / TUYẾT RƠI DỊU MẮT ---
 struct SnowFlake {
   float x;
   float y;
@@ -728,7 +619,7 @@ inline void renderMeteorSnowEffect() {
   showMatrixSafe();
 }
 
-// --- THEME 8: TRẠM PHÒNG NGỦ (GIỜ + NHIỆT/ẨM SHT45 + CO2 SCD40) ---
+// --- THEME 7: TRẠM PHÒNG NGỦ (GIỜ + NHIỆT/ẨM SHT45 + CO2 SCD40) ---
 inline void renderBedroomEnvEffect() {
   matrix.fillScreen(0);
   struct tm ti;
@@ -811,10 +702,6 @@ inline void renderBedroomEnvEffect() {
 }
 
 inline void renderStandbyThemeManager() {
-  if (isNightClockModeActive()) {
-    renderNightClockEffect();
-    return;
-  }
   switch (standbyTheme) {
     case 0: renderStandbyDashboard(); break; 
     case 1: renderFireEffect(); break;       
@@ -822,9 +709,8 @@ inline void renderStandbyThemeManager() {
     case 3: renderOceanWavesEffect(); break;   
     case 4: renderNyanCatEffect(); break;
     case 5: renderBirthdayCakeEffect(); break;
-    case 6: renderClockWeatherMinimalEffect(); break;
-    case 7: renderMeteorSnowEffect(); break;
-    case 8: renderBedroomEnvEffect(); break;
+    case 6: renderMeteorSnowEffect(); break;
+    case 7: renderBedroomEnvEffect(); break;
   }
 }
 

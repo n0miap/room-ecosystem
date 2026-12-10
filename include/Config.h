@@ -142,13 +142,13 @@ inline volatile uint8_t bedlightCurfewMin = 0;
 inline volatile uint8_t bedlightWakeMin = 0;
 inline volatile uint8_t bedlightEveningHour = 17;
 inline volatile uint8_t bedlightEveningMin = 0;
-inline volatile uint8_t bedlightFftDayBr = 150;
+inline volatile uint8_t bedlightFftDayBr = 255;
 inline volatile uint8_t bedlightFftEveBr = 255;
 inline volatile uint8_t bedlightFftNightBr = 160;
 
 // --- BIẾN TRẠNG THÁI DÙNG CHUNG ---
 inline volatile bool isScreenOffByGesture = false; 
-inline volatile int standbyTheme = 0; // 0: F1, 1: Fire, 2: Rain, 3: Ocean Waves, 4: Nyan Cat, 5: Cake, 6: Clock+Weather, 7: Meteor/Snow, 8: Bedroom Env
+inline volatile int standbyTheme = 0; // 0: F1, 1: Fire, 2: Rain, 3: Ocean Waves, 4: Nyan Cat, 5: Cake, 6: Meteor/Snow, 7: Bedroom Env
 inline volatile bool isPajOK = false;
 
 // Dữ liệu cụm cảm biến môi trường & RTC I2C (SHT45 + SCD40 + DS3231)
@@ -474,9 +474,9 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
         targetBr255 = bedlightAutoBrightness255;
       }
     } else {
-      // Fallback khi Bedlight chưa bật hoặc mất kết nối
+      // Fallback khi Bedlight chưa bật hoặc mất kết nối (Ban ngày luôn FULL 255 từ giờ thức dậy)
       if (!hasTime) {
-        targetBr255 = (bedlightFftDayBr > 0) ? bedlightFftDayBr : 150;
+        targetBr255 = 255;
       } else if (isCurfew) {
         targetBr255 = 0;
       } else if (isNight) {
@@ -484,7 +484,7 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
       } else if (isEvening) {
         targetBr255 = bedlightFftEveBr;
       } else {
-        targetBr255 = bedlightFftDayBr;
+        targetBr255 = 255;
       }
     }
   }
@@ -573,24 +573,6 @@ inline void showMatrixSafe() {
     fftEstCurrentMa = (uint16_t)min((uint32_t)65535UL, estMa);
   }
   matrix.show();
-}
-
-// Kiểm tra xem bảng LED có đang ở chế độ Đồng hồ đêm tối giản hay không
-inline bool isNightClockModeActive() {
-  if (currentPowerMode != PWR_AUTO_SYNC) return false;
-  if (lastBedlightPacketMs > 0 && (millis() - lastBedlightPacketMs < 10000)) {
-    return (bedlightAutoTargetOn == 2);
-  }
-  struct tm timeinfo;
-  if (getFastLocalTime(&timeinfo)) {
-    int m = timeinfo.tm_hour * 60 + timeinfo.tm_min;
-    int nigM = (int)bedlightNightHour * 60 + (int)bedlightNightMin;
-    int curM = (int)bedlightCurfewHour * 60 + (int)bedlightCurfewMin;
-    int wakM = (int)bedlightWakeHour * 60 + (int)bedlightWakeMin;
-    if (isFftMinuteInRange(m, curM, wakM)) return false;
-    return isFftMinuteInRange(m, nigM, curM);
-  }
-  return false;
 }
 
 // --- LƯU / ĐỌC CẤU HÌNH FFT TRONG FLASH NVS (DEBOUNCED) ---

@@ -19,7 +19,7 @@
 #define ESPNOW_ENV_TIMEOUT_MS     15000UL
 #define ESPNOW_FALLBACK_FAIL_TH   4
 
-#define FFT_THEME_COUNT           9
+#define FFT_THEME_COUNT           8
 
 #define ENV_FLAG_SHT45_OK         (1 << 0)
 #define ENV_FLAG_SCD40_OK         (1 << 1)
@@ -115,7 +115,7 @@ struct EspNowHealthPacket {
   uint8_t  reserved;
 };
 
-// 5. Gói Cảm biến Phòng & RTC từ ESP32-S3 FFT -> Bedlight (16 bytes)
+// 5. Gói Cảm biến Phòng & RTC từ ESP32-S3 FFT -> Bedlight (18 bytes)
 struct EspNowEnvPacket {
   uint32_t magic;               // ESPNOW_ENV_MAGIC (0xE1700001)
   int16_t  roomTempX10;         // SHT45 temp * 10 (hoặc SCD40), -32768 nếu không hợp lệ

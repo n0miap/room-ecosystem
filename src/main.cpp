@@ -124,10 +124,7 @@ void sendTelemetryPacket() {
     }
     snprintf(telem.infoLine2, sizeof(telem.infoLine2), "Visualizer 16-Band Realtime");
   } else {
-    if (isNightClockModeActive()) {
-      snprintf(telem.infoLine1, sizeof(telem.infoLine1), "CHE DO DEM: DONG HO AM");
-      snprintf(telem.infoLine2, sizeof(telem.infoLine2), "Minimal Red/Amber Clock");
-    } else if (standbyTheme == 0) {
+    if (standbyTheme == 0) {
       if (topPage == 0) {
         struct tm timeinfo;
         if (getFastLocalTime(&timeinfo)) {
@@ -161,26 +158,14 @@ void sendTelemetryPacket() {
       snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 5: BANH KEM 19");
       snprintf(telem.infoLine2, sizeof(telem.infoLine2), "19 Candles Birthday Cake");
     } else if (standbyTheme == 6) {
-      snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 6: GIO + THOI TIET");
-      char tagCopy[18] = "NHA";
-      int tCopy = currentTemp;
-      int rCopy = rainChance;
-      if (fftWxMutex && xSemaphoreTake(fftWxMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
-        strlcpy(tagCopy, fftWxActiveTag, sizeof(tagCopy));
-        tCopy = fftWxActiveTemp;
-        rCopy = fftWxActiveRain;
-        xSemaphoreGive(fftWxMutex);
-      }
-      snprintf(telem.infoLine2, sizeof(telem.infoLine2), "%s: %dC | Mua %d%%", tagCopy, tCopy, rCopy);
-    } else if (standbyTheme == 7) {
-      snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 7: SAO BANG");
+      snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 6: SAO BANG");
       snprintf(telem.infoLine2, sizeof(telem.infoLine2), "Meteor & Soft Snowfall");
-    } else if (standbyTheme == 8) {
+    } else if (standbyTheme == 7) {
       int16_t tX10; uint16_t hX10; uint16_t co2;
       portENTER_CRITICAL(&fftEnvMux);
       tX10 = roomTempX10; hX10 = roomHumX10; co2 = roomCo2Ppm;
       portEXIT_CRITICAL(&fftEnvMux);
-      snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 8: PHONG NGU");
+      snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 7: PHONG NGU");
       if (tX10 != -32768) {
         snprintf(telem.infoLine2, sizeof(telem.infoLine2), "%.1fC | %d%% | CO2:%uppm",
                  tX10 / 10.0f, (hX10 != 0xFFFF) ? (int)roundf(hX10 / 10.0f) : 0, (unsigned int)co2);
@@ -267,7 +252,7 @@ void processPendingEspNow() {
     if (cfgLen >= 19) {
       if (cfgCopy.eveningHour <= 23) bedlightEveningHour = cfgCopy.eveningHour;
       if (cfgCopy.eveningMin <= 59) bedlightEveningMin = cfgCopy.eveningMin;
-      bedlightFftDayBr = cfgCopy.fftDayBr;
+      bedlightFftDayBr = 255;
       bedlightFftEveBr = cfgCopy.fftEveBr;
       bedlightFftNightBr = cfgCopy.fftNightBr;
     }
