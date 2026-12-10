@@ -1,7 +1,8 @@
 #include "Config.h"
-#include "DisplayDriver.h"
-#include "Storage.h"
-#include "Device.h"
+#include "DisplayTabs.h"
+#include "SleepLogger.h"
+#include "BackupManager.h"
+#include "RadarControl.h"
 #include "WebDashboard.h"
 #include "FirebaseBridge.h"
 #include <esp_task_wdt.h>

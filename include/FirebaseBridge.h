@@ -2,8 +2,8 @@
 #define FIREBASE_BRIDGE_H
 
 #include "Config.h"
-#include "Device.h"
-#include "Storage.h"
+#include "RadarControl.h"
+#include "BackupManager.h"
 #include "WebDashboard.h"
 
 // =============================================================================
