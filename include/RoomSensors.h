@@ -62,6 +62,28 @@ inline bool probeI2cAddress(uint8_t addr) {
   return (Wire.endTransmission() == 0);
 }
 
+inline void i2cRecoverBus(int sdaPin, int sclPin) {
+  pinMode(sdaPin, INPUT_PULLUP);
+  pinMode(sclPin, INPUT_PULLUP);
+  delayMicroseconds(10);
+  if (digitalRead(sdaPin) == LOW) {
+    for (int i = 0; i < 9; i++) {
+      pinMode(sclPin, OUTPUT);
+      digitalWrite(sclPin, LOW);
+      delayMicroseconds(10);
+      pinMode(sclPin, INPUT_PULLUP);
+      delayMicroseconds(10);
+    }
+    pinMode(sdaPin, OUTPUT);
+    digitalWrite(sdaPin, LOW);
+    delayMicroseconds(10);
+    pinMode(sclPin, INPUT_PULLUP);
+    delayMicroseconds(10);
+    pinMode(sdaPin, INPUT_PULLUP);
+    delayMicroseconds(10);
+  }
+}
+
 inline void scanI2cBusInto(char* outBuf, size_t outSz) {
   if (!outBuf || outSz == 0) return;
   outBuf[0] = '\0';
@@ -112,16 +134,19 @@ inline bool scd40SendCmd(uint16_t cmd) {
 }
 
 inline bool initScd40() {
-  if (!probeI2cAddress(I2C_ADDR_SCD40)) return false;
-  // Dừng đo định kỳ trước nếu đang chạy dở trước đó (không bắt buộc ACK nếu đang idle)
-  scd40SendCmd(0x3F86);
-  vTaskDelay(pdMS_TO_TICKS(500));
+  // Quy trình phục hồi chuẩn Sensirion: wake_up -> stop (550ms) -> reinit (30ms) -> start_periodic
+  scd40SendCmd(0x36F6); // wake_up (bỏ qua NACK nếu đã thức)
+  vTaskDelay(pdMS_TO_TICKS(25));
+  scd40SendCmd(0x3F86); // stop_periodic_measurement
+  vTaskDelay(pdMS_TO_TICKS(550));
+  scd40SendCmd(0x3646); // reinit từ EEPROM
+  vTaskDelay(pdMS_TO_TICKS(30));
   if (!scd40SendCmd(0x21B1)) return false; // Start periodic measurement (5s/mẫu)
-  vTaskDelay(pdMS_TO_TICKS(5));
+  vTaskDelay(pdMS_TO_TICKS(10));
   return true;
 }
 
-inline bool scd40DataReady(bool& outReady) {
+inline bool scd40DataReady(bool& outReady, uint16_t* outRawWord = nullptr) {
   outReady = false;
   if (!scd40SendCmd(0xE4B8)) return false;
   vTaskDelay(pdMS_TO_TICKS(2));
@@ -130,8 +155,40 @@ inline bool scd40DataReady(bool& outReady) {
   for (int i = 0; i < 3; i++) buf[i] = Wire.read();
   if (sensirionCrc8(buf, 2) != buf[2]) return false;
   uint16_t word = ((uint16_t)buf[0] << 8) | buf[1];
+  if (outRawWord) *outRawWord = word;
   outReady = ((word & 0x07FF) != 0);
   return true;
+}
+
+inline bool scd40SelfTest(uint16_t& outResult, volatile bool* abortFlag = nullptr) {
+  outResult = 0xFFFF;
+  scd40SendCmd(0x36F6);
+  vTaskDelay(pdMS_TO_TICKS(25));
+  scd40SendCmd(0x3F86);
+  vTaskDelay(pdMS_TO_TICKS(550));
+  if (!scd40SendCmd(0x3639)) {
+    scd40SendCmd(0x21B1);
+    return false;
+  }
+  for (int i = 0; i < 51; i++) {
+    if (abortFlag && *abortFlag) {
+      scd40SendCmd(0x21B1);
+      return false;
+    }
+    vTaskDelay(pdMS_TO_TICKS(200));
+  }
+  bool ok = false;
+  if (Wire.requestFrom((uint8_t)I2C_ADDR_SCD40, (uint8_t)3) == 3) {
+    uint8_t buf[3];
+    for (int i = 0; i < 3; i++) buf[i] = Wire.read();
+    if (sensirionCrc8(buf, 2) == buf[2]) {
+      outResult = ((uint16_t)buf[0] << 8) | buf[1];
+      ok = true;
+    }
+  }
+  scd40SendCmd(0x21B1);
+  vTaskDelay(pdMS_TO_TICKS(10));
+  return ok;
 }
 
 inline bool readScd40(uint16_t& outCo2, float& outTempC, float& outHumPct) {

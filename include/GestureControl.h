@@ -13,6 +13,7 @@ inline bool probeAndInitGesture() {
 // Đọc: PAJ7620 (0x73), SHT45 (0x44), SCD40 (0x62), DS3231 (0x68)
 inline void gestureTask(void * pvParameters) {
   (void)pvParameters;
+  i2cRecoverBus(SDA_PIN, SCL_PIN);
   Wire.begin(SDA_PIN, SCL_PIN);
   Wire.setClock(100000);
   Wire.setTimeOut(50);
@@ -99,6 +100,12 @@ inline void gestureTask(void * pvParameters) {
   unsigned long lastShtReprobeMs = millis();
   unsigned long lastScdPollMs = 0;
   unsigned long lastScdReprobeMs = millis();
+  unsigned long scdFirstWaitMs = millis();
+  unsigned long lastScdValidSampleMs = 0;
+  unsigned long lastScdReinitMs = 0;
+  uint16_t scdReadyFalseStreakLocal = 0;
+  uint16_t scdZeroStreakLocal = 0;
+  uint16_t scdLastWordLocal = 0;
   unsigned long lastRtcReadMs = millis();
   unsigned long lastRtcReprobeMs = millis();
   unsigned long lastRtcWriteMs = 0;
@@ -234,12 +241,19 @@ inline void gestureTask(void * pvParameters) {
       float t = 0.0f, h = 0.0f;
       if (readSht45(t, h)) {
         shtErrCount = 0;
+        int16_t nextT = (int16_t)roundf(t * 10.0f);
+        uint16_t nextH = (uint16_t)roundf(h * 10.0f);
+        bool shtChanged = false;
         portENTER_CRITICAL(&fftEnvMux);
-        roomTempX10 = (int16_t)roundf(t * 10.0f);
-        roomHumX10 = (uint16_t)roundf(h * 10.0f);
+        if (roomTempX10 != nextT || roomHumX10 != nextH || !(envSensorFlags & ENV_FLAG_SHT45_OK)) {
+          shtChanged = true;
+        }
+        roomTempX10 = nextT;
+        roomHumX10 = nextH;
         envSensorFlags |= ENV_FLAG_SHT45_OK;
         envTempSource = 1;
         portEXIT_CRITICAL(&fftEnvMux);
+        if (shtChanged) fftEnvImmediate = true;
       } else {
         shtErrCount++;
         if (shtErrCount >= 3) {
@@ -262,7 +276,7 @@ inline void gestureTask(void * pvParameters) {
       }
     }
 
-    // --- C. ĐỌC SCD40 CO2 (KIỂM TRA DATA READY MỖI 1.5 GIÂY) ---
+    // --- C. ĐỌC SCD40 CO2 (KIỂM TRA DATA READY MỖI 1.5 GIÂY + WATCHDOG PHỤC HỒI) ---
     if (pendingScd40Frc) {
       pendingScd40Frc = false;
       int16_t corr = 0;
@@ -272,12 +286,86 @@ inline void gestureTask(void * pvParameters) {
       if (frcOk) {
         scdOk = true;
         scdErrCount = 0;
+        lastScdValidSampleMs = 0;
+        scdFirstWaitMs = millis();
+        lastScdReinitMs = scdFirstWaitMs;
+        scdReadyFalseStreakLocal = 0;
+        scdZeroStreakLocal = 0;
         portENTER_CRITICAL(&fftEnvMux);
         envSensorFlags |= ENV_FLAG_SCD40_OK;
+        envSensorFlags &= ~(ENV_FLAG_SCD40_STALE | ENV_FLAG_SCD40_ZERO);
         portEXIT_CRITICAL(&fftEnvMux);
+        fftEnvImmediate = true;
       }
-      lastScdPollMs = nowMs;
+      lastScdPollMs = millis();
       Serial.printf("🔧 [SCD40] FRC 400ppm %s (corr=%d)\n", frcOk ? "OK" : "FAIL", (int)corr);
+    }
+
+    if (pendingScd40Reinit) {
+      pendingScd40Reinit = false;
+      bool reOk = initScd40();
+      unsigned long curMs = millis();
+      scdOk = reOk;
+      scdErrCount = 0;
+      if (reOk) {
+        lastScdValidSampleMs = 0;
+      } else {
+        lastScdReprobeMs = curMs;
+      }
+      scdFirstWaitMs = curMs;
+      lastScdReinitMs = curMs;
+      scdReadyFalseStreakLocal = 0;
+      scdZeroStreakLocal = 0;
+      portENTER_CRITICAL(&fftEnvMux);
+      scdReinitCount++;
+      if (reOk) envSensorFlags |= ENV_FLAG_SCD40_OK;
+      else envSensorFlags &= ~ENV_FLAG_SCD40_OK;
+      envSensorFlags &= ~(ENV_FLAG_SCD40_STALE | ENV_FLAG_SCD40_ZERO);
+      portEXIT_CRITICAL(&fftEnvMux);
+      fftEnvImmediate = true;
+      lastScdPollMs = curMs;
+      Serial.printf("🔄 [SCD40] Manual Reinit %s\n", reOk ? "OK" : "FAIL");
+    }
+
+    if (pendingScd40SelfTest) {
+      pendingScd40SelfTest = false;
+      uint16_t stCode = 0xFFFF;
+      bool stCommOk = scd40SelfTest(stCode, &isOtaUpdating);
+      bool stPass = stCommOk && (stCode == 0);
+      unsigned long curMs = millis();
+      lastScd40SelfTestCode = stCode;
+      if (isOtaUpdating) {
+        lastScd40SelfTestStatus = 0;
+      } else if (!stCommOk) {
+        lastScd40SelfTestStatus = -1;
+        scdOk = false;
+        lastScdReprobeMs = curMs;
+        portENTER_CRITICAL(&fftEnvMux);
+        envSensorFlags &= ~ENV_FLAG_SCD40_OK;
+        envSensorFlags |= ENV_FLAG_SCD40_ST_FAIL;
+        portEXIT_CRITICAL(&fftEnvMux);
+        fftEnvImmediate = true;
+      } else {
+        lastScd40SelfTestStatus = stPass ? 2 : -1;
+        scdOk = true;
+        scdErrCount = 0;
+        lastScdValidSampleMs = 0;
+        scdFirstWaitMs = curMs;
+        lastScdReinitMs = curMs;
+        scdReadyFalseStreakLocal = 0;
+        scdZeroStreakLocal = 0;
+        portENTER_CRITICAL(&fftEnvMux);
+        envSensorFlags |= ENV_FLAG_SCD40_OK;
+        envSensorFlags &= ~(ENV_FLAG_SCD40_STALE | ENV_FLAG_SCD40_ZERO);
+        if (stPass) envSensorFlags &= ~ENV_FLAG_SCD40_ST_FAIL;
+        else envSensorFlags |= ENV_FLAG_SCD40_ST_FAIL;
+        portEXIT_CRITICAL(&fftEnvMux);
+        fftEnvImmediate = true;
+      }
+      lastScdPollMs = curMs;
+      Serial.printf("🧪 [SCD40] Self-Test %s (comm=%d, code=0x%04X)\n",
+                    isOtaUpdating ? "ABORTED" : (stPass ? "PASS" : "FAIL"),
+                    stCommOk ? 1 : 0, (unsigned int)stCode);
     }
 
     if (!scdOk) {
@@ -286,9 +374,17 @@ inline void gestureTask(void * pvParameters) {
         if (initScd40()) {
           scdOk = true;
           scdErrCount = 0;
+          lastScdValidSampleMs = 0;
+          scdFirstWaitMs = nowMs;
+          lastScdReinitMs = nowMs;
+          scdReadyFalseStreakLocal = 0;
+          scdZeroStreakLocal = 0;
           portENTER_CRITICAL(&fftEnvMux);
+          scdReinitCount++;
           envSensorFlags |= ENV_FLAG_SCD40_OK;
+          envSensorFlags &= ~(ENV_FLAG_SCD40_STALE | ENV_FLAG_SCD40_ZERO);
           portEXIT_CRITICAL(&fftEnvMux);
+          fftEnvImmediate = true;
           Serial.println("✅ [SCD40] Da phuc hoi ket noi I2C!");
         }
       }
@@ -296,25 +392,46 @@ inline void gestureTask(void * pvParameters) {
       lastScdPollMs = nowMs;
       bool ready = false;
       bool scdCommOk = false;
-      if (scd40DataReady(ready)) {
+      uint16_t rawWord = 0;
+      if (scd40DataReady(ready, &rawWord)) {
+        scdLastWordLocal = rawWord;
         if (!ready) {
           scdCommOk = true;
+          if (scdReadyFalseStreakLocal < 65000U) scdReadyFalseStreakLocal++;
         } else {
+          scdReadyFalseStreakLocal = 0;
           uint16_t co2 = 0;
           float t = 0.0f, h = 0.0f;
           if (readScd40(co2, t, h)) {
             scdCommOk = true;
-            portENTER_CRITICAL(&fftEnvMux);
-            if (co2 > 0) roomCo2Ppm = co2;
-            scdTempX10 = (int16_t)roundf(t * 10.0f);
-            scdHumX10 = (uint16_t)roundf(constrain(h, 0.0f, 100.0f) * 10.0f);
-            envSensorFlags |= ENV_FLAG_SCD40_OK;
-            if (!shtOk) {
-              roomTempX10 = scdTempX10;
-              roomHumX10 = scdHumX10;
-              envTempSource = 2;
+            if (co2 > 0) {
+              scdZeroStreakLocal = 0;
+              lastScdValidSampleMs = nowMs;
+              portENTER_CRITICAL(&fftEnvMux);
+              roomCo2Ppm = co2;
+              scdTempX10 = (int16_t)roundf(t * 10.0f);
+              scdHumX10 = (uint16_t)roundf(constrain(h, 0.0f, 100.0f) * 10.0f);
+              envSensorFlags |= ENV_FLAG_SCD40_OK;
+              envSensorFlags &= ~(ENV_FLAG_SCD40_STALE | ENV_FLAG_SCD40_ZERO);
+              scdLastSampleAgeSec = 0;
+              scdReadyFalseStreak = 0;
+              scdZeroStreak = 0;
+              scdLastReadyWord = scdLastWordLocal;
+              if (!shtOk) {
+                roomTempX10 = scdTempX10;
+                roomHumX10 = scdHumX10;
+                envTempSource = 2;
+              }
+              portEXIT_CRITICAL(&fftEnvMux);
+              fftEnvImmediate = true;
+            } else {
+              if (scdZeroStreakLocal < 65000U) scdZeroStreakLocal++;
+              portENTER_CRITICAL(&fftEnvMux);
+              envSensorFlags |= (ENV_FLAG_SCD40_OK | ENV_FLAG_SCD40_ZERO);
+              scdZeroStreak = scdZeroStreakLocal;
+              scdLastReadyWord = scdLastWordLocal;
+              portEXIT_CRITICAL(&fftEnvMux);
             }
-            portEXIT_CRITICAL(&fftEnvMux);
           }
         }
       }
@@ -336,7 +453,52 @@ inline void gestureTask(void * pvParameters) {
             envTempSource = 0;
           }
           portEXIT_CRITICAL(&fftEnvMux);
+          fftEnvImmediate = true;
           Serial.println("⚠️ [SCD40] Loi giao tiep I2C -> cho khoi tao lai.");
+        }
+      }
+
+      if (scdOk) {
+        unsigned long refMs = (lastScdValidSampleMs > 0) ? lastScdValidSampleMs : scdFirstWaitMs;
+        unsigned long ageMs = nowMs - refMs;
+        portENTER_CRITICAL(&fftEnvMux);
+        scdLastSampleAgeSec = (uint32_t)(ageMs / 1000UL);
+        scdReadyFalseStreak = scdReadyFalseStreakLocal;
+        scdZeroStreak = scdZeroStreakLocal;
+        scdLastReadyWord = scdLastWordLocal;
+        portEXIT_CRITICAL(&fftEnvMux);
+
+        if (ageMs >= 25000UL) {
+          bool flagChanged = false;
+          portENTER_CRITICAL(&fftEnvMux);
+          uint8_t prevF = envSensorFlags;
+          envSensorFlags |= ENV_FLAG_SCD40_STALE;
+          if (scdZeroStreakLocal > 0) envSensorFlags |= ENV_FLAG_SCD40_ZERO;
+          if (ageMs >= 60000UL && roomCo2Ppm != 0) {
+            roomCo2Ppm = 0;
+            flagChanged = true;
+          }
+          if (envSensorFlags != prevF) flagChanged = true;
+          portEXIT_CRITICAL(&fftEnvMux);
+          if (flagChanged) fftEnvImmediate = true;
+
+          if (lastScdReinitMs == 0 || (nowMs - lastScdReinitMs >= 25000UL)) {
+            lastScdReinitMs = nowMs;
+            Serial.printf("🔄 [SCD40] Qua han %lus khong co mau moi (readyFalse=%u, zero=%u, word=0x%04X) -> Reinit...\n",
+                          (unsigned long)(ageMs / 1000UL), (unsigned int)scdReadyFalseStreakLocal,
+                          (unsigned int)scdZeroStreakLocal, (unsigned int)scdLastWordLocal);
+            bool reOk = initScd40();
+            portENTER_CRITICAL(&fftEnvMux);
+            scdReinitCount++;
+            if (reOk) envSensorFlags |= ENV_FLAG_SCD40_OK;
+            else envSensorFlags &= ~ENV_FLAG_SCD40_OK;
+            portEXIT_CRITICAL(&fftEnvMux);
+            fftEnvImmediate = true;
+            if (!reOk) {
+              scdOk = false;
+              lastScdReprobeMs = nowMs;
+            }
+          }
         }
       }
     }
@@ -422,6 +584,7 @@ inline void gestureTask(void * pvParameters) {
           Serial.println("🔄 [I2C] Khoi dong lai bus Wire (tat ca thiet bi im lang)...");
           Wire.end();
           vTaskDelay(pdMS_TO_TICKS(15));
+          i2cRecoverBus(SDA_PIN, SCL_PIN);
           Wire.begin(SDA_PIN, SCL_PIN);
           Wire.setClock(100000);
           Wire.setTimeOut(50);
@@ -433,13 +596,6 @@ inline void gestureTask(void * pvParameters) {
       }
     } else {
       allBusFailCount = 0;
-      if (nowMs - lastScanMs >= 30000UL) {
-        lastScanMs = nowMs;
-        scanI2cBusInto(scanBuf, sizeof(scanBuf));
-        portENTER_CRITICAL(&fftEnvMux);
-        strlcpy(fftI2cScanStr, scanBuf, sizeof(fftI2cScanStr));
-        portEXIT_CRITICAL(&fftEnvMux);
-      }
     }
 
     vTaskDelay(pdMS_TO_TICKS(GES_REACTION_TIME));

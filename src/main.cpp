@@ -364,6 +364,19 @@ void processPendingEspNow() {
         shouldReply = false;
         Serial.println("[ESP-NOW] Cmd: SCD40 Forced Recalibration (400 ppm)");
         break;
+
+      case CMD_SCD40_REINIT:
+        pendingScd40Reinit = true;
+        shouldReply = false;
+        Serial.println("[ESP-NOW] Cmd: SCD40 Reinit");
+        break;
+
+      case CMD_SCD40_SELFTEST:
+        lastScd40SelfTestStatus = 1;
+        pendingScd40SelfTest = true;
+        shouldReply = false;
+        Serial.println("[ESP-NOW] Cmd: SCD40 Self-Test");
+        break;
     }
 
     if (shouldReply) fftTelemetryImmediate = true;
@@ -403,10 +416,13 @@ void initFftWebServer() {
     doc["rainProb"] = (int)rainChance;
     {
       int16_t tX10; uint16_t hX10; uint16_t co2; uint32_t rtcEp; uint8_t flags; int8_t src; char scanCopy[64];
+      uint32_t scdAge; uint32_t scdReinits; uint16_t scdRfStreak; uint16_t scdZStreak; uint16_t scdWord;
       portENTER_CRITICAL(&fftEnvMux);
       tX10 = roomTempX10; hX10 = roomHumX10; co2 = roomCo2Ppm; rtcEp = ds3231Epoch;
       flags = envSensorFlags; src = envTempSource;
       strlcpy(scanCopy, fftI2cScanStr, sizeof(scanCopy));
+      scdAge = scdLastSampleAgeSec; scdReinits = scdReinitCount;
+      scdRfStreak = scdReadyFalseStreak; scdZStreak = scdZeroStreak; scdWord = scdLastReadyWord;
       portEXIT_CRITICAL(&fftEnvMux);
       doc["roomValid"] = (tX10 != -32768 || co2 > 0);
       doc["roomTemp"] = (tX10 != -32768) ? (tX10 / 10.0f) : 0.0f;
@@ -414,6 +430,16 @@ void initFftWebServer() {
       doc["co2Ppm"] = co2;
       doc["shtOk"] = (bool)(flags & ENV_FLAG_SHT45_OK);
       doc["scdOk"] = (bool)(flags & ENV_FLAG_SCD40_OK);
+      doc["scdStale"] = (bool)(flags & ENV_FLAG_SCD40_STALE);
+      doc["scdZero"] = (bool)(flags & ENV_FLAG_SCD40_ZERO);
+      doc["scdFail"] = (bool)(flags & ENV_FLAG_SCD40_ST_FAIL);
+      doc["scdAgeSec"] = scdAge;
+      doc["scdReinitCnt"] = scdReinits;
+      doc["scdReadyFalse"] = scdRfStreak;
+      doc["scdZeroCnt"] = scdZStreak;
+      doc["scdReadyWord"] = scdWord;
+      doc["scdSelfTestStatus"] = (int)lastScd40SelfTestStatus;
+      doc["scdSelfTestCode"] = (int)lastScd40SelfTestCode;
       doc["rtcOk"] = (bool)(flags & ENV_FLAG_DS3231_OK);
       doc["rtcValid"] = (bool)(flags & ENV_FLAG_RTC_VALID);
       doc["rtcEpoch"] = rtcEp;
@@ -443,6 +469,17 @@ void initFftWebServer() {
   fftWebServer.on("/api/scd40/calibrate", HTTP_POST, []() {
     lastScd40FrcStatus = 1;
     pendingScd40Frc = true;
+    fftWebServer.send(200, "application/json", "{\"ok\":true}");
+  });
+
+  fftWebServer.on("/api/scd40/reinit", HTTP_POST, []() {
+    pendingScd40Reinit = true;
+    fftWebServer.send(200, "application/json", "{\"ok\":true}");
+  });
+
+  fftWebServer.on("/api/scd40/selftest", HTTP_POST, []() {
+    lastScd40SelfTestStatus = 1;
+    pendingScd40SelfTest = true;
     fftWebServer.send(200, "application/json", "{\"ok\":true}");
   });
 
@@ -791,7 +828,8 @@ void loop() {
     lastHealthSendMs = now;
     sendHealthPacket();
   }
-  if (now - lastEnvSendMs >= 2000) {
+  if ((fftEnvImmediate && (now - lastEnvSendMs >= 300)) || (now - lastEnvSendMs >= 2000)) {
+    fftEnvImmediate = false;
     lastEnvSendMs = now;
     sendEnvPacket();
   }

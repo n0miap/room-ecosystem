@@ -26,6 +26,9 @@
 #define ENV_FLAG_DS3231_OK        (1 << 2)
 #define ENV_FLAG_RTC_VALID        (1 << 3)
 #define ENV_FLAG_PAJ_OK           (1 << 4)
+#define ENV_FLAG_SCD40_STALE      (1 << 5)
+#define ENV_FLAG_SCD40_ZERO       (1 << 6)
+#define ENV_FLAG_SCD40_ST_FAIL    (1 << 7)
 
 // Loại lệnh điều khiển
 enum EspNowCmdType : uint8_t {
@@ -35,7 +38,9 @@ enum EspNowCmdType : uint8_t {
   CMD_SET_SPEED       = 3, // Đặt tốc độ hiệu ứng (10..200%)
   CMD_SET_THEME       = 4, // Chọn trực tiếp Theme (0..7)
   CMD_STEP_THEME      = 5, // Nhảy theme (-1: trước, +1: sau)
-  CMD_SCD40_FRC       = 6  // Hiệu chuẩn cưỡng bức SCD40 ở 400 ppm
+  CMD_SCD40_FRC       = 6, // Hiệu chuẩn cưỡng bức SCD40 ở 400 ppm
+  CMD_SCD40_REINIT    = 7, // Reset/Reinit SCD40 qua I2C
+  CMD_SCD40_SELFTEST  = 8  // Self-Test SCD40 (0x3639)
 };
 
 // Chế độ nguồn

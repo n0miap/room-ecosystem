@@ -167,6 +167,16 @@ inline volatile unsigned long pendingRtcSyncAtMs = 0;
 inline volatile bool pendingScd40Frc = false;
 inline volatile int8_t lastScd40FrcStatus = 0; // 0=idle, 1=running, 2=ok, -1=fail
 inline volatile int16_t lastScd40FrcCorr = 0;
+inline volatile bool pendingScd40Reinit = false;
+inline volatile bool pendingScd40SelfTest = false;
+inline volatile int8_t lastScd40SelfTestStatus = 0; // 0=idle, 1=running, 2=pass, -1=fail
+inline volatile uint16_t lastScd40SelfTestCode = 0;
+inline volatile bool fftEnvImmediate = false;
+inline uint32_t scdLastSampleAgeSec = 0;
+inline uint32_t scdReinitCount = 0;
+inline uint16_t scdReadyFalseStreak = 0;
+inline uint16_t scdZeroStreak = 0;
+inline uint16_t scdLastReadyWord = 0;
 
 inline String currentTrack    = "";
 inline String f1LastWinText   = "LAST: FETCHING...";
