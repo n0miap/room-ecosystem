@@ -799,6 +799,12 @@ inline void processPendingFirebaseCommands() {
     } else if (strcmp(op, "scd40_frc") == 0) {
       sendFftCommand(CMD_SCD40_FRC, 0);
       appendHealthEvent("BED", "INFO", "Gui lenh hieu chuan SCD40 400ppm");
+    } else if (strcmp(op, "scd40_reinit") == 0) {
+      sendFftCommand(CMD_SCD40_REINIT, 0);
+      appendHealthEvent("BED", "INFO", "Gui lenh Reset/Reinit SCD40");
+    } else if (strcmp(op, "scd40_selftest") == 0) {
+      sendFftCommand(CMD_SCD40_SELFTEST, 0);
+      appendHealthEvent("BED", "INFO", "Gui lenh Self-Test SCD40 (~10s)");
     } else if (strcmp(op, "logs_refresh") == 0) {
       firebaseLogsDirtyFlag = true;
     } else if (strcmp(op, "backup_cloud") == 0) {
@@ -852,6 +858,17 @@ inline void syncFirebaseOutgoingSnapshots() {
   static uint32_t lastIrCode = 0;
   static bool lastSd = false, statusInit = false;
   static unsigned long lastHeartPrepMs = 0;
+  static int lastFbTempX10 = -32768, lastFbHumX10 = 0xFFFF, lastFbCo2 = -1;
+  static uint8_t lastFbEnvFlags = 0xFF;
+  static int lastFbDistCm = -999, lastFbSleepSt = -1;
+  static unsigned long lastEnvFbPushMs = 0;
+
+  bool envOrRadarChanged = (abs((int)lastFftEnv.roomTempX10 - lastFbTempX10) >= 1) ||
+                           (abs((int)lastFftEnv.roomHumX10 - lastFbHumX10) >= 5) ||
+                           (abs((int)lastFftEnv.co2Ppm - lastFbCo2) >= 2) ||
+                           (lastFftEnv.sensorFlags != lastFbEnvFlags) ||
+                           (abs((int)radarLiveDistCm - lastFbDistCm) >= 5) ||
+                           ((int)sleepTracker.state != lastFbSleepSt);
 
   bool stChanged = !statusInit ||
     targetBrightness != lastBr || (int)fanState != lastFan ||
@@ -861,11 +878,14 @@ inline void syncFirebaseOutgoingSnapshots() {
     (int)fftSpeedPercent != lastFftSpd || (int)lastFftTelemetry.activeTheme != lastFftThm ||
     (int)lastFftTelemetry.powerMode != lastFftPwr || (int)lastFftTelemetry.isMatrixOn != lastFftOn ||
     webIrLearnIndex != lastIrIdx || lastIrAnyCode != lastIrCode ||
-    sdCardMounted != lastSd || (now - lastHeartPrepMs >= 9000UL);
+    sdCardMounted != lastSd ||
+    (envOrRadarChanged && (now - lastEnvFbPushMs >= 2500UL)) ||
+    (now - lastHeartPrepMs >= 10000UL);
 
   if (stChanged) {
     statusInit = true;
     lastHeartPrepMs = now;
+    lastEnvFbPushMs = now;
     lastBr = targetBrightness;
     lastFan = (int)fanState;
     lastAuto = (int)autoModeEnabled;
@@ -881,6 +901,12 @@ inline void syncFirebaseOutgoingSnapshots() {
     lastIrIdx = webIrLearnIndex;
     lastIrCode = lastIrAnyCode;
     lastSd = sdCardMounted;
+    lastFbTempX10 = (int)lastFftEnv.roomTempX10;
+    lastFbHumX10 = (int)lastFftEnv.roomHumX10;
+    lastFbCo2 = (int)lastFftEnv.co2Ppm;
+    lastFbEnvFlags = lastFftEnv.sensorFlags;
+    lastFbDistCm = (int)radarLiveDistCm;
+    lastFbSleepSt = (int)sleepTracker.state;
 
     String s = buildStatusJson();
     if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {

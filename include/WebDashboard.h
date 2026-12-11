@@ -181,6 +181,9 @@ inline String buildStatusJson() {
   rm["rtcEpoch"] = lastFftEnv.rtcEpoch;
   rm["shtOk"] = (bool)(lastFftEnv.sensorFlags & ENV_FLAG_SHT45_OK);
   rm["scdOk"] = (bool)(lastFftEnv.sensorFlags & ENV_FLAG_SCD40_OK);
+  rm["scdStale"] = (bool)(lastFftEnv.sensorFlags & ENV_FLAG_SCD40_STALE);
+  rm["scdZero"] = (bool)(lastFftEnv.sensorFlags & ENV_FLAG_SCD40_ZERO);
+  rm["scdFail"] = (bool)(lastFftEnv.sensorFlags & ENV_FLAG_SCD40_ST_FAIL);
   rm["rtcOk"] = (bool)(lastFftEnv.sensorFlags & ENV_FLAG_DS3231_OK);
   rm["rtcValid"] = (bool)(lastFftEnv.sensorFlags & ENV_FLAG_RTC_VALID);
   rm["pajOk"] = (bool)(lastFftEnv.sensorFlags & ENV_FLAG_PAJ_OK);
@@ -1265,10 +1268,16 @@ inline void broadcastWebStatus() {
   static uint32_t lastIrCode = 0;
   static uint16_t lastEnvSeq = 0;
   static char lastFanReason[36] = "";
+  static int lastRadarType = -1, lastRadarDist = -999, lastSleepSt = -1;
+  static unsigned long lastRadarDistWsMs = 0;
+
+  unsigned long now = millis();
+  bool radarDistMoved = (abs((int)radarLiveDistCm - lastRadarDist) >= 5) && ((now - lastRadarDistWsMs) >= 1000UL);
 
   if (targetBrightness != lastBr || (int)fanState != lastFan || (int)autoModeEnabled != lastAuto ||
       (int)fftAutoEnabled != lastFftAuto ||
-      (int)radarOccupied != lastOcc ||
+      (int)radarOccupied != lastOcc || (int)radarTargetType != lastRadarType ||
+      (int)sleepTracker.state != lastSleepSt || radarDistMoved ||
       radarCountdownSec != lastCd || currentTab != lastTab || (int)fftManualBrightness != lastFftBr ||
       (int)fftSpeedPercent != lastFftSpd || (int)lastFftTelemetry.activeTheme != lastFftThm ||
       (int)lastFftTelemetry.powerMode != lastFftPwr || (int)lastFftTelemetry.isMatrixOn != lastFftOn ||
@@ -1279,6 +1288,12 @@ inline void broadcastWebStatus() {
     lastAuto = (int)autoModeEnabled;
     lastFftAuto = (int)fftAutoEnabled;
     lastOcc = (int)radarOccupied;
+    lastRadarType = (int)radarTargetType;
+    lastSleepSt = (int)sleepTracker.state;
+    if (radarDistMoved || lastRadarDist < 0) {
+      lastRadarDist = (int)radarLiveDistCm;
+      lastRadarDistWsMs = now;
+    }
     lastCd = radarCountdownSec;
     lastTab = currentTab;
     lastFftBr = fftManualBrightness;
@@ -1293,7 +1308,6 @@ inline void broadcastWebStatus() {
     webStatusDirty = true;
   }
 
-  unsigned long now = millis();
   if ((webStatusDirty && (now - lastWsBroadcastMs >= 50)) || (now - lastWsBroadcastMs >= 1000)) {
     lastWsBroadcastMs = now;
     webStatusDirty = false;
@@ -1558,6 +1572,16 @@ inline void initWebDashboard() {
     sendFftCommand(CMD_SCD40_FRC, 0);
     appendHealthEvent("BED", "INFO", "Gui lenh hieu chuan SCD40 400ppm");
     webServer.send(200, "application/json", "{\"ok\":true,\"message\":\"Da gui lenh hieu chuan SCD40 (400 ppm) sang FFT!\"}");
+  });
+  webServer.on("/api/scd40/reinit", HTTP_POST, []() {
+    sendFftCommand(CMD_SCD40_REINIT, 0);
+    appendHealthEvent("BED", "INFO", "Gui lenh Reset/Reinit SCD40");
+    webServer.send(200, "application/json", "{\"ok\":true,\"message\":\"Da gui lenh Reset SCD40 sang FFT!\"}");
+  });
+  webServer.on("/api/scd40/selftest", HTTP_POST, []() {
+    sendFftCommand(CMD_SCD40_SELFTEST, 0);
+    appendHealthEvent("BED", "INFO", "Gui lenh Self-Test SCD40 (~10s)");
+    webServer.send(200, "application/json", "{\"ok\":true,\"message\":\"Da gui lenh Self-Test SCD40 sang FFT (cho ~11s)!\"}");
   });
   webServer.on("/api/health", HTTP_GET, []() {
     webServer.send(200, "application/json", buildHealthJson());

@@ -204,6 +204,8 @@ canvas{width:100%;background:var(--card2);border:1px solid #1e2738;border-radius
       <button class="b-on" onclick="saveClimateSettings(false)">Lưu Auto Quạt</button>
       <button class="b-warn" onclick="if(confirm('Khôi phục cài đặt Auto Quạt về mặc định?'))saveClimateSettings(true)">Mặc định Auto</button>
       <button class="b-acc" onclick="calibrateScd40()">Hiệu chuẩn SCD40 (400 ppm)</button>
+      <button class="b-warn" onclick="reinitScd40()">Reset SCD40</button>
+      <button onclick="selfTestScd40()">Self-Test SCD40</button>
     </div>
     <div class="note" id="fanCliSaveMsg"></div>
     <div class="note" style="margin-top:4px">Tự tắt khi mát &lt;= (Ngưỡng - 1.0°C) và thoáng &lt;= (Ngưỡng - 150 ppm), giữ tối thiểu 3 phút chống đảo relay.</div>
@@ -529,14 +531,16 @@ function applyStatus(d){
   if($('roomBadge')){
     const rm = d.room || {};
     const ok = !!rm.valid;
-    const co2 = Number(rm.co2 || 0);
-    $('roomBadge').textContent = !ok ? 'CHỜ DỮ LIỆU' : (co2 >= 1200 ? 'CO2 CAO!' : (co2 >= 800 ? 'HƠI BÍ' : 'THOÁNG'));
-    $('roomBadge').style.color = !ok ? 'var(--mut)' : (co2 >= 1200 ? 'var(--bad)' : (co2 >= 800 ? 'var(--warn)' : 'var(--ok)'));
-    $('roomTemp').textContent = rm.hasTemp ? (Number(rm.temp).toFixed(1) + ' °C') : '--';
+    const envOnline = ok || (rm.ageSec !== undefined && Number(rm.ageSec) < 15);
+    const co2 = ok ? Number(rm.co2 || 0) : 0;
+    $('roomBadge').textContent = (envOnline && rm.scdFail) ? 'SCD40 LỖI!' : ((envOnline && rm.scdStale) ? 'PHỤC HỒI CO2' : (!ok ? 'CHỜ DỮ LIỆU' : (co2 >= 1200 ? 'CO2 CAO!' : (co2 >= 800 ? 'HƠI BÍ' : 'THOÁNG'))));
+    $('roomBadge').style.color = (envOnline && rm.scdFail) ? 'var(--bad)' : ((envOnline && rm.scdStale) ? 'var(--warn)' : (!ok ? 'var(--mut)' : (co2 >= 1200 ? 'var(--bad)' : (co2 >= 800 ? 'var(--warn)' : 'var(--ok)'))));
+    $('roomTemp').textContent = (ok && rm.hasTemp) ? (Number(rm.temp).toFixed(1) + ' °C') : '--';
     $('roomHum').textContent = (ok && Number(rm.hum) > 0) ? (Number(rm.hum).toFixed(1) + ' %') : '--';
-    $('roomCo2').textContent = co2 > 0 ? (co2 + ' ppm') : '--';
-    $('roomCo2').style.color = co2 >= 1200 ? 'var(--bad)' : (co2 >= 800 ? 'var(--warn)' : (co2 > 0 ? 'var(--ok)' : ''));
-    $('roomSens').textContent = `SHT:${rm.shtOk?'OK':'--'} SCD:${rm.scdOk?'OK':'--'} RTC:${rm.rtcValid?'OK':(rm.rtcOk?'0':'--')} PAJ:${rm.pajOk?'OK':'--'}`;
+    $('roomCo2').textContent = co2 > 0 ? (co2 + ' ppm') : (envOnline && rm.scdFail ? 'Lỗi ST' : (envOnline && rm.scdStale ? 'Phục hồi...' : (envOnline && rm.scdZero ? '0 ppm' : '--')));
+    $('roomCo2').style.color = co2 >= 1200 ? 'var(--bad)' : (co2 >= 800 ? 'var(--warn)' : (co2 > 0 ? 'var(--ok)' : ((envOnline && (rm.scdFail || rm.scdStale || rm.scdZero)) ? 'var(--warn)' : '')));
+    const scdLbl = rm.scdFail ? 'LỖI' : (rm.scdZero ? '0' : (rm.scdStale ? 'REINIT' : (rm.scdOk ? 'OK' : '--')));
+    $('roomSens').textContent = `SHT:${rm.shtOk?'OK':'--'} SCD:${scdLbl} RTC:${rm.rtcValid?'OK':(rm.rtcOk?'0':'--')} PAJ:${rm.pajOk?'OK':'--'}`;
     if($('fanAutoLbl')) $('fanAutoLbl').textContent = d.fanAutoReason || '--';
     if($('fanCliBadge')) $('fanCliBadge').textContent = d.fanAutoReason || '--';
   }
@@ -644,6 +648,7 @@ function applyStatus(d){
   const irSig = `${d.webIrLearnIdx}|${d.irUnsaved}|${d.lastIrHex}`;
   if(d.lastIrHex) $('irLastBadge').textContent = 'Mã vừa bấm: ' + d.lastIrHex;
   if($('p2').classList.contains('active') && irSig !== lastIrVer){ lastIrVer = irSig; loadIrList(); }
+  if($('p4') && $('p4').classList.contains('active') && typeof refreshLogLiveViews === 'function'){ refreshLogLiveViews(d); }
 }
 
 async function refreshStatus(){
@@ -999,6 +1004,15 @@ async function calibrateScd40(){
   const r = await postForm('/api/scd40/calibrate', {});
   $('fanCliSaveMsg').textContent = r.ok ? 'Đã gửi lệnh hiệu chuẩn SCD40 (400 ppm) sang node FFT!' : 'Lỗi gửi lệnh hiệu chuẩn!';
 }
+async function reinitScd40(){
+  const r = await postForm('/api/scd40/reinit', {});
+  $('fanCliSaveMsg').textContent = r.ok ? 'Đã gửi lệnh Reset/Reinit SCD40 sang node FFT!' : 'Lỗi gửi lệnh Reset SCD40!';
+}
+async function selfTestScd40(){
+  if(!confirm('Chạy Self-Test SCD40 (~10 giây, sẽ tạm dừng đo CO2 trong 10s)?')) return;
+  const r = await postForm('/api/scd40/selftest', {});
+  $('fanCliSaveMsg').textContent = r.ok ? 'Đã gửi lệnh Self-Test SCD40 sang FFT, chờ ~11 giây để xem kết quả!' : 'Lỗi gửi lệnh Self-Test!';
+}
 async function saveSleepSettings(reset){
   const pInt = (v, fb) => { const n = parseInt(v, 10); return Number.isNaN(n) ? fb : n; };
   const body = reset ? {reset:4} : {
@@ -1253,14 +1267,29 @@ function renderChartsOnly(){
     mk.forEach(m=>{ if(m.v===null||m.v===undefined||!isFinite(m.v))return; const y=padT+H-((Math.max(m.mn,Math.min(m.mx,m.v))-m.mn)/Math.max(1e-6,m.mx-m.mn))*H; ctx.fillStyle=m.col; ctx.beginPath(); ctx.arc(x,y,3.6,0,6.29); ctx.fill(); });
     ctx.restore();
   };
+  const liveDot=(ctx,W,H,v,mn,mx,col)=>{
+    if(v===null||v===undefined||!isFinite(v)) return;
+    const x=padL+W, y=padT+H-((Math.max(mn,Math.min(mx,v))-mn)/Math.max(1e-6,mx-mn))*H;
+    ctx.save();
+    ctx.globalAlpha=0.28; ctx.fillStyle=col; ctx.beginPath(); ctx.arc(x,y,7,0,6.29); ctx.fill();
+    ctx.globalAlpha=1; ctx.fillStyle=col; ctx.beginPath(); ctx.arc(x,y,3.6,0,6.29); ctx.fill();
+    ctx.strokeStyle='#ffffff'; ctx.lineWidth=1.2; ctx.stroke();
+    ctx.restore();
+  };
+  const ls=lastStatusObj||null, lrm=(ls&&ls.room)?ls.room:{};
+  const liveT=(lrm.valid&&lrm.hasTemp&&isFinite(Number(lrm.temp)))?Number(lrm.temp):null;
+  const liveH=(lrm.valid&&Number(lrm.hum)>0&&isFinite(Number(lrm.hum)))?Number(lrm.hum):null;
+  const liveC=(lrm.valid&&Number(lrm.co2)>0)?Number(lrm.co2):null;
+  const liveD=(ls&&ls.radar&&Number(ls.dist)>0)?Number(ls.dist):null;
+  const liveL=(ls&&ls.lamp!==undefined)?Math.round(Math.min(255,Math.max(0,Number(ls.lamp)||0))*100/255):null;
   {
     const ctx=c1.getContext('2d'); ctx.clearRect(0,0,c1.width,c1.height);
     const tV=[], hV=[];
-    if(logVis.roomT) rows.forEach(r=>{if(r.roomT!==null)tV.push(r.roomT);});
+    if(logVis.roomT){ rows.forEach(r=>{if(r.roomT!==null)tV.push(r.roomT);}); if(liveT!==null)tV.push(liveT); }
     if(logVis.outT) rows.forEach(r=>{if(r.outT!==null)tV.push(r.outT);});
     if(logVis.thresh && tV.length) tV.push(thr.fanTempOn, thr.fanTempOn-1);
     const [tMn,tMx]=autoRange(tV.length?tV:[22,34],4,0.12,10,46);
-    if(logVis.roomH) rows.forEach(r=>{if(r.roomH!==null)hV.push(r.roomH);});
+    if(logVis.roomH){ rows.forEach(r=>{if(r.roomH!==null)hV.push(r.roomH);}); if(liveH!==null)hV.push(liveH); }
     if(logVis.outH) rows.forEach(r=>{if(r.outH!==null)hV.push(r.outH);});
     const [hMn,hMx]=autoRange(hV.length?hV:[30,95],16,0.1,0,100);
     const W=c1.width-padL-padR, H=c1.height-padT-padB;
@@ -1268,15 +1297,16 @@ function renderChartsOnly(){
     grid(ctx,c1,tMn,tMx,v=>v.toFixed(1)+'°','#facc15',hMn,hMx,v=>Math.round(v)+'%','#38bdf8');
     if(logVis.thresh){ hLine(ctx,W,H,thr.fanTempOn,tMn,tMx,'rgba(244,63,94,0.75)',`Bật Quạt ${thr.fanTempOn.toFixed(1)}°`,0); hLine(ctx,W,H,thr.fanTempOn-1,tMn,tMx,'rgba(56,189,248,0.45)',`Tắt ${(thr.fanTempOn-1).toFixed(1)}°`,1); }
     if(logVis.outH) line(ctx,W,H,rows.map(r=>r.outH),hMn,hMx,'#94a3b8',1);
-    if(logVis.roomH) line(ctx,W,H,rows.map(r=>r.roomH),hMn,hMx,'#38bdf8',0);
+    if(logVis.roomH){ line(ctx,W,H,rows.map(r=>r.roomH),hMn,hMx,'#38bdf8',0); liveDot(ctx,W,H,liveH,hMn,hMx,'#38bdf8'); }
     if(logVis.outT) line(ctx,W,H,rows.map(r=>r.outT),tMn,tMx,'#fb923c',1);
-    if(logVis.roomT) line(ctx,W,H,rows.map(r=>r.roomT),tMn,tMx,'#facc15',0);
+    if(logVis.roomT){ line(ctx,W,H,rows.map(r=>r.roomT),tMn,tMx,'#facc15',0); liveDot(ctx,W,H,liveT,tMn,tMx,'#facc15'); }
     if(logHoverIdx>=0 && logHoverIdx<n){ const hr=rows[logHoverIdx]; xhair(ctx,W,H,[logVis.roomT?{v:hr.roomT,mn:tMn,mx:tMx,col:'#facc15'}:{},logVis.outT?{v:hr.outT,mn:tMn,mx:tMx,col:'#fb923c'}:{},logVis.roomH?{v:hr.roomH,mn:hMn,mx:hMx,col:'#38bdf8'}:{},logVis.outH?{v:hr.outH,mn:hMn,mx:hMx,col:'#94a3b8'}:{}]); }
   }
   {
     const ctx=c2.getContext('2d'); ctx.clearRect(0,0,c2.width,c2.height);
     const W=c2.width-padL-padR, H=c2.height-padT-padB;
     const cV=rows.filter(r=>r.co2>0).map(r=>r.co2);
+    if(liveC!==null) cV.push(liveC);
     const [cMn,cMx]=autoRange(cV.length?[...cV,400,thr.fanCo2On,1200]:[400,1400],400,0.08,350,5000);
     const bnd=(a,b,cl)=>{ const l=Math.max(cMn,a),h=Math.min(cMx,b); if(h<=l)return; const y1=padT+H-((h-cMn)/(cMx-cMn))*H, y2=padT+H-((l-cMn)/(cMx-cMn))*H; ctx.fillStyle=cl; ctx.fillRect(padL,y1,W,Math.max(1,y2-y1)); };
     bnd(350,800,'rgba(16,185,129,0.06)'); bnd(800,1200,'rgba(245,158,11,0.07)'); bnd(1200,5000,'rgba(244,63,94,0.09)');
@@ -1285,7 +1315,7 @@ function renderChartsOnly(){
     ctx.restore();
     grid(ctx,c2,cMn,cMx,v=>String(Math.round(v)),'#c084fc');
     if(logVis.thresh){ hLine(ctx,W,H,thr.fanCo2On,cMn,cMx,'rgba(245,158,11,0.8)',`Bật Quạt ${thr.fanCo2On} ppm`,0); hLine(ctx,W,H,1200,cMn,cMx,'rgba(244,63,94,0.75)','Cảnh báo 1200 ppm',1); }
-    if(cV.length){ const g=ctx.createLinearGradient(0,padT,0,padT+H); g.addColorStop(0,'rgba(192,132,252,0.28)'); g.addColorStop(1,'rgba(192,132,252,0.02)'); line(ctx,W,H,rows.map(r=>r.co2>0?r.co2:null),cMn,cMx,'#c084fc',0,g); }
+    if(cV.length){ const g=ctx.createLinearGradient(0,padT,0,padT+H); g.addColorStop(0,'rgba(192,132,252,0.28)'); g.addColorStop(1,'rgba(192,132,252,0.02)'); line(ctx,W,H,rows.map(r=>r.co2>0?r.co2:null),cMn,cMx,'#c084fc',0,g); liveDot(ctx,W,H,liveC,cMn,cMx,'#c084fc'); }
     if(logHoverIdx>=0 && logHoverIdx<n){ const hr=rows[logHoverIdx]; xhair(ctx,W,H,[{v:hr.co2>0?hr.co2:null,mn:cMn,mx:cMx,col:'#c084fc'}]); }
   }
   {
@@ -1299,7 +1329,7 @@ function renderChartsOnly(){
       else if(rw.occ){ctx.fillStyle='rgba(34,197,94,0.16)';ctx.fillRect(xAt(i,W),padT,bw,H);}
     });
     ctx.restore();
-    const dV=rows.filter(r=>r.occ&&r.rDist>0).map(r=>r.rDist); dV.push(thr.maxDist);
+    const dV=rows.filter(r=>r.occ&&r.rDist>0).map(r=>r.rDist); if(liveD!==null)dV.push(liveD); dV.push(thr.maxDist);
     if(thr.sleepMaxDist>0) dV.push(thr.sleepMaxDist);
     const [dMn,dMx]=autoRange(dV,100,0.1,0,600);
     grid(ctx,c3,dMn,dMx,v=>Math.round(v)+'cm','#22d3ee',0,100,v=>Math.round(v)+'%','#f59e0b');
@@ -1308,11 +1338,57 @@ function renderChartsOnly(){
       if(thr.sleepMaxDist>0) hLine(ctx,W,H,thr.sleepMaxDist,dMn,dMx,'rgba(168,85,247,0.65)',`Giường <=${thr.sleepMaxDist}cm`,1);
       if(thr.sleepMinDist>0) hLine(ctx,W,H,thr.sleepMinDist,dMn,dMx,'rgba(168,85,247,0.45)',`Giường >=${thr.sleepMinDist}cm`,1);
     }
-    if(logVis.lamp) line(ctx,W,H,rows.map(r=>r.lampPct),0,100,'#f59e0b',0,'rgba(245,158,11,0.12)');
+    if(logVis.lamp){ line(ctx,W,H,rows.map(r=>r.lampPct),0,100,'#f59e0b',0,'rgba(245,158,11,0.12)'); liveDot(ctx,W,H,liveL,0,100,'#f59e0b'); }
     if(logVis.moveEng) line(ctx,W,H,rows.map(r=>r.moveEng),0,100,'#fb7185',1);
-    if(logVis.dist) line(ctx,W,H,rows.map(r=>(r.occ&&r.rDist>0)?r.rDist:null),dMn,dMx,'#22d3ee',0);
+    if(logVis.dist){ line(ctx,W,H,rows.map(r=>(r.occ&&r.rDist>0)?r.rDist:null),dMn,dMx,'#22d3ee',0); liveDot(ctx,W,H,liveD,dMn,dMx,'#22d3ee'); }
     if(logHoverIdx>=0 && logHoverIdx<n){ const hr=rows[logHoverIdx]; xhair(ctx,W,H,[logVis.dist?{v:(hr.occ&&hr.rDist>0)?hr.rDist:null,mn:dMn,mx:dMx,col:'#22d3ee'}:{},logVis.lamp?{v:hr.lampPct,mn:0,mx:100,col:'#f59e0b'}:{},logVis.moveEng?{v:hr.moveEng,mn:0,mx:100,col:'#fb7185'}:{}]); }
   }
+}
+let logSpanSummary = null;
+function renderLogKpiCards(){
+  const host=$('logStats'); if(!host) return;
+  const s=logSpanSummary, ls=lastStatusObj, rm=(ls&&ls.room)?ls.room:{};
+  const envOk=!!rm.valid, envOn=envOk||(rm.ageSec!==undefined&&Number(rm.ageSec)<15);
+  const liveTag='<span style="color:#34d399;font-size:10px;font-weight:700">● LIVE</span>';
+  const hasT=!!(envOk&&rm.hasTemp&&isFinite(Number(rm.temp)));
+  const tBig=hasT?(Number(rm.temp).toFixed(1)+'°C'):(s?s.avgT.toFixed(1)+'°C':'--');
+  const tSub=s?`TB ${s.avgT.toFixed(1)}° · ${s.rTN?`${s.rTMin.toFixed(1)}–${s.rTMax.toFixed(1)}°`:'Ngoài'}${s.dlt!==null?` (Δ${s.dlt>=0?'+':''}${s.dlt.toFixed(1)}°)`:''}`:'Chờ log 1p...';
+  const hasH=!!(envOk&&Number(rm.hum)>0);
+  const hBig=hasH?(Number(rm.hum).toFixed(1)+'%'):(s?s.avgH+'%':'--');
+  const hSub=s?`TB ${s.avgH}%${s.oHN?` · Ngoài ${Math.round(s.oHS/s.oHN)}%`:''}`:'Chờ log 1p...';
+  const co2=envOk?Number(rm.co2||0):0;
+  let cBig='--', cCol='#c084fc';
+  if(co2>0){ cBig=co2+' ppm'; cCol=co2>=1200?'#fb7185':(co2>=800?'#fbbf24':'#c084fc'); }
+  else if(envOn&&rm.scdFail){ cBig='Lỗi Self-Test'; cCol='#fb7185'; }
+  else if(envOn&&rm.scdStale){ cBig='Đang phục hồi...'; cCol='#fbbf24'; }
+  else if(envOn&&rm.scdZero){ cBig='0 ppm'; cCol='#fbbf24'; }
+  else if(s&&s.cN){ cBig=`TB ${Math.round(s.cS/s.cN)}`; cCol=s.cMax>=1200?'#fb7185':'#c084fc'; }
+  const cSub=(s&&s.cN)?`TB ${Math.round(s.cS/s.cN)} / Đỉnh ${s.cMax} · >=${s.co2On}: ${s.overStr}`:(s?'Chưa có mẫu CO₂':'Chờ log 1p...');
+  let rBig='--';
+  if(ls&&ls.radar!==undefined){
+    const rSt=ls.radarState===2?'Yên':(ls.radarState===1||ls.radarState===3?'Động':'');
+    rBig=ls.radar?`CÓ NGƯỜI (${ls.dist||0}cm${rSt?' · '+rSt:''})`:'TRỐNG';
+  } else if(s){ rBig=`${s.occPct}% có người`; }
+  const rSub=s?`CSV: ${s.occPct}% (Yên ${s.stPct}% · Động ${s.mvPct}%)`:'Chờ log 1p...';
+  let lBig='--';
+  if(ls&&ls.lamp!==undefined){ const lp=Math.round(Math.min(255,Math.max(0,Number(ls.lamp)||0))*100/255); lBig=lp>0?`${lp}%`:'TẮT'; }
+  else if(s){ lBig=`${s.lPct}%`; }
+  const lSub=s?`CSV: ${s.lPct}% · Tổng ${(s.lM/60).toFixed(1)}g`:'Chờ log 1p...';
+  let fBig='--';
+  if(ls&&ls.fan!==undefined){ fBig=ls.fan?'ĐANG BẬT':'TẮT'; }
+  else if(s){ fBig=`${s.fPct}%`; }
+  const fSub=(ls&&ls.fanAutoReason)?`${escH(ls.fanAutoReason)}${s?` · ${(s.fM/60).toFixed(1)}g`:''}`:(s?`CSV: ${s.fPct}% · ${(s.fM/60).toFixed(1)}g`:'Chờ log 1p...');
+  host.innerHTML=`<div>Nhiệt phòng (SHT45) ${liveTag}<br><b style="color:#facc15">${tBig}</b> <span class="note">${tSub}</span></div>`
+    +`<div>Độ ẩm phòng ${liveTag}<br><b style="color:#38bdf8">${hBig}</b> <span class="note">${hSub}</span></div>`
+    +`<div>CO₂ (SCD40) ${liveTag}<br><b style="color:${cCol}">${cBig}</b> <span class="note">${cSub}</span></div>`
+    +`<div>Radar hiện diện ${liveTag}<br><b style="color:${ls&&ls.radar?'#22c55e':'#94a3b8'}">${rBig}</b> <span class="note">${rSub}</span></div>`
+    +`<div>Đèn chính ${liveTag}<br><b style="color:#f59e0b">${lBig}</b> <span class="note">${lSub}</span></div>`
+    +`<div>Quạt Senko ${liveTag}<br><b style="color:#00d2ff">${fBig}</b> <span class="note">${fSub}</span></div>`;
+}
+function refreshLogLiveViews(d){
+  if(d) lastStatusObj=d;
+  renderLogKpiCards();
+  if(activeRows&&activeRows.length>=2&&logHoverIdx===-1) renderChartsOnly();
 }
 function filterRowsBySpan(allRows, spanMin){
   if(!allRows || !allRows.length || spanMin<=0) return allRows || [];
@@ -1349,15 +1425,21 @@ function drawLogs(){
     const avgT=rTN?(rTS/rTN):(oTN?oTS/oTN:0), avgOT=oTN?(oTS/oTN):null, dlt=(rTN&&avgOT!==null)?(avgT-avgOT):null;
     const avgH=rHN?Math.round(rHS/rHN):(oHN?Math.round(oHS/oHN):0);
     const fmtM=m=>{const x=Math.round(m),h=Math.floor(x/60),rm=x%60;return h?`${h}g ${rm}p`:`${rm}p`;};
-    $('logStats').innerHTML = `<div>Nhiệt phòng (SHT45)<br><b style="color:#facc15">${avgT.toFixed(1)}°C</b> <span class="note">${rTN?`${rTMin.toFixed(1)}–${rTMax.toFixed(1)}°`:'Ngoài'}${dlt!==null?` (Δ${dlt>=0?'+':''}${dlt.toFixed(1)}°)`:''}</span></div>`
-      +`<div>Độ ẩm phòng<br><b style="color:#38bdf8">${avgH}%</b> <span class="note">${oHN?`Ngoài ${Math.round(oHS/oHN)}%`:''}</span></div>`
-      +`<div>CO₂ (SCD40)<br><b style="color:${cMax>=1200?'#fb7185':'#c084fc'}">${cN?`${Math.round(cS/cN)} / Đỉnh ${cMax}`:'--'}</b> <span class="note">${cN?`>=${thr.fanCo2On}: ${fmtM(cOver)}`:''}</span></div>`
-      +`<div>Radar hiện diện<br><b style="color:#22c55e">${Math.round(occM*100/Math.max(1,tM))}%</b> <span class="note">Yên ${Math.round(stM*100/Math.max(1,tM))}% · Động ${Math.round(mvM*100/Math.max(1,tM))}%</span></div>`
-      +`<div>Đèn chính<br><b style="color:#f59e0b">${Math.round(lM*100/Math.max(1,tM))}%</b> <span class="note">${(lM/60).toFixed(1)} giờ</span></div>`
-      +`<div>Quạt Senko<br><b style="color:#00d2ff">${Math.round(fM*100/Math.max(1,tM))}%</b> <span class="note">${(fM/60).toFixed(1)} giờ</span></div>`;
+    logSpanSummary = {
+      avgT, rTN, rTMin, rTMax, dlt, avgH, oHN, oHS, cS, cN, cMax,
+      co2On: thr.fanCo2On, overStr: fmtM(cOver),
+      occPct: Math.round(occM*100/Math.max(1,tM)),
+      stPct: Math.round(stM*100/Math.max(1,tM)),
+      mvPct: Math.round(mvM*100/Math.max(1,tM)),
+      lPct: Math.round(lM*100/Math.max(1,tM)), lM,
+      fPct: Math.round(fM*100/Math.max(1,tM)), fM
+    };
+    renderLogKpiCards();
     $('logInfo').textContent = `Hiển thị ${rows.length} mẫu (${rows[0].ts} → ${rows[rows.length-1].ts}) · Rê/chạm lên biểu đồ để soi đồng bộ`;
   } else {
-    $('logStats').innerHTML=''; $('logInfo').textContent='Chưa đủ dữ liệu trong /logs/sleep.csv';
+    logSpanSummary = null;
+    renderLogKpiCards();
+    $('logInfo').textContent='Chưa đủ dữ liệu trong /logs/sleep.csv';
   }
   renderSleepSection();
 }

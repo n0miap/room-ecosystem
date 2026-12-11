@@ -268,7 +268,7 @@ void processPendingFftTelemetry() {
       bool changed = (!fftEnvOnline) ||
                      (abs((int)envCopy.roomTempX10 - (int)lastFftEnv.roomTempX10) >= 1) ||
                      (abs((int)envCopy.roomHumX10 - (int)lastFftEnv.roomHumX10) >= 5) ||
-                     (abs((int)envCopy.co2Ppm - (int)lastFftEnv.co2Ppm) >= 5) ||
+                     (abs((int)envCopy.co2Ppm - (int)lastFftEnv.co2Ppm) >= 2) ||
                      (envCopy.sensorFlags != lastFftEnv.sensorFlags);
       lastFftEnv = envCopy;
       lastFftEnvMs = now;
