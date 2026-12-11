@@ -11,6 +11,7 @@ inline void pollRadarUART() {
   static uint8_t rxLen = 0;
   static unsigned long radarDropStartMs = 0;
   static unsigned long lastUartWarnMs = 0;
+  bool gotNewFrame = false;
 
   while (radarSerial.available()) {
     uint8_t b = radarSerial.read();
@@ -70,6 +71,7 @@ inline void pollRadarUART() {
             radarRawDistCm = (state != 0) ? bestDist : 0;
             lastRadarFrameMs = millis();
             radarFrameCount++;
+            gotNewFrame = true;
             rxLen = 0;
             break;
           }
@@ -115,6 +117,11 @@ inline void pollRadarUART() {
   } else {
     radarDropStartMs = 0;
     radarLiveDistCm = (uartFresh && radarTargetType != 0) ? radarRawDistCm : 0;
+  }
+
+  if (gotNewFrame) {
+    feedSleepRadarFrame(radarOccupied, radarTargetType, radarLiveDistCm,
+                        radarMoveEnergy, radarStatEnergy, settings);
   }
 }
 

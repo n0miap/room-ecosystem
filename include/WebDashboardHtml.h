@@ -283,6 +283,34 @@ canvas{width:100%;background:var(--card2);border:1px solid #1e2738;border-radius
         <button class="b-off" onclick="clearSleepSessions()">Xóa LS Ngủ</button>
       </span>
     </h2>
+    <div id="sleepLiveBox" style="background:#0b1220;border:1px solid #1e293b;border-radius:10px;padding:10px;margin-bottom:10px">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="pill" id="slpStBadge">ĐANG THỨC</span>
+          <b id="slpDurTxt" style="font-size:13px">--</b>
+          <span class="note" id="slpReasonTxt">Đang chờ dữ liệu...</span>
+        </div>
+        <button id="slpDismissBtn" class="b-off" style="display:none;padding:4px 9px;font-size:11px" onclick="dismissSleep()">Đang thức / Hủy phiên</button>
+      </div>
+      <div class="note" id="slpRadarTxt" style="font-family:monospace;font-size:11px;margin-bottom:6px">Radar Live: --</div>
+      <details style="border-top:1px solid #1e293b;padding-top:6px">
+        <summary style="cursor:pointer;font-size:12px;color:#38bdf8;font-weight:600">Cài đặt Nhận diện Giấc ngủ (Vùng giường &amp; Độ nhạy)</summary>
+        <div class="kv" style="margin-top:8px">
+          <div>Vùng giường Tối thiểu (cm)<br><input id="cSlpMinD" type="number" min="0" max="600" step="5" style="width:100%"></div>
+          <div>Vùng giường Tối đa (cm, 0=Chung)<br><input id="cSlpMaxD" type="number" min="0" max="600" step="5" style="width:100%"></div>
+          <div>Ngưỡng MoveEnergy (1..100)<br><input id="cSlpMvMax" type="number" min="1" max="100" step="1" style="width:100%"></div>
+          <div>Đèn tối đa ban đêm (0..100)<br><input id="cSlpLmpMx" type="number" min="0" max="100" step="1" style="width:100%"></div>
+          <div>Thời lượng tối thiểu (phút)<br><input id="cSlpMinM" type="number" min="15" max="180" step="5" style="width:100%"></div>
+          <div><label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-top:14px"><input id="cSlpNapEn" type="checkbox"> Tự nhận diện ngủ trưa</label></div>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button type="button" class="b-acc" onclick="calibrateBedZone()">Lấy theo vị trí hiện tại (±40cm)</button>
+          <button type="button" class="b-on" onclick="saveSleepSettings(false)">Lưu Giấc ngủ</button>
+          <button type="button" class="b-warn" onclick="if(confirm('Khôi phục cài đặt nhận diện giấc ngủ mặc định?'))saveSleepSettings(true)">Mặc định</button>
+        </div>
+        <div class="note" id="slpCfgMsg" style="margin-top:4px"></div>
+      </details>
+    </div>
     <div class="kv" id="logStats" style="margin-bottom:8px;grid-template-columns:repeat(auto-fit,minmax(145px,1fr))"></div>
     <div class="charts-wrap" id="chartsWrap">
       <div id="chartTip"></div>
@@ -406,10 +434,10 @@ const ACTIONS = [
   [27,'27. Màn hình < Trái'],[28,'28. Màn hình Phải >'],[29,'29. Chủ đề 6: Sao băng'],[30,'30. Chủ đề 7: Phòng ngủ'],
   [31,'31. Bảng Trạng thái']
 ];
-let cachedRows = [], cachedSessions = [], activeRows = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0;
-let logVis = { roomT: true, outT: true, roomH: true, outH: false, rain: true, thresh: true, dist: true, lamp: true };
+let cachedRows = [], cachedSessions = [], activeRows = [], cfgInit = false, lastIrVer = '', ws = null, wsTimer = null, slideAt = 0, lastStatusObj = null;
+let logVis = { roomT: true, outT: true, roomH: true, outH: false, rain: true, thresh: true, dist: true, lamp: true, moveEng: true };
 let logHoverIdx = -1, sleepFilter = 'ALL', hourlyMetric = 'temp';
-let lastThresh = { fanTempOn: 28.5, fanCo2On: 1000, maxDist: 250 };
+let lastThresh = { fanTempOn: 28.5, fanCo2On: 1000, maxDist: 250, sleepMinDist: 0, sleepMaxDist: 0 };
 let homeLoc = { lat: '10.7492', lon: '106.6425', name: 'P. Bình Tiên, Q.6' };
 let homeLocHoldUntil = 0, phoneWxTimer = null, phoneWxBusy = false, phoneLast = null, favLocs = [], favUpdatedAt = 0;
 
@@ -465,6 +493,7 @@ function initSlotSelects(){
 initSlotSelects();
 
 function applyStatus(d){
+  lastStatusObj = d;
   $('topMeta').textContent = `${d.time||'--:--:--'} | RSSI: ${d.rssi}dBm | SD: ${d.sd?'OK':'--'} | ${d.ip}`;
   const ab = $('autoModeBtn');
   if(ab){
@@ -551,6 +580,23 @@ function applyStatus(d){
     if(d.settings.fanTempOn!=null) lastThresh.fanTempOn = Number(d.settings.fanTempOn)||28.5;
     if(d.settings.fanCo2On!=null) lastThresh.fanCo2On = Number(d.settings.fanCo2On)||1000;
     if(d.settings.maxDist!=null) lastThresh.maxDist = Number(d.settings.maxDist)||250;
+    if(d.settings.sleepMinDist!=null) lastThresh.sleepMinDist = Number(d.settings.sleepMinDist)||0;
+    if(d.settings.sleepMaxDist!=null) lastThresh.sleepMaxDist = Number(d.settings.sleepMaxDist)||0;
+  }
+  if($('slpStBadge')){
+    const slp = d.sleep || {};
+    const st = Number(slp.state || 0);
+    const stNm = st===2?'ĐANG NGỦ':(st===1?'ĐANG VÀO GIẤC':(st===3?'CHỜ XÁC NHẬN THỨC':'ĐANG THỨC'));
+    const stCol = st===2?'#c084fc':(st===1?'#818cf8':(st===3?'#fbbf24':'#8fa1bc'));
+    $('slpStBadge').textContent = stNm;
+    $('slpStBadge').style.color = stCol;
+    const dm = Number(slp.durMin || 0);
+    const dh = Math.floor(dm/60), dr = dm%60;
+    $('slpDurTxt').textContent = st>0 ? `${dh>0?dh+'g '+dr+'p':dr+'p'}${st>=2&&slp.stillPct!=null?' · Yên '+slp.stillPct+'%':''}` : (slp.dismissRemMin>0 ? `Khóa ${slp.dismissRemMin}p` : '--');
+    $('slpReasonTxt').textContent = slp.reason || '--';
+    const rsLbl = d.radarState===2?'STATIC':(d.radarState===1?'MOVING':(d.radarState===3?'BOTH':'NONE'));
+    $('slpRadarTxt').textContent = `Radar: ${d.radar?d.dist+'cm':'Trống'} (${rsLbl}) · MoveEng=${d.radarMoveEng??0} · StatEng=${d.radarStatEng??0} · FFT=${d.fftViz?'Nhảy nhạc':'Tĩnh'}`;
+    $('slpDismissBtn').style.display = (st > 0) ? 'inline-block' : 'none';
   }
   if(!cfgInit && d.settings){
     cfgInit = true;
@@ -576,6 +622,14 @@ function applyStatus(d){
       $('cFanSlpEn').checked = !!d.settings.fanSlpEn;
       $('cFanTempOn').value = Number(d.settings.fanTempOn ?? 28.5).toFixed(1);
       $('cFanCo2On').value = Number(d.settings.fanCo2On ?? 1000);
+    }
+    if($('cSlpMinD')){
+      $('cSlpMinD').value = d.settings.sleepMinDist ?? 0;
+      $('cSlpMaxD').value = d.settings.sleepMaxDist ?? 0;
+      $('cSlpMvMax').value = d.settings.sleepMoveMax ?? 20;
+      $('cSlpLmpMx').value = d.settings.sleepMaxLampBr ?? 12;
+      $('cSlpMinM').value = d.settings.sleepMinDur ?? 30;
+      $('cSlpNapEn').checked = d.settings.sleepDayNap !== false;
     }
     if($('latIn')) $('latIn').value = d.lat;
     if($('lonIn')) $('lonIn').value = d.lon;
@@ -945,6 +999,40 @@ async function calibrateScd40(){
   const r = await postForm('/api/scd40/calibrate', {});
   $('fanCliSaveMsg').textContent = r.ok ? 'Đã gửi lệnh hiệu chuẩn SCD40 (400 ppm) sang node FFT!' : 'Lỗi gửi lệnh hiệu chuẩn!';
 }
+async function saveSleepSettings(reset){
+  const pInt = (v, fb) => { const n = parseInt(v, 10); return Number.isNaN(n) ? fb : n; };
+  const body = reset ? {reset:4} : {
+    sleepMinDist: pInt($('cSlpMinD').value, 0),
+    sleepMaxDist: pInt($('cSlpMaxD').value, 0),
+    sleepMoveMax: pInt($('cSlpMvMax').value, 20),
+    sleepMaxLampBr: pInt($('cSlpLmpMx').value, 12),
+    sleepMinDur: pInt($('cSlpMinM').value, 30),
+    sleepDayNap: $('cSlpNapEn').checked ? 1 : 0
+  };
+  const r = await postForm('/api/settings', body);
+  cfgInit = false;
+  if(r.ok && !reset){ lastThresh.sleepMinDist = body.sleepMinDist; lastThresh.sleepMaxDist = body.sleepMaxDist; if(cachedRows.length) drawLogs(); }
+  $('slpCfgMsg').textContent = r.ok ? 'Đã lưu cài đặt nhận diện giấc ngủ vào Flash NVS!' : 'Lỗi lưu cài đặt giấc ngủ!';
+}
+function calibrateBedZone(){
+  if(!lastStatusObj || !lastStatusObj.radar){ $('slpCfgMsg').textContent='Radar đang trống — hãy nằm lên giường rồi bấm lại!'; return; }
+  const d = Number(lastStatusObj.dist||0);
+  if(d<=0){ $('cSlpMinD').value=0; $('cSlpMaxD').value=115; }
+  else { $('cSlpMinD').value=Math.max(0,d-40); $('cSlpMaxD').value=Math.min(600,d+40); }
+  $('slpCfgMsg').textContent = `Đã gợi ý vùng giường ${$('cSlpMinD').value}–${$('cSlpMaxD').value} cm (bấm Lưu Giấc ngủ để áp dụng).`;
+}
+async function dismissSleep(){
+  if(!confirm('Xác nhận bạn đang thức? Hệ thống sẽ hủy phiên đang chạy và tạm khóa nhận diện 30 phút.')) return;
+  await postForm('/api/sleep/dismiss', {});
+  refreshStatus();
+}
+async function deleteSleepSession(btn){
+  const st = btn?.dataset?.s || '', en = btn?.dataset?.e || '';
+  if(!st || !en) return;
+  if(!confirm(`Xóa phiên ngủ ${st} → ${en} khỏi lịch sử?`)) return;
+  const r = await postForm('/api/sleep_sessions/delete', {startTS:st, endTS:en});
+  if(r.ok) loadLogs();
+}
 async function saveSlots(){
   const body = {s0:$('slot0').value,s1:$('slot1').value,s2:$('slot2').value,s3:$('slot3').value,s4:$('slot4').value};
   const r = await postForm('/api/slots', body);
@@ -1021,6 +1109,8 @@ async function loadLogs(){
     const rhR=(p.length>=10 && p[9].trim()!=='')?parseFloat(p[9]):NaN;
     const roomT=isNaN(rtR)?null:rtR, roomH=isNaN(rhR)?null:rhR;
     const co2=(p.length>=11 && p[10].trim()!=='')?(parseInt(p[10],10)||0):0;
+    const moveEng=(p.length>=12 && p[11].trim()!=='')?(parseInt(p[11],10)||0):null;
+    const sleepState=(p.length>=13 && p[12].trim()!=='')?(parseInt(p[12],10)||0):null;
     const lampBr=parseInt(p[6],10)||0;
     return {
       ts:(p[0]||'').trim(), outT, outH, rain:parseInt(p[3],10)||0,
@@ -1029,7 +1119,7 @@ async function loadLogs(){
       roomT, roomH,
       t:roomT!==null?roomT:(outT!==null?outT:0),
       h:roomH!==null?roomH:(outH!==null?outH:0),
-      co2, occ, lampBr, lampPct:Math.round(Math.min(255,Math.max(0,lampBr))*100/255),
+      co2, moveEng, sleepState, occ, lampBr, lampPct:Math.round(Math.min(255,Math.max(0,lampBr))*100/255),
       lamp:lampBr>0, fan:(parseInt(p[7],10)||0)>0
     };
   });
@@ -1037,7 +1127,8 @@ async function loadLogs(){
     const p=l.split(','); if(p.length<4) return null;
     const sMs=new Date(p[0].replace(' ','T')).getTime(), eMs=new Date(p[1].replace(' ','T')).getTime();
     if(isNaN(sMs)||isNaN(eMs)) return null;
-    return {startTS:p[0],endTS:p[1],sMs,eMs,durMin:parseInt(p[2],10)||0,type:(p[3]||'SHORT').trim(),avgT:parseFloat(p[4])||0,avgH:parseInt(p[5],10)||0,avgCo2:parseInt(p[6],10)||0,maxCo2:parseInt(p[7],10)||0,fanPct:parseInt(p[8],10)||0,saved:true};
+    const stillPct=(p.length>=10 && p[9].trim()!=='')?parseInt(p[9],10):null;
+    return {startTS:p[0],endTS:p[1],sMs,eMs,durMin:parseInt(p[2],10)||0,type:(p[3]||'SHORT').trim(),avgT:parseFloat(p[4])||0,avgH:parseInt(p[5],10)||0,avgCo2:parseInt(p[6],10)||0,maxCo2:parseInt(p[7],10)||0,fanPct:parseInt(p[8],10)||0,stillPct,saved:true};
   }).filter(Boolean);
   logHoverIdx = -1;
   drawLogs();
@@ -1047,7 +1138,9 @@ function getThresholds(){
   return {
     fanTempOn: (tE && tE.value!=='' && !isNaN(parseFloat(tE.value))) ? parseFloat(tE.value) : lastThresh.fanTempOn,
     fanCo2On:  (cE && cE.value!=='' && !isNaN(parseInt(cE.value,10))) ? parseInt(cE.value,10) : lastThresh.fanCo2On,
-    maxDist:   (dE && dE.value!=='' && !isNaN(parseInt(dE.value,10))) ? parseInt(dE.value,10) : lastThresh.maxDist
+    maxDist:   (dE && dE.value!=='' && !isNaN(parseInt(dE.value,10))) ? parseInt(dE.value,10) : lastThresh.maxDist,
+    sleepMinDist: lastThresh.sleepMinDist||0,
+    sleepMaxDist: lastThresh.sleepMaxDist||0
   };
 }
 function autoRange(vals, minSpan, padFrac, cMin, cMax){
@@ -1069,7 +1162,7 @@ function renderLogLegends(){
   const chip=(k,lbl,col,d)=>`<button type="button" class="chip ${logVis[k]?'':'off'}" onclick="toggleVis('${k}')"><span style="width:10px;border-top:2px ${d?'dashed':'solid'} ${col}"></span>${lbl}</button>`;
   if($('leg1')) $('leg1').innerHTML = chip('roomT','Nhiệt phòng','#facc15',0)+chip('outT','Nhiệt ngoài','#fb923c',1)+chip('roomH','Ẩm phòng','#38bdf8',0)+chip('outH','Ẩm ngoài','#94a3b8',1)+chip('rain','Mưa %','#3b82f6',0)+chip('thresh','Ngưỡng','#f43f5e',1);
   if($('leg2')) $('leg2').innerHTML = `<span class="chip"><span style="width:9px;border-top:2px solid #c084fc"></span>CO₂</span>`+chip('thresh','Ngưỡng/1200','#f59e0b',1)+`<span class="chip"><span style="width:9px;border-top:4px solid #22d3ee"></span>Quạt ON</span>`;
-  if($('leg3')) $('leg3').innerHTML = chip('dist','Khoảng cách','#22d3ee',0)+chip('lamp','Đèn %','#f59e0b',0)+`<span class="chip" style="border-color:#6366f1;color:#a5b4fc">Nằm yên</span><span class="chip" style="border-color:#22c55e;color:#86efac">Di chuyển</span>`;
+  if($('leg3')) $('leg3').innerHTML = chip('dist','Khoảng cách','#22d3ee',0)+chip('lamp','Đèn %','#f59e0b',0)+chip('moveEng','MoveEng','#fb7185',1)+`<span class="chip" style="border-color:#a855f7;color:#d8b4fe">Đang ngủ</span><span class="chip" style="border-color:#6366f1;color:#a5b4fc">Nằm yên</span><span class="chip" style="border-color:#22c55e;color:#86efac">Di chuyển</span>`;
 }
 function bindChartEvents(){
   const padL=46, padR=44;
@@ -1086,11 +1179,12 @@ function bindChartEvents(){
     const rw=activeRows[idx], tip=$('chartTip'), wr=$('chartsWrap');
     if(!tip||!wr||!rw) return;
     const rs=rw.isStatic?'Nằm yên (STATIC)':(rw.isMoving?'Di chuyển':'Không người');
+    const slpS=rw.sleepState===2?' · <b style="color:#c084fc">Đang ngủ</b>':(rw.sleepState===1?' · <b style="color:#818cf8">Vào giấc</b>':(rw.sleepState===3?' · <b style="color:#fbbf24">Chờ dậy</b>':''));
     tip.innerHTML=`<div style="color:#00d2ff;font-weight:700;margin-bottom:3px">${escH(rw.ts)}</div>`
       +`<div>Phòng: <b style="color:#facc15">${rw.roomT!==null?rw.roomT.toFixed(1)+'°C':'--'} · ${rw.roomH!==null?Math.round(rw.roomH)+'%':'--'}</b></div>`
       +`<div>Ngoài / Mưa: ${rw.outT!==null?rw.outT.toFixed(1)+'°C':'--'} · ${rw.outH!==null?Math.round(rw.outH)+'%':'--'} · ${rw.rain}%</div>`
       +`<div>CO₂ / Quạt: <b>${rw.co2>0?rw.co2+' ppm':'--'}</b> (${rw.fan?'Quạt BẬT':'Tắt'})</div>`
-      +`<div>Radar: ${rs}${rw.occ?' ('+rw.rDist+'cm)':''} · Đèn ${rw.lampPct}%</div>`;
+      +`<div>Radar: ${rs}${rw.occ?' ('+rw.rDist+'cm)':''}${rw.moveEng!==null?' · Move '+rw.moveEng:''} · Đèn ${rw.lampPct}%${slpS}</div>`;
     tip.style.display='block';
     const wR=wr.getBoundingClientRect(), tw=tip.offsetWidth||210, th=tip.offsetHeight||95;
     let lx=cx-wR.left+14; if(lx+tw>wR.width-6) lx=Math.max(6,cx-wR.left-tw-14);
@@ -1198,15 +1292,26 @@ function renderChartsOnly(){
     const ctx=c3.getContext('2d'); ctx.clearRect(0,0,c3.width,c3.height);
     const W=c3.width-padL-padR, H=c3.height-padT-padB, bw=Math.max(2,W/n);
     ctx.save(); ctx.beginPath(); ctx.rect(padL,padT,W,H); ctx.clip();
-    rows.forEach((rw,i)=>{ if(rw.isStatic){ctx.fillStyle='rgba(99,102,241,0.20)';ctx.fillRect(xAt(i,W),padT,bw,H);} else if(rw.occ){ctx.fillStyle='rgba(34,197,94,0.18)';ctx.fillRect(xAt(i,W),padT,bw,H);} });
+    rows.forEach((rw,i)=>{
+      if(rw.sleepState===2||rw.sleepState===3){ctx.fillStyle='rgba(168,85,247,0.28)';ctx.fillRect(xAt(i,W),padT,bw,H);}
+      else if(rw.sleepState===1){ctx.fillStyle='rgba(99,102,241,0.16)';ctx.fillRect(xAt(i,W),padT,bw,H);}
+      else if(rw.isStatic){ctx.fillStyle='rgba(99,102,241,0.18)';ctx.fillRect(xAt(i,W),padT,bw,H);}
+      else if(rw.occ){ctx.fillStyle='rgba(34,197,94,0.16)';ctx.fillRect(xAt(i,W),padT,bw,H);}
+    });
     ctx.restore();
     const dV=rows.filter(r=>r.occ&&r.rDist>0).map(r=>r.rDist); dV.push(thr.maxDist);
+    if(thr.sleepMaxDist>0) dV.push(thr.sleepMaxDist);
     const [dMn,dMx]=autoRange(dV,100,0.1,0,600);
     grid(ctx,c3,dMn,dMx,v=>Math.round(v)+'cm','#22d3ee',0,100,v=>Math.round(v)+'%','#f59e0b');
-    if(logVis.thresh && logVis.dist) hLine(ctx,W,H,thr.maxDist,dMn,dMx,'rgba(34,211,238,0.5)',`Ngưỡng Radar ${thr.maxDist}cm`,0);
+    if(logVis.thresh && logVis.dist){
+      hLine(ctx,W,H,thr.maxDist,dMn,dMx,'rgba(34,211,238,0.5)',`Ngưỡng Radar ${thr.maxDist}cm`,0);
+      if(thr.sleepMaxDist>0) hLine(ctx,W,H,thr.sleepMaxDist,dMn,dMx,'rgba(168,85,247,0.65)',`Giường <=${thr.sleepMaxDist}cm`,1);
+      if(thr.sleepMinDist>0) hLine(ctx,W,H,thr.sleepMinDist,dMn,dMx,'rgba(168,85,247,0.45)',`Giường >=${thr.sleepMinDist}cm`,1);
+    }
     if(logVis.lamp) line(ctx,W,H,rows.map(r=>r.lampPct),0,100,'#f59e0b',0,'rgba(245,158,11,0.12)');
+    if(logVis.moveEng) line(ctx,W,H,rows.map(r=>r.moveEng),0,100,'#fb7185',1);
     if(logVis.dist) line(ctx,W,H,rows.map(r=>(r.occ&&r.rDist>0)?r.rDist:null),dMn,dMx,'#22d3ee',0);
-    if(logHoverIdx>=0 && logHoverIdx<n){ const hr=rows[logHoverIdx]; xhair(ctx,W,H,[logVis.dist?{v:(hr.occ&&hr.rDist>0)?hr.rDist:null,mn:dMn,mx:dMx,col:'#22d3ee'}:{},logVis.lamp?{v:hr.lampPct,mn:0,mx:100,col:'#f59e0b'}:{}]); }
+    if(logHoverIdx>=0 && logHoverIdx<n){ const hr=rows[logHoverIdx]; xhair(ctx,W,H,[logVis.dist?{v:(hr.occ&&hr.rDist>0)?hr.rDist:null,mn:dMn,mx:dMx,col:'#22d3ee'}:{},logVis.lamp?{v:hr.lampPct,mn:0,mx:100,col:'#f59e0b'}:{},logVis.moveEng?{v:hr.moveEng,mn:0,mx:100,col:'#fb7185'}:{}]); }
   }
 }
 function filterRowsBySpan(allRows, spanMin){
@@ -1258,40 +1363,15 @@ function drawLogs(){
 }
 function renderSleepSection(){
   const ss = $('sleepSummary'); if(!ss) return;
-  let lMin=0, fMin=0; const daily={}, blocks=[]; let cur=null;
-  const pad2=n=>String(n).padStart(2,'0');
+  let lMin=0, fMin=0;
   cachedRows.forEach((rw, idx)=>{
     const dt = new Date(rw.ts.replace(' ','T')); if(isNaN(dt)) return;
-    const ms = dt.getTime();
     let step = 1;
     if(idx>0){ const p=new Date(cachedRows[idx-1].ts.replace(' ','T')); const d=(dt-p)/60000; if(d>=0.3&&d<=15)step=d; }
-    const dk=`${dt.getFullYear()}-${pad2(dt.getMonth()+1)}-${pad2(dt.getDate())}`;
-    if(!daily[dk]) daily[dk]={l:0,f:0};
-    if(rw.lamp){ lMin+=step; daily[dk].l+=step; }
-    if(rw.fan){ fMin+=step; daily[dk].f+=step; }
-    if(rw.occ && rw.lampBr<=65){
-      if(cur && (ms - cur.eMs) <= 20*60000){
-        cur.eMs=ms; cur.tSum+=rw.t; cur.hSum+=rw.h; cur.n++;
-        if(rw.co2>0){ cur.cSum+=rw.co2; cur.cN++; if(rw.co2>cur.cMax)cur.cMax=rw.co2; }
-        if(rw.fan) cur.fN++;
-      } else {
-        if(cur) blocks.push(cur);
-        cur={sMs:ms,eMs:ms,tSum:rw.t,hSum:rw.h,n:1,cSum:rw.co2>0?rw.co2:0,cN:rw.co2>0?1:0,cMax:rw.co2||0,fN:rw.fan?1:0};
-      }
-    }
+    if(rw.lamp) lMin+=step;
+    if(rw.fan) fMin+=step;
   });
-  if(cur) blocks.push(cur);
-  const fmtDT=ms=>{ const d=new Date(ms); return `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
   const merged = cachedSessions.slice();
-  blocks.forEach(b=>{
-    const durMin = Math.round((b.eMs - b.sMs)/60000);
-    if(durMin < 25) return;
-    const dup = merged.some(m=> !(b.eMs < m.sMs - 15*60000 || b.sMs > m.eMs + 15*60000));
-    if(dup) return;
-    const stH = new Date(b.sMs).getHours();
-    const type = (durMin >= 240 || stH >= 20 || stH <= 5) ? 'NIGHT' : ((stH >= 11 && stH <= 16) ? 'NAP' : 'SHORT');
-    merged.push({startTS:fmtDT(b.sMs),endTS:fmtDT(b.eMs),sMs:b.sMs,eMs:b.eMs,durMin,type,avgT:b.tSum/b.n,avgH:Math.round(b.hSum/b.n),avgCo2:b.cN?Math.round(b.cSum/b.cN):0,maxCo2:b.cMax,fanPct:Math.round(b.fN*100/b.n),saved:false});
-  });
   merged.sort((a,b)=>b.sMs-a.sMs);
   const typeLbl = t => t==='NIGHT'?'Ngủ đêm':(t==='NAP'?'Ngủ trưa':'Ngủ ngắn');
   const fmtDur = m => { const x=Math.max(0,Math.round(m)), h=Math.floor(x/60), r=x%60; return h?`${h}g ${r}p`:`${r}p`; };
@@ -1302,12 +1382,12 @@ function renderSleepSection(){
   const fB=(k,lbl)=>`<button type="button" class="chip ${sleepFilter===k?'act':''}" onclick="setSleepFilter('${k}')">${lbl} (${k==='ALL'?merged.length:merged.filter(x=>x.type===k).length})</button>`;
   const hB=(k,lbl)=>`<button type="button" class="chip ${hourlyMetric===k?'act':''}" onclick="setHourlyMetric('${k}')">${lbl}</button>`;
   const co2Td=(a,m)=>{ if(!a&&!m)return'--'; const c=(m>=1200||a>=1100)?'#fb7185':((m>=900||a>=800)?'#fbbf24':'#34d399'); const txt=(m>=1200||a>=1100)?'Bí':((m>=900||a>=800)?'Hơi bí':'Tốt'); return `<span style="color:${c}">${a} (${m}) · ${txt}</span>`; };
-  const rowsHtml = filt.slice(0,70).map(x=>`<tr><td>${escH(x.startTS.slice(5,16))} → ${escH(x.endTS.slice(11,16))}</td><td>${typeLbl(x.type)}</td><td><b>${fmtDur(x.durMin)}</b></td><td>${x.avgT>0?x.avgT.toFixed(1)+'°C':'--'} / ${x.avgH>0?x.avgH+'%':'--'}</td><td>${co2Td(x.avgCo2,x.maxCo2)}</td><td>${x.fanPct}%</td></tr>`).join('');
+  const rowsHtml = filt.slice(0,70).map(x=>`<tr><td>${escH(x.startTS.slice(5,16))} → ${escH(x.endTS.slice(11,16))}</td><td>${typeLbl(x.type)}</td><td><b>${fmtDur(x.durMin)}</b></td><td>${x.stillPct!==null&&x.stillPct!==undefined?x.stillPct+'%':'--'}</td><td>${x.avgT>0?x.avgT.toFixed(1)+'°C':'--'} / ${x.avgH>0?x.avgH+'%':'--'}</td><td>${co2Td(x.avgCo2,x.maxCo2)}</td><td>${x.fanPct}%</td><td><button type="button" class="b-off" style="padding:2px 6px;font-size:10px" data-s="${escH(x.startTS)}" data-e="${escH(x.endTS)}" onclick="deleteSleepSession(this)">Xóa</button></td></tr>`).join('');
   ss.innerHTML = `<div class="kv"><div>Ngủ TB / đêm (${merged.length} phiên)<br><b style="color:#22c55e">${avgSlp?fmtDur(avgSlp):'--'}</b></div><div>Phiên gần nhất (24/7)<br><b>${merged[0]?`${escH(merged[0].startTS.slice(5,16))} (${fmtDur(merged[0].durMin)})`:'--'}</b></div><div>Đỉnh CO₂ lúc ngủ<br><b style="color:${pkS&&pkS.maxCo2>=1200?'#fb7185':'#c084fc'}">${pkS?`${pkS.maxCo2} ppm (${escH(pkS.startTS.slice(5,10))})`:'--'}</b></div><div>Tổng Đèn / Quạt (CSV)<br><b style="color:#00d2ff">${(lMin/60).toFixed(1)}g / ${(fMin/60).toFixed(1)}g</b></div></div>`
     + `<div class="grid"><div class="ch-box"><div class="ch-hdr"><span style="color:#818cf8">Xu hướng Giấc ngủ (14 ngày)</span><span class="note">Đêm / Trưa / Ngắn · Mục tiêu 8g</span></div><canvas id="sleepTrendChart" class="ch-sm" width="480" height="185"></canvas></div>`
     + `<div class="ch-box"><div class="ch-hdr"><span style="color:#c084fc">Phân bố 24 khung giờ</span><span style="display:flex;gap:4px;flex-wrap:wrap">${hB('temp','Nhiệt')}${hB('co2','CO₂')}${hB('occ','Có người')}${hB('dev','Quạt/Đèn')}</span></div><canvas id="hourlyChart" class="ch-sm" width="480" height="185"></canvas></div></div>`
     + `<div class="ch-box"><div class="ch-hdr"><span style="color:#22c55e">Lịch sử Giấc ngủ (24/7)</span><span style="display:flex;gap:4px;flex-wrap:wrap">${fB('ALL','Tất cả')}${fB('NIGHT','Ngủ đêm')}${fB('NAP','Ngủ trưa')}${fB('SHORT','Ngủ ngắn')}</span></div>`
-    + (filt.length ? `<div style="max-height:220px;overflow:auto"><table style="width:100%;font-size:12px;border-collapse:collapse;text-align:left"><thead><tr style="color:#8fa1bc"><th>Thời gian</th><th>Loại</th><th>Thời lượng</th><th>Nhiệt / Ẩm</th><th>CO₂ (Chất lượng)</th><th>Quạt</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>` : '<div class="note">Không có phiên ngủ nào khớp bộ lọc.</div>') + `</div>`;
+    + (filt.length ? `<div style="max-height:220px;overflow:auto"><table style="width:100%;font-size:12px;border-collapse:collapse;text-align:left"><thead><tr style="color:#8fa1bc"><th>Thời gian</th><th>Loại</th><th>Thời lượng</th><th>Yên tĩnh</th><th>Nhiệt / Ẩm</th><th>CO₂ (Chất lượng)</th><th>Quạt</th><th></th></tr></thead><tbody>${rowsHtml}</tbody></table></div>` : '<div class="note">Không có phiên ngủ nào khớp bộ lọc.</div>') + `</div>`;
 
   // Vẽ Xu hướng 14 ngày
   const tc=$('sleepTrendChart');

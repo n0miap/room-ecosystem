@@ -175,6 +175,15 @@ inline void loadSettingsFromNVS() {
   settings.fanTempOnX10      = (uint16_t)constrain((int)prefs.getUShort("fanTOn", DEFAULT_FAN_TEMP_ON_X10), 200, 380);
   settings.fanCo2OnPpm       = (uint16_t)constrain((int)prefs.getUShort("fanCOn", DEFAULT_FAN_CO2_ON_PPM), 600, 2500);
   settings.fanAllowDeepSleep = prefs.getBool("fanSlpEn", DEFAULT_FAN_ALLOW_DEEP_SLEEP);
+  settings.sleepMinDistCm    = (uint16_t)constrain((int)prefs.getUShort("slpMinD", DEFAULT_SLEEP_MIN_DIST_CM), 0, 600);
+  settings.sleepMaxDistCm    = (uint16_t)constrain((int)prefs.getUShort("slpMaxD", DEFAULT_SLEEP_MAX_DIST_CM), 0, 600);
+  if (settings.sleepMaxDistCm > 0 && settings.sleepMinDistCm > settings.sleepMaxDistCm) {
+    settings.sleepMinDistCm = 0;
+  }
+  settings.sleepMoveEngMax   = (uint8_t)constrain((int)prefs.getUChar("slpMvMax", DEFAULT_SLEEP_MOVE_ENG_MAX), 1, 100);
+  settings.sleepMaxLampBr    = (uint8_t)constrain((int)prefs.getUChar("slpLmpMx", DEFAULT_SLEEP_MAX_LAMP_BR), 0, 100);
+  settings.sleepMinDurMin    = (uint16_t)constrain((int)prefs.getUShort("slpMinM", DEFAULT_SLEEP_MIN_DUR_MIN), 15, 180);
+  settings.sleepAllowDayNap  = prefs.getBool("slpNapEn", DEFAULT_SLEEP_ALLOW_DAY_NAP);
   autoModeEnabled           = prefs.getBool("autoEn", true);
   fftAutoEnabled            = prefs.getBool("fftAutoEn", true);
   bedSavedWifiChannel       = prefs.getUChar("wfCh", 0);
@@ -268,6 +277,12 @@ inline void saveSettingsToNVS() {
   prefs.putUShort("fanTOn", settings.fanTempOnX10);
   prefs.putUShort("fanCOn", settings.fanCo2OnPpm);
   prefs.putBool("fanSlpEn", settings.fanAllowDeepSleep);
+  prefs.putUShort("slpMinD", settings.sleepMinDistCm);
+  prefs.putUShort("slpMaxD", settings.sleepMaxDistCm);
+  prefs.putUChar("slpMvMax", settings.sleepMoveEngMax);
+  prefs.putUChar("slpLmpMx", settings.sleepMaxLampBr);
+  prefs.putUShort("slpMinM", settings.sleepMinDurMin);
+  prefs.putBool("slpNapEn", settings.sleepAllowDayNap);
   prefs.putBytes("btnSlots", dashboardSlots, 5);
   prefs.end();
   Serial.println("[NVS] Da luu cau hinh moi vao Flash!");
@@ -326,6 +341,15 @@ inline void resetClimateSettingsToDefault() {
   settings.fanCo2OnPpm       = DEFAULT_FAN_CO2_ON_PPM;
   settings.fanAllowDeepSleep = DEFAULT_FAN_ALLOW_DEEP_SLEEP;
   lastClimateFanChangeMs     = 0;
+}
+
+inline void resetSleepSettingsToDefault() {
+  settings.sleepMinDistCm   = DEFAULT_SLEEP_MIN_DIST_CM;
+  settings.sleepMaxDistCm   = DEFAULT_SLEEP_MAX_DIST_CM;
+  settings.sleepMoveEngMax  = DEFAULT_SLEEP_MOVE_ENG_MAX;
+  settings.sleepMaxLampBr   = DEFAULT_SLEEP_MAX_LAMP_BR;
+  settings.sleepMinDurMin   = DEFAULT_SLEEP_MIN_DUR_MIN;
+  settings.sleepAllowDayNap = DEFAULT_SLEEP_ALLOW_DAY_NAP;
 }
 
 inline void stepScheduleTime15m(uint8_t& hour, uint8_t& min) {

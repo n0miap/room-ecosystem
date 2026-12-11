@@ -19,7 +19,7 @@
 | `include/DisplayDriver.h` | ~589 | `LGFX` SPI/ILI9341V config (`L12-L53`), BL LEDC ch6 1kHz 10-bit (`L54-L84`), FT6336G touch (`L85-L242`), Day/Weather icons (`L243-L371`), Caches, `getActionDesc`, `drawRstButton`, `drawDashboardSlot` (`L372-L589`). |
 | `include/DisplayTabs.h` | ~1806 | Tab 0 Dashboard (`L7-L458`), Tab 1 Settings (`L461-L658`), Tab 2 FFT Control (`L661-L912`), Tab 3 IR/Button Editor (`L915-L1095`), Tab 4 Weather 7-day (`L1098-L1362`), Health Monitor tab (`L1365-L1562`), `TouchAction` & touch hit-testing (`L1563-L1806`). |
 | `include/Storage.h` | ~554 | GIF state & `AnimatedGIF` callbacks (`L11-L129`), SD mount & `/config.txt` (`L130-L309`), GIF screensaver + HUD (`L310-L554`). |
-| `include/SleepLogger.h` | ~294 | `/logs/sleep.csv` 1-min logger (`L6-L70`), 24/7 `SleepSessionTracker` -> `/logs/sleep_sessions.csv` (`L71-L220`), `/logs/health.csv` flush & clear (`L221-L294`). |
+| `include/SleepLogger.h` | ~530 | `/logs/sleep.csv` 13-col 1-min logger, 4-state 24/7 `SleepSessionTracker` -> `/logs/sleep_sessions.csv` (10-col), session delete, `/logs/health.csv` flush & clear. |
 | `include/BackupManager.h` | ~424 | Rotating 7-slot `/backups/` manager, `buildBackupListJson`, Cloud Vault PSRAM-to-SD write handoff (`L6-L424`). |
 | `include/DeviceCore.h` | ~533 | Hardware objects (`lcd`, `rgbLed`, `asr`, `radarSerial`) & state (`L15-L105`), NVS load/save/reset/settings rows (`L106-L420`), CIE 1931 gamma LUT (`L421-L476`), RGB WS2812 (`L477-L497`), Fan SSR control (`L498-L533`). |
 | `include/WeatherClient.h` | ~787 | Thread-safe weather snapshots, MET Norway / Open-Meteo fetchers, favorites JSON sync & SD cache (`L6-L787`). |
@@ -33,4 +33,4 @@
 ## Cross-Repo Contracts
 - **ESP-NOW (`EspNowLink.h`)**: `include/EspNowLink.h` must match `../esp32s3 fft/include/EspNowLink.h` byte-for-byte (`#pragma pack(push,1)`, structs, enums, magics).
 - **Web <-> Firmware (`WebDashboard.h`, `FirebaseBridge.h`)**: Action IDs (`ButtonActionId`), `/api/*` payloads, and RTDB keys under `/ee_lab_v2/bedlight` must stay synced with `vui vui/js/bedlight*.js`.
-- **SD Log Cadence**: `SLEEP_LOG_INTERVAL_MS` (60s) & `/logs/sleep.csv` 11-column format match `vui vui/js/bedlight_logs.js` chart parser.
+- **SD Log Cadence**: `SLEEP_LOG_INTERVAL_MS` (60s), `/logs/sleep.csv` (13-col backward-compatible) & `/logs/sleep_sessions.csv` (10-col) match `vui vui/js/bedlight_logs.js` chart parser.

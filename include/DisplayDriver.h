@@ -218,6 +218,7 @@ inline bool getTouch(uint16_t *x, uint16_t *y) {
   *y = constrain(rx, 0, 239);
 
   bool wasBlanked = screenBlanked;
+  noteUserAwakeInteraction();
   wakeScreen();
   // Nếu màn hình đang tắt hẳn đèn nền trong giờ ngủ sâu, nuốt trọn cú chạm đánh thức cho tới khi nhả tay
   if (wasBlanked || waitReleaseAfterWake) {
@@ -376,6 +377,7 @@ struct DashboardCache {
   bool wifiOk = false;
   bool anyCrash = false;
   bool radarPresent = false;
+  bool isSleeping = false;
   uint16_t radarDistCm = 0xFFFF;
   int countdownSec = -99;
   int hour = -99;

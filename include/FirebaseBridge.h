@@ -655,6 +655,8 @@ inline void processPendingFirebaseCommands() {
         resetFftSettingsToDefault();
       } else if (rstVal == 3 || strcmp(doc["reset"] | "", "auto") == 0) {
         resetClimateSettingsToDefault();
+      } else if (rstVal == 4 || strcmp(doc["reset"] | "", "sleep") == 0) {
+        resetSleepSettingsToDefault();
       } else if (rstVal != 0) {
         resetSettingsToDefault();
       } else {
@@ -696,6 +698,27 @@ inline void processPendingFirebaseCommands() {
         if (!doc["fanSlpEn"].isNull()) {
           settings.fanAllowDeepSleep = (fbJsonInt(doc["fanSlpEn"], 0) != 0);
           lastClimateFanChangeMs = 0;
+        }
+        if (!doc["sleepMinDist"].isNull()) {
+          settings.sleepMinDistCm = (uint16_t)constrain(fbJsonInt(doc["sleepMinDist"], DEFAULT_SLEEP_MIN_DIST_CM), 0, 600);
+        }
+        if (!doc["sleepMaxDist"].isNull()) {
+          settings.sleepMaxDistCm = (uint16_t)constrain(fbJsonInt(doc["sleepMaxDist"], DEFAULT_SLEEP_MAX_DIST_CM), 0, 600);
+        }
+        if (settings.sleepMaxDistCm > 0 && settings.sleepMinDistCm > settings.sleepMaxDistCm) {
+          settings.sleepMinDistCm = 0;
+        }
+        if (!doc["sleepMoveMax"].isNull()) {
+          settings.sleepMoveEngMax = (uint8_t)constrain(fbJsonInt(doc["sleepMoveMax"], DEFAULT_SLEEP_MOVE_ENG_MAX), 1, 100);
+        }
+        if (!doc["sleepMaxLampBr"].isNull()) {
+          settings.sleepMaxLampBr = (uint8_t)constrain(fbJsonInt(doc["sleepMaxLampBr"], DEFAULT_SLEEP_MAX_LAMP_BR), 0, 100);
+        }
+        if (!doc["sleepMinDur"].isNull()) {
+          settings.sleepMinDurMin = (uint16_t)constrain(fbJsonInt(doc["sleepMinDur"], DEFAULT_SLEEP_MIN_DUR_MIN), 15, 180);
+        }
+        if (!doc["sleepDayNap"].isNull()) {
+          settings.sleepAllowDayNap = (fbJsonInt(doc["sleepDayNap"], 1) != 0);
         }
       }
       saveSettingsToNVS();
@@ -787,6 +810,16 @@ inline void processPendingFirebaseCommands() {
       clearHealthLogsAll();
     } else if (strcmp(op, "fav_sync") == 0) {
       firebaseFavoritesPullNow = true;
+    } else if (strcmp(op, "sleep_dismiss") == 0) {
+      dismissActiveSleepSession(30);
+    } else if (strcmp(op, "sleep_session_delete") == 0) {
+      String st = doc["startTS"] | "";
+      String en = doc["endTS"] | "";
+      st.trim();
+      en.trim();
+      if (deleteSleepSessionFromCsv(st, en)) {
+        firebaseLogsDirtyFlag = true;
+      }
     }
 
     String snapNow = buildStatusJson();
@@ -997,9 +1030,9 @@ inline void syncFirebaseOutgoingSnapshots() {
       }
     } jb;
 
-    const char* csvHdr = "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm\n";
-    const char* sessHdr = "StartTS,EndTS,DurMin,Type,AvgTempC,AvgHumPct,AvgCo2Ppm,MaxCo2Ppm,FanPct\n";
-    if (jb.init(155648)) {
+    const char* csvHdr = "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm,MoveEng,SleepState\n";
+    const char* sessHdr = "StartTS,EndTS,DurMin,Type,AvgTempC,AvgHumPct,AvgCo2Ppm,MaxCo2Ppm,FanPct,StillPct\n";
+    if (jb.init(180224)) {
       char headBuf[64];
       snprintf(headBuf, sizeof(headBuf), "{\"updatedAt\":%lu,\"csv\":\"", (unsigned long)time(nullptr));
       jb.appendStr(headBuf);

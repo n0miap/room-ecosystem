@@ -13,7 +13,7 @@ inline void drawDashboard(
     bool fanOn,
     const WeatherInfo& w,
     const char* modeName, bool isManual, bool autoEnabled,
-    const SystemSettings& cfg, bool fftAutoEn = true) 
+    const SystemSettings& cfg, bool fftAutoEn = true, bool isSleeping = false) 
 {
   const uint16_t topBg  = lcd.color565(12, 16, 24);
   const uint16_t cardBg = lcd.color565(18, 22, 28);
@@ -91,11 +91,16 @@ inline void drawDashboard(
   }
 
   uint16_t roundedDist = (radarDistCm / 5) * 5;
-  if (firstDraw || radarPresent != uiCache.radarPresent || roundedDist != uiCache.radarDistCm) {
+  if (firstDraw || radarPresent != uiCache.radarPresent || roundedDist != uiCache.radarDistCm || isSleeping != uiCache.isSleeping) {
     lcd.fillRect(130, 5, 48, 20, topBg);
     useVnFont();
     char rBuf[16];
-    if (radarPresent) {
+    if (isSleeping) {
+      uint16_t slpCol = lcd.color565(170, 130, 255);
+      lcd.fillCircle(134, 14, 3, slpCol);
+      lcd.setTextColor(slpCol, topBg);
+      lcd.drawString("NGỦ", 140, 8);
+    } else if (radarPresent) {
       lcd.fillCircle(134, 14, 3, TFT_GREEN);
       lcd.setTextColor(TFT_GREEN, topBg);
       if (radarDistCm == 0) {
@@ -116,6 +121,7 @@ inline void drawDashboard(
     }
     uiCache.radarPresent = radarPresent;
     uiCache.radarDistCm = roundedDist;
+    uiCache.isSleeping = isSleeping;
   }
 
   // 2. CARD THIẾT BỊ + THANH SLIDER ĐỘ SÁNG

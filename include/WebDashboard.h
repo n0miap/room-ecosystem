@@ -105,6 +105,9 @@ inline String buildStatusJson() {
   doc["radarStatDist"] = radarStatDistCm;
   doc["radarDetDist"] = radarDetDistCm;
   doc["radarFrames"] = radarFrameCount;
+  doc["radarMoveEng"] = radarMoveEnergy;
+  doc["radarStatEng"] = radarStatEnergy;
+  doc["fftViz"] = (fftNodeOnline && lastFftTelemetry.isVisualizerActive);
   doc["lamp"] = targetBrightness;
   doc["fan"] = fanState;
   doc["autoMode"] = autoModeEnabled;
@@ -142,6 +145,29 @@ inline String buildStatusJson() {
   doc["fftTrack"] = lastFftTelemetry.infoLine1;
   doc["fanAutoReason"] = fanAutoReason;
   doc["fanCliDriven"] = fanClimateDriven;
+
+  JsonObject slp = doc["sleep"].to<JsonObject>();
+  slp["state"] = (uint8_t)sleepTracker.state;
+  slp["stateTxt"] = sleepStateToStr(sleepTracker.state);
+  slp["startEpoch"] = sleepTracker.startEpoch;
+  uint32_t nowEp = (uint32_t)time(nullptr);
+  uint32_t liveDur = (sleepTracker.state != SLEEP_ST_AWAKE && sleepTracker.startEpoch > 0 && nowEp >= sleepTracker.startEpoch)
+                     ? ((nowEp - sleepTracker.startEpoch) / 60UL)
+                     : 0UL;
+  slp["durMin"] = liveDur;
+  uint8_t sessStillPct = (sleepTracker.sleepMinutes > 0)
+                         ? (uint8_t)constrain((int)((sleepTracker.stillMinutes * 100UL) / sleepTracker.sleepMinutes), 0, 100)
+                         : sleepTracker.lastStillPct;
+  slp["stillPct"] = sessStillPct;
+  slp["minStillPct"] = sleepTracker.lastStillPct;
+  slp["moveEng"] = sleepTracker.lastMoveEngAvg;
+  slp["occPct"] = sleepTracker.lastOccPct;
+  unsigned long nowMs = millis();
+  uint32_t disRem = (sleepTracker.dismissUntilMs != 0 && (int32_t)(nowMs - sleepTracker.dismissUntilMs) < 0)
+                    ? (uint32_t)(((sleepTracker.dismissUntilMs - nowMs) + 59999UL) / 60000UL)
+                    : 0UL;
+  slp["dismissRemMin"] = disRem;
+  slp["reason"] = sleepTracker.reason;
 
   bool roomValid = fftEnvOnline && lastFftEnvMs > 0 &&
                    (int32_t)(millis() - lastFftEnvMs) < (int32_t)ESPNOW_ENV_TIMEOUT_MS &&
@@ -183,6 +209,12 @@ inline String buildStatusJson() {
   st["fanTempOn"] = settings.fanTempOnX10 / 10.0f;
   st["fanCo2On"] = settings.fanCo2OnPpm;
   st["fanSlpEn"] = settings.fanAllowDeepSleep;
+  st["sleepMinDist"] = settings.sleepMinDistCm;
+  st["sleepMaxDist"] = settings.sleepMaxDistCm;
+  st["sleepMoveMax"] = settings.sleepMoveEngMax;
+  st["sleepMaxLampBr"] = settings.sleepMaxLampBr;
+  st["sleepMinDur"] = settings.sleepMinDurMin;
+  st["sleepDayNap"] = settings.sleepAllowDayNap;
 
   JsonArray sl = doc["slots"].to<JsonArray>();
   for (int i = 0; i < 5; i++) sl.add(dashboardSlots[i]);
@@ -330,6 +362,12 @@ inline void applyControlArgs(bool hasLamp, int lampVal, bool hasFan, int fanVal,
                              bool hasAction, int actVal, const String* fftPwrStr,
                              bool hasFftBr, int fftBrVal, bool hasFftSpd, int fftSpdVal,
                              bool hasFftTheme, int fftThemeVal) {
+  bool isAwakeCtrl = (hasLamp && lampVal > 0) || hasFan ||
+                     (hasAction && actVal != ACT_ID_NONE && actVal != ACT_ID_OFF_ALL &&
+                      actVal != ACT_ID_NIGHT_MODE && actVal != ACT_ID_FFT_NIGHT) ||
+                     (fftPwrStr && fftPwrStr->length() > 0) ||
+                     hasFftBr || hasFftSpd || hasFftTheme;
+  if (isAwakeCtrl) noteUserAwakeInteraction();
   if (hasLamp) {
     setTargetBrightness(constrain(lampVal, 0, MAX_BRIGHTNESS), true);
   }
@@ -380,6 +418,7 @@ inline void handleWebControl() {
 
 inline void applySceneCmd(const String& s) {
   wakeScreen();
+  if (s != "sleep" && s != "off") noteUserAwakeInteraction();
   if (s == "work") {
     setTargetBrightness(MAX_BRIGHTNESS, true);
     setFan(true, true);
@@ -413,6 +452,7 @@ inline void handleWebSleepTimer() {
 }
 
 inline bool applyScreenCmd(const String& c, int val) {
+  if (c != "blank") noteUserAwakeInteraction();
   if (c == "tab") {
     int t = constrain(val, 0, 6);
     if (currentTab == 2 && t != 2) stopGifPlayer();
@@ -496,6 +536,7 @@ inline void handleWebSettings() {
     String rst = webServer.arg("reset");
     if (rst == "fft" || rst == "2") resetFftSettingsToDefault();
     else if (rst == "auto" || rst == "3") resetClimateSettingsToDefault();
+    else if (rst == "sleep" || rst == "4") resetSleepSettingsToDefault();
     else resetSettingsToDefault();
   } else {
     if (webServer.hasArg("maxDist"))  settings.radarMaxDistCm = (uint16_t)constrain(webServer.arg("maxDist").toInt(), 0, 1000);
@@ -540,6 +581,29 @@ inline void handleWebSettings() {
       s.toLowerCase();
       settings.fanAllowDeepSleep = (s == "1" || s == "true" || s == "on");
       lastClimateFanChangeMs = 0;
+    }
+    if (webServer.hasArg("sleepMinDist")) {
+      settings.sleepMinDistCm = (uint16_t)constrain((int)webServer.arg("sleepMinDist").toInt(), 0, 600);
+    }
+    if (webServer.hasArg("sleepMaxDist")) {
+      settings.sleepMaxDistCm = (uint16_t)constrain((int)webServer.arg("sleepMaxDist").toInt(), 0, 600);
+    }
+    if (settings.sleepMaxDistCm > 0 && settings.sleepMinDistCm > settings.sleepMaxDistCm) {
+      settings.sleepMinDistCm = 0;
+    }
+    if (webServer.hasArg("sleepMoveMax")) {
+      settings.sleepMoveEngMax = (uint8_t)constrain((int)webServer.arg("sleepMoveMax").toInt(), 1, 100);
+    }
+    if (webServer.hasArg("sleepMaxLampBr")) {
+      settings.sleepMaxLampBr = (uint8_t)constrain((int)webServer.arg("sleepMaxLampBr").toInt(), 0, 100);
+    }
+    if (webServer.hasArg("sleepMinDur")) {
+      settings.sleepMinDurMin = (uint16_t)constrain((int)webServer.arg("sleepMinDur").toInt(), 15, 180);
+    }
+    if (webServer.hasArg("sleepDayNap")) {
+      String s = webServer.arg("sleepDayNap");
+      s.toLowerCase();
+      settings.sleepAllowDayNap = (s == "1" || s == "true" || s == "on");
     }
   }
   saveSettingsToNVS();
@@ -823,7 +887,7 @@ inline void streamCsvTailResponse(const char* path, const char* header, size_t m
 }
 
 inline void handleWebLogs() {
-  const char* header = "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm\n";
+  const char* header = "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm,MoveEng,SleepState\n";
   if (!sdCardMounted || !SD_MMC.exists("/logs/sleep.csv")) {
     webServer.send(200, "text/csv", header);
     return;
@@ -843,7 +907,7 @@ inline void handleWebLogs() {
 }
 
 inline void handleWebSleepSessions() {
-  const char* header = "StartTS,EndTS,DurMin,Type,AvgTempC,AvgHumPct,AvgCo2Ppm,MaxCo2Ppm,FanPct\n";
+  const char* header = "StartTS,EndTS,DurMin,Type,AvgTempC,AvgHumPct,AvgCo2Ppm,MaxCo2Ppm,FanPct,StillPct\n";
   if (!sdCardMounted || !SD_MMC.exists("/logs/sleep_sessions.csv")) {
     webServer.send(200, "text/csv", header);
     return;
@@ -876,6 +940,22 @@ inline void handleWebLogsClear() {
   }
   firebaseLogsDirtyFlag = true;
   webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void handleWebSleepDismiss() {
+  dismissActiveSleepSession(30);
+  webStatusDirty = true;
+  webServer.send(200, "application/json", "{\"ok\":true}");
+}
+
+inline void handleWebSleepSessionDelete() {
+  String st = webServer.hasArg("startTS") ? webServer.arg("startTS") : "";
+  String en = webServer.hasArg("endTS") ? webServer.arg("endTS") : "";
+  st.trim();
+  en.trim();
+  bool ok = deleteSleepSessionFromCsv(st, en);
+  if (ok) firebaseLogsDirtyFlag = true;
+  webServer.send(ok ? 200 : 400, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
 }
 
 inline void handleWebBackupList() {
@@ -1471,6 +1551,8 @@ inline void initWebDashboard() {
   webServer.on("/api/gifs/play", HTTP_POST, handleWebGifPlay);
   webServer.on("/api/logs", HTTP_GET, handleWebLogs);
   webServer.on("/api/sleep_sessions", HTTP_GET, handleWebSleepSessions);
+  webServer.on("/api/sleep/dismiss", HTTP_POST, handleWebSleepDismiss);
+  webServer.on("/api/sleep_sessions/delete", HTTP_POST, handleWebSleepSessionDelete);
   webServer.on("/api/logs/clear", HTTP_POST, handleWebLogsClear);
   webServer.on("/api/scd40/calibrate", HTTP_POST, []() {
     sendFftCommand(CMD_SCD40_FRC, 0);

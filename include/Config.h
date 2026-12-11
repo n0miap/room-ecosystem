@@ -116,6 +116,25 @@ inline const char* pass = WIFI_DEFAULT_PASS;
 #define GIF_MIN_PLAY_MS     5000   // Mỗi GIF chạy ít nhất 5 giây (và hết vòng lặp) mới đổi bài
 #define GIF_MAX_PLAY_MS     30000  // Giới hạn tối đa 30s nếu gặp GIF dài vô tận
 #define SLEEP_LOG_INTERVAL_MS (60 * 1000UL) // Ghi log giấc ngủ CSV vào thẻ SD mỗi 1 phút
+#define DEFAULT_SLEEP_MIN_DIST_CM   0       // Khoảng cách tối thiểu vùng giường (cm, 0 = không giới hạn dưới)
+#define DEFAULT_SLEEP_MAX_DIST_CM   0       // Khoảng cách tối đa vùng giường (cm, 0 = theo radarMaxDistCm)
+#define DEFAULT_SLEEP_MOVE_ENG_MAX  20      // Ngưỡng MoveEnergy TB tối đa để tính là nằm yên (1..100)
+#define DEFAULT_SLEEP_MAX_LAMP_BR   12      // Độ sáng đèn tối đa ban đêm vẫn tính ngủ (0..100, ~5%)
+#define DEFAULT_SLEEP_MIN_DUR_MIN   30      // Thời lượng tối thiểu để lưu phiên ngủ (phút)
+#define DEFAULT_SLEEP_ALLOW_DAY_NAP true    // Cho phép nhận diện ngủ trưa/ngủ ngắn ban ngày (chặt)
+
+enum SleepDetectState : uint8_t {
+  SLEEP_ST_AWAKE      = 0,
+  SLEEP_ST_CANDIDATE  = 1,
+  SLEEP_ST_SLEEPING   = 2,
+  SLEEP_ST_WAKE_GRACE = 3
+};
+
+inline unsigned long lastUserAwakeInteractMs = 0;
+inline void noteUserAwakeInteraction() {
+  unsigned long n = millis();
+  lastUserAwakeInteractMs = n ? n : 1;
+}
 
 // =============================================================================
 // --- 4. GIÁ TRỊ MẶC ĐỊNH CHO RADAR & KỊCH BẢN (SỬA Ở ĐÂY HOẶC TRÊN MÀN HÌNH) ---
@@ -167,6 +186,12 @@ struct SystemSettings {
   uint16_t fanTempOnX10      = DEFAULT_FAN_TEMP_ON_X10;   // 200 .. 380 (20.0..38.0°C)
   uint16_t fanCo2OnPpm       = DEFAULT_FAN_CO2_ON_PPM;    // 600 .. 2500 ppm
   bool     fanAllowDeepSleep = DEFAULT_FAN_ALLOW_DEEP_SLEEP;
+  uint16_t sleepMinDistCm    = DEFAULT_SLEEP_MIN_DIST_CM; // 0 .. 600 cm
+  uint16_t sleepMaxDistCm    = DEFAULT_SLEEP_MAX_DIST_CM; // 0 .. 600 cm (0 = theo radarMaxDistCm)
+  uint8_t  sleepMoveEngMax   = DEFAULT_SLEEP_MOVE_ENG_MAX;// 1 .. 100
+  uint8_t  sleepMaxLampBr    = DEFAULT_SLEEP_MAX_LAMP_BR; // 0 .. 100 (thang 0..255)
+  uint16_t sleepMinDurMin    = DEFAULT_SLEEP_MIN_DUR_MIN; // 15 .. 180 phút
+  bool     sleepAllowDayNap  = DEFAULT_SLEEP_ALLOW_DAY_NAP;
 };
 
 // =============================================================================

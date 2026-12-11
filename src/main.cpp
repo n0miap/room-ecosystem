@@ -1259,6 +1259,10 @@ void loop() {
               lastIrProcessed = now;
               wakeScreen();
               setRgb(0, 40, 0);
+              if (repAct != ACT_ID_NONE && repAct != ACT_ID_OFF_ALL &&
+                  repAct != ACT_ID_NIGHT_MODE && repAct != ACT_ID_FFT_NIGHT) {
+                noteUserAwakeInteraction();
+              }
               executeAction(repAct);
               lastIrFrameMs = millis();
             }
@@ -1273,6 +1277,7 @@ void loop() {
           wakeScreen();
 
           if (webIrLearnIndex >= 0 && webIrLearnIndex < TOTAL_IR_KEYS) {
+            noteUserAwakeInteraction();
             // --- CHẾ ĐỘ HỌC PHÍM REMOTE TỪ WEB DASHBOARD ---
             irKeys[webIrLearnIndex].code = effCode;
             irHasUnsavedChanges = true;
@@ -1285,6 +1290,7 @@ void loop() {
             setRgb(0, 80, 20);
             editorTabDirtyRedraw = true;
           } else if (currentTab == 4) {
+            noteUserAwakeInteraction();
             // --- CHẾ ĐỘ HỌC PHÍM REMOTE TẠI TAB 4 ---
             // Lưu trên RAM, KHÔNG ghi Flash NVS ngay để tránh nhầm lẫn (chỉ ghi khi bấm [LUU])
             irKeys[selectedIrKeyIndex].code = effCode;
@@ -1311,6 +1317,9 @@ void loop() {
             setRgb(0, 40, 0);
             uint8_t actId = resolveIrActionId(effCode);
             if (actId != ACT_ID_NONE) {
+              if (actId != ACT_ID_OFF_ALL && actId != ACT_ID_NIGHT_MODE && actId != ACT_ID_FFT_NIGHT) {
+                noteUserAwakeInteraction();
+              }
               executeAction(actId);
             }
           }
@@ -1328,6 +1337,9 @@ void loop() {
     uint8_t CMDID = asr.getCMDID();
     if (CMDID != 0) {
       wakeScreen();
+      if (CMDID != 104 && CMDID != 6) {
+        noteUserAwakeInteraction();
+      }
       setRgb(0, 50, 20);
 
       switch (CMDID) {
@@ -1419,6 +1431,7 @@ void loop() {
 
     if (currentTab == 0) {
       WeatherInfo weatherSnap = getWeatherSnapshot();
+      bool curSleeping = (sleepTracker.state == SLEEP_ST_SLEEPING || sleepTracker.state == SLEEP_ST_WAKE_GRACE);
       drawDashboard(
         currentHour, currentMin, currentSec,
         wifiConnected,
@@ -1429,7 +1442,8 @@ void loop() {
         getActiveModeName(currentMinOfDay), (manualOverride || manualFanOverride),
         autoModeEnabled,
         settings,
-        fftAutoEnabled
+        fftAutoEnabled,
+        curSleeping
       );
     } else if (currentTab == 1) {
       drawSettingsTab(settings, radarLiveDistCm, radarOccupied, fftAutoEnabled, fanState, fanAutoReason);
@@ -1448,13 +1462,18 @@ void loop() {
   float rTemp = (roomEnvOk && lastFftEnv.roomTempX10 != -32768) ? (lastFftEnv.roomTempX10 / 10.0f) : -100.0f;
   float rHum  = (roomEnvOk && lastFftEnv.roomHumX10 != 0xFFFF) ? (lastFftEnv.roomHumX10 / 10.0f) : 0.0f;
   uint16_t rCo2 = roomEnvOk ? lastFftEnv.co2Ppm : 0;
-  logSleepAndEnvironmentCSV(hasTime, timeinfo, wLog, radarTargetType, radarLiveDistCm,
-                            currentBrightness, fanState, roomEnvOk, rTemp, rHum, rCo2);
-  if (updateSleepSessionTracker(hasTime, timeinfo, radarOccupied, targetBrightness, fanState,
+  if (updateSleepSessionTracker(hasTime, timeinfo, currentMinOfDay,
+                                radarOccupied, radarUartActive, radarTargetType, radarLiveDistCm, radarMoveEnergy,
+                                targetBrightness, fanState, manualSleep, isDeepSleepTime(currentMinOfDay),
+                                fftNodeOnline, lastFftTelemetry.isVisualizerActive, settings,
                                 wLog, roomEnvOk, rTemp, rHum, rCo2)) {
     firebaseLogsDirtyFlag = true;
     appendHealthEvent("BED", "INFO", "Luu phien giac ngu (24/7) vao SD");
   }
+  uint8_t rMove = (now >= 75000UL) ? sleepTracker.lastMoveEngAvg : radarMoveEnergy;
+  logSleepAndEnvironmentCSV(hasTime, timeinfo, wLog, radarTargetType, radarLiveDistCm,
+                            currentBrightness, fanState, roomEnvOk, rTemp, rHum, rCo2,
+                            rMove, (uint8_t)sleepTracker.state);
   updateRainAlertRgbPulse(currentMinOfDay, wLog);
 
   // 9. Xử lý Sleep Timer & Tự động chuyển GIF / giảm sáng / tắt đèn nền LCD
