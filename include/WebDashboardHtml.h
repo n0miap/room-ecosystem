@@ -362,6 +362,8 @@ canvas{width:100%;background:var(--card2);border:1px solid #1e2738;border-radius
         <div>Nguồn hiện tại: <b id="fftCfgMode">--</b></div>
         <div>Chủ đề đang chạy: <b id="fftCfgTheme">--</b></div>
         <div>Độ sáng thủ công: <b id="fftCfgManBr">--</b></div>
+        <div>Độ sáng LED thực: <b id="fftCfgHwBr">--</b></div>
+        <div>Dòng LED thực / Trần: <b id="fftCfgMaLive">--</b></div>
       </div>
       <div class="row" style="margin-top:10px">
         <button id="fftCfgAutoBtn" class="b-on" onclick="ctrl({action:11})">Tự động FFT: --</button>
@@ -564,6 +566,11 @@ function applyStatus(d){
     $('fftCfgMode').textContent = fftModeTxt;
     $('fftCfgTheme').textContent = tNm[d.fftTheme] || `Chủ đề ${d.fftTheme}`;
     $('fftCfgManBr').textContent = `${d.fftBr} (${Math.round(d.fftBr*100/255)}%)`;
+    if($('fftCfgHwBr')){
+      const hOn = !!d.fftHealthOk, hw = Number(d.fftHwBr||0), est = Number(d.fftEstMa||0), sc = Number(d.fftScalePct||100), cap = Number((d.settings&&d.settings.fftMaxMa)||1800);
+      $('fftCfgHwBr').textContent = hOn ? `${hw}/255 (${Math.round(hw*100/255)}%)` : '--';
+      $('fftCfgMaLive').textContent = hOn ? `${est} / ${cap} mA (${sc}%)` : '--';
+    }
     $('cFftSpdPct').textContent = d.fftSpd + '%';
     if(document.activeElement !== $('cFftSpdIn')) $('cFftSpdIn').value = d.fftSpd;
     const fcb = $('fftCfgAutoBtn');
@@ -617,13 +624,13 @@ function applyStatus(d){
     $('cLcdBrDim').value = d.settings.lcdBrDim ?? 15;
     $('cLcdDimSec').value = d.settings.lcdDimSec ?? 25;
     if($('cFftEveBr')){
-      const fe = d.settings.fftEveBr ?? 255, fn = d.settings.fftNightBr ?? 160;
+      const fd = d.settings.fftDayBr ?? 80, fe = d.settings.fftEveBr ?? 80, fn = d.settings.fftNightBr ?? 8;
       $('cFftUnlock').value = d.settings.fftUnlockLvl ?? 0;
       $('cFftMaxMa').value = d.settings.fftMaxMa ?? 1800;
+      $('cFftDayBr').value = fd; $('cFftEveBr').value = fe; $('cFftNightBr').value = fn;
       fftLimitsUpd();
-      $('cFftDayBr').value = d.settings.fftDayBr ?? 80; $('cFftEveBr').value = fe; $('cFftNightBr').value = fn;
-      fftPctUpd();
-      $('fftSchedSummary').textContent = `Khung giờ: Ngày FULL 100% (${fmtHM(d.settings.wakHour,d.settings.wakMin??0)}→${fmtHM(d.settings.eveHour,d.settings.eveMin??0)}) | Tối ${fmtHM(d.settings.eveHour,d.settings.eveMin??0)}→${fmtHM(d.settings.nigHour,d.settings.nigMin??0)} | Đêm giữ Theme & giảm sáng (${fmtHM(d.settings.nigHour,d.settings.nigMin??0)}→${fmtHM(d.settings.curHour,d.settings.curMin??0)})`;
+      const pctTxt = v => Number(v)===0 ? 'Tắt' : Math.round(Number(v)*100/255)+'%';
+      $('fftSchedSummary').textContent = `Khung giờ: Ngày ${pctTxt($('cFftDayBr').value)} (${fmtHM(d.settings.wakHour,d.settings.wakMin??0)}→${fmtHM(d.settings.eveHour,d.settings.eveMin??0)}) | Tối ${pctTxt($('cFftEveBr').value)} (${fmtHM(d.settings.eveHour,d.settings.eveMin??0)}→${fmtHM(d.settings.nigHour,d.settings.nigMin??0)}) | Đêm ${pctTxt($('cFftNightBr').value)} (${fmtHM(d.settings.nigHour,d.settings.nigMin??0)}→${fmtHM(d.settings.curHour,d.settings.curMin??0)})`;
     }
     if($('cFanCliEn')){
       $('cFanCliEn').checked = d.settings.fanCliEn !== false;

@@ -864,6 +864,7 @@ inline void syncFirebaseOutgoingSnapshots() {
   static int lastFbTempX10 = -32768, lastFbHumX10 = 0xFFFF, lastFbCo2 = -1;
   static uint8_t lastFbEnvFlags = 0xFF;
   static int lastFbDistCm = -999, lastFbSleepSt = -1;
+  static int lastFbFftHw = -1, lastFbFftMa = -1;
   static unsigned long lastEnvFbPushMs = 0;
 
   bool envOrRadarChanged = (abs((int)lastFftEnv.roomTempX10 - lastFbTempX10) >= 1) ||
@@ -871,7 +872,9 @@ inline void syncFirebaseOutgoingSnapshots() {
                            (abs((int)lastFftEnv.co2Ppm - lastFbCo2) >= 2) ||
                            (lastFftEnv.sensorFlags != lastFbEnvFlags) ||
                            (abs((int)radarLiveDistCm - lastFbDistCm) >= 5) ||
-                           ((int)sleepTracker.state != lastFbSleepSt);
+                           ((int)sleepTracker.state != lastFbSleepSt) ||
+                           ((int)lastFftHealth.hwBrightness != lastFbFftHw) ||
+                           (abs((int)lastFftHealth.estCurrentMa - lastFbFftMa) >= 40);
 
   bool stChanged = !statusInit ||
     targetBrightness != lastBr || (int)fanState != lastFan ||
@@ -910,6 +913,8 @@ inline void syncFirebaseOutgoingSnapshots() {
     lastFbEnvFlags = lastFftEnv.sensorFlags;
     lastFbDistCm = (int)radarLiveDistCm;
     lastFbSleepSt = (int)sleepTracker.state;
+    lastFbFftHw = (int)lastFftHealth.hwBrightness;
+    lastFbFftMa = (int)lastFftHealth.estCurrentMa;
 
     String s = buildStatusJson();
     if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {

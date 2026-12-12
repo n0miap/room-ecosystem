@@ -142,6 +142,12 @@ inline String buildStatusJson() {
   doc["fftTheme"] = lastFftTelemetry.activeTheme;
   doc["fftBr"] = fftManualBrightness;
   doc["fftSpd"] = fftSpeedPercent;
+  bool fftHOn = fftHealthOnline && lastFftHealthMs > 0 &&
+                (int32_t)(millis() - lastFftHealthMs) < (int32_t)ESPNOW_HEALTH_TIMEOUT_MS;
+  doc["fftHealthOk"] = fftHOn;
+  doc["fftHwBr"] = lastFftHealth.hwBrightness;
+  doc["fftEstMa"] = lastFftHealth.estCurrentMa;
+  doc["fftScalePct"] = lastFftHealth.powerScalePct;
   doc["fftTrack"] = lastFftTelemetry.infoLine1;
   doc["fanAutoReason"] = fanAutoReason;
   doc["fanCliDriven"] = fanClimateDriven;
@@ -262,7 +268,7 @@ inline String buildHealthJson() {
   f["rssi"] = lastFftHealth.rssi;
   f["powerScalePct"] = lastFftHealth.powerScalePct;
   f["estCurrentMa"] = lastFftHealth.estCurrentMa;
-  f["maxLedMa"] = 1800;
+  f["maxLedMa"] = settings.fftMaxMa;
   f["wifiDrops"] = lastFftHealth.wifiDrops;
   f["espNowFails"] = lastFftHealth.espNowFails;
   f["i2cRecoveries"] = lastFftHealth.i2cRecoveries;
