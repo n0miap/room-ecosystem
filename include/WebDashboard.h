@@ -194,7 +194,9 @@ inline String buildStatusJson() {
   st["maxDist"] = settings.radarMaxDistCm;
   st["offDelay"] = settings.radarOffDelaySec;
   st["nightBr"] = settings.nightModeBr;
-  st["fftDayBr"] = 255;
+  st["fftDayBr"] = settings.fftDayBr;
+  st["fftUnlockLvl"] = settings.fftUnlockLvl;
+  st["fftMaxMa"] = settings.fftMaxMa;
   st["fftEveBr"] = settings.fftEveBr;
   st["fftNightBr"] = settings.fftNightBr;
   st["eveHour"] = settings.eveningHour;
@@ -545,9 +547,12 @@ inline void handleWebSettings() {
     if (webServer.hasArg("maxDist"))  settings.radarMaxDistCm = (uint16_t)constrain(webServer.arg("maxDist").toInt(), 0, 1000);
     if (webServer.hasArg("offDelay")) settings.radarOffDelaySec = (uint16_t)constrain(webServer.arg("offDelay").toInt(), 0, 3600);
     if (webServer.hasArg("nightBr"))  settings.nightModeBr = (uint8_t)constrain(webServer.arg("nightBr").toInt(), 0, 255);
-    settings.fftDayBr = 255;
+    if (webServer.hasArg("fftUnlockLvl")) settings.fftUnlockLvl = (uint8_t)constrain(webServer.arg("fftUnlockLvl").toInt(), 0, 2);
+    if (webServer.hasArg("fftDayBr")) settings.fftDayBr = (uint8_t)constrain(webServer.arg("fftDayBr").toInt(), 0, 255);
     if (webServer.hasArg("fftEveBr")) settings.fftEveBr = (uint8_t)constrain(webServer.arg("fftEveBr").toInt(), 0, 255);
     if (webServer.hasArg("fftNightBr")) settings.fftNightBr = (uint8_t)constrain(webServer.arg("fftNightBr").toInt(), 0, 255);
+    if (webServer.hasArg("fftMaxMa")) settings.fftMaxMa = (uint16_t)constrain(webServer.arg("fftMaxMa").toInt(), 0, 20000);
+    sanitizeFftPower(settings);
     if (webServer.hasArg("eveHour"))  settings.eveningHour = (uint8_t)constrain(webServer.arg("eveHour").toInt(), 0, 23);
     if (webServer.hasArg("nigHour"))  settings.nightHour = (uint8_t)constrain(webServer.arg("nigHour").toInt(), 0, 23);
     if (webServer.hasArg("curHour"))   settings.curfewHour = (uint8_t)constrain(webServer.arg("curHour").toInt(), 0, 23);

@@ -663,9 +663,12 @@ inline void processPendingFirebaseCommands() {
         if (!doc["maxDist"].isNull())   settings.radarMaxDistCm   = (uint16_t)constrain(fbJsonInt(doc["maxDist"], 250), 0, 1000);
         if (!doc["offDelay"].isNull())  settings.radarOffDelaySec = (uint16_t)constrain(fbJsonInt(doc["offDelay"], 30), 0, 3600);
         if (!doc["nightBr"].isNull())   settings.nightModeBr      = (uint8_t)constrain(fbJsonInt(doc["nightBr"], 25), 0, 255);
-        settings.fftDayBr = 255;
+        if (!doc["fftUnlockLvl"].isNull()) settings.fftUnlockLvl = (uint8_t)constrain(fbJsonInt(doc["fftUnlockLvl"], 0), 0, 2);
+        if (!doc["fftDayBr"].isNull())  settings.fftDayBr         = (uint8_t)constrain(fbJsonInt(doc["fftDayBr"], DEFAULT_FFT_DAY_BR), 0, 255);
         if (!doc["fftEveBr"].isNull())  settings.fftEveBr         = (uint8_t)constrain(fbJsonInt(doc["fftEveBr"], DEFAULT_FFT_EVE_BR), 0, 255);
         if (!doc["fftNightBr"].isNull()) settings.fftNightBr      = (uint8_t)constrain(fbJsonInt(doc["fftNightBr"], DEFAULT_FFT_NIGHT_BR), 0, 255);
+        if (!doc["fftMaxMa"].isNull())  settings.fftMaxMa         = (uint16_t)constrain(fbJsonInt(doc["fftMaxMa"], DEFAULT_FFT_MAX_MA), 0, 20000);
+        sanitizeFftPower(settings);
         if (!doc["eveHour"].isNull())   settings.eveningHour      = (uint8_t)constrain(fbJsonInt(doc["eveHour"], 17), 0, 23);
         if (!doc["nigHour"].isNull())   settings.nightHour        = (uint8_t)constrain(fbJsonInt(doc["nigHour"], 21), 0, 23);
         if (!doc["curHour"].isNull())   settings.curfewHour       = (uint8_t)constrain(fbJsonInt(doc["curHour"], 0), 0, 23);

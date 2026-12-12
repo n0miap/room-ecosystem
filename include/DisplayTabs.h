@@ -513,18 +513,18 @@ inline void drawSettingsTab(const SystemSettings& cfg, uint16_t liveRadarDistCm,
       snprintf(values[3], sizeof(values[3]), "%02d:%02d | %02d:%02d", cfg.eveningHour, cfg.eveningMin, cfg.nightHour, cfg.nightMin);
       snprintf(values[4], sizeof(values[4]), "%02d:%02d | %02d:%02d", cfg.curfewHour, cfg.curfewMin, cfg.wakeHour, cfg.wakeMin);
     } else if (settingsSubTab == 1) {
-      labels[0] = "1. FFT Sáng Tối:";
-      labels[1] = "2. FFT Sáng Đêm:";
+      labels[0] = "1. FFT Chiều (thực):";
+      labels[1] = "2. FFT Đêm (thực):";
       labels[2] = "3. FFT Tốc độ:";
       labels[3] = "4. FFT Auto Sync:";
-      labels[4] = "5. FFT Ban ngày:";
+      labels[4] = "5. FFT Ngày (thực):";
       if (cfg.fftEveBr == 0) snprintf(values[0], sizeof(values[0]), "TẮT (0)");
-      else snprintf(values[0], sizeof(values[0]), "%d%% (%u)", (int)map(cfg.fftEveBr, 0, 255, 0, 100), cfg.fftEveBr);
+      else snprintf(values[0], sizeof(values[0]), "%d%% (%u/255)", (int)((cfg.fftEveBr * 100 + 127) / 255), cfg.fftEveBr);
       if (cfg.fftNightBr == 0) snprintf(values[1], sizeof(values[1]), "TẮT (0)");
-      else snprintf(values[1], sizeof(values[1]), "%d%% (%u)", (int)map(cfg.fftNightBr, 0, 255, 0, 100), cfg.fftNightBr);
+      else snprintf(values[1], sizeof(values[1]), "%d%% (%u/255)", (int)((cfg.fftNightBr * 100 + 127) / 255), cfg.fftNightBr);
       snprintf(values[2], sizeof(values[2]), "%u%%", fftSpeedPercent);
       snprintf(values[3], sizeof(values[3]), "%s", fftAutoEn ? "ĐANG BẬT" : "ĐANG TẮT");
-      snprintf(values[4], sizeof(values[4]), "FULL 100%% (%02dh+)", cfg.wakeHour);
+      snprintf(values[4], sizeof(values[4]), "%d%% (%u/255)", (int)((cfg.fftDayBr * 100 + 127) / 255), cfg.fftDayBr);
     } else {
       labels[0] = "1. Auto Quạt (Nh/CO2):";
       labels[1] = "2. Ngưỡng Nhiệt BẬT:";

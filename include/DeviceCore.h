@@ -157,9 +157,12 @@ inline void loadSettingsFromNVS() {
   settings.radarMaxDistCm   = (uint16_t)constrain((int)prefs.getUShort("maxDist", DEFAULT_RADAR_MAX_DIST_CM), 0, 1000);
   settings.radarOffDelaySec = (uint16_t)constrain((int)prefs.getUShort("offDelay", DEFAULT_RADAR_OFF_DELAY_SEC), 0, 3600);
   settings.nightModeBr      = prefs.getUChar("nightBr", DEFAULT_NIGHT_MODE_BR);
-  settings.fftDayBr         = 255;
-  settings.fftEveBr         = prefs.getUChar("fftEveBr", DEFAULT_FFT_EVE_BR);
-  settings.fftNightBr       = prefs.getUChar("fftNigBr", DEFAULT_FFT_NIGHT_BR);
+  settings.fftUnlockLvl     = prefs.getUChar("fftUnl", 0);
+  settings.fftMaxMa         = prefs.getUShort("fftMxMa", DEFAULT_FFT_MAX_MA);
+  settings.fftDayBr         = prefs.getUChar("fftHwDay", DEFAULT_FFT_DAY_BR);
+  settings.fftEveBr         = prefs.getUChar("fftHwEve", DEFAULT_FFT_EVE_BR);
+  settings.fftNightBr       = prefs.getUChar("fftHwNig", DEFAULT_FFT_NIGHT_BR);
+  sanitizeFftPower(settings);
   settings.eveningHour      = (uint8_t)constrain((int)prefs.getUChar("eveHour", DEFAULT_GIO_BAT_DEN_TOI), 0, 23);
   settings.nightHour        = (uint8_t)constrain((int)prefs.getUChar("nigHour", DEFAULT_GIO_BAT_DEN_NGU), 0, 23);
   settings.curfewHour       = (uint8_t)constrain((int)prefs.getUChar("curHour", DEFAULT_GIO_TAT_HET), 0, 23);
@@ -259,9 +262,11 @@ inline void saveSettingsToNVS() {
   prefs.putUShort("maxDist", settings.radarMaxDistCm);
   prefs.putUShort("offDelay", settings.radarOffDelaySec);
   prefs.putUChar("nightBr", settings.nightModeBr);
-  prefs.putUChar("fftDayBr", 255);
-  prefs.putUChar("fftEveBr", settings.fftEveBr);
-  prefs.putUChar("fftNigBr", settings.fftNightBr);
+  prefs.putUChar("fftHwDay", settings.fftDayBr);
+  prefs.putUChar("fftHwEve", settings.fftEveBr);
+  prefs.putUChar("fftHwNig", settings.fftNightBr);
+  prefs.putUChar("fftUnl", settings.fftUnlockLvl);
+  prefs.putUShort("fftMxMa", settings.fftMaxMa);
   prefs.putUChar("eveHour", settings.eveningHour);
   prefs.putUChar("nigHour", settings.nightHour);
   prefs.putUChar("curHour", settings.curfewHour);
@@ -327,9 +332,11 @@ inline void resetSettingsToDefault() {
 }
 
 inline void resetFftSettingsToDefault() {
-  settings.fftDayBr   = 255;
+  settings.fftDayBr   = DEFAULT_FFT_DAY_BR;
   settings.fftEveBr   = DEFAULT_FFT_EVE_BR;
   settings.fftNightBr = DEFAULT_FFT_NIGHT_BR;
+  settings.fftUnlockLvl = 0;
+  settings.fftMaxMa   = DEFAULT_FFT_MAX_MA;
   fftSpeedPercent     = 100;
   sendFftCommand(CMD_SET_SPEED, fftSpeedPercent);
   sendFftCommand(CMD_SYNC_HEARTBEAT);
@@ -362,11 +369,11 @@ inline void adjustSettingRow(int row, int dir) {
   if (settingsSubTab == 1) {
     switch (row) {
       case 0:
-        settings.fftEveBr = (uint8_t)constrain((int)settings.fftEveBr + dir * 5, 0, 255);
+        settings.fftEveBr = clampFftHw((int)settings.fftEveBr + dir * 5, settings.fftUnlockLvl);
         sendFftCommand(CMD_SYNC_HEARTBEAT);
         break;
       case 1:
-        settings.fftNightBr = (uint8_t)constrain((int)settings.fftNightBr + dir * 5, 0, 255);
+        settings.fftNightBr = clampFftHw((int)settings.fftNightBr + dir * 5, settings.fftUnlockLvl);
         sendFftCommand(CMD_SYNC_HEARTBEAT);
         break;
       case 2:
@@ -377,6 +384,8 @@ inline void adjustSettingRow(int row, int dir) {
         setFftAutoEnabled(!fftAutoEnabled);
         break;
       case 4:
+        settings.fftDayBr = clampFftHw((int)settings.fftDayBr + dir * 5, settings.fftUnlockLvl);
+        sendFftCommand(CMD_SYNC_HEARTBEAT);
         break;
     }
     settingsDirtyRedraw = true;

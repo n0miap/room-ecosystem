@@ -92,11 +92,13 @@ struct EspNowConfigPacket {
   uint8_t  wakeMin;             // Phút thức dậy (0..59)
   uint8_t  eveningHour;         // Giờ bắt đầu chiều tối (mặc định 17)
   uint8_t  eveningMin;          // Phút bắt đầu chiều tối (0..59)
-  uint8_t  fftDayBr;            // Độ sáng FFT ban ngày (0..255)
-  uint8_t  fftEveBr;            // Độ sáng FFT chiều tối (0..255)
-  uint8_t  fftNightBr;          // Độ sáng FFT ban đêm (0..255, trong cap đêm)
+  uint8_t  fftDayBr;            // Độ sáng PHẦN CỨNG thật ban ngày (0..255)
+  uint8_t  fftEveBr;            // Độ sáng PHẦN CỨNG thật chiều tối (0..255, 0 = Tắt)
+  uint8_t  fftNightBr;          // Độ sáng PHẦN CỨNG thật ban đêm (0..255, 0 = Tắt)
   uint8_t  reserved;
   uint32_t ntpEpoch;            // Epoch UTC chuẩn NTP từ Bedlight (0 nếu chưa có NTP)
+  uint8_t  fftUnlockLvl;        // 0 = khóa, 1 = mở (<=4000mA), 2 = xác nhận lần 2 (<=8000mA)
+  uint16_t fftMaxMa;            // Trần dòng LED FFT (mA, 500..8000)
 };
 
 // 4. Gói Sức khỏe & Giám sát Nguồn từ ESP32-S3 FFT -> Bedlight (32 bytes)

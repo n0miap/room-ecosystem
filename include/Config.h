@@ -147,9 +147,11 @@ inline void noteUserAwakeInteraction() {
 #define AUTO_REENABLE_AWAY_MS       (60UL * 60UL * 1000UL) // Rời vùng radar liên tục 1 giờ -> Tự bật lại Auto (Bedlight & FFT)
 #define FALLBACK_NO_NTP_BR          80     // Độ sáng dự phòng khi chưa đồng bộ giờ NTP (~31%)
 #define DEFAULT_NIGHT_MODE_BR       25  // Độ sáng đèn ngủ dịu ban đêm (thang 0..255, ~10%)
-#define DEFAULT_FFT_DAY_BR          255 // Ban ngày FFT luôn chạy FULL 100% (từ giờ thức dậy)
-#define DEFAULT_FFT_EVE_BR          255 // Độ sáng FFT Chiều tối (17h..21h, 0..255; 0 = Tắt)
-#define DEFAULT_FFT_NIGHT_BR        160 // Độ sáng FFT Ban đêm (21h..00h, trong cap maxHw=18 -> ~hwBr 8)
+#define DEFAULT_FFT_DAY_BR          80  // Độ sáng PHẦN CỨNG thật FFT ban ngày (0..255, mở khóa mới >80)
+#define DEFAULT_FFT_EVE_BR          80  // Độ sáng PHẦN CỨNG thật FFT chiều tối (0 = Tắt)
+#define DEFAULT_FFT_NIGHT_BR        8   // Độ sáng PHẦN CỨNG thật FFT ban đêm (0 = Tắt)
+#define DEFAULT_FFT_MAX_MA          1800 // Trần dòng LED FFT mặc định (mA)
+#define FFT_LOCKED_MAX_HW           80  // Trần độ sáng khi chưa mở khóa
 #define DEFAULT_GIO_BAT_DEN_TOI     17  // 17h: Chiều tối (bật sáng MAX)
 #define DEFAULT_GIO_BAT_DEN_NGU     21  // 21h: Ban đêm (bật sáng dịu)
 #define DEFAULT_GIO_TAT_HET         0   // 00h: Giới nghiêm tự tắt đèn & quạt, khóa radar
@@ -168,9 +170,11 @@ struct SystemSettings {
   uint16_t radarMaxDistCm   = DEFAULT_RADAR_MAX_DIST_CM;   // 0 .. 1000 cm
   uint16_t radarOffDelaySec = DEFAULT_RADAR_OFF_DELAY_SEC; // 0 .. 3600 giây
   uint8_t  nightModeBr      = DEFAULT_NIGHT_MODE_BR;       // 0 .. 255
-  uint8_t  fftDayBr         = DEFAULT_FFT_DAY_BR;          // Luôn FULL 255 (giữ đồng bộ struct)
+  uint8_t  fftDayBr         = DEFAULT_FFT_DAY_BR;          // Độ sáng phần cứng thật 0 .. 255
   uint8_t  fftEveBr         = DEFAULT_FFT_EVE_BR;          // 0 .. 255 (0 = Tắt)
   uint8_t  fftNightBr       = DEFAULT_FFT_NIGHT_BR;        // 0 .. 255 (0 = Tắt)
+  uint8_t  fftUnlockLvl     = 0;                           // 0 khóa, 1 mở (<=4000mA), 2 xác nhận lần 2 (<=8000mA)
+  uint16_t fftMaxMa         = DEFAULT_FFT_MAX_MA;          // 500 .. 8000 mA
   uint8_t  eveningHour      = DEFAULT_GIO_BAT_DEN_TOI;     // 0 .. 23h
   uint8_t  nightHour        = DEFAULT_GIO_BAT_DEN_NGU;     // 0 .. 23h
   uint8_t  curfewHour       = DEFAULT_GIO_TAT_HET;         // 0 .. 23h
@@ -193,6 +197,22 @@ struct SystemSettings {
   uint16_t sleepMinDurMin    = DEFAULT_SLEEP_MIN_DUR_MIN; // 15 .. 180 phút
   bool     sleepAllowDayNap  = DEFAULT_SLEEP_ALLOW_DAY_NAP;
 };
+
+inline uint8_t clampFftHw(int v, uint8_t lvl) {
+  return (uint8_t)constrain(v, 0, lvl ? 255 : FFT_LOCKED_MAX_HW);
+}
+inline uint16_t clampFftMa(int v, uint8_t lvl) {
+  int hi = (lvl >= 2) ? 8000 : (lvl == 1 ? 4000 : DEFAULT_FFT_MAX_MA);
+  return (uint16_t)constrain(v, 500, hi);
+}
+// Ép toàn bộ trần độ sáng/mA về đúng mức mở khóa hiện tại
+inline void sanitizeFftPower(SystemSettings& s) {
+  if (s.fftUnlockLvl > 2) s.fftUnlockLvl = 2;
+  s.fftDayBr   = clampFftHw(s.fftDayBr, s.fftUnlockLvl);
+  s.fftEveBr   = clampFftHw(s.fftEveBr, s.fftUnlockLvl);
+  s.fftNightBr = clampFftHw(s.fftNightBr, s.fftUnlockLvl);
+  s.fftMaxMa   = clampFftMa(s.fftMaxMa, s.fftUnlockLvl);
+}
 
 // =============================================================================
 // --- 5. MÃ REMOTE HỒNG NGOẠI (IR) GỐC ---

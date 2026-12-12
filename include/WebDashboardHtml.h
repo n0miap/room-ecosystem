@@ -340,9 +340,11 @@ canvas{width:100%;background:var(--card2);border:1px solid #1e2738;border-radius
     <div class="card">
       <h2><span>Cài đặt Độ sáng Tự động FFT theo Khung giờ (NVS Flash)</span><span class="pill" id="fftCfgBadge">--</span></h2>
       <div class="kv">
-        <div>Ban ngày (Từ giờ thức dậy)<br><b style="color:var(--acc)">LUÔN FULL 100% (255)</b></div>
-        <div>Sáng Chiều tối (0..255, 0=Tắt) <b id="cFftEvePct" style="color:var(--acc)">--</b><br><input id="cFftEveBr" type="number" min="0" max="255" step="1" style="width:100%" oninput="$('cFftEvePct').textContent=this.value==0?'Tắt':Math.round(this.value*100/255)+'%'"></div>
-        <div>Sáng Ban đêm (0..255, cap 18) <b id="cFftNightPct" style="color:var(--acc)">--</b><br><input id="cFftNightBr" type="number" min="0" max="255" step="1" style="width:100%" oninput="$('cFftNightPct').textContent=this.value==0?'Tắt':Math.round(this.value*100/255)+'%'"></div>
+        <div>Sáng Ban ngày THỰC (0..255) <b id="cFftDayPct" style="color:var(--acc)">--</b><br><input id="cFftDayBr" type="number" min="0" max="80" step="1" style="width:100%" oninput="fftPctUpd()"></div>
+        <div>Sáng Chiều tối THỰC (0..255, 0=Tắt) <b id="cFftEvePct" style="color:var(--acc)">--</b><br><input id="cFftEveBr" type="number" min="0" max="80" step="1" style="width:100%" oninput="fftPctUpd()"></div>
+        <div>Sáng Ban đêm THỰC (0..255, 0=Tắt) <b id="cFftNightPct" style="color:var(--acc)">--</b><br><input id="cFftNightBr" type="number" min="0" max="80" step="1" style="width:100%" oninput="fftPctUpd()"></div>
+        <div>Khóa an toàn dòng/độ sáng<br><select id="cFftUnlock" style="width:100%" onchange="fftLimitsUpd()"><option value="0">🔒 Khóa (≤1800mA, sáng ≤80)</option><option value="1">🔓 Mở khóa (≤4000mA, sáng ≤255)</option><option value="2">⚠ Xác nhận lần 2 (≤8000mA)</option></select></div>
+        <div>Trần dòng LED FFT (mA) <b id="cFftMaText" style="color:var(--acc)">--</b><br><input id="cFftMaxMa" type="number" min="500" max="1800" step="100" style="width:100%"></div>
         <div>Tốc độ hiệu ứng (%) <b id="cFftSpdPct" style="color:var(--acc)">--</b><br><input id="cFftSpdIn" type="number" min="10" max="200" step="5" style="width:100%" onchange="ctrl({fft_spd:Number(this.value)})"></div>
       </div>
       <div class="row">
@@ -616,9 +618,11 @@ function applyStatus(d){
     $('cLcdDimSec').value = d.settings.lcdDimSec ?? 25;
     if($('cFftEveBr')){
       const fe = d.settings.fftEveBr ?? 255, fn = d.settings.fftNightBr ?? 160;
-      $('cFftEveBr').value = fe; $('cFftNightBr').value = fn;
-      $('cFftEvePct').textContent = fe==0?'Tắt':Math.round(fe*100/255)+'%';
-      $('cFftNightPct').textContent = fn==0?'Tắt':Math.round(fn*100/255)+'%';
+      $('cFftUnlock').value = d.settings.fftUnlockLvl ?? 0;
+      $('cFftMaxMa').value = d.settings.fftMaxMa ?? 1800;
+      fftLimitsUpd();
+      $('cFftDayBr').value = d.settings.fftDayBr ?? 80; $('cFftEveBr').value = fe; $('cFftNightBr').value = fn;
+      fftPctUpd();
       $('fftSchedSummary').textContent = `Khung giờ: Ngày FULL 100% (${fmtHM(d.settings.wakHour,d.settings.wakMin??0)}→${fmtHM(d.settings.eveHour,d.settings.eveMin??0)}) | Tối ${fmtHM(d.settings.eveHour,d.settings.eveMin??0)}→${fmtHM(d.settings.nigHour,d.settings.nigMin??0)} | Đêm giữ Theme & giảm sáng (${fmtHM(d.settings.nigHour,d.settings.nigMin??0)}→${fmtHM(d.settings.curHour,d.settings.curMin??0)})`;
     }
     if($('cFanCliEn')){
@@ -978,9 +982,24 @@ async function saveSettings(reset){
   if(r.ok && !reset){ lastThresh.maxDist = parseInt($('cMaxDist').value,10)||250; if(cachedRows.length) drawLogs(); }
   $('cfgSaveMsg').textContent = r.ok ? 'Đã lưu cấu hình vào Flash NVS!' : 'Lỗi lưu cấu hình!';
 }
+function fftPctUpd(){
+  [['cFftDayBr','cFftDayPct'],['cFftEveBr','cFftEvePct'],['cFftNightBr','cFftNightPct']].forEach(function(p){
+    const v = Number($(p[0]).value)||0;
+    $(p[1]).textContent = v==0?'Tắt':Math.round(v*100/255)+'% ('+v+'/255)';
+  });
+  $('cFftMaText').textContent = ($('cFftMaxMa').value||0)+' mA';
+}
+function fftLimitsUpd(){
+  const l = Number($('cFftUnlock').value)||0;
+  const hw = l?255:80, ma = l>=2?8000:(l==1?4000:1800);
+  ['cFftDayBr','cFftEveBr','cFftNightBr'].forEach(function(id){ const e=$(id); e.max=hw; if(Number(e.value)>hw) e.value=hw; });
+  const m = $('cFftMaxMa'); m.max = ma; if(Number(m.value)>ma) m.value = ma;
+  fftPctUpd();
+}
 async function saveFftSettings(reset){
+  if(!reset && Number($('cFftUnlock').value)>=2 && !confirm('CẢNH BÁO: trần dòng tới 8000mA có thể quá tải dây/PCB/đầu cấp nguồn. Chắc chắn mở khóa?')) return;
   const body = reset ? {reset:2} : {
-    fftEveBr:$('cFftEveBr').value, fftNightBr:$('cFftNightBr').value
+    fftUnlockLvl:$('cFftUnlock').value, fftDayBr:$('cFftDayBr').value, fftEveBr:$('cFftEveBr').value, fftNightBr:$('cFftNightBr').value, fftMaxMa:$('cFftMaxMa').value
   };
   const r = await postForm('/api/settings', body);
   cfgInit = false;

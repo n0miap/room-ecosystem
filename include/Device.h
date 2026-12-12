@@ -287,9 +287,11 @@ inline void sendFftConfigSyncPacket(bool force = false) {
   cfg.wakeMin = settings.wakeMin;
   cfg.eveningHour = settings.eveningHour;
   cfg.eveningMin = settings.eveningMin;
-  cfg.fftDayBr = 255;
+  cfg.fftDayBr = settings.fftDayBr;
   cfg.fftEveBr = settings.fftEveBr;
   cfg.fftNightBr = settings.fftNightBr;
+  cfg.fftUnlockLvl = settings.fftUnlockLvl;
+  cfg.fftMaxMa = settings.fftMaxMa;
   uint32_t sysNow = (uint32_t)time(nullptr);
   cfg.ntpEpoch = (wifiConnected && sysNow >= 1700000000UL) ? sysNow : 0;
 
@@ -320,13 +322,13 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param) {
     cmd.autoTargetOn = 0;
     cmd.autoBrightness255 = 0;
   } else if (isNight) {
-    if (settings.fftNightBr == 0) {
+    if (settings.fftNightBr == 0) { // 0 = Tắt
       cmd.autoTargetOn = 0;
       cmd.autoBrightness255 = 0;
     } else {
       // Từ đêm tới giờ tắt: giữ nguyên theme hiện tại, chỉ giảm độ sáng ngủ (autoTargetOn=2 -> cap maxHw=18)
       cmd.autoTargetOn = 2;
-      cmd.autoBrightness255 = settings.fftNightBr;
+      cmd.autoBrightness255 = 255; // độ sáng thật nằm ở trần phần cứng (settings.fftNightBr)
     }
   } else if (isEvening) {
     if (settings.fftEveBr == 0) {
@@ -334,7 +336,7 @@ inline void sendFftCommand(uint8_t cmdType, int8_t param) {
       cmd.autoBrightness255 = 0;
     } else {
       cmd.autoTargetOn = 1;
-      cmd.autoBrightness255 = settings.fftEveBr;
+      cmd.autoBrightness255 = 255; // độ sáng thật nằm ở trần phần cứng (settings.fftEveBr)
     }
   } else {
     // Ban ngày (từ giờ thức dậy -> chiều tối): Luôn bật FULL 100% (255)
