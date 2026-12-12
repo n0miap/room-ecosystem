@@ -252,9 +252,18 @@ void processPendingEspNow() {
     if (cfgLen >= 19) {
       if (cfgCopy.eveningHour <= 23) bedlightEveningHour = cfgCopy.eveningHour;
       if (cfgCopy.eveningMin <= 59) bedlightEveningMin = cfgCopy.eveningMin;
-      bedlightFftDayBr = 255;
-      bedlightFftEveBr = cfgCopy.fftEveBr;
-      bedlightFftNightBr = cfgCopy.fftNightBr;
+    }
+    // Trần độ sáng thật + trần dòng mA + mức mở khóa (phần mở rộng của gói cấu hình)
+    if (cfgLen >= (int)sizeof(EspNowConfigPacket)) {
+      uint8_t lvl = cfgCopy.fftUnlockLvl > 2 ? 2 : cfgCopy.fftUnlockLvl;
+      uint8_t d = fftClampHw(cfgCopy.fftDayBr, lvl), e = fftClampHw(cfgCopy.fftEveBr, lvl), n = fftClampHw(cfgCopy.fftNightBr, lvl);
+      uint16_t ma = fftClampMa(cfgCopy.fftMaxMa, lvl);
+      if (lvl != fftUnlockLvl || d != bedlightFftDayBr || e != bedlightFftEveBr || n != bedlightFftNightBr || ma != fftMaxLedMa) {
+        fftUnlockLvl = lvl;
+        bedlightFftDayBr = d; bedlightFftEveBr = e; bedlightFftNightBr = n;
+        fftMaxLedMa = ma;
+        markFftNvsDirty();
+      }
     }
     if (cfgLen >= (int)sizeof(EspNowConfigPacket) && cfgCopy.ntpEpoch >= 1700000000UL) {
       if ((uint32_t)time(nullptr) < 1700000000UL) {
@@ -403,7 +412,8 @@ void initFftWebServer() {
     doc["hwBrightness"] = fftLastHwBr;
     doc["powerScalePct"] = fftPowerScalePct;
     doc["estCurrentMa"] = fftEstCurrentMa;
-    doc["maxLedMa"] = FFT_MAX_LED_MA;
+    doc["maxLedMa"] = fftMaxLedMa;
+    doc["unlockLvl"] = fftUnlockLvl;
     doc["wifiDrops"] = fftWifiDrops;
     doc["espNowFails"] = fftEspNowTotalFails;
     doc["i2cRecoveries"] = fftI2cRecoveries;

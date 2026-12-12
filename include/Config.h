@@ -142,9 +142,29 @@ inline volatile uint8_t bedlightCurfewMin = 0;
 inline volatile uint8_t bedlightWakeMin = 0;
 inline volatile uint8_t bedlightEveningHour = 17;
 inline volatile uint8_t bedlightEveningMin = 0;
-inline volatile uint8_t bedlightFftDayBr = 255;
-inline volatile uint8_t bedlightFftEveBr = 255;
-inline volatile uint8_t bedlightFftNightBr = 160;
+// Độ sáng PHẦN CỨNG THẬT (0..255) theo khung giờ: đây chính là trần hwBr đưa vào đường cong CIE (không đụng bù Gamma 2.2)
+inline volatile uint8_t bedlightFftDayBr = FFT_MAX_HW_BRIGHTNESS_DAY;
+inline volatile uint8_t bedlightFftEveBr = FFT_MAX_HW_BRIGHTNESS_DAY;
+inline volatile uint8_t bedlightFftNightBr = 8;
+// Trần dòng (mA) & mức mở khóa: 0 = khóa (<=1800mA, độ sáng<=80), 1 = mở (<=4000mA, <=255), 2 = xác nhận lần 2 (<=8000mA)
+inline volatile uint16_t fftMaxLedMa = FFT_MAX_LED_MA;
+inline volatile uint8_t fftUnlockLvl = 0;
+
+inline uint8_t fftClampHw(int v, uint8_t lvl) {
+  return (uint8_t)constrain(v, 0, lvl ? 255 : (int)FFT_MAX_HW_BRIGHTNESS_DAY);
+}
+inline uint16_t fftClampMa(int v, uint8_t lvl) {
+  int hi = (lvl >= 2) ? 8000 : (lvl == 1 ? 4000 : (int)FFT_MAX_LED_MA);
+  return (uint16_t)constrain(v, 500, hi);
+}
+inline void fftApplyPowerLimits() {
+  uint8_t l = fftUnlockLvl > 2 ? 2 : fftUnlockLvl;
+  fftUnlockLvl = l;
+  bedlightFftDayBr = fftClampHw(bedlightFftDayBr, l);
+  bedlightFftEveBr = fftClampHw(bedlightFftEveBr, l);
+  bedlightFftNightBr = fftClampHw(bedlightFftNightBr, l);
+  fftMaxLedMa = fftClampMa(fftMaxLedMa, l);
+}
 
 // --- BIẾN TRẠNG THÁI DÙNG CHUNG ---
 inline volatile bool isScreenOffByGesture = false; 
@@ -375,7 +395,8 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
   bool isNightAuto = (currentPowerMode == PWR_AUTO_SYNC) &&
                      ((hasBedlightLink && bedlightAutoTargetOn == 2) ||
                       (!hasBedlightLink && isNight));
-  uint8_t maxHw = isNightAuto ? FFT_MAX_HW_BRIGHTNESS_NIGHT : FFT_MAX_HW_BRIGHTNESS_DAY;
+  bool isEveAuto = (currentPowerMode == PWR_AUTO_SYNC) && !isNightAuto && isEvening;
+  uint8_t maxHw = isNightAuto ? bedlightFftNightBr : (isEveAuto ? bedlightFftEveBr : bedlightFftDayBr);
 
   uint8_t targetBr255 = 0;
 
@@ -397,9 +418,9 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
       } else if (isCurfew) {
         targetBr255 = 0;
       } else if (isNight) {
-        targetBr255 = bedlightFftNightBr;
+        targetBr255 = bedlightFftNightBr ? 255 : 0;
       } else if (isEvening) {
-        targetBr255 = bedlightFftEveBr;
+        targetBr255 = bedlightFftEveBr ? 255 : 0;
       } else {
         targetBr255 = 255;
       }
@@ -433,6 +454,7 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
   }
 
   static float fftFadeMaxHw = (float)FFT_MAX_HW_BRIGHTNESS_DAY;
+  if (maxHw == 0) targetBr255 = 0;
   float targetMaxHwF = (float)maxHw;
   float diffHw = targetMaxHwF - fftFadeMaxHw;
   if (fabsf(diffHw) <= 0.15f) {
@@ -440,7 +462,7 @@ inline uint8_t checkAutoBrightness(bool applyMatrix = true) {
   } else {
     fftFadeMaxHw += diffHw * alpha;
   }
-  uint8_t curMaxHw = (uint8_t)constrain((int)roundf(fftFadeMaxHw), 1, FFT_MAX_HW_BRIGHTNESS_DAY);
+  uint8_t curMaxHw = (uint8_t)constrain((int)roundf(fftFadeMaxHw), 1, 255);
 
   uint8_t hwBr = calculateFadedHwBrightness(fftFadePerceptualBr, curMaxHw);
   fftLastHwBr = hwBr;
@@ -474,8 +496,9 @@ inline void showMatrixSafe() {
   }
 
   uint32_t estMa = 100UL + (sumRgb * 20UL) / 255UL;
-  if (estMa > FFT_MAX_LED_MA && sumRgb > 0) {
-    uint32_t budgetMa = FFT_MAX_LED_MA - 100UL;
+  uint32_t limitMa = fftMaxLedMa;
+  if (estMa > limitMa && sumRgb > 0) {
+    uint32_t budgetMa = limitMa - 100UL;
     uint32_t rawMa = estMa - 100UL;
     uint32_t scale256 = (budgetMa * 256UL) / rawMa;
     if (scale256 < 1UL) scale256 = 1UL;
@@ -517,6 +540,12 @@ inline void loadFftStateFromNVS() {
   fftBootCount = fftPrefs.getULong("boots", 0) + 1;
   fftPrefs.putULong("boots", fftBootCount);
   fftSavedWifiChannel = fftPrefs.getUChar("wfCh", 0);
+  fftUnlockLvl = fftPrefs.getUChar("unl", 0);
+  bedlightFftDayBr = fftPrefs.getUChar("hwD", FFT_MAX_HW_BRIGHTNESS_DAY);
+  bedlightFftEveBr = fftPrefs.getUChar("hwE", FFT_MAX_HW_BRIGHTNESS_DAY);
+  bedlightFftNightBr = fftPrefs.getUChar("hwN", 8);
+  fftMaxLedMa = fftPrefs.getUShort("mxMa", FFT_MAX_LED_MA);
+  fftApplyPowerLimits();
   fftPrefs.end();
   Serial.printf("[NVS] Loaded FFT (boot #%lu): theme=%d, br=%u, spd=%u%%, pwr=%u\n",
                 (unsigned long)fftBootCount, standbyTheme, currentLogicBrightness, currentSpeedPercent, currentPowerMode);
@@ -528,6 +557,11 @@ inline void saveFftStateToNVS() {
   fftPrefs.putUChar("br", currentLogicBrightness);
   fftPrefs.putUChar("spd", currentSpeedPercent);
   fftPrefs.putUChar("pwr", currentPowerMode);
+  fftPrefs.putUChar("unl", fftUnlockLvl);
+  fftPrefs.putUChar("hwD", bedlightFftDayBr);
+  fftPrefs.putUChar("hwE", bedlightFftEveBr);
+  fftPrefs.putUChar("hwN", bedlightFftNightBr);
+  fftPrefs.putUShort("mxMa", fftMaxLedMa);
   fftPrefs.end();
   Serial.printf("[NVS] Saved FFT: theme=%d, br=%u, spd=%u%%, pwr=%u\n",
                 standbyTheme, currentLogicBrightness, currentSpeedPercent, currentPowerMode);
