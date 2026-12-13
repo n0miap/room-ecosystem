@@ -1,11 +1,26 @@
 #include "Config.h"
+#include "DeviceCore.h"
+#include "Device.h"
+#include "DisplayDriver.h"
 #include "DisplayTabs.h"
+#include "Storage.h"
 #include "SleepLogger.h"
 #include "BackupManager.h"
+#include "WeatherClient.h"
 #include "RadarControl.h"
+#include "CommandRouter.h"
 #include "WebDashboard.h"
 #include "FirebaseBridge.h"
+#include <ArduinoOTA.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
 #include <esp_task_wdt.h>
+#include <IRremote.hpp>
+#include <DFRobot_DF2301Q.h>
+#pragma pack() // Vá lỗi thư viện DFRobot_DF2301Q để sót #pragma pack(1)
+
+extern DFRobot_DF2301Q_I2C asr;
+void setupOTA();
 
 unsigned long lastTouchProcessed = 0;
 unsigned long lastIrProcessed = 0;
@@ -559,11 +574,7 @@ void setup() {
   Serial.println("--- HE THONG DA SAN SANG HOAT DONG ---\n");
 }
 
-void loop() {
-  // Xử lý gói Telemetry ESP-NOW trên Core 1 trước khi lấy now để tránh underflow millis()
-  processPendingFftTelemetry();
-  unsigned long now = millis();
-
+static void handleFftLinkTimeout(unsigned long now) {
   // Kiểm tra timeout kết nối ESP-NOW Node FFT (chống underflow & nới ngưỡng 8s / 12s)
   if (fftNodeOnline && lastFftTelemetryMs > 0 &&
       (int32_t)(now - lastFftTelemetryMs) > (int32_t)ESPNOW_TELEM_TIMEOUT_MS) {
@@ -587,49 +598,9 @@ void loop() {
     lastFftHeartbeatMs = now;
     sendFftCommand(CMD_SYNC_HEARTBEAT);
   }
+}
 
-  if (WiFi.status() == WL_CONNECTED) {
-    wifiConnected = true;
-    static uint8_t lastBedWifiCh = 0;
-    uint8_t curBedCh = (uint8_t)WiFi.channel();
-    if (curBedCh >= 1 && curBedCh <= 13 && curBedCh != lastBedWifiCh) {
-      lastBedWifiCh = curBedCh;
-      saveBedWifiChannelIfChanged(curBedCh);
-      readdFftEspNowPeer();
-      bedEspNowConsecFails = 0;
-    }
-    if (!otaInitialized) setupOTA();
-    ArduinoOTA.handle();
-    if (webServerStarted) {
-      webServer.handleClient();
-    }
-    if (isOtaUpdating) {
-      delay(5);
-      return;
-    }
-    if (webServerStarted) {
-      webSocket.loop();
-      broadcastWebStatus();
-    }
-    processPendingFirebaseCommands();
-    processPendingHealthLogWrites();
-    syncFirebaseOutgoingSnapshots();
-  } else {
-    wifiConnected = false;
-    processPendingHealthLogWrites();
-  }
-  processPendingCloudBackupWrite();
-
-  struct tm timeinfo;
-  bool hasTime = fetchCurrentTime(&timeinfo);
-  int currentHour = hasTime ? timeinfo.tm_hour : -1;
-  int currentMin  = hasTime ? timeinfo.tm_min  : -1;
-  int currentSec  = hasTime ? timeinfo.tm_sec  : -1;
-  int currentMinOfDay = hasTime ? (currentHour * 60 + currentMin) : -1;
-
-  // 1. Cập nhật hiệu ứng fade đèn 10-bit 24kHz Gamma
-  updateLightFade();
-
+static void handleTouchInput(unsigned long now) {
   // 2. Xử lý Cảm ứng: Vuốt ngang chuyển trang (Swipe), Slider, Nút bấm & Nhấn giữ RST
   uint16_t touchX, touchY;
   if (getTouch(&touchX, &touchY)) {
@@ -1140,7 +1111,9 @@ void loop() {
       if (currentTab == 0) drawRstButton(0);
     }
   }
+}
 
+static void handleIrInput(unsigned long now) {
   // 3. Xử lý Remote IR (Học mã khi ở Tab 4, Thực thi hành động khi ở các Tab khác)
   if (IrReceiver.decode()) {
     static uint32_t lastValidIrCode = 0;
@@ -1252,7 +1225,9 @@ void loop() {
     }
     IrReceiver.resume();
   }
+}
 
+static void handleVoiceInput(unsigned long now) {
   // 4. Xử lý Cảm biến giọng nói SEN0539-EN (DF2301Q) qua I2C (giãn 40ms tránh nghẽn bus chung với Touch)
   static unsigned long lastVoicePollMs = 0;
   if (voiceReady && (now - lastVoicePollMs >= 40)) {
@@ -1296,7 +1271,9 @@ void loop() {
       }
     }
   }
+}
 
+static void handleAutomationTick(int currentMinOfDay) {
   // 5. Đọc UART Radar HLK-LD2410C, kiểm tra ngưỡng khoảng cách và chạy Countdown tắt
   processRadarPresenceAndCountdown(currentMinOfDay);
 
@@ -1305,7 +1282,9 @@ void loop() {
 
   // 6B. Tự động bật/tắt Quạt theo Nhiệt độ (SHT45) & CO2 (SCD40)
   processClimateFanAutomation(currentMinOfDay);
+}
 
+static void renderActiveScreenTab(unsigned long now, bool hasTime, int currentHour, int currentMin, int currentSec, int currentMinOfDay) {
   // 7. Cập nhật Màn hình theo Tab hiện tại
   if (currentTab == 2) {
     // Tab 2: Chạy GIF non-blocking theo tốc độ frame thực tế
@@ -1372,7 +1351,9 @@ void loop() {
       drawSettingsTab(settings, radarLiveDistCm, radarOccupied, fftAutoEnabled, fanState, fanAutoReason);
     }
   }
+}
 
+static void handlePeriodicSdAndCacheFlush(unsigned long now, bool hasTime, const struct tm& timeinfo, int currentMinOfDay) {
   // 8. Lưu cache thời tiết & ghi log giấc ngủ vào thẻ SD
   if (weatherCacheSavePending.exchange(false)) {
     saveWeatherCacheOnCore1();
@@ -1401,4 +1382,59 @@ void loop() {
   // 9. Xử lý Sleep Timer & Tự động chuyển GIF / giảm sáng / tắt đèn nền LCD
   processSleepTimer();
   updateScreenBrightness(currentMinOfDay);
+}
+
+void loop() {
+  // Xử lý gói Telemetry ESP-NOW trên Core 1 trước khi lấy now để tránh underflow millis()
+  processPendingFftTelemetry();
+  unsigned long now = millis();
+
+  handleFftLinkTimeout(now);
+
+  if (WiFi.status() == WL_CONNECTED) {
+    wifiConnected = true;
+    static uint8_t lastBedWifiCh = 0;
+    uint8_t curBedCh = (uint8_t)WiFi.channel();
+    if (curBedCh >= 1 && curBedCh <= 13 && curBedCh != lastBedWifiCh) {
+      lastBedWifiCh = curBedCh;
+      saveBedWifiChannelIfChanged(curBedCh);
+      readdFftEspNowPeer();
+      bedEspNowConsecFails = 0;
+    }
+    if (!otaInitialized) setupOTA();
+    ArduinoOTA.handle();
+    if (webServerStarted) {
+      webServer.handleClient();
+    }
+    if (isOtaUpdating) {
+      delay(5);
+      return;
+    }
+    if (webServerStarted) {
+      webSocket.loop();
+      broadcastWebStatus();
+    }
+    processPendingFirebaseCommands();
+    processPendingHealthLogWrites();
+    syncFirebaseOutgoingSnapshots();
+  } else {
+    wifiConnected = false;
+    processPendingHealthLogWrites();
+  }
+  processPendingCloudBackupWrite();
+
+  struct tm timeinfo;
+  bool hasTime = fetchCurrentTime(&timeinfo);
+  int currentHour = hasTime ? timeinfo.tm_hour : -1;
+  int currentMin  = hasTime ? timeinfo.tm_min  : -1;
+  int currentSec  = hasTime ? timeinfo.tm_sec  : -1;
+  int currentMinOfDay = hasTime ? (currentHour * 60 + currentMin) : -1;
+
+  updateLightFade();
+  handleTouchInput(now);
+  handleIrInput(now);
+  handleVoiceInput(now);
+  handleAutomationTick(currentMinOfDay);
+  renderActiveScreenTab(now, hasTime, currentHour, currentMin, currentSec, currentMinOfDay);
+  handlePeriodicSdAndCacheFlush(now, hasTime, timeinfo, currentMinOfDay);
 }
