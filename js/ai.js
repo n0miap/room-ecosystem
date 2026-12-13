@@ -143,9 +143,12 @@ async function saveToAiCache(rawName, data) {
   const serverUrl = getActiveServerUrl();
   if (serverUrl !== null) {
     try {
+      const adminSecret = (localStorage.getItem('ee_worker_admin_secret') || '').trim();
+      const hdrs = { 'Content-Type': 'application/json' };
+      if (adminSecret) hdrs['X-Admin-Secret'] = adminSecret;
       fetch(`${serverUrl}/api/ai/cache/save`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: hdrs,
         body: JSON.stringify({
           name: key,
           desc: entry.desc,
@@ -188,9 +191,12 @@ async function deleteFromAiCache(rawName) {
   const serverUrl = getActiveServerUrl();
   if (serverUrl !== null) {
     try {
+      const adminSecret = (localStorage.getItem('ee_worker_admin_secret') || '').trim();
+      const hdrs = { 'Content-Type': 'application/json' };
+      if (adminSecret) hdrs['X-Admin-Secret'] = adminSecret;
       fetch(`${serverUrl}/api/ai/cache/delete`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: hdrs,
         body: JSON.stringify({ name: key }),
         signal: AbortSignal.timeout(5000)
       }).catch(() => {});

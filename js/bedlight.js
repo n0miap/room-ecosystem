@@ -45,7 +45,7 @@ let blLcdWxViewIdx = -1;
 const blSliderHoldUntil = { lamp: 0, fft_br: 0, fft_spd: 0 };
 
 const BL_PHONE_WX_INTERVAL_MS = 60000;
-const BL_DEFAULT_HOME_LOC = { lat: '10.7492', lon: '106.6425', name: 'P. Bình Tiên, Q.6' };
+const BL_DEFAULT_HOME_LOC = { lat: '10.7769', lon: '106.7009', name: 'TP.HCM' };
 let blHomeLoc = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem('ee_bedlight_home_loc') || 'null');
@@ -130,7 +130,28 @@ function getBedlightApiBase() {
 }
 
 function getBedlightFallbackHost() {
-  return (localStorage.getItem('ee_bedlight_last_ip') || localStorage.getItem('ee_bedlight_host') || '192.168.100.205').trim();
+  return (localStorage.getItem('ee_bedlight_last_ip') || localStorage.getItem('ee_bedlight_host') || 'esp32-s3-bedlight.local').trim();
+}
+
+function blGetDeviceToken() {
+  if (typeof getDeviceApiToken === 'function') return getDeviceApiToken();
+  try { return (localStorage.getItem('ee_bedlight_device_token') || '').trim(); } catch (e) { return ''; }
+}
+
+function blSetDeviceToken(tok) {
+  if (typeof setDeviceApiToken === 'function') return setDeviceApiToken(tok);
+  try {
+    const clean = String(tok || '').trim();
+    if (clean) localStorage.setItem('ee_bedlight_device_token', clean);
+    else localStorage.removeItem('ee_bedlight_device_token');
+  } catch (e) {}
+}
+
+function blAuthHeaders(extra = {}) {
+  const h = Object.assign({}, extra || {});
+  const tok = blGetDeviceToken();
+  if (tok) h['X-Device-Token'] = tok;
+  return h;
 }
 
 async function blFetchWithTimeout(url, options = {}, timeoutMs = 6000) {
@@ -429,11 +450,11 @@ function buildBedlightUI() {
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
             <div class="flex items-center justify-between gap-2 pb-2 mb-2.5 border-b border-slate-800">
               <span class="text-xs font-bold text-cyan-400 uppercase tracking-wide">Tọa độ Thời tiết (Ở nhà)</span>
-              <button onclick="blSetBinhTien()" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200">Mặc định Bình Tiên Q.6</button>
+              <button onclick="blSetBinhTien()" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200">Mặc định TP.HCM</button>
             </div>
             <div class="flex flex-wrap items-center gap-2 text-xs">
               <span>Tên</span>
-              <input id="blLocNameIn" type="text" placeholder="P. Bình Tiên, Q.6" class="w-40 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white">
+              <input id="blLocNameIn" type="text" placeholder="TP.HCM" class="w-40 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white">
               <span>Vĩ độ</span>
               <input id="blLatIn" type="text" class="w-24 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono">
               <span>Kinh độ</span>
@@ -484,8 +505,8 @@ function buildBedlightUI() {
             <div>
               <span class="text-slate-400 block mb-1">Bo mạch đích</span>
               <select id="blOtaTarget" onchange="blOnOtaTargetChange()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100">
-                <option value="bedlight">Smart Bedlight (192.168.100.205)</option>
-                <option value="fft">LED Matrix FFT 32x16 (192.168.100.145)</option>
+                <option value="bedlight">Smart Bedlight (esp32-s3-bedlight.local)</option>
+                <option value="fft">LED Matrix FFT 32x16 (esp32-led-dashboard.local)</option>
                 <option value="custom">IP / Hostname tùy chỉnh</option>
               </select>
             </div>
@@ -983,6 +1004,10 @@ function startBedlightRealtime() {
     try {
       blWs = new WebSocket(`ws://${window.location.hostname}:81/`);
       blWs.onopen = () => {
+        const tok = blGetDeviceToken();
+        if (tok) {
+          try { blWs.send(JSON.stringify({ type: 'auth', token: tok })); } catch (e) {}
+        }
         blSetConnBadge('Direct LAN WS', 'ok');
         if (blPollTimer) {
           clearInterval(blPollTimer);
@@ -992,7 +1017,26 @@ function startBedlightRealtime() {
       blWs.onmessage = (ev) => {
         try {
           if (!ev.data) return;
-          blApplyStatus(JSON.parse(ev.data));
+          const msg = JSON.parse(ev.data);
+          if (msg && msg.type === 'hello' && msg.authRequired) {
+            const tok = blGetDeviceToken();
+            if (tok) {
+              try { blWs.send(JSON.stringify({ type: 'auth', token: tok })); } catch (e) {}
+            } else {
+              blSetConnBadge('Cần Device Token', 'warn');
+            }
+            return;
+          }
+          if (msg && msg.type === 'auth') {
+            if (!msg.ok) blSetConnBadge('Sai Device Token', 'bad');
+            else blSetConnBadge('Direct LAN WS', 'ok');
+            return;
+          }
+          if (msg && msg.type === 'error') {
+            blSetConnBadge('WS: ' + (msg.error || 'Auth error'), 'bad');
+            return;
+          }
+          blApplyStatus(msg);
           const banner = blEl('blOfflineBanner');
           if (banner) banner.classList.add('hidden');
         } catch (e) {}
@@ -1053,11 +1097,11 @@ function startBedlightRealtime() {
         if (pkg && pkg.data && typeof pkg.data === 'object') {
           const age = pkg.data.epoch ? Math.abs(Math.floor(Date.now() / 1000) - Number(pkg.data.epoch)) : 0;
           if (pkg.path === '/' || !pkg.path) {
-            blApplyStatus(pkg.data, age < 45);
+            blApplyStatus(pkg.data, age < 110);
           } else {
             blRefreshStatus(false);
           }
-          blSetConnBadge(age < 45 ? 'Firebase 24/7' : 'ESP32 Ngoại tuyến', age < 45 ? 'ok' : 'warn');
+          blSetConnBadge(age < 110 ? 'Firebase 24/7' : 'ESP32 Ngoại tuyến', age < 110 ? 'ok' : 'warn');
           const banner = blEl('blOfflineBanner');
           if (banner) banner.classList.add('hidden');
         }
@@ -1166,7 +1210,12 @@ async function blFetch(path, options = {}) {
   const mode = getBedlightTransportMode();
   const base = getBedlightApiBase();
   const prefix = (mode === 'direct') ? '/api/' : '/api/bedlight/';
-  const res = await blFetchWithTimeout(base + prefix + path, options, 8000);
+  const opts = Object.assign({}, options);
+  opts.headers = blAuthHeaders(options.headers);
+  const res = await blFetchWithTimeout(base + prefix + path, opts, 8000);
+  if (res.status === 401) {
+    throw new Error('HTTP 401: Thiếu hoặc sai Device Token (Cài đặt -> Server & IP)');
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res;
 }
@@ -1574,7 +1623,7 @@ async function blRefreshStatus(showOfflineBanner = false) {
         throw new Error('ESP32 chưa đẩy trạng thái lên Firebase');
       }
       const age = data.epoch ? Math.abs(Math.floor(Date.now() / 1000) - Number(data.epoch)) : 0;
-      isOnline = age < 45;
+      isOnline = age < 110;
       blSetConnBadge(isOnline ? 'Firebase 24/7' : 'ESP32 Ngoại tuyến', isOnline ? 'ok' : 'warn');
     } else {
       const res = await blFetch('status', { cache: 'no-store' });

@@ -274,9 +274,10 @@
       try {
         const res = await fetch(cloudUrl, { cache: 'no-store' });
         const data = await res.json();
-        const cand = (data && typeof data.workerUrl === 'string' && data.workerUrl.startsWith('https://'))
+        const rawCand = (data && typeof data.workerUrl === 'string' && data.workerUrl.startsWith('https://'))
           ? data.workerUrl.trim().replace(/\/$/, '')
           : ((data && typeof data.tunnelUrl === 'string' && data.tunnelUrl.startsWith('https://')) ? data.tunnelUrl.trim().replace(/\/$/, '') : '');
+        const cand = (rawCand && (typeof isTrustedWorkerUrl !== 'function' || isTrustedWorkerUrl(rawCand))) ? rawCand : '';
         if (cand && (!pinoutServerUrl || !pinoutServerUrl.includes('workers.dev') || cand.includes('workers.dev'))) {
           if (cand !== pinoutServerUrl) {
             console.log('[Auto-Sync] Cap nhat Scraper URL tu Cloud: ' + cand);
@@ -297,6 +298,12 @@
       url = url.replace(/\/$/, '');
       pinoutServerUrl = url;
       localStorage.setItem('ee_pinout_server_url', pinoutServerUrl);
+      if (url.startsWith('https://')) {
+        try { localStorage.setItem('ee_trusted_worker_origin', new URL(url).origin); } catch (_) {}
+        if (typeof saveData === 'function' && typeof isAuthenticated === 'function' && isAuthenticated()) {
+          saveData();
+        }
+      }
 
       if (url.startsWith('https://')) {
         if (cloudUrl) {

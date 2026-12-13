@@ -482,6 +482,42 @@ function _clearSessionStorage() {
   } catch (_) {}
 }
 
+function getDeviceApiToken() {
+  try { return (localStorage.getItem('ee_bedlight_device_token') || '').trim(); } catch (_) { return ''; }
+}
+
+function setDeviceApiToken(tok) {
+  try {
+    const clean = String(tok || '').trim();
+    if (clean) localStorage.setItem('ee_bedlight_device_token', clean);
+    else localStorage.removeItem('ee_bedlight_device_token');
+  } catch (_) {}
+}
+
+function getDeviceAuthHeaders(extra = {}) {
+  const h = Object.assign({}, extra || {});
+  const tok = getDeviceApiToken();
+  if (tok) h['X-Device-Token'] = tok;
+  return h;
+}
+
+function isTrustedWorkerUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const u = new URL(rawUrl.trim());
+    if (u.protocol !== 'https:') return false;
+    const pinned = (localStorage.getItem('ee_trusted_worker_origin') || '').trim();
+    if (pinned && u.origin === pinned) return true;
+    const currentLocal = (localStorage.getItem('ee_pinout_server_url') || '').trim();
+    if (currentLocal && currentLocal.startsWith('https://')) {
+      try { if (new URL(currentLocal).origin === u.origin) return true; } catch (_) {}
+    }
+    return /^ee-lab[a-z0-9-]*\.[a-z0-9-]+\.workers\.dev$/i.test(u.hostname);
+  } catch (_) {
+    return false;
+  }
+}
+
 function collectUserSecretsForVault() {
   return {
     geminiApiKey: typeof getGeminiApiKey === 'function' ? getGeminiApiKey() : (localStorage.getItem('ee_gemini_api_key') || ''),
@@ -491,6 +527,9 @@ function collectUserSecretsForVault() {
     openaiModel: typeof getOpenAiModel === 'function' ? getOpenAiModel() : (localStorage.getItem('ee_openai_model') || ''),
     aiAutoFallback: typeof getAiAutoFallback === 'function' ? getAiAutoFallback() : true,
     bedlightHost: localStorage.getItem('ee_bedlight_host') || '',
+    bedlightDeviceToken: getDeviceApiToken(),
+    workerAdminSecret: localStorage.getItem('ee_worker_admin_secret') || '',
+    pinoutServerUrl: localStorage.getItem('ee_pinout_server_url') || '',
   };
 }
 
@@ -506,6 +545,20 @@ function applyUserSecretsFromVault(secrets) {
   }
   if (secrets.bedlightHost && isOwnerAccount()) {
     localStorage.setItem('ee_bedlight_host', secrets.bedlightHost);
+  }
+  if (secrets.bedlightDeviceToken && isOwnerAccount()) {
+    setDeviceApiToken(secrets.bedlightDeviceToken);
+  }
+  if (secrets.workerAdminSecret && isOwnerAccount()) {
+    localStorage.setItem('ee_worker_admin_secret', String(secrets.workerAdminSecret).trim());
+  }
+  if (secrets.pinoutServerUrl && isOwnerAccount()) {
+    const cleanW = String(secrets.pinoutServerUrl).trim().replace(/\/$/, '');
+    if (cleanW.startsWith('https://')) {
+      try { localStorage.setItem('ee_trusted_worker_origin', new URL(cleanW).origin); } catch (_) {}
+      localStorage.setItem('ee_pinout_server_url', cleanW);
+      if (typeof pinoutServerUrl !== 'undefined') pinoutServerUrl = cleanW;
+    }
   }
   if (typeof updateAiSettingsUI === 'function') updateAiSettingsUI();
 }
@@ -793,11 +846,11 @@ async function _handleAuthLogin() {
       throw new Error('Dữ liệu Vault trên Cloud không hợp lệ');
     }
 
-    // Đồng bộ shared workerUrl nếu có
+    // Đồng bộ shared workerUrl nếu thuộc danh sách Worker tin cậy (chống hijack RTDB)
     try {
       const wRes = await fetch(`${getFirebaseRootBase()}/workerUrl.json`, { cache: 'no-store' });
       const wUrl = wRes.ok ? await wRes.json() : null;
-      if (wUrl && typeof wUrl === 'string' && wUrl.startsWith('https://')) {
+      if (wUrl && typeof wUrl === 'string' && isTrustedWorkerUrl(wUrl)) {
         pinoutServerUrl = wUrl.trim().replace(/\/$/, '');
         localStorage.setItem('ee_pinout_server_url', pinoutServerUrl);
       }

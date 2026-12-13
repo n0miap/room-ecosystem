@@ -396,6 +396,8 @@ async function blUploadGifs() {
       xhr.onload = () => res(xhr.status >= 200 && xhr.status < 300);
       xhr.onerror = () => res(false);
       xhr.open('POST', base + prefix + 'gifs/upload');
+      const tok = typeof blGetDeviceToken === 'function' ? blGetDeviceToken() : '';
+      if (tok) xhr.setRequestHeader('X-Device-Token', tok);
       xhr.send(fd);
     });
     if (ok) okCount++; else failCount++;
@@ -543,6 +545,10 @@ async function blClearHealthLogs() {
 // --- Tích hợp Tab 2. Server & ĐT trong Settings Modal ---
 async function loadBedlightHostSetting() {
   const inp = blEl('bedlightHostInput');
+  const tokInp = blEl('bedlightTokenInput');
+  if (tokInp && typeof blGetDeviceToken === 'function') {
+    tokInp.value = blGetDeviceToken();
+  }
   if (inp) {
     inp.value = getBedlightFallbackHost();
     if (getBedlightTransportMode() === 'gateway') {
@@ -668,10 +674,11 @@ async function blLoadOtaTargets() {
   const hint = blEl('blOtaHint');
   const st = blEl('blOtaStatus');
   if (mode === 'direct') {
+    const fftHost = (localStorage.getItem('ee_fft_host') || 'esp32-led-dashboard.local').trim();
     if (sel) {
       sel.disabled = false;
       sel.options[0].textContent = `Smart Bedlight (${window.location.hostname} - Direct Web OTA)`;
-      sel.options[1].textContent = `LED Matrix FFT 32x16 (192.168.100.145 - Direct Web OTA)`;
+      sel.options[1].textContent = `LED Matrix FFT 32x16 (${fftHost} - Direct Web OTA)`;
     }
     if (hint) hint.textContent = 'Update.h Direct ESP32 (Không cần PC)';
     return;
@@ -739,8 +746,9 @@ async function blStartOtaUpload() {
     let d = {};
     let ok = false;
     if (mode === 'direct') {
+      const fftHost = (localStorage.getItem('ee_fft_host') || 'esp32-led-dashboard.local').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
       const otaUrl = (target === 'fft')
-        ? 'http://192.168.100.145/api/ota/firmware'
+        ? `http://${fftHost}/api/ota/firmware`
         : (target === 'custom'
             ? `${customIp.startsWith('http') ? customIp.replace(/\/+$/, '') : 'http://' + customIp}/api/ota/firmware`
             : `${window.location.origin}/api/ota/firmware`);
@@ -752,10 +760,16 @@ async function blStartOtaUpload() {
           }
         };
         xhr.onload = () => {
+          if (xhr.status === 401) {
+            resolve({ ok: false, error: 'HTTP 401: Thiếu hoặc sai Device Token (Cài đặt -> Server & IP)' });
+            return;
+          }
           try { resolve(JSON.parse(xhr.responseText || '{}')); } catch (e) { resolve({ ok: xhr.status === 200 }); }
         };
         xhr.onerror = () => reject(new Error('Mất kết nối trong lúc nạp OTA'));
         xhr.open('POST', otaUrl);
+        const tok = typeof blGetDeviceToken === 'function' ? blGetDeviceToken() : '';
+        if (tok) xhr.setRequestHeader('X-Device-Token', tok);
         xhr.send(fd);
       });
       ok = Boolean(d && d.ok);
@@ -792,13 +806,23 @@ async function blStartOtaUpload() {
 
 async function saveBedlightHostSetting() {
   const inp = blEl('bedlightHostInput');
+  const tokInp = blEl('bedlightTokenInput');
   const st = blEl('bedlightConnStatus');
   if (!inp) return;
   const val = inp.value.trim() || 'esp32-s3-bedlight.local';
   localStorage.setItem('ee_bedlight_host', val);
+  if (tokInp && typeof blSetDeviceToken === 'function') {
+    blSetDeviceToken(tokInp.value.trim());
+    if (typeof blWs !== 'undefined' && blWs && blWs.readyState === WebSocket.OPEN && tokInp.value.trim()) {
+      try { blWs.send(JSON.stringify({ type: 'auth', token: tokInp.value.trim() })); } catch (e) {}
+    }
+  }
+  if (typeof saveData === 'function' && typeof isAuthenticated === 'function' && isAuthenticated()) {
+    saveData();
+  }
   if (getBedlightTransportMode() !== 'gateway') {
     if (st) {
-      st.textContent = '✓ Đã lưu địa chỉ Bedlight trên trình duyệt.';
+      st.textContent = '✓ Đã lưu địa chỉ & Device Token Bedlight.';
       st.className = 'text-[11px] text-center text-emerald-400 font-medium';
     }
     return;

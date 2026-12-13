@@ -1588,6 +1588,15 @@ async function patchFirebaseAiCache(obj, env, method = 'PATCH') {
   return r.ok;
 }
 
+function requireAdminSecret(request, env) {
+  const adminSecret = String(env?.ADMIN_SECRET || '').trim();
+  const providedSecret = String(request.headers.get('X-Admin-Secret') || '').trim();
+  if (!adminSecret || providedSecret !== adminSecret) {
+    return jsonRes({ ok: false, message: 'Yêu cầu X-Admin-Secret hợp lệ' }, 403);
+  }
+  return null;
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
@@ -1694,6 +1703,8 @@ export default {
     }
 
     if (path === '/api/ai/cache/save' && request.method === 'POST') {
+      const authErr = requireAdminSecret(request, env);
+      if (authErr) return authErr;
       const data = await request.json().catch(() => ({}));
       const name = (data.name || '').trim();
       if (name) {
@@ -1718,11 +1729,6 @@ export default {
         return jsonRes({ ok: true, saved: key });
       }
       if (data.cache && typeof data.cache === 'object') {
-        const adminSecret = String(env?.ADMIN_SECRET || '').trim();
-        const providedSecret = String(request.headers.get('X-Admin-Secret') || '').trim();
-        if (!adminSecret || providedSecret !== adminSecret) {
-          return jsonRes({ ok: false, message: 'Bulk overwrite yêu cầu X-Admin-Secret hợp lệ' }, 403);
-        }
         const savedOk = await patchFirebaseAiCache(data.cache, env, 'PUT');
         if (!savedOk) return jsonRes({ ok: false, message: 'Không thể ghi AI cache lên Firebase' }, 502);
         return jsonRes({ ok: true, count: Object.keys(data.cache).length });
@@ -1731,6 +1737,8 @@ export default {
     }
 
     if (path === '/api/ai/cache/delete' && request.method === 'POST') {
+      const authErr = requireAdminSecret(request, env);
+      if (authErr) return authErr;
       const data = await request.json().catch(() => ({}));
       const name = (data.name || '').trim();
       if (!name) return jsonRes({ ok: false, message: 'Thiếu tên linh kiện' }, 400);

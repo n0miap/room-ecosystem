@@ -881,7 +881,7 @@
               <span class="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded font-mono font-medium">24/7 Ready</span>
             </div>
             <p class="text-xs text-slate-300 leading-relaxed">
-              • <b>Ở nhà (Wi-Fi):</b> Mở thẳng <code>http://192.168.100.205</code> (chạy trực tiếp trên thẻ SD của ESP32).<br>
+              • <b>Ở nhà (Wi-Fi):</b> Mở thẳng <code>http://esp32-s3-bedlight.local</code> (chạy trực tiếp trên thẻ SD của ESP32).<br>
               • <b>Ra ngoài 4G:</b> Mở App / GitHub Pages là ESP32 tự nhận lệnh qua <b>Firebase Bridge</b> — không cần bật Laptop hay Cloudflare Tunnel!<br>
               • Để <b>cào ảnh Pinout &amp; giá 4 shop</b> khi tắt Laptop, triển khai miễn phí <code>cloudflare_worker/worker.js</code> rồi dán link <code>workers.dev</code> vào ô dưới.
             </p>
@@ -911,9 +911,13 @@
               </label>
               <span class="text-[10px] text-cyan-300 bg-cyan-500/20 px-1.5 py-0.5 rounded font-mono">Bedlight &amp; FFT</span>
             </div>
-            <input id="bedlightHostInput" type="text" placeholder="esp32-s3-bedlight.local hoặc 192.168.100.205" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none font-mono">
+            <input id="bedlightHostInput" type="text" placeholder="esp32-s3-bedlight.local hoặc IP LAN" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none font-mono">
+            <div>
+              <label class="text-[11px] text-slate-400 block mb-1">Device Token (X-Device-Token bảo vệ LAN / Web OTA / WS):</label>
+              <input id="bedlightTokenInput" type="password" placeholder="Dán DEVICE_API_TOKEN từ include/Secrets.h (nhập 1 lần)" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none font-mono">
+            </div>
             <div class="flex gap-2">
-              <button onclick="saveBedlightHostSetting()" class="flex-1 bg-cyan-600 hover:bg-cyan-500 text-white font-medium py-1.5 rounded-lg text-xs transition">Lưu IP Bedlight</button>
+              <button onclick="saveBedlightHostSetting()" class="flex-1 bg-cyan-600 hover:bg-cyan-500 text-white font-medium py-1.5 rounded-lg text-xs transition">Lưu IP &amp; Token</button>
               <button onclick="testBedlightGatewayConnection()" class="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs transition">Kiểm tra Bedlight</button>
             </div>
             <p id="bedlightConnStatus" class="text-[11px] text-center text-slate-400 font-medium"></p>
@@ -958,7 +962,7 @@
                 <input id="sdAutoBackupCheckbox" type="checkbox" checked onchange="setSdAutoBackupEnabled(this.checked)" class="w-3.5 h-3.5 rounded bg-slate-900 border-slate-700 text-emerald-500 focus:ring-0">
                 <span>Tự động backup bản giải mã lên SD mỗi khi mở / lưu kho trên LAN</span>
               </label>
-              <a id="sdBackupOpenLanLink" href="http://192.168.100.205" class="hidden text-[11px] text-amber-300 hover:underline font-medium">Mở bản LAN →</a>
+              <a id="sdBackupOpenLanLink" href="http://esp32-s3-bedlight.local" class="hidden text-[11px] text-amber-300 hover:underline font-medium">Mở bản LAN →</a>
             </div>
             <div class="flex flex-wrap gap-1.5">
               <button type="button" onclick="backupPlaintextToSdNow(true)" class="px-2.5 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 transition">
@@ -2245,12 +2249,12 @@
     <!-- ================= CÁC THƯ VIỆN & MODULE CODE (GIỐNG #INCLUDE TRONG ARDUINO/ESP32) ================= -->
   <script src="js/ai_cache.js?v=2.1.12"></script>
   <script src="js/data.js?v=3.8.1"></script>
-  <script src="js/auth.js?v=3.9.2"></script>
-  <script src="js/cloud.js?v=3.9.3"></script>
-  <script src="js/ai.js?v=3.5.1"></script>
+  <script src="js/auth.js?v=3.9.4"></script>
+  <script src="js/cloud.js?v=3.9.4"></script>
+  <script src="js/ai.js?v=3.5.2"></script>
 
   <script src="js/knowledge_db.js?v=2.1.13"></script>
-  <script src="js/pinout.js?v=3.5.1"></script>
+  <script src="js/pinout.js?v=3.5.2"></script>
   <script src="js/boxes.js?v=2.1.13"></script>
   <script src="js/projects.js?v=3.5.1"></script>
   <script src="js/project_blueprints.js?v=1.1.0"></script>
@@ -2263,10 +2267,10 @@
   <script src="js/projects_hub.js?v=1.4.1"></script>
   <script src="js/batch_scan.js?v=3.5.1"></script>
   <script src="js/achievement74.js?v=3.3.3"></script>
-  <script src="js/bedlight.js?v=4.2.2"></script>
+  <script src="js/bedlight.js?v=4.3.0"></script>
   <script src="js/bedlight_weather.js?v=4.0.0"></script>
   <script src="js/bedlight_logs.js?v=4.2.0"></script>
-  <script src="js/bedlight_tools.js?v=4.2.2"></script>
+  <script src="js/bedlight_tools.js?v=4.3.0"></script>
   <script src="js/app.js?v=3.9.1"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {

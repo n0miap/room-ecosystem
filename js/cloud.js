@@ -83,7 +83,9 @@
       try {
         const wRes = await fetch(`${rootBase}/workerUrl.json`, { cache: 'no-store' });
         const w = wRes.ok ? await wRes.json() : null;
-        if (w && typeof w === 'string' && w.startsWith('https://')) {
+        const okWorker = w && typeof w === 'string' &&
+          (typeof isTrustedWorkerUrl === 'function' ? isTrustedWorkerUrl(w) : false);
+        if (okWorker) {
           workerCandidate = w.trim().replace(/\/$/, '');
         }
       } catch (_) {}
@@ -452,7 +454,7 @@
 
     function _getEspLanOrigin() {
       if (_isLanDirectToEsp()) return window.location.origin;
-      const host = typeof getBedlightFallbackHost === 'function' ? getBedlightFallbackHost() : '192.168.100.205';
+      const host = typeof getBedlightFallbackHost === 'function' ? getBedlightFallbackHost() : 'esp32-s3-bedlight.local';
       return `http://${host}`;
     }
 
@@ -542,7 +544,8 @@
         fd.append('file', blob, `${slot}.json`);
 
         const url = `${window.location.origin}/api/backup/upload?slot=${encodeURIComponent(slot)}&parts=${parts.length}&boxes=${boxes.length}`;
-        const res = await fetch(url, { method: 'POST', body: fd });
+        const hdrs = typeof getDeviceAuthHeaders === 'function' ? getDeviceAuthHeaders() : {};
+        const res = await fetch(url, { method: 'POST', headers: hdrs, body: fd });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const listData = await res.json();
 
@@ -595,7 +598,8 @@
       if (msgEl) msgEl.textContent = 'Đang lệnh ESP32 kéo bản Cloud Vault mới nhất vào thẻ SD...';
       try {
         if (_isLanDirectToEsp()) {
-          const r = await fetch(`${window.location.origin}/api/backup/run-cloud`, { method: 'POST' });
+          const hdrs = typeof getDeviceAuthHeaders === 'function' ? getDeviceAuthHeaders() : {};
+          const r = await fetch(`${window.location.origin}/api/backup/run-cloud`, { method: 'POST', headers: hdrs });
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
         } else {
           const fbBase = typeof blGetFirebaseBase === 'function'
@@ -673,7 +677,9 @@
         const sizeTxt = esc(_formatBytesShort(entry.size));
         const partsTxt = entry.partsCount ? ` • ${Number(entry.partsCount) || 0} LK` : '';
         const encSlot = encodeURIComponent(slotKey);
-        const dlUrl = safeLanBase ? `${safeLanBase}/api/backup/download?type=${encodeURIComponent(type)}&slot=${encSlot}` : '#';
+        const tok = typeof getDeviceApiToken === 'function' ? getDeviceApiToken() : '';
+        const tokQ = tok ? `&token=${encodeURIComponent(tok)}` : '';
+        const dlUrl = safeLanBase ? `${safeLanBase}/api/backup/download?type=${encodeURIComponent(type)}&slot=${encSlot}${tokQ}` : '#';
         const fnSlot = esc(slotKey);
         const actions = direct && safeLanBase
           ? `<div class="flex items-center gap-1.5 mt-1">
@@ -719,7 +725,8 @@
     async function restoreSdPlainBackup(slot) {
       if (!_isLanDirectToEsp()) return;
       try {
-        const res = await fetch(`${window.location.origin}/api/backup/download?type=plain&slot=${encodeURIComponent(slot)}`, { cache: 'no-store' });
+        const hdrs = typeof getDeviceAuthHeaders === 'function' ? getDeviceAuthHeaders() : {};
+        const res = await fetch(`${window.location.origin}/api/backup/download?type=plain&slot=${encodeURIComponent(slot)}`, { cache: 'no-store', headers: hdrs });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const imported = await res.json();
         if (!imported || !Array.isArray(imported.parts)) {
@@ -750,7 +757,8 @@
     async function restoreSdCloudBackup(slot) {
       if (!_isLanDirectToEsp()) return;
       try {
-        const res = await fetch(`${window.location.origin}/api/backup/download?type=cloud&slot=${encodeURIComponent(slot)}`, { cache: 'no-store' });
+        const hdrs = typeof getDeviceAuthHeaders === 'function' ? getDeviceAuthHeaders() : {};
+        const res = await fetch(`${window.location.origin}/api/backup/download?type=cloud&slot=${encodeURIComponent(slot)}`, { cache: 'no-store', headers: hdrs });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const rawObj = await res.json();
         const dec = await tryDecryptSdCloudBackupObj(rawObj);
@@ -801,7 +809,9 @@
           return;
         }
         const [bestSlot, bestInfo] = entries[0];
-        const dlUrl = `${window.location.origin}/api/backup/download?type=plain&slot=${encodeURIComponent(bestSlot)}`;
+        const tok = typeof getDeviceApiToken === 'function' ? getDeviceApiToken() : '';
+        const tokQ = tok ? `&token=${encodeURIComponent(tok)}` : '';
+        const dlUrl = `${window.location.origin}/api/backup/download?type=plain&slot=${encodeURIComponent(bestSlot)}${tokQ}`;
         box.innerHTML = `
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <span class="text-emerald-300">Mới nhất: <b>${esc(bestSlot)}</b> (${esc(_formatBackupTimeShort(bestInfo.savedAt))} • ${Number(bestInfo.partsCount) || '?'} LK)</span>
