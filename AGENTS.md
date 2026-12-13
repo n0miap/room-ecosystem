@@ -20,14 +20,20 @@
 <!-- AUTO-TOC:START -->
 | File | Lines | Key Symbols & Line Ranges (Auto-Synced) |
 | :--- | :--- | :--- |
-| `platformio.ini` | ~36 | Env esp32-s3-n16r8, lib_deps, espota 192.168.100.145 |
-| `include/Secrets.example.h` | ~4 | Template for local untracked include/Secrets.h |
-| `include/Config.h` | ~578 | `ScreenPowerState`/`FftQueuedCmd`..`FftFavLocation` (`L92-L234`), `buildFftFavoritesTickerLine`/`setF1Texts`..`checkAutoBrightness` (`L235-L474`), `showMatrixSafe`/`markFftNvsDirty`..`saveFftWifiChannelIfChanged` (`L475-L578`) |
+| `platformio.ini` | ~37 | Env esp32-s3-n16r8, lib_deps, espota 192.168.100.145 |
+| `include/Secrets.example.h` | ~11 | Template for local untracked include/Secrets.h |
+| `include/Config.h` | ~345 | `ScreenPowerState`/`FftQueuedCmd`..`FftFavLocation` (`L107-L260`), `getFastLocalTime`/`getWs2812GammaLut`..`markFftNvsDirty` (`L261-L345`) |
 | `include/EspNowLink.h` | ~142 | Shared binary protocol with bedlight (#pragma pack(push,1)): `EspNowCmdType`/`EspNowPowerMode`..`EspNowEnvPacket` (`L34-L142`) |
-| `include/RoomSensors.h` | ~349 | `sensirionCrc8`/`bcd2dec`..`scd40DataReady` (`L17-L162`), `scd40SelfTest`/`readScd40`..`writeDs3231Epoch` (`L163-L349`) |
-| `include/AudioFFT.h` | ~460 | `getHannWindowLut`/`HsvToRgb565`..`processAudioFFT` (`L57-L275`), `renderVisualizerFrame` (`L276-L460`) |
-| `include/APIFetch.h` | ~561 | `fftMetRainProb`/`fetchMetNorwayPoint`..`fetchF1DataFromWeb` (`L8-L265`), `sanitizeLedAsciiTag`..`syncFavoriteLocationsFromFirebase` (`L266-L463`), `fetchFavoriteLocationsWeather`..`f1FetchTask` (`L464-L561`) |
-| `include/GestureControl.h` | ~605 | `probeAndInitGesture`..`gestureTask` (`L7-L227`), `B. ĐỌC SHT45 (MỖI 2 GIÂY)`..`C. ĐỌC SCD40 CO2 (KIỂM TRA DATA REA` (`L228-L505`), `D. ĐỌC & ĐỒNG BỘ DS3231 RTC (MỖI 30`..`E. PHỤC HỒI TOÀN BUS CHỈ KHI TẤT CẢ` (`L506-L605`) |
-| `include/Effects.h` | ~720 | `drawBitmask8x8`/`drawF1Car`..`renderFireEffect` (`L20-L183`), `renderRainEffect`/`renderOceanWavesEffect`..`renderBirthdayCakeEffect` (`L184-L420`), `drawMini3x5Char`/`mini3x5CharWidth`..`renderMeteorSnowEffect` (`L421-L622`), `renderBedroomEnvEffect`..`renderStandbyThemeManager` (`L623-L720`) |
-| `src/main.cpp` | ~870 | `readdBedlightPeer`/`onFftEspNowSend`..`onEspNowDataRecv` (`L21-L221`), `processPendingEspNow`..`initFftWebServer` (`L222-L571`), `setup`..`loop` (`L572-L782`), `1. Xả hết hàng đợi UDP Audio FFT để…`..`3. Render hiệu ứng hiển thị + đo th…` (`L783-L870`) |
+| `include/RoomSensors.h` | ~63 | Module (63 lines) |
+| `include/AudioFFT.h` | ~71 | Module (71 lines) |
+| `include/APIFetch.h` | ~31 | Config/data (31 lines) |
+| `include/GestureControl.h` | ~13 | Config/data (13 lines) |
+| `include/Effects.h` | ~99 | `CakeConfettiParticle` (`L51`), `SnowFlake` (`L76`), `MeteorBolt` (`L83`) |
+| `src/main.cpp` | ~943 | `readdBedlightPeer`/`onFftEspNowSend`..`onEspNowDataRecv` (`L23-L227`), `processPendingEspNow`..`constantTimeFftStrEq` (`L228-L413`), `isFftDeviceTokenValid`..`initFftWebServer` (`L414-L638`), `setup`..`loop` (`L639-L855`), `1. Xả hết hàng đợi UDP Audio FFT để…`..`3. Render hiệu ứng hiển thị + đo th…` (`L856-L943`) |
+| `src/APIFetch.cpp` | ~565 | `fftMetRainProb`/`fetchMetNorwayPoint`..`fetchF1DataFromWeb` (`L5-L268`), `sanitizeLedAsciiTag`..`syncFavoriteLocationsFromFirebase` (`L269-L466`), `fetchFavoriteLocationsWeather`..`f1FetchTask` (`L467-L565`) |
+| `src/AppState.cpp` | ~272 | `buildFftFavoritesTickerLine`/`setF1Texts`..`checkAutoBrightness` (`L17-L182`), `showMatrixSafe`/`loadFftStateFromNVS`..`saveFftWifiChannelIfChanged` (`L183-L272`) |
+| `src/AudioFFT.cpp` | ~405 | `getHannWindowLut`/`HsvToRgb565`..`processAudioFFT` (`L3-L221`), `renderVisualizerFrame` (`L222-L405`) |
+| `src/Effects.cpp` | ~659 | `drawBitmask8x8`/`drawF1Car`..`renderFireEffect` (`L5-L156`), `renderRainEffect`/`renderOceanWavesEffect`..`renderBirthdayCakeEffect` (`L157-L378`), `drawMini3x5Char`/`mini3x5CharWidth`..`renderMeteorSnowEffect` (`L379-L562`), `renderBedroomEnvEffect`..`renderStandbyThemeManager` (`L563-L659`) |
+| `src/GestureControl.cpp` | ~603 | `probeAndInitGesture`..`gestureTask` (`L8-L603`) |
+| `src/RoomSensors.cpp` | ~322 | `sensirionCrc8`/`bcd2dec`..`scd40SelfTest` (`L3-L172`), `readScd40`/`scd40ForcedRecalibrate`..`writeDs3231Epoch` (`L173-L322`) |
 <!-- AUTO-TOC:END -->
