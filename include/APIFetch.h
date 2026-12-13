@@ -21,9 +21,15 @@ inline bool fetchMetNorwayPoint(WiFiClientSecure& client, HTTPClient& http, cons
   snprintf(latBuf, sizeof(latBuf), "%.4f", strtod(lat, nullptr));
   snprintf(lonBuf, sizeof(lonBuf), "%.4f", strtod(lon, nullptr));
 
+  http.end();
+  client.stop();
+  client.setInsecure();
+  client.setTimeout(7);
+
   String url = String("https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=") + latBuf + "&lon=" + lonBuf;
   bool ok = false;
   if (http.begin(client, url)) {
+    http.setReuse(false);
     http.useHTTP10(true);
     http.setTimeout(7000);
     http.setUserAgent("SmartBedlightESP32-FFT/1.0 (github.com/n0miap/esp32s3-fft)");
@@ -104,15 +110,15 @@ inline bool fetchOpenMeteoPoint(HTTPClient& http, WiFiClientSecure& metClient, H
   return fetchMetNorwayPoint(metClient, metHttp, lat, lon, outTemp, outRain);
 }
 
-inline void fetchWeatherData(WiFiClientSecure& metClient, HTTPClient& metHttp) {
+inline void fetchWeatherData(WiFiClientSecure& tlsClient, HTTPClient& http) {
   if (WiFi.status() != WL_CONNECTED || isOtaUpdating) return;
   // Nếu Bedlight mới đồng bộ thời tiết trong 20 phút gần đây thì dùng luôn dữ liệu từ Bedlight
   if (bedlightWxValid && (millis() - bedlightWxLastMs < 1200000UL)) return;
 
-  HTTPClient http;
+  HTTPClient plainHttp;
   int16_t tC = 0;
   uint8_t rP = 0;
-  if (fetchOpenMeteoPoint(http, metClient, metHttp, "10.7492", "106.6425", tC, rP)) {
+  if (fetchOpenMeteoPoint(plainHttp, tlsClient, http, HOME_LAT, HOME_LON, tC, rP)) {
     currentTemp = (int)tC;
     rainChance = (int)rP;
     Serial.printf("☀️ Fallback weather updated: %d°C | Rain: %d%%\n", currentTemp, rainChance);
@@ -128,10 +134,13 @@ inline String getConstructorCode(String cId, String cName) {
   String code = cName.substring(0, min(3, (int)cName.length())); code.toUpperCase(); return code;
 }
 
-inline void fetchF1DataFromWeb() {
+inline void fetchF1DataFromWeb(WiFiClientSecure& client, HTTPClient& http) {
   if (WiFi.status() != WL_CONNECTED || isOtaUpdating) return;
-  WiFiClientSecure client; client.setInsecure(); client.setTimeout(6);
-  HTTPClient http;
+  http.end();
+  client.stop();
+  client.setInsecure();
+  client.setTimeout(6);
+  http.setReuse(true);
   http.setTimeout(6000);
   http.useHTTP10(true);
   String baseUrl = "https://api.jolpi.ca/ergast/f1/current";
@@ -513,19 +522,12 @@ inline void f1FetchTask(void * pvParameters) {
   (void)pvParameters;
   vTaskDelay(pdMS_TO_TICKS(1500));
 
-  WiFiClientSecure fbClient;
-  fbClient.setInsecure();
-  fbClient.setTimeout(6);
-  HTTPClient fbHttp;
-  fbHttp.setReuse(true);
-  fbHttp.setTimeout(6000);
-
-  WiFiClientSecure metClient;
-  metClient.setInsecure();
-  metClient.setTimeout(7);
-  HTTPClient metHttp;
-  metHttp.setReuse(true);
-  metHttp.setTimeout(7000);
+  WiFiClientSecure tlsClient;
+  tlsClient.setInsecure();
+  tlsClient.setTimeout(7);
+  HTTPClient sharedHttp;
+  sharedHttp.setReuse(true);
+  sharedHttp.setTimeout(7000);
 
   unsigned long lastMainFetchMs = 0;
   unsigned long lastF1FetchMs = 0;
@@ -537,21 +539,30 @@ inline void f1FetchTask(void * pvParameters) {
       if (lastMainFetchMs == 0 || (now - lastMainFetchMs >= 300000UL)) {
         lastMainFetchMs = now;
         lastFavPollMs = now;
-        fftFavForceRefresh = false;
-        fetchWeatherData(metClient, metHttp);
-        syncFavoriteLocationsFromFirebase(fbClient, fbHttp, true);
-        fetchFavoriteLocationsWeather(metClient, metHttp, false);
+        fftFavForceRefresh.store(false);
+        fetchWeatherData(tlsClient, sharedHttp);
+        sharedHttp.end();
+        tlsClient.stop();
+        sharedHttp.setReuse(true);
+        syncFavoriteLocationsFromFirebase(tlsClient, sharedHttp, true);
+        fetchFavoriteLocationsWeather(tlsClient, sharedHttp, false);
         if (lastF1FetchMs == 0 || (now - lastF1FetchMs >= 1800000UL)) {
           lastF1FetchMs = now;
-          fetchF1DataFromWeb();
+          fetchF1DataFromWeb(tlsClient, sharedHttp);
         }
-      } else if (fftFavForceRefresh || (now - lastFavPollMs >= 60000UL)) {
-        bool forced = fftFavForceRefresh;
-        fftFavForceRefresh = false;
+        sharedHttp.end();
+        tlsClient.stop();
+      } else if (fftFavForceRefresh.load() || (now - lastFavPollMs >= 60000UL)) {
+        bool forced = fftFavForceRefresh.exchange(false);
         lastFavPollMs = now;
-        if (syncFavoriteLocationsFromFirebase(fbClient, fbHttp, forced) || forced) {
-          fetchFavoriteLocationsWeather(metClient, metHttp, !forced);
+        sharedHttp.end();
+        tlsClient.stop();
+        sharedHttp.setReuse(true);
+        if (syncFavoriteLocationsFromFirebase(tlsClient, sharedHttp, forced) || forced) {
+          fetchFavoriteLocationsWeather(tlsClient, sharedHttp, !forced);
         }
+        sharedHttp.end();
+        tlsClient.stop();
       }
     }
     vTaskDelay(pdMS_TO_TICKS(500));

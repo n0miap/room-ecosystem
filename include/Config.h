@@ -2,6 +2,7 @@
 #define CONFIG_H
 
 #include <Arduino.h>
+#include <atomic>
 #include <WiFi.h>
 #include <WiFiUdp.h>
 #include <WebServer.h>
@@ -33,14 +34,29 @@
 #ifndef WIFI_DEFAULT_PASS
 #define WIFI_DEFAULT_PASS ""
 #endif
+#ifndef OTA_PASSWORD
+#define OTA_PASSWORD ""
+#endif
+#ifndef DEVICE_API_TOKEN
+#define DEVICE_API_TOKEN ""
+#endif
+#ifndef HOME_LAT
+#define HOME_LAT "10.7769"
+#endif
+#ifndef HOME_LON
+#define HOME_LON "106.7009"
+#endif
+#ifndef FFT_LAN_IP
+#define FFT_LAN_IP ""
+#endif
 inline const char* ssid     = WIFI_DEFAULT_SSID;
 inline const char* password = WIFI_DEFAULT_PASS;
 inline const char* ntpServer = "pool.ntp.org";
 inline const long  gmtOffset_sec = 7 * 3600; 
 inline const int   daylightOffset_sec = 0;
 
-// --- CẤU HÌNH IP TĨNH (STATIC IP) ---
-inline IPAddress local_IP(192, 168, 100, 145);   // IP cố định muốn gán cho ESP32
+// --- CẤU HÌNH IP TĨNH (STATIC IP - ĐƯỢC NẠP TỪ Secrets.h) ---
+inline IPAddress local_IP(192, 168, 4, 2);       // Fallback trung tính; setup() nạp FFT_LAN_IP từ Secrets.h
 inline IPAddress gateway(192, 168, 100, 1);     // Địa chỉ IP của Router / Modem
 inline IPAddress subnet(255, 255, 255, 0);   // Subnet Mask chuẩn
 inline IPAddress primaryDNS(8, 8, 8, 8);     // DNS Google
@@ -63,11 +79,11 @@ inline IPAddress secondaryDNS(1, 1, 1, 1);   // DNS Cloudflare
 // Bộ đếm sức khỏe & giám sát nguồn FFT
 inline uint32_t fftBootCount = 0;
 inline uint8_t  fftResetReason = 0;
-inline uint16_t fftWifiDrops = 0;
-inline volatile uint16_t fftEspNowTotalFails = 0;
-inline volatile uint8_t fftEspNowConsecFails = 0;
+inline std::atomic<uint16_t> fftWifiDrops{0};
+inline std::atomic<uint16_t> fftEspNowTotalFails{0};
+inline std::atomic<uint8_t> fftEspNowConsecFails{0};
 inline uint8_t fftSavedWifiChannel = 0;
-inline volatile uint16_t fftI2cRecoveries = 0;
+inline std::atomic<uint16_t> fftI2cRecoveries{0};
 inline uint16_t fftMaxFrameMs = 0;
 inline uint8_t  fftLastHwBr = 0;
 inline float    fftFadePerceptualBr = 0.0f;
@@ -227,7 +243,7 @@ inline FftFavLocation fftFavLocs[FFT_MAX_FAV_LOCS] = {};
 inline int fftFavLocCount = 0;
 inline char fftWxMode[40] = "cycle"; // "home" | "cycle" | "<favId>"
 inline uint8_t fftWxCycleSec = 6;    // 3..30 giây mỗi vị trí
-inline volatile bool fftFavForceRefresh = false;
+inline std::atomic<bool> fftFavForceRefresh{false};
 inline char fftWxActiveTag[18] = "NHA";
 inline volatile int fftWxActiveTemp = 28;
 inline volatile int fftWxActiveRain = 0;

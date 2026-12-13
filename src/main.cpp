@@ -6,11 +6,13 @@
 #include "Effects.h"
 #include <esp_now.h>
 #include <esp_sntp.h>
+#include <ESPmDNS.h>
 
 WebServer fftWebServer(80);
 bool fftWebOtaOk = false;
 String fftWebOtaErr = "";
 bool fftWebOtaRebootPending = false;
+bool fftWebOtaAuthFail = false;
 unsigned long lastTelemetrySendMs = 0;
 unsigned long lastHealthSendMs = 0;
 unsigned long lastEnvSendMs = 0;
@@ -31,11 +33,12 @@ void readdBedlightPeer() {
 void onFftEspNowSend(const uint8_t *mac_addr, esp_now_send_status_t status) {
   if (status == ESP_NOW_SEND_SUCCESS) {
     if (mac_addr && memcmp(mac_addr, ESPNOW_BROADCAST_MAC, 6) != 0) {
-      fftEspNowConsecFails = 0;
+      fftEspNowConsecFails.store(0, std::memory_order_relaxed);
     }
   } else {
-    fftEspNowTotalFails++;
-    if (fftEspNowConsecFails < 255) fftEspNowConsecFails++;
+    fftEspNowTotalFails.fetch_add(1, std::memory_order_relaxed);
+    uint8_t cur = fftEspNowConsecFails.load(std::memory_order_relaxed);
+    if (cur < 255) fftEspNowConsecFails.store(cur + 1, std::memory_order_relaxed);
   }
 }
 
@@ -66,9 +69,9 @@ void sendHealthPacket() {
   hp.resetReason = fftResetReason;
   hp.powerScalePct = fftPowerScalePct;
   hp.estCurrentMa = fftEstCurrentMa;
-  hp.wifiDrops = fftWifiDrops;
-  hp.espNowFails = fftEspNowTotalFails;
-  hp.i2cRecoveries = fftI2cRecoveries;
+  hp.wifiDrops = fftWifiDrops.load();
+  hp.espNowFails = fftEspNowTotalFails.load();
+  hp.i2cRecoveries = fftI2cRecoveries.load();
   hp.maxFrameMs = fftMaxFrameMs;
   hp.activeTheme = (uint8_t)standbyTheme;
   hp.hwBrightness = fftLastHwBr;
@@ -77,8 +80,9 @@ void sendHealthPacket() {
   bool useBroadcast = (!bedlightPeerAdded || fftEspNowConsecFails >= ESPNOW_FALLBACK_FAIL_TH);
   const uint8_t* targetMac = useBroadcast ? ESPNOW_BROADCAST_MAC : bedlightMac;
   if (esp_now_send(targetMac, (const uint8_t*)&hp, sizeof(hp)) != ESP_OK) {
-    fftEspNowTotalFails++;
-    if (fftEspNowConsecFails < 255) fftEspNowConsecFails++;
+    fftEspNowTotalFails.fetch_add(1, std::memory_order_relaxed);
+    uint8_t curFail = fftEspNowConsecFails.load(std::memory_order_relaxed);
+    if (curFail < 255) fftEspNowConsecFails.store(curFail + 1, std::memory_order_relaxed);
   }
 }
 
@@ -98,8 +102,9 @@ void sendEnvPacket() {
   bool useBroadcast = (!bedlightPeerAdded || fftEspNowConsecFails >= ESPNOW_FALLBACK_FAIL_TH);
   const uint8_t* targetMac = useBroadcast ? ESPNOW_BROADCAST_MAC : bedlightMac;
   if (esp_now_send(targetMac, (const uint8_t*)&env, sizeof(env)) != ESP_OK) {
-    fftEspNowTotalFails++;
-    if (fftEspNowConsecFails < 255) fftEspNowConsecFails++;
+    fftEspNowTotalFails.fetch_add(1, std::memory_order_relaxed);
+    uint8_t curFail = fftEspNowConsecFails.load(std::memory_order_relaxed);
+    if (curFail < 255) fftEspNowConsecFails.store(curFail + 1, std::memory_order_relaxed);
   }
 }
 
@@ -182,8 +187,9 @@ void sendTelemetryPacket() {
   }
   esp_err_t err = esp_now_send(targetMac, (const uint8_t*)&telem, sizeof(telem));
   if (err != ESP_OK) {
-    fftEspNowTotalFails++;
-    if (fftEspNowConsecFails < 255) fftEspNowConsecFails++;
+    fftEspNowTotalFails.fetch_add(1, std::memory_order_relaxed);
+    uint8_t curFail = fftEspNowConsecFails.load(std::memory_order_relaxed);
+    if (curFail < 255) fftEspNowConsecFails.store(curFail + 1, std::memory_order_relaxed);
     readdBedlightPeer();
   }
 }
@@ -392,7 +398,43 @@ void processPendingEspNow() {
   }
 }
 
+bool constantTimeFftStrEq(const char* a, const char* b) {
+  if (!a || !b) return false;
+  size_t la = strlen(a), lb = strlen(b);
+  size_t maxLen = (la > lb) ? la : lb;
+  uint8_t diff = (uint8_t)(la ^ lb);
+  for (size_t i = 0; i < maxLen; i++) {
+    uint8_t ca = (i < la) ? (uint8_t)a[i] : 0;
+    uint8_t cb = (i < lb) ? (uint8_t)b[i] : 0;
+    diff |= (uint8_t)(ca ^ cb);
+  }
+  return diff == 0;
+}
+
+bool isFftDeviceTokenValid() {
+  if (DEVICE_API_TOKEN[0] == '\0') return true;
+  if (fftWebServer.hasHeader("X-Device-Token")) {
+    String tok = fftWebServer.header("X-Device-Token");
+    tok.trim();
+    if (constantTimeFftStrEq(tok.c_str(), DEVICE_API_TOKEN)) return true;
+  }
+  if (fftWebServer.hasArg("token")) {
+    String tok = fftWebServer.arg("token");
+    tok.trim();
+    if (constantTimeFftStrEq(tok.c_str(), DEVICE_API_TOKEN)) return true;
+  }
+  return false;
+}
+
+bool checkFftDeviceAuth() {
+  if (isFftDeviceTokenValid()) return true;
+  fftWebServer.send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized: missing or invalid X-Device-Token\"}");
+  return false;
+}
+
 void initFftWebServer() {
+  const char* collectHdrs[] = {"Content-Length", "X-Device-Token", "Origin"};
+  fftWebServer.collectHeaders(collectHdrs, 3);
   fftWebServer.enableCORS(true);
 
   fftWebServer.on("/api/status", HTTP_GET, []() {
@@ -414,9 +456,9 @@ void initFftWebServer() {
     doc["estCurrentMa"] = fftEstCurrentMa;
     doc["maxLedMa"] = fftMaxLedMa;
     doc["unlockLvl"] = fftUnlockLvl;
-    doc["wifiDrops"] = fftWifiDrops;
-    doc["espNowFails"] = fftEspNowTotalFails;
-    doc["i2cRecoveries"] = fftI2cRecoveries;
+    doc["wifiDrops"] = fftWifiDrops.load();
+    doc["espNowFails"] = fftEspNowTotalFails.load();
+    doc["i2cRecoveries"] = fftI2cRecoveries.load();
     doc["maxFrameMs"] = fftMaxFrameMs;
     doc["speed"] = (uint8_t)currentSpeedPercent;
     doc["theme"] = (int)standbyTheme;
@@ -472,28 +514,36 @@ void initFftWebServer() {
   });
 
   fftWebServer.on("/api/weather/refresh", HTTP_POST, []() {
+    if (!checkFftDeviceAuth()) return;
     fftFavForceRefresh = true;
     fftWebServer.send(200, "application/json", "{\"ok\":true}");
   });
 
   fftWebServer.on("/api/scd40/calibrate", HTTP_POST, []() {
+    if (!checkFftDeviceAuth()) return;
     lastScd40FrcStatus = 1;
     pendingScd40Frc = true;
     fftWebServer.send(200, "application/json", "{\"ok\":true}");
   });
 
   fftWebServer.on("/api/scd40/reinit", HTTP_POST, []() {
+    if (!checkFftDeviceAuth()) return;
     pendingScd40Reinit = true;
     fftWebServer.send(200, "application/json", "{\"ok\":true}");
   });
 
   fftWebServer.on("/api/scd40/selftest", HTTP_POST, []() {
+    if (!checkFftDeviceAuth()) return;
     lastScd40SelfTestStatus = 1;
     pendingScd40SelfTest = true;
     fftWebServer.send(200, "application/json", "{\"ok\":true}");
   });
 
   fftWebServer.on("/api/ota/firmware", HTTP_POST, []() {
+    if (fftWebOtaAuthFail || (!fftWebOtaOk && !isFftDeviceTokenValid())) {
+      fftWebServer.send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized\"}");
+      return;
+    }
     if (fftWebOtaOk) {
       fftWebServer.send(200, "application/json", "{\"ok\":true,\"msg\":\"OTA OK! Rebooting...\"}");
     } else {
@@ -514,6 +564,11 @@ void initFftWebServer() {
       fftWebOtaOk = false;
       fftWebOtaErr = "";
       fftWebOtaRebootPending = false;
+      fftWebOtaAuthFail = !isFftDeviceTokenValid();
+      if (fftWebOtaAuthFail) {
+        fftWebOtaErr = "Unauthorized";
+        return;
+      }
       String fn = upload.filename;
       fn.toLowerCase();
       if (!fn.endsWith(".bin")) {
@@ -566,6 +621,18 @@ void initFftWebServer() {
     }
   });
 
+  fftWebServer.onNotFound([]() {
+    if (fftWebServer.method() == HTTP_OPTIONS) {
+      fftWebServer.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      fftWebServer.sendHeader("Access-Control-Allow-Headers", "Content-Type, X-Device-Token");
+      fftWebServer.sendHeader("Access-Control-Max-Age", "600");
+      fftWebServer.send(204);
+      return;
+    }
+    fftWebServer.send(404, "text/plain", "Not found");
+  });
+
+  MDNS.addService("http", "tcp", 80);
   fftWebServer.begin();
 }
 
@@ -589,6 +656,9 @@ void setup() {
   matrix.print("WiFi");
   matrix.show();
 
+  if (strlen(FFT_LAN_IP) > 0) {
+    local_IP.fromString(FFT_LAN_IP);
+  }
   if (!WiFi.config(local_IP, gateway, subnet, primaryDNS, secondaryDNS)) {
     Serial.println("❌ Static IP Failed!");
   }
@@ -643,6 +713,9 @@ void setup() {
   udp.begin(localPort);
   static int fftOtaLastW = -1;
   ArduinoOTA.setHostname("ESP32-LED-Dashboard");
+  if (strlen(OTA_PASSWORD) > 0) {
+    ArduinoOTA.setPassword(OTA_PASSWORD);
+  }
   ArduinoOTA.onStart([]() {
     isOtaUpdating = true;
     fftOtaLastW = -1;
