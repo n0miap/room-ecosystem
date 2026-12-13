@@ -163,7 +163,7 @@ async function saveToAiCache(rawName, data) {
   }
 
   updateAiSettingsUI();
-  if (typeof updateKnowledgeDbUI === 'function') {
+  if (typeof updateKnowledgeDbUI === 'function' && !updateKnowledgeDbUI.__isLazyStub) {
     updateKnowledgeDbUI();
   }
   return entry;
@@ -204,7 +204,7 @@ async function deleteFromAiCache(rawName) {
   }
 
   updateAiSettingsUI();
-  if (typeof updateKnowledgeDbUI === 'function') {
+  if (typeof updateKnowledgeDbUI === 'function' && !updateKnowledgeDbUI.__isLazyStub) {
     updateKnowledgeDbUI();
   }
   return true;
@@ -220,7 +220,7 @@ function clearAiCache() {
     }
   }
   updateAiSettingsUI();
-  if (typeof updateKnowledgeDbUI === 'function') {
+  if (typeof updateKnowledgeDbUI === 'function' && !updateKnowledgeDbUI.__isLazyStub) {
     updateKnowledgeDbUI();
   }
   alert('Đã làm trống bộ nhớ đệm trên trình duyệt.');

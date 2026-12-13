@@ -2,6 +2,54 @@
 // MINI-PROTEUS: ITERATIVE NETLIST SOLVER & WIRING / UI ACTIONS
 // =========================================================================
 
+// Fast structural helpers replacing JSON.stringify/JSON.parse in hot solver passes
+function phPrSnapshotNetState(netState) {
+  const snap = {};
+  for (const k in netState) {
+    const s = netState[k];
+    if (s) snap[k] = { state: s.state, volts: s.volts, logic: s.logic, mode: s.mode, raw: s.raw, eqR: s.eqR, railShort: s.railShort };
+  }
+  return snap;
+}
+
+function phPrNetStatesEqual(a, b) {
+  const keysA = Object.keys(a);
+  if (keysA.length !== Object.keys(b).length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i];
+    const sa = a[k];
+    const sb = b[k];
+    if (!sb) return false;
+    if (sa.state !== sb.state || sa.volts !== sb.volts || sa.logic !== sb.logic ||
+        sa.mode !== sb.mode || sa.raw !== sb.raw || sa.eqR !== sb.eqR || sa.railShort !== sb.railShort) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function phPrCloneStateFast(val) {
+  if (val === null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) {
+    const len = val.length;
+    const out = new Array(len);
+    for (let i = 0; i < len; i++) {
+      const item = val[i];
+      out[i] = (item !== null && typeof item === 'object') ? phPrCloneStateFast(item) : item;
+    }
+    return out;
+  }
+  if (ArrayBuffer.isView(val)) return val.slice();
+  const out = {};
+  for (const k in val) {
+    if (Object.prototype.hasOwnProperty.call(val, k)) {
+      const v = val[k];
+      out[k] = (v !== null && typeof v === 'object') ? phPrCloneStateFast(v) : v;
+    }
+  }
+  return out;
+}
+
 // ---------- Iterative Netlist Propagation Solver ----------
 function phProteusSolveCircuit(circuit, clockPulse = false) {
   const keyOf = (nodeId, pinId) => `${nodeId}:${pinId}`;
@@ -90,7 +138,7 @@ function phProteusSolveCircuit(circuit, clockPulse = false) {
 
   const runPasses = (maxPasses, isHighPulse, settleOnly = false) => {
     for (let pass = 0; pass < maxPasses; pass++) {
-      const prevSnapshot = JSON.stringify(netState);
+      const prevSnapshot = phPrSnapshotNetState(netState);
 
       // 1. Evaluate every node from current net values
       circuit.nodes.forEach(n => {
@@ -122,7 +170,7 @@ function phProteusSolveCircuit(circuit, clockPulse = false) {
         const nodeDoClk = !settleOnly && isHighPulse && pass === 0 && (n.type === 'CLOCK_GEN' || n.type === 'WAVE_GEN' || ne555Astable || c193Unwired || (hasClkPin && !clkPinWired));
         // During combinational settleOnly passes, evaluate stateful receivers on a cloned state so Pass-0 defaults never wipe registers/SRAM or trigger phantom edges
         const evalState = (settleOnly && STATEFUL_RECEIVER_TYPES.has(n.type))
-          ? JSON.parse(JSON.stringify(n.state))
+          ? phPrCloneStateFast(n.state)
           : n.state;
         const res = m.eval(inMap, evalState, nodeDoClk);
         nodeNotes[n.id] = res.note || '';
@@ -189,7 +237,7 @@ function phProteusSolveCircuit(circuit, clockPulse = false) {
         }
       });
 
-      if (!(isHighPulse && pass === 0) && JSON.stringify(netState) === prevSnapshot) break;
+      if (!(isHighPulse && pass === 0) && phPrNetStatesEqual(netState, prevSnapshot)) break;
     }
   };
 

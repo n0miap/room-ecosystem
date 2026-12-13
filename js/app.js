@@ -41,7 +41,7 @@
           cleanCell = arr[0];
           if (!cleanSubCell && arr[1]) cleanSubCell = arr[1];
         }
-        const normalizedShops = p.buyShops || generateShopLinksForPart(p.name, p.package || '');
+        const normalizedShops = p.buyShops || (typeof generateShopLinksForPart === 'function' ? generateShopLinksForPart(p.name, p.package || '') : []);
         const verifiedMin = typeof getMinPriceString === 'function' ? getMinPriceString(normalizedShops, p.customBuyMeta || null) : '';
         return {
           ...p,
@@ -72,19 +72,18 @@
       if (!window._eeAuthJustSynced && cloudUrl) pullFromCloud(true);
       window._eeAuthJustSynced = false;
 
-      // Ho tro cuon chuot ngang cho cac thanh tab tren PC
-      setTimeout(() => {
-        document.querySelectorAll('.overflow-x-auto').forEach(el => {
-          if (el.dataset.wheelBound) return;
-          el.dataset.wheelBound = '1';
-          el.addEventListener('wheel', (e) => {
-            if (e.deltaY !== 0 && el.scrollWidth > el.clientWidth) {
-              e.preventDefault();
-              el.scrollLeft += e.deltaY;
-            }
-          }, { passive: false });
-        });
-      }, 500);
+      // Ho tro cuon chuot ngang qua event delegation (chi thanh .overflow-x-auto)
+      if (!window._eeWheelDelegated) {
+        window._eeWheelDelegated = true;
+        document.addEventListener('wheel', (e) => {
+          if (!e.deltaY) return;
+          const el = e.target && e.target.closest ? e.target.closest('.overflow-x-auto') : null;
+          if (el && el.scrollWidth > el.clientWidth) {
+            e.preventDefault();
+            el.scrollLeft += e.deltaY;
+          }
+        }, { passive: false });
+      }
     }
 
     // CHUYỂN TAB CHẾ ĐỘ XEM (TẤT CẢ / ĐÃ GHIM / ĐANG CẮM MẠCH / CẦN MUA)
@@ -125,7 +124,7 @@
       `;
 
       container.innerHTML = tabsHtml + manageBtn;
-      renderLogicSubCategoryBar();
+      if (typeof renderLogicSubCategoryBar === 'function') renderLogicSubCategoryBar();
       lucide.createIcons();
     }
 
@@ -462,7 +461,7 @@
       if (badgeFav) badgeFav.innerText = favoriteCount;
 
       renderInUseProjectFilterBar();
-      update74AchievementHeaderBadge();
+      if (typeof update74AchievementHeaderBadge === 'function') update74AchievementHeaderBadge();
 
       const filtered = parts.filter(p => {
         const matchCat = currentCategory === 'Tất cả' || p.category === currentCategory;
@@ -489,7 +488,7 @@
         if (query) {
           const q74 = query.match(/^74(?:xx)?(\d{2,4})$/i);
           if (q74) {
-            match74Search = isMatching74Code(p.name, q74[1]);
+            match74Search = (typeof isMatching74Code === 'function') ? isMatching74Code(p.name, q74[1]) : false;
           }
         }
         const matchSearch = match74Search ||
@@ -767,7 +766,7 @@
         document.getElementById('partProject').value = p.project || '';
         const editCatVal = p.category || (categories[0] || '');
         populateCategorySelect(editCatVal);
-        handleCategoryChange(editCatVal);
+        if (typeof handleCategoryChange === 'function') handleCategoryChange(editCatVal);
         const subSelect = document.getElementById('partSubCategory');
         if (subSelect) {
           if (p.subCategory) {
@@ -821,7 +820,7 @@
         document.getElementById('partDesc').value = '';
         const newCatVal = currentCategory !== 'Tất cả' ? currentCategory : (categories[0] || '');
         populateCategorySelect(newCatVal);
-        handleCategoryChange(newCatVal);
+        if (typeof handleCategoryChange === 'function') handleCategoryChange(newCatVal);
         const newSubSelect = document.getElementById('partSubCategory');
         if (newSubSelect) newSubSelect.value = '';
         populateProjectDatalist();
@@ -911,14 +910,15 @@
       const existing = id ? parts.find(x => x.id === id) : null;
       const tempFormPart = parts.find(x => x.id === '__temp_form__');
       parts = parts.filter(x => !String(x.id).startsWith('__'));
-      let buyShops = (existing && existing.name === newPart.name && existing.package === newPart.package && isBuyShopsLiveVerified(existing.buyShops))
+      const isVerifiedShops = (shops) => (typeof isBuyShopsLiveVerified === 'function' && isBuyShopsLiveVerified(shops));
+      let buyShops = (existing && existing.name === newPart.name && existing.package === newPart.package && (isVerifiedShops(existing.buyShops) || (typeof generateShopLinksForPart !== 'function' && Array.isArray(existing.buyShops))))
         ? existing.buyShops
         : null;
-      if (!buyShops && tempFormPart && tempFormPart.name === newPart.name && tempFormPart.package === newPart.package && isBuyShopsLiveVerified(tempFormPart.buyShops)) {
+      if (!buyShops && tempFormPart && tempFormPart.name === newPart.name && tempFormPart.package === newPart.package && isVerifiedShops(tempFormPart.buyShops)) {
         buyShops = tempFormPart.buyShops;
       }
       if (!buyShops) {
-        buyShops = generateShopLinksForPart(newPart.name, newPart.package);
+        buyShops = typeof generateShopLinksForPart === 'function' ? generateShopLinksForPart(newPart.name, newPart.package) : [];
       }
 
       let customBuyMeta = null;
@@ -928,7 +928,7 @@
         customBuyMeta = existing.customBuyMeta;
       }
 
-      if (!newPart.buyUrl && isBuyShopsLiveVerified(buyShops)) {
+      if (!newPart.buyUrl && isVerifiedShops(buyShops)) {
         const bestUrl = typeof getCheapestVerifiedShopUrl === 'function' ? getCheapestVerifiedShopUrl(buyShops) : '';
         if (bestUrl) newPart.buyUrl = bestUrl;
       }

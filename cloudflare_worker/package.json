@@ -1,0 +1,5 @@
+{
+  "name": "ee-lab-worker",
+  "private": true,
+  "type": "module"
+}

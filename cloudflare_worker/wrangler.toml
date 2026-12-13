@@ -1,0 +1,6 @@
+name = "ee-lab-worker"
+main = "src/index.js"
+compatibility_date = "2025-11-01"
+
+[vars]
+FIREBASE_AI_CACHE_URL = "https://nomiap-fe6e5-default-rtdb.asia-southeast1.firebasedatabase.app/ee_lab_v2/aiCache.json"

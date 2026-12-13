@@ -1,8 +1,10 @@
-﻿const CACHE_NAME = 'ee-bedlight-pwa-v40';
+﻿const CACHE_NAME = 'ee-bedlight-pwa-v42';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
+  './css/tailwind.min.css',
+  './vendor/lucide.min.js',
   './js/ai_cache.js',
   './js/data.js',
   './js/auth.js',
@@ -12,6 +14,7 @@ const APP_SHELL = [
   './js/pinout.js',
   './js/boxes.js',
   './js/projects.js',
+  './js/lazy_loader.js',
   './js/project_blueprints.js',
   './js/projects_sim.js',
   './js/projects_proteus.js',

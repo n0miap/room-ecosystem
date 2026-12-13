@@ -29,7 +29,7 @@
             if (matched) catSelect.value = matched;
           }
         }
-        handleCategoryChange();
+        if (typeof handleCategoryChange === 'function') handleCategoryChange();
         const currentCatVal = document.getElementById('partCategory')?.value;
         if (isLogicCategory(currentCatVal)) {
           const autoSub = (local && local.subCat) || determineLogicSubcategory(rawName, descInput.value);
@@ -124,7 +124,7 @@
             if (matched) catSelect.value = matched;
           }
         }
-        handleCategoryChange();
+        if (typeof handleCategoryChange === 'function') handleCategoryChange();
         const currentCatVal = document.getElementById('partCategory')?.value;
         if (isLogicCategory(currentCatVal)) {
           const autoSub = (local && local.subCat) || determineLogicSubcategory(rawName, descInput.value);

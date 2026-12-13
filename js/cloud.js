@@ -164,8 +164,8 @@
               renderProjectQuickChips();
               renderParts();
               if (typeof refreshProjectsHubIfOpen === 'function') refreshProjectsHubIfOpen();
-              if (typeof phProteusSyncLibraryCacheFromWorkspace === 'function') phProteusSyncLibraryCacheFromWorkspace();
-              if (typeof phProteusRefreshUserLibraryMount === 'function') phProteusRefreshUserLibraryMount();
+              if (typeof phProteusSyncLibraryCacheFromWorkspace === 'function' && !phProteusSyncLibraryCacheFromWorkspace.__isLazyStub) phProteusSyncLibraryCacheFromWorkspace();
+              if (typeof phProteusRefreshUserLibraryMount === 'function' && !phProteusRefreshUserLibraryMount.__isLazyStub) phProteusRefreshUserLibraryMount();
             }
             updateSyncBadge('synced');
             if (typeof scheduleSdAutoBackup === 'function') scheduleSdAutoBackup('pull');
@@ -205,8 +205,8 @@
           }
           window._eeAuthJustSynced = true;
           init();
-          if (typeof phProteusSyncLibraryCacheFromWorkspace === 'function') phProteusSyncLibraryCacheFromWorkspace();
-          if (typeof phProteusRefreshUserLibraryMount === 'function') phProteusRefreshUserLibraryMount();
+          if (typeof phProteusSyncLibraryCacheFromWorkspace === 'function' && !phProteusSyncLibraryCacheFromWorkspace.__isLazyStub) phProteusSyncLibraryCacheFromWorkspace();
+          if (typeof phProteusRefreshUserLibraryMount === 'function' && !phProteusRefreshUserLibraryMount.__isLazyStub) phProteusRefreshUserLibraryMount();
           saveData();
           closeSettingsModal();
           alert(`Đã khôi phục thành công ${parts.length} linh kiện!`);
@@ -397,8 +397,8 @@
           }
           window._eeAuthJustSynced = true;
           init();
-          if (typeof phProteusSyncLibraryCacheFromWorkspace === 'function') phProteusSyncLibraryCacheFromWorkspace();
-          if (typeof phProteusRefreshUserLibraryMount === 'function') phProteusRefreshUserLibraryMount();
+          if (typeof phProteusSyncLibraryCacheFromWorkspace === 'function' && !phProteusSyncLibraryCacheFromWorkspace.__isLazyStub) phProteusSyncLibraryCacheFromWorkspace();
+          if (typeof phProteusRefreshUserLibraryMount === 'function' && !phProteusRefreshUserLibraryMount.__isLazyStub) phProteusRefreshUserLibraryMount();
           await saveData();
           closeSettingsModal();
           alert(`Đã khôi phục thành công ${boxes.length} sơ đồ hộp, ${categories.length} phân loại, ${projects.length} dự án và ${parts.length} mã linh kiện!`);
@@ -744,8 +744,8 @@
         }
         window._eeAuthJustSynced = true;
         init();
-        if (typeof phProteusSyncLibraryCacheFromWorkspace === 'function') phProteusSyncLibraryCacheFromWorkspace();
-        if (typeof phProteusRefreshUserLibraryMount === 'function') phProteusRefreshUserLibraryMount();
+        if (typeof phProteusSyncLibraryCacheFromWorkspace === 'function' && !phProteusSyncLibraryCacheFromWorkspace.__isLazyStub) phProteusSyncLibraryCacheFromWorkspace();
+        if (typeof phProteusRefreshUserLibraryMount === 'function' && !phProteusRefreshUserLibraryMount.__isLazyStub) phProteusRefreshUserLibraryMount();
         await saveData();
         closeSettingsModal();
         alert(`✓ Đã khôi phục ${parts.length} linh kiện từ bản sao lưu SD (${slot})!`);
@@ -777,8 +777,8 @@
         }
         window._eeAuthJustSynced = true;
         init();
-        if (typeof phProteusSyncLibraryCacheFromWorkspace === 'function') phProteusSyncLibraryCacheFromWorkspace();
-        if (typeof phProteusRefreshUserLibraryMount === 'function') phProteusRefreshUserLibraryMount();
+        if (typeof phProteusSyncLibraryCacheFromWorkspace === 'function' && !phProteusSyncLibraryCacheFromWorkspace.__isLazyStub) phProteusSyncLibraryCacheFromWorkspace();
+        if (typeof phProteusRefreshUserLibraryMount === 'function' && !phProteusRefreshUserLibraryMount.__isLazyStub) phProteusRefreshUserLibraryMount();
         await saveData();
         closeSettingsModal();
         alert(`✓ Đã giải mã & khôi phục ${parts.length} linh kiện từ bản SD Cloud (${slot})!`);

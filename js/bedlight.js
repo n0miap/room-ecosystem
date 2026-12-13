@@ -913,6 +913,12 @@ async function switchWorkspaceApp(targetApp) {
     else el.classList.remove('hidden');
   });
 
+  if ((blCurrentApp === 'projects' || blCurrentApp === 'proteus') &&
+      (typeof renderProjectsWorkspace !== 'function' || typeof renderProteusWorkspace !== 'function') &&
+      typeof eeLazyLoad === 'function') {
+    await eeLazyLoad('projects_hub');
+  }
+
   const projView = blEl('projectsAppView');
   if (projView) {
     if (blCurrentApp === 'projects') {
