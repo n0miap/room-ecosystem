@@ -93,7 +93,6 @@ function blIsHostedRemote() {
 }
 
 function getBedlightTransportMode() {
-  if (window.location.port === '5000') return 'gateway';
   if (
     window.location.protocol === 'http:' &&
     window.location.hostname &&
@@ -119,12 +118,8 @@ function blGetFirebaseBase() {
 }
 
 function getBedlightApiBase() {
-  const mode = getBedlightTransportMode();
-  if (mode === 'direct' || mode === 'gateway') {
+  if (getBedlightTransportMode() === 'direct') {
     return window.location.origin;
-  }
-  if (typeof pinoutServerUrl !== 'undefined' && pinoutServerUrl && pinoutServerUrl.includes(':5000')) {
-    return pinoutServerUrl.replace(/\/$/, '');
   }
   return 'http://' + getBedlightFallbackHost();
 }
@@ -1063,30 +1058,6 @@ function startBedlightRealtime() {
     } catch (e) {}
   }
 
-  if (mode === 'gateway') {
-    try {
-      blSse = new EventSource(base + '/api/bedlight/stream');
-      blSse.onopen = () => blSetConnBadge('Gateway SSE', 'ok');
-      blSse.onmessage = (ev) => {
-        try {
-          if (!ev.data || ev.data === '{}') return;
-          blApplyStatus(JSON.parse(ev.data));
-          const banner = blEl('blOfflineBanner');
-          if (banner) banner.classList.add('hidden');
-        } catch (e) {}
-      };
-      blSse.onerror = () => {
-        blSetConnBadge('Gateway Polling', 'warn');
-        if (!blPollTimer) {
-          blPollTimer = setInterval(() => {
-            if (blCurrentApp === 'bedlight') blRefreshStatus(false);
-          }, 3000);
-        }
-      };
-      return;
-    } catch (e) {}
-  }
-
   // Chế độ Firebase 24/7 (không cần bật Laptop)
   const fbBase = blGetFirebaseBase();
   try {
@@ -1207,12 +1178,10 @@ async function blSendFirebaseCmd(payload) {
 }
 
 async function blFetch(path, options = {}) {
-  const mode = getBedlightTransportMode();
   const base = getBedlightApiBase();
-  const prefix = (mode === 'direct') ? '/api/' : '/api/bedlight/';
   const opts = Object.assign({}, options);
   opts.headers = blAuthHeaders(options.headers);
-  const res = await blFetchWithTimeout(base + prefix + path, opts, 8000);
+  const res = await blFetchWithTimeout(base + '/api/' + path, opts, 8000);
   if (res.status === 401) {
     throw new Error('HTTP 401: Thiếu hoặc sai Device Token (Cài đặt -> Server & IP)');
   }

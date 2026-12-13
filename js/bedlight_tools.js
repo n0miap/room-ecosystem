@@ -352,13 +352,12 @@ async function blLoadGifs() {
       return;
     }
     const base = getBedlightApiBase();
-    const rawPrefix = (mode === 'direct') ? '/api/' : '/api/bedlight/';
     el.innerHTML = d.files.map(f => {
       const safeName = encodeURIComponent(f.name);
       const escName = blEscHtml(f.name);
       const thumbHtml = (mode === 'firebase')
         ? `<div class="w-full h-24 bg-slate-900 rounded-lg flex flex-col items-center justify-center text-cyan-400 border border-slate-800"><span class="text-xs font-mono font-bold">GIF</span><span class="text-[10px] text-slate-500 mt-1">Xem trước ở Wi-Fi nhà</span></div>`
-        : `<img src="${base}${rawPrefix}gifs/raw?name=${safeName}" loading="lazy" alt="${escName}" class="w-full h-24 object-contain bg-black rounded-lg">`;
+        : `<img src="${base}/api/gifs/raw?name=${safeName}" loading="lazy" alt="${escName}" class="w-full h-24 object-contain bg-black rounded-lg">`;
       return `<div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 flex flex-col gap-2 text-center">
         ${thumbHtml}
         <div class="text-xs break-all text-slate-200"><b>${escName}</b> <span class="text-slate-400">(${Math.round(Number(f.size || 0) / 1024)}KB)</span></div>
@@ -379,7 +378,6 @@ async function blUploadGifs() {
   const files = Array.from(blEl('blGifFile').files || []);
   if (!files.length) return alert('Chọn ít nhất 1 tệp .gif!');
   const base = getBedlightApiBase();
-  const prefix = (mode === 'direct') ? '/api/' : '/api/bedlight/';
   let okCount = 0;
   let failCount = 0;
   for (let i = 0; i < files.length; i++) {
@@ -395,7 +393,7 @@ async function blUploadGifs() {
       };
       xhr.onload = () => res(xhr.status >= 200 && xhr.status < 300);
       xhr.onerror = () => res(false);
-      xhr.open('POST', base + prefix + 'gifs/upload');
+      xhr.open('POST', base + '/api/gifs/upload');
       const tok = typeof blGetDeviceToken === 'function' ? blGetDeviceToken() : '';
       if (tok) xhr.setRequestHeader('X-Device-Token', tok);
       xhr.send(fd);
@@ -551,111 +549,7 @@ async function loadBedlightHostSetting() {
   }
   if (inp) {
     inp.value = getBedlightFallbackHost();
-    if (getBedlightTransportMode() === 'gateway') {
-      try {
-        const res = await fetch(getBedlightApiBase() + '/api/bedlight/config');
-        if (res.ok) {
-          const cfg = await res.json();
-          if (cfg.bedlightHost) {
-            inp.value = cfg.bedlightHost;
-            localStorage.setItem('ee_bedlight_host', cfg.bedlightHost);
-          }
-        }
-      } catch (e) {}
-    }
   }
-  loadTunnelConfigSetting();
-}
-
-async function loadTunnelConfigSetting() {
-  const urlIn = blEl('tunnelFixedUrlInput');
-  const tokIn = blEl('tunnelCfTokenInput');
-  const badge = blEl('tunnelModeBadge');
-  const st = blEl('tunnelConfigStatus');
-  if (!urlIn || !tokIn) return;
-  if (getBedlightTransportMode() !== 'gateway') return;
-  try {
-    const res = await fetch(getBedlightApiBase() + '/api/tunnel/config');
-    if (!res.ok) return;
-    const d = await res.json();
-    urlIn.value = d.fixedUrl || '';
-    tokIn.value = '';
-    tokIn.placeholder = d.hasToken
-      ? `Đã lưu Token (${d.tokenMasked}) — để trống nếu giữ nguyên`
-      : 'Dán Cloudflare Tunnel Token (eyJh...) — để trống nếu dùng Quick Tunnel';
-    if (badge) {
-      badge.textContent = d.mode === 'named' ? 'Named Token' : (d.mode === 'fixed' ? 'Fixed URL' : 'Quick Tunnel');
-      badge.className = d.mode === 'named'
-        ? 'text-[10px] text-emerald-300 bg-emerald-500/20 px-1.5 py-0.5 rounded font-mono'
-        : 'text-[10px] text-amber-300 bg-amber-500/20 px-1.5 py-0.5 rounded font-mono';
-    }
-    if (st && d.currentTunnelUrl) {
-      st.textContent = `HTTPS hiện tại: ${d.currentTunnelUrl}`;
-      st.className = 'text-[11px] text-center text-slate-400 font-medium';
-    }
-  } catch (e) {}
-}
-
-async function saveTunnelConfigSetting() {
-  const urlIn = blEl('tunnelFixedUrlInput');
-  const tokIn = blEl('tunnelCfTokenInput');
-  const st = blEl('tunnelConfigStatus');
-  if (!urlIn || !tokIn) return;
-  const fixedUrl = urlIn.value.trim();
-  const cloudflareToken = tokIn.value.trim();
-  const payload = { fixedUrl };
-  if (cloudflareToken) payload.cloudflareToken = cloudflareToken;
-
-  if (st) {
-    st.textContent = 'Đang lưu và khởi động lại Cloudflare Tunnel...';
-    st.className = 'text-[11px] text-center text-sky-400 font-medium';
-  }
-  try {
-    const res = await fetch(getBedlightApiBase() + '/api/tunnel/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    const d = await res.json();
-    if (res.ok && d.ok) {
-      tokIn.value = '';
-      if (st) {
-        st.textContent = `✓ Đã chuyển sang chế độ ${d.mode}. Tunnel đang chạy!`;
-        st.className = 'text-[11px] text-center text-emerald-400 font-medium';
-      }
-      setTimeout(loadTunnelConfigSetting, 1500);
-    } else if (st) {
-      st.textContent = d.message || 'Lỗi lưu cấu hình Tunnel!';
-      st.className = 'text-[11px] text-center text-rose-400 font-medium';
-    }
-  } catch (e) {
-    if (st) {
-      st.textContent = 'Không kết nối được tới Gateway Laptop.';
-      st.className = 'text-[11px] text-center text-rose-400 font-medium';
-    }
-  }
-}
-
-async function resetTunnelToQuickMode() {
-  const st = blEl('tunnelConfigStatus');
-  if (!confirm('Xóa Fixed URL / Token và quay về Cloudflare Quick Tunnel tự động?')) return;
-  try {
-    const res = await fetch(getBedlightApiBase() + '/api/tunnel/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fixedUrl: '', clearToken: true })
-    });
-    const d = await res.json();
-    if (res.ok && d.ok) {
-      if (blEl('tunnelFixedUrlInput')) blEl('tunnelFixedUrlInput').value = '';
-      if (blEl('tunnelCfTokenInput')) blEl('tunnelCfTokenInput').value = '';
-      if (st) {
-        st.textContent = '✓ Đang khởi động lại Quick Tunnel (~4 giây)...';
-        st.className = 'text-[11px] text-center text-amber-300 font-medium';
-      }
-      setTimeout(loadTunnelConfigSetting, 4000);
-    }
-  } catch (e) {}
 }
 
 function blOnOtaTargetChange() {
@@ -673,38 +567,24 @@ async function blLoadOtaTargets() {
   const sel = blEl('blOtaTarget');
   const hint = blEl('blOtaHint');
   const st = blEl('blOtaStatus');
-  if (mode === 'direct') {
-    const fftHost = (localStorage.getItem('ee_fft_host') || 'esp32-led-dashboard.local').trim();
-    if (sel) {
-      sel.disabled = false;
-      sel.options[0].textContent = `Smart Bedlight (${window.location.hostname} - Direct Web OTA)`;
-      sel.options[1].textContent = `LED Matrix FFT 32x16 (${fftHost} - Direct Web OTA)`;
-    }
-    if (hint) hint.textContent = 'Update.h Direct ESP32 (Không cần PC)';
-    return;
-  }
-  if (mode === 'firebase') {
+  if (mode !== 'direct') {
     if (sel) sel.disabled = true;
     if (hint) hint.textContent = 'Chỉ dùng ở Wi-Fi nhà';
     if (st) st.textContent = `Để nạp Firmware OTA, mở trực tiếp http://${getBedlightFallbackHost()} khi đang ở Wi-Fi nhà.`;
     return;
   }
-  if (sel) sel.disabled = false;
-  try {
-    const r = await blFetchWithTimeout(getBedlightApiBase() + '/api/ota/targets', {}, 4000);
-    if (!r.ok) return;
-    const d = await r.json();
-    if (sel && d.targets) {
-      sel.options[0].textContent = `Smart Bedlight (${d.targets.bedlight || '192.168.100.205'})`;
-      sel.options[1].textContent = `LED Matrix FFT 32x16 (${d.targets.fft || '192.168.100.145'})`;
-    }
-    if (hint) hint.textContent = d.espotaReady ? 'espota.py sẵn sàng (Port 3232)' : 'Thiếu espota.py trên PC';
-  } catch (e) {}
+  const fftHost = (localStorage.getItem('ee_fft_host') || 'esp32-led-dashboard.local').trim();
+  if (sel) {
+    sel.disabled = false;
+    sel.options[0].textContent = `Smart Bedlight (${window.location.hostname} - Direct Web OTA)`;
+    sel.options[1].textContent = `LED Matrix FFT 32x16 (${fftHost} - Direct Web OTA)`;
+  }
+  if (hint) hint.textContent = 'Update.h Direct ESP32 (Không cần PC)';
 }
 
 async function blStartOtaUpload() {
   const mode = getBedlightTransportMode();
-  if (mode === 'firebase') {
+  if (mode !== 'direct') {
     return alert(`Để nạp Firmware OTA an toàn, mở trực tiếp http://${getBedlightFallbackHost()} trên Wi-Fi nhà!`);
   }
   const sel = blEl('blOtaTarget');
@@ -730,10 +610,6 @@ async function blStartOtaUpload() {
 
   const fd = new FormData();
   fd.append('file', f, f.name);
-  if (mode === 'gateway') {
-    fd.append('target', target);
-    if (target === 'custom') fd.append('ip', customIp);
-  }
 
   if (btn) btn.disabled = true;
   if (st) {
@@ -743,41 +619,33 @@ async function blStartOtaUpload() {
   if (logEl) { logEl.classList.add('hidden'); logEl.textContent = ''; }
 
   try {
-    let d = {};
-    let ok = false;
-    if (mode === 'direct') {
-      const fftHost = (localStorage.getItem('ee_fft_host') || 'esp32-led-dashboard.local').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-      const otaUrl = (target === 'fft')
-        ? `http://${fftHost}/api/ota/firmware`
-        : (target === 'custom'
-            ? `${customIp.startsWith('http') ? customIp.replace(/\/+$/, '') : 'http://' + customIp}/api/ota/firmware`
-            : `${window.location.origin}/api/ota/firmware`);
-      d = await new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.upload.onprogress = e => {
-          if (e.lengthComputable && st) {
-            st.textContent = `Đang đẩy firmware trực tiếp lên ESP32: ${Math.round((e.loaded * 100) / e.total)}%`;
-          }
-        };
-        xhr.onload = () => {
-          if (xhr.status === 401) {
-            resolve({ ok: false, error: 'HTTP 401: Thiếu hoặc sai Device Token (Cài đặt -> Server & IP)' });
-            return;
-          }
-          try { resolve(JSON.parse(xhr.responseText || '{}')); } catch (e) { resolve({ ok: xhr.status === 200 }); }
-        };
-        xhr.onerror = () => reject(new Error('Mất kết nối trong lúc nạp OTA'));
-        xhr.open('POST', otaUrl);
-        const tok = typeof blGetDeviceToken === 'function' ? blGetDeviceToken() : '';
-        if (tok) xhr.setRequestHeader('X-Device-Token', tok);
-        xhr.send(fd);
-      });
-      ok = Boolean(d && d.ok);
-    } else {
-      const res = await blFetchWithTimeout(getBedlightApiBase() + '/api/ota/upload', { method: 'POST', body: fd }, 125000);
-      d = await res.json();
-      ok = res.ok && d.ok;
-    }
+    const fftHost = (localStorage.getItem('ee_fft_host') || 'esp32-led-dashboard.local').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    const otaUrl = (target === 'fft')
+      ? `http://${fftHost}/api/ota/firmware`
+      : (target === 'custom'
+          ? `${customIp.startsWith('http') ? customIp.replace(/\/+$/, '') : 'http://' + customIp}/api/ota/firmware`
+          : `${window.location.origin}/api/ota/firmware`);
+    const d = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.upload.onprogress = e => {
+        if (e.lengthComputable && st) {
+          st.textContent = `Đang đẩy firmware trực tiếp lên ESP32: ${Math.round((e.loaded * 100) / e.total)}%`;
+        }
+      };
+      xhr.onload = () => {
+        if (xhr.status === 401) {
+          resolve({ ok: false, error: 'HTTP 401: Thiếu hoặc sai Device Token (Cài đặt -> Server & IP)' });
+          return;
+        }
+        try { resolve(JSON.parse(xhr.responseText || '{}')); } catch (e) { resolve({ ok: xhr.status === 200 }); }
+      };
+      xhr.onerror = () => reject(new Error('Mất kết nối trong lúc nạp OTA'));
+      xhr.open('POST', otaUrl);
+      const tok = typeof blGetDeviceToken === 'function' ? blGetDeviceToken() : '';
+      if (tok) xhr.setRequestHeader('X-Device-Token', tok);
+      xhr.send(fd);
+    });
+    const ok = Boolean(d && d.ok);
 
     if (ok) {
       if (st) {
@@ -820,35 +688,9 @@ async function saveBedlightHostSetting() {
   if (typeof saveData === 'function' && typeof isAuthenticated === 'function' && isAuthenticated()) {
     saveData();
   }
-  if (getBedlightTransportMode() !== 'gateway') {
-    if (st) {
-      st.textContent = '✓ Đã lưu địa chỉ & Device Token Bedlight.';
-      st.className = 'text-[11px] text-center text-emerald-400 font-medium';
-    }
-    return;
-  }
   if (st) {
-    st.textContent = 'Đang lưu cấu hình Bedlight lên Gateway...';
-    st.className = 'text-[11px] text-center text-sky-400 font-medium';
-  }
-  try {
-    const res = await fetch(getBedlightApiBase() + '/api/bedlight/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bedlightHost: val })
-    });
-    const d = await res.json();
-    if (res.ok && d.ok) {
-      testBedlightGatewayConnection();
-    } else if (st) {
-      st.textContent = 'Lỗi lưu IP Bedlight lên Gateway.';
-      st.className = 'text-[11px] text-center text-rose-400 font-medium';
-    }
-  } catch (e) {
-    if (st) {
-      st.textContent = 'Đã lưu ở trình duyệt (Chưa nối được tới Gateway Laptop).';
-      st.className = 'text-[11px] text-center text-amber-400 font-medium';
-    }
+    st.textContent = '✓ Đã lưu địa chỉ & Device Token Bedlight.';
+    st.className = 'text-[11px] text-center text-emerald-400 font-medium';
   }
 }
 
@@ -861,7 +703,7 @@ async function testBedlightGatewayConnection() {
   const ok = await blRefreshStatus(false);
   if (st) {
     st.textContent = ok
-      ? '✓ Kết nối ESP32 Bedlight thành công qua Gateway!'
+      ? '✓ Kết nối ESP32 Bedlight thành công!'
       : '✕ Chưa liên lạc được ESP32 Bedlight (Kiểm tra IP hoặc Wi-Fi).';
     st.className = `text-[11px] text-center font-medium ${ok ? 'text-emerald-400' : 'text-rose-400'}`;
   }

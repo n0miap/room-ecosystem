@@ -1,4 +1,4 @@
-﻿const CACHE_NAME = 'ee-bedlight-pwa-v39';
+﻿const CACHE_NAME = 'ee-bedlight-pwa-v40';
 const APP_SHELL = [
   './',
   './index.html',

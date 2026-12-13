@@ -318,15 +318,6 @@
             });
           } catch(e) {}
         }
-        if (window.location.port === '5000') {
-          try {
-            await fetch('http://localhost:5000/api/tunnel/config', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ fixedUrl: url })
-            });
-          } catch(e) {}
-        }
       }
 
       testPinoutServerConnection();
