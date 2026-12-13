@@ -13,7 +13,7 @@ inline uint8_t calcDayOfWeek(int y, int m, int d) {
 }
 
 inline unsigned long openMeteoBlockedUntilMs = 0;
-inline volatile bool weatherCacheSavePending = false;
+inline std::atomic<bool> weatherCacheSavePending{false};
 
 inline int64_t wxDaysFromCivil(int y, int m, int d) {
   y -= m <= 2;
@@ -76,7 +76,7 @@ inline int metRainProbFromData(float precipMm, const char* sym) {
   return 0;
 }
 
-inline bool fetchMetNorwayForCoords(const String& latCopy, const String& lonCopy, WeatherInfo& outW) {
+inline bool fetchMetNorwayForCoords(const String& latCopy, const String& lonCopy, WeatherInfo& outW, WiFiClientSecure& client) {
   if (WiFi.status() != WL_CONNECTED) return false;
   if (!parseValidLatLon(latCopy, lonCopy)) return false;
 
@@ -84,11 +84,12 @@ inline bool fetchMetNorwayForCoords(const String& latCopy, const String& lonCopy
   snprintf(latBuf, sizeof(latBuf), "%.4f", strtod(latCopy.c_str(), nullptr));
   snprintf(lonBuf, sizeof(lonBuf), "%.4f", strtod(lonCopy.c_str(), nullptr));
 
-  WiFiClientSecure client;
+  client.stop();
   client.setInsecure();
   client.setTimeout(8);
 
   HTTPClient http;
+  http.setReuse(false);
   String url = String("https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=") + latBuf + "&lon=" + lonBuf;
   if (!http.begin(client, url)) return false;
   http.useHTTP10(true);
@@ -230,10 +231,11 @@ inline bool fetchMetNorwayForCoords(const String& latCopy, const String& lonCopy
     Serial.printf("[WEATHER] MET Norway HTTP %d\n", httpCode);
   }
   http.end();
+  client.stop();
   return ok;
 }
 
-inline bool fetchWeatherForCoords(const String& latCopy, const String& lonCopy, WeatherInfo& outW) {
+inline bool fetchWeatherForCoords(const String& latCopy, const String& lonCopy, WeatherInfo& outW, WiFiClientSecure& tlsClient) {
   if (WiFi.status() != WL_CONNECTED) return false;
   if (!parseValidLatLon(latCopy, lonCopy)) return false;
 
@@ -330,7 +332,7 @@ inline bool fetchWeatherForCoords(const String& latCopy, const String& lonCopy, 
     if (ok) return true;
   }
 
-  return fetchMetNorwayForCoords(latCopy, lonCopy, outW);
+  return fetchMetNorwayForCoords(latCopy, lonCopy, outW, tlsClient);
 }
 
 inline int getFavLocCountSafe() {
@@ -344,7 +346,7 @@ inline int getFavLocCountSafe() {
   return cnt;
 }
 
-inline void fetchWeather() {
+inline void fetchWeather(WiFiClientSecure& tlsClient) {
   if (WiFi.status() != WL_CONNECTED) return;
 
   String latCopy = WEATHER_LAT;
@@ -361,7 +363,7 @@ inline void fetchWeather() {
   }
 
   WeatherInfo tempW;
-  if (fetchWeatherForCoords(latCopy, lonCopy, tempW)) {
+  if (fetchWeatherForCoords(latCopy, lonCopy, tempW, tlsClient)) {
     if (!weatherMutex) {
       weather = tempW;
     } else if (xSemaphoreTake(weatherMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
@@ -469,7 +471,7 @@ inline void loadWeatherCacheOnCore1() {
   }
 }
 
-inline bool fetchFavWeather(int idx) {
+inline bool fetchFavWeather(int idx, WiFiClientSecure& tlsClient) {
   if (idx < 0 || idx >= MAX_FAV_LOCATIONS || WiFi.status() != WL_CONNECTED) return false;
   String latCopy = "";
   String lonCopy = "";
@@ -490,7 +492,7 @@ inline bool fetchFavWeather(int idx) {
   if (latCopy.length() == 0 || lonCopy.length() == 0) return false;
 
   WeatherInfo tempW;
-  if (fetchWeatherForCoords(latCopy, lonCopy, tempW)) {
+  if (fetchWeatherForCoords(latCopy, lonCopy, tempW, tlsClient)) {
     int targetIdx = -1;
     if (!netCfgMutex) {
       for (int j = 0; j < favLocCount && j < MAX_FAV_LOCATIONS; j++) {

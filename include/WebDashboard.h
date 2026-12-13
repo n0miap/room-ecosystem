@@ -11,17 +11,21 @@
 #include "BackupManager.h"
 #include "RadarControl.h"
 #include "WebDashboardHtml.h"
+#include "CommandRouter.h"
 
 inline WebServer webServer(80);
 inline WebSocketsServer webSocket(81);
 inline bool webServerStarted = false;
 inline unsigned long lastWsBroadcastMs = 0;
+inline bool wsAuthed[WEBSOCKETS_SERVER_CLIENT_MAX] = {};
 inline File webUploadFile;
 inline String webUploadPath;
 inline bool webUploadValid = false;
+inline bool webUploadAuthFail = false;
 inline File wwwUploadFile;
 inline String wwwUploadPath;
 inline bool wwwUploadValid = false;
+inline bool wwwUploadAuthFail = false;
 inline File backupUploadFile;
 inline String backupUploadTmpPath = "";
 inline String backupUploadFinalPath = "";
@@ -29,12 +33,53 @@ inline String backupUploadSlot = "";
 inline int backupUploadParts = -1;
 inline int backupUploadBoxes = -1;
 inline bool backupUploadValid = false;
+inline bool backupUploadAuthFail = false;
 inline size_t backupUploadBytes = 0;
 inline bool otaUploadOk = false;
 inline String otaUploadErr = "";
 inline bool otaRestartPending = false;
-inline volatile bool firebaseIrDirtyFlag = false;
-inline volatile bool firebaseLogsDirtyFlag = false;
+inline bool otaUploadAuthFail = false;
+
+inline bool constantTimeStrEq(const char* a, const char* b) {
+  if (!a || !b) return false;
+  size_t la = strlen(a);
+  size_t lb = strlen(b);
+  size_t maxLen = (la > lb) ? la : lb;
+  uint8_t diff = (uint8_t)(la ^ lb);
+  for (size_t i = 0; i < maxLen; i++) {
+    uint8_t ca = (i < la) ? (uint8_t)a[i] : 0;
+    uint8_t cb = (i < lb) ? (uint8_t)b[i] : 0;
+    diff |= (uint8_t)(ca ^ cb);
+  }
+  return diff == 0;
+}
+
+inline bool isDeviceTokenStringValid(const char* provided) {
+  if (DEVICE_API_TOKEN[0] == '\0') return true;
+  if (!provided || provided[0] == '\0') return false;
+  return constantTimeStrEq(provided, DEVICE_API_TOKEN);
+}
+
+inline bool isDeviceTokenValid() {
+  if (DEVICE_API_TOKEN[0] == '\0') return true;
+  if (webServer.hasHeader("X-Device-Token")) {
+    String tok = webServer.header("X-Device-Token");
+    tok.trim();
+    if (isDeviceTokenStringValid(tok.c_str())) return true;
+  }
+  if (webServer.hasArg("token")) {
+    String tok = webServer.arg("token");
+    tok.trim();
+    if (isDeviceTokenStringValid(tok.c_str())) return true;
+  }
+  return false;
+}
+
+inline bool checkDeviceAuth() {
+  if (isDeviceTokenValid()) return true;
+  webServer.send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized: missing or invalid X-Device-Token\"}");
+  return false;
+}
 
 inline String sanitizeGifFilename(String rawName) {
   int slash = max(rawName.lastIndexOf('/'), rawName.lastIndexOf('\\'));
@@ -85,9 +130,9 @@ inline String buildStatusJson() {
   doc["freeHeapKb"] = (uint32_t)(ESP.getFreeHeap() / 1024U);
   doc["rssi"] = WiFi.RSSI();
   doc["chipTemp"] = temperatureRead();
-  doc["sd"] = sdCardMounted;
-  doc["sdUsedMb"] = sdCardMounted ? (uint32_t)(SD_MMC.usedBytes() / (1024ULL * 1024ULL)) : 0;
-  doc["sdTotalMb"] = sdCardMounted ? (uint32_t)(SD_MMC.totalBytes() / (1024ULL * 1024ULL)) : 0;
+  doc["sd"] = sdCardMounted.load();
+  doc["sdUsedMb"] = sdCardMounted.load() ? (uint32_t)(SD_MMC.usedBytes() / (1024ULL * 1024ULL)) : 0;
+  doc["sdTotalMb"] = sdCardMounted.load() ? (uint32_t)(SD_MMC.totalBytes() / (1024ULL * 1024ULL)) : 0;
   doc["curTab"] = currentTab;
   doc["gifPinned"] = gifPinned;
   doc["gifHud"] = gifShowHud;
@@ -248,10 +293,10 @@ inline String buildHealthJson() {
   b["minFreeHeapKb"] = (uint32_t)(ESP.getMinFreeHeap() / 1024U);
   b["chipTemp"] = roundf(temperatureRead() * 10.0f) / 10.0f;
   b["rssi"] = WiFi.RSSI();
-  b["wifiDrops"] = bedWifiDrops;
-  b["fbFails"] = bedFbFails;
-  b["espNowFails"] = bedEspNowFails;
-  b["sdMounted"] = sdCardMounted;
+  b["wifiDrops"] = bedWifiDrops.load();
+  b["fbFails"] = bedFbFails.load();
+  b["espNowFails"] = bedEspNowFails.load();
+  b["sdMounted"] = sdCardMounted.load();
 
   JsonObject f = doc["fft"].to<JsonObject>();
   unsigned long nowMs = millis();
@@ -369,51 +414,8 @@ inline void handleWebWeather() {
   webServer.send(200, "application/json", buildWeatherJson());
 }
 
-inline void applyControlArgs(bool hasLamp, int lampVal, bool hasFan, int fanVal,
-                             bool hasAction, int actVal, const String* fftPwrStr,
-                             bool hasFftBr, int fftBrVal, bool hasFftSpd, int fftSpdVal,
-                             bool hasFftTheme, int fftThemeVal) {
-  bool isAwakeCtrl = (hasLamp && lampVal > 0) || hasFan ||
-                     (hasAction && actVal != ACT_ID_NONE && actVal != ACT_ID_OFF_ALL &&
-                      actVal != ACT_ID_NIGHT_MODE && actVal != ACT_ID_FFT_NIGHT) ||
-                     (fftPwrStr && fftPwrStr->length() > 0) ||
-                     hasFftBr || hasFftSpd || hasFftTheme;
-  if (isAwakeCtrl) noteUserAwakeInteraction();
-  if (hasLamp) {
-    setTargetBrightness(constrain(lampVal, 0, MAX_BRIGHTNESS), true);
-  }
-  if (hasFan) {
-    setFan(fanVal != 0, true);
-  }
-  if (hasAction) {
-    executeAction((uint8_t)actVal);
-  }
-  if (fftPwrStr && fftPwrStr->length() > 0) {
-    if (*fftPwrStr == "toggle") executeAction(ACT_ID_FFT_POWER);
-    else if (*fftPwrStr == "2") setFftAutoEnabled(true);
-    else if (*fftPwrStr == "1") setFftManualPower(true);
-    else setFftManualPower(false);
-  }
-  if (hasFftBr) {
-    setFftManualBrightness((uint8_t)constrain(fftBrVal, 10, 255));
-  }
-  if (hasFftSpd) {
-    uint8_t sp = (uint8_t)constrain(fftSpdVal, 10, 200);
-    fftSpeedPercent = sp;
-    lastFftTelemetry.speedPercent = sp;
-    sendFftCommand(CMD_SET_SPEED, sp);
-  }
-  if (hasFftTheme) {
-    int8_t th = (int8_t)constrain(fftThemeVal, 0, FFT_THEME_COUNT - 1);
-    fftThemeIndex = th;
-    lastFftTelemetry.activeTheme = (uint8_t)th;
-    sendFftCommand(CMD_SET_THEME, th);
-  }
-  resetDashboardCache();
-  webStatusDirty = true;
-}
-
 inline void handleWebControl() {
+  if (!checkDeviceAuth()) return;
   String fftPwr = webServer.hasArg("fft_power") ? webServer.arg("fft_power") : "";
   applyControlArgs(
     webServer.hasArg("lamp"), webServer.arg("lamp").toInt(),
@@ -427,110 +429,24 @@ inline void handleWebControl() {
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
-inline void applySceneCmd(const String& s) {
-  wakeScreen();
-  if (s != "sleep" && s != "off") noteUserAwakeInteraction();
-  if (s == "work") {
-    setTargetBrightness(MAX_BRIGHTNESS, true);
-    setFan(true, true);
-    setFftManualBrightness(220);
-    sendFftCommand(CMD_SET_THEME, 0);
-  } else if (s == "chill") {
-    setTargetBrightness(95, true);
-    setFftManualBrightness(140);
-    sendFftCommand(CMD_SET_THEME, 3);
-  } else if (s == "sleep") {
-    setTargetBrightness(settings.nightModeBr, true);
-    setFan(true, true);
-    setFftAutoEnabled(true);
-  } else if (s == "off") {
-    systemTurnOFF(true);
-  }
-  resetDashboardCache();
-  webStatusDirty = true;
-}
-
 inline void handleWebScene() {
+  if (!checkDeviceAuth()) return;
   applySceneCmd(webServer.arg("scene"));
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
 inline void handleWebSleepTimer() {
+  if (!checkDeviceAuth()) return;
   int mins = webServer.hasArg("min") ? webServer.arg("min").toInt() : 0;
   setSleepTimerMinutes(constrain(mins, 0, 180));
+  fbNoteActiveWindow();
   webStatusDirty = true;
+  fbStatusDirty.store(true);
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
-inline bool applyScreenCmd(const String& c, int val) {
-  if (c != "blank") noteUserAwakeInteraction();
-  if (c == "tab") {
-    int t = constrain(val, 0, 6);
-    if (currentTab == 2 && t != 2) stopGifPlayer();
-    if (currentTab == 4 && t != 4 && irHasUnsavedChanges) {
-      reloadIrKeysFromNVS();
-      irHasUnsavedChanges = false;
-    }
-    currentTab = t;
-    wakeScreen();
-    if (t == 0) resetDashboardCache();
-    else if (t == 1) settingsDirtyRedraw = true;
-    else if (t == 2) startRandomGif(true);
-    else if (t == 3) fftTabDirtyRedraw = true;
-    else if (t == 4) editorTabDirtyRedraw = true;
-    else if (t == 5) weatherTabDirtyRedraw = true;
-    else if (t == 6) healthTabDirtyRedraw = true;
-    lastUIDrawTime = 0;
-  } else if (c == "wake") {
-    wakeScreen();
-  } else if (c == "blank") {
-    stopGifPlayer();
-    currentTab = 0;
-    resetDashboardCache();
-    setBacklight(0);
-    screenDimmed = true;
-    screenBlanked = true;
-  } else if (c == "gif_next") {
-    currentTab = 2;
-    wakeScreen();
-    startRandomGif(true);
-  } else if (c == "gif_pin") {
-    gifPinned = !gifPinned;
-    lastHudDrawMs = 0;
-  } else if (c == "gif_hud") {
-    gifShowHud = !gifShowHud;
-    if (currentTab == 2) {
-      lcd.fillScreen(TFT_BLACK);
-      if (gifIsPlaying) gif.reset();
-      lastHudDrawMs = 0;
-    }
-  } else if (c == "sd_toggle") {
-    if (sdCardMounted) ejectSDCard();
-    else remountSDCard();
-    resetDashboardCache();
-  } else if (c == "wx_refresh") {
-    weatherForceRefresh = true;
-    weatherRefreshingBadge = true;
-    weatherTabDirtyRedraw = true;
-  } else if (c == "wx_loc") {
-    stopGifPlayer();
-    weatherViewIndex = constrain(val, 0, getFavLocCountSafe());
-    currentTab = 5;
-    wakeScreen();
-    if (weatherViewIndex > 0 && !getFavWeatherSnapshot(weatherViewIndex - 1).valid) {
-      weatherRefreshingBadge = true;
-      favWeatherForceIdx = weatherViewIndex - 1;
-    }
-    weatherTabDirtyRedraw = true;
-    lastUIDrawTime = 0;
-  } else if (c == "reboot") {
-    return true;
-  }
-  webStatusDirty = true;
-  return false;
-}
-
 inline void handleWebScreen() {
+  if (!checkDeviceAuth()) return;
   String c = webServer.arg("cmd");
   int val = webServer.hasArg("val") ? webServer.arg("val").toInt() : 0;
   if (applyScreenCmd(c, val)) {
@@ -543,105 +459,29 @@ inline void handleWebScreen() {
 }
 
 inline void handleWebSettings() {
-  if (webServer.hasArg("reset")) {
-    String rst = webServer.arg("reset");
-    if (rst == "fft" || rst == "2") resetFftSettingsToDefault();
-    else if (rst == "auto" || rst == "3") resetClimateSettingsToDefault();
-    else if (rst == "sleep" || rst == "4") resetSleepSettingsToDefault();
-    else resetSettingsToDefault();
-  } else {
-    if (webServer.hasArg("maxDist"))  settings.radarMaxDistCm = (uint16_t)constrain(webServer.arg("maxDist").toInt(), 0, 1000);
-    if (webServer.hasArg("offDelay")) settings.radarOffDelaySec = (uint16_t)constrain(webServer.arg("offDelay").toInt(), 0, 3600);
-    if (webServer.hasArg("nightBr"))  settings.nightModeBr = (uint8_t)constrain(webServer.arg("nightBr").toInt(), 0, 255);
-    if (webServer.hasArg("fftUnlockLvl")) settings.fftUnlockLvl = (uint8_t)constrain(webServer.arg("fftUnlockLvl").toInt(), 0, 2);
-    if (webServer.hasArg("fftDayBr")) settings.fftDayBr = (uint8_t)constrain(webServer.arg("fftDayBr").toInt(), 0, 255);
-    if (webServer.hasArg("fftEveBr")) settings.fftEveBr = (uint8_t)constrain(webServer.arg("fftEveBr").toInt(), 0, 255);
-    if (webServer.hasArg("fftNightBr")) settings.fftNightBr = (uint8_t)constrain(webServer.arg("fftNightBr").toInt(), 0, 255);
-    if (webServer.hasArg("fftMaxMa")) settings.fftMaxMa = (uint16_t)constrain(webServer.arg("fftMaxMa").toInt(), 0, 20000);
-    sanitizeFftPower(settings);
-    if (webServer.hasArg("eveHour"))  settings.eveningHour = (uint8_t)constrain(webServer.arg("eveHour").toInt(), 0, 23);
-    if (webServer.hasArg("nigHour"))  settings.nightHour = (uint8_t)constrain(webServer.arg("nigHour").toInt(), 0, 23);
-    if (webServer.hasArg("curHour"))   settings.curfewHour = (uint8_t)constrain(webServer.arg("curHour").toInt(), 0, 23);
-    if (webServer.hasArg("wakHour"))   settings.wakeHour = (uint8_t)constrain(webServer.arg("wakHour").toInt(), 0, 23);
-    if (webServer.hasArg("eveMin"))   settings.eveningMin = (uint8_t)constrain(webServer.arg("eveMin").toInt(), 0, 59);
-    if (webServer.hasArg("nigMin"))   settings.nightMin = (uint8_t)constrain(webServer.arg("nigMin").toInt(), 0, 59);
-    if (webServer.hasArg("curMin"))   settings.curfewMin = (uint8_t)constrain(webServer.arg("curMin").toInt(), 0, 59);
-    if (webServer.hasArg("wakMin"))   settings.wakeMin = (uint8_t)constrain(webServer.arg("wakMin").toInt(), 0, 59);
-    if (webServer.hasArg("lcdBrAct"))  settings.lcdBrightActive = (uint8_t)constrain(webServer.arg("lcdBrAct").toInt(), 0, 255);
-    if (webServer.hasArg("lcdBrDim"))  settings.lcdBrightDimmed = (uint8_t)constrain(webServer.arg("lcdBrDim").toInt(), 0, 255);
-    if (webServer.hasArg("lcdDimSec")) settings.lcdDimTimeoutSec = (uint16_t)constrain(webServer.arg("lcdDimSec").toInt(), 0, 3600);
-    if (webServer.hasArg("fanCliEn")) {
-      String s = webServer.arg("fanCliEn");
-      s.toLowerCase();
-      settings.fanClimateAuto = (s == "1" || s == "true" || s == "on");
-      lastClimateFanChangeMs = 0;
-    }
-    if (webServer.hasArg("fanTempOnX10")) {
-      settings.fanTempOnX10 = (uint16_t)constrain((int)webServer.arg("fanTempOnX10").toInt(), 200, 380);
-      lastClimateFanChangeMs = 0;
-    } else if (webServer.hasArg("fanTempOn")) {
-      float fv = webServer.arg("fanTempOn").toFloat();
-      if (fv > 0.0f) {
-        settings.fanTempOnX10 = (uint16_t)constrain((int)roundf(fv * 10.0f), 200, 380);
-        lastClimateFanChangeMs = 0;
-      }
-    }
-    if (webServer.hasArg("fanCo2On")) {
-      settings.fanCo2OnPpm = (uint16_t)constrain((int)webServer.arg("fanCo2On").toInt(), 600, 2500);
-      lastClimateFanChangeMs = 0;
-    }
-    if (webServer.hasArg("fanSlpEn")) {
-      String s = webServer.arg("fanSlpEn");
-      s.toLowerCase();
-      settings.fanAllowDeepSleep = (s == "1" || s == "true" || s == "on");
-      lastClimateFanChangeMs = 0;
-    }
-    if (webServer.hasArg("sleepMinDist")) {
-      settings.sleepMinDistCm = (uint16_t)constrain((int)webServer.arg("sleepMinDist").toInt(), 0, 600);
-    }
-    if (webServer.hasArg("sleepMaxDist")) {
-      settings.sleepMaxDistCm = (uint16_t)constrain((int)webServer.arg("sleepMaxDist").toInt(), 0, 600);
-    }
-    if (settings.sleepMaxDistCm > 0 && settings.sleepMinDistCm > settings.sleepMaxDistCm) {
-      settings.sleepMinDistCm = 0;
-    }
-    if (webServer.hasArg("sleepMoveMax")) {
-      settings.sleepMoveEngMax = (uint8_t)constrain((int)webServer.arg("sleepMoveMax").toInt(), 1, 100);
-    }
-    if (webServer.hasArg("sleepMaxLampBr")) {
-      settings.sleepMaxLampBr = (uint8_t)constrain((int)webServer.arg("sleepMaxLampBr").toInt(), 0, 100);
-    }
-    if (webServer.hasArg("sleepMinDur")) {
-      settings.sleepMinDurMin = (uint16_t)constrain((int)webServer.arg("sleepMinDur").toInt(), 15, 180);
-    }
-    if (webServer.hasArg("sleepDayNap")) {
-      String s = webServer.arg("sleepDayNap");
-      s.toLowerCase();
-      settings.sleepAllowDayNap = (s == "1" || s == "true" || s == "on");
-    }
+  if (!checkDeviceAuth()) return;
+  JsonDocument doc;
+  const char* argKeys[] = {
+    "reset", "maxDist", "offDelay", "nightBr", "fftUnlockLvl", "fftDayBr", "fftEveBr", "fftNightBr",
+    "fftMaxMa", "eveHour", "nigHour", "curHour", "wakHour", "eveMin", "nigMin", "curMin", "wakMin",
+    "lcdBrAct", "lcdBrDim", "lcdDimSec", "fanCliEn", "fanTempOnX10", "fanTempOn", "fanCo2On",
+    "fanSlpEn", "sleepMinDist", "sleepMaxDist", "sleepMoveMax", "sleepMaxLampBr", "sleepMinDur", "sleepDayNap"
+  };
+  for (const char* k : argKeys) {
+    if (webServer.hasArg(k)) doc[k] = webServer.arg(k);
   }
-  saveSettingsToNVS();
-  sendFftConfigSyncPacket(true);
-  sendFftCommand(CMD_SYNC_HEARTBEAT);
-  if (!screenBlanked) {
-    setBacklight(screenDimmed ? settings.lcdBrightDimmed : settings.lcdBrightActive);
-  }
-  settingsDirtyRedraw = true;
-  resetDashboardCache();
+  cmdApplySettingsPatch(doc.as<JsonVariantConst>());
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
 inline void handleWebSlots() {
+  if (!checkDeviceAuth()) return;
+  JsonDocument doc;
   const char* keys[5] = {"s0", "s1", "s2", "s3", "s4"};
   for (int i = 0; i < 5; i++) {
-    if (webServer.hasArg(keys[i])) {
-      int v = webServer.arg(keys[i]).toInt();
-      if (v == 32) v = ACT_ID_FFT_THEME_7;
-      if (v >= 1 && v <= ACT_ID_TOGGLE_HEALTH) dashboardSlots[i] = (uint8_t)v;
-    }
+    if (webServer.hasArg(keys[i])) doc[keys[i]] = webServer.arg(keys[i]);
   }
-  saveButtonSlotsToNVS();
-  resetDashboardCache();
+  cmdApplySlotsPatch(doc.as<JsonVariantConst>());
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
@@ -673,43 +513,19 @@ inline void handleWebIrList() {
 }
 
 inline void handleWebIrAction() {
+  if (!checkDeviceAuth()) return;
   String op = webServer.arg("op");
   int idx = webServer.hasArg("idx") ? webServer.arg("idx").toInt() : -1;
-
-  if (op == "learn" && idx >= 0 && idx < TOTAL_IR_KEYS) {
-    webIrLearnIndex = (webIrLearnIndex == idx) ? -1 : idx;
-  } else if (op == "set" && idx >= 0 && idx < TOTAL_IR_KEYS && webServer.hasArg("hex")) {
-    irKeys[idx].code = (uint32_t)strtoul(webServer.arg("hex").c_str(), nullptr, 16);
-    irHasUnsavedChanges = true;
-    editorTabDirtyRedraw = true;
-  } else if (op == "clear" && idx >= 0 && idx < TOTAL_IR_KEYS) {
-    irKeys[idx].code = 0;
-    irHasUnsavedChanges = true;
-    editorTabDirtyRedraw = true;
-  } else if (op == "test" && idx >= 0 && idx < TOTAL_IR_KEYS) {
-    executeAction(irKeys[idx].actionId);
-    resetDashboardCache();
-  } else if (op == "save") {
-    saveIrKeysToNVS();
-    irHasUnsavedChanges = false;
-    webIrLearnIndex = -1;
-    editorTabDirtyRedraw = true;
-  } else if (op == "reset") {
-    resetIrKeysToDefault();
-    irHasUnsavedChanges = true;
-    webIrLearnIndex = -1;
-    editorTabDirtyRedraw = true;
-  } else {
+  if (!cmdApplyIrAction(op.c_str(), idx, webServer.hasArg("hex") ? webServer.arg("hex").c_str() : "")) {
     webServer.send(400, "text/plain", "Bad IR op");
     return;
   }
-  firebaseIrDirtyFlag = true;
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
 inline String buildGifListJson() {
   JsonDocument doc;
-  doc["mounted"] = sdCardMounted;
+  doc["mounted"] = sdCardMounted.load();
   JsonArray arr = doc["files"].to<JsonArray>();
   if (sdCardMounted) {
     File dir = SD_MMC.open("/gifs");
@@ -770,6 +586,8 @@ inline void handleWebGifUploadData() {
   HTTPUpload& upload = webServer.upload();
   if (upload.status == UPLOAD_FILE_START) {
     webUploadValid = false;
+    webUploadAuthFail = !isDeviceTokenValid();
+    if (webUploadAuthFail) return;
     if (!sdCardMounted) return;
     stopGifPlayer();
     String clean = sanitizeGifFilename(upload.filename);
@@ -812,6 +630,7 @@ inline void handleWebGifUploadData() {
 }
 
 inline void handleWebGifDelete() {
+  if (!checkDeviceAuth()) return;
   if (!sdCardMounted || !webServer.hasArg("name")) {
     webServer.send(400, "text/plain", "Bad request");
     return;
@@ -830,6 +649,7 @@ inline void handleWebGifDelete() {
 }
 
 inline void handleWebGifPlay() {
+  if (!checkDeviceAuth()) return;
   if (!sdCardMounted || !webServer.hasArg("name")) {
     webServer.send(400, "text/plain", "Bad request");
     return;
@@ -941,28 +761,22 @@ inline void handleWebSleepSessions() {
 }
 
 inline void handleWebLogsClear() {
+  if (!checkDeviceAuth()) return;
   String scope = webServer.hasArg("scope") ? webServer.arg("scope") : "raw";
-  if (sdCardMounted) {
-    if (scope == "sessions") {
-      if (SD_MMC.exists("/logs/sleep_sessions.csv")) SD_MMC.remove("/logs/sleep_sessions.csv");
-    } else if (scope == "all") {
-      if (SD_MMC.exists("/logs/sleep.csv")) SD_MMC.remove("/logs/sleep.csv");
-      if (SD_MMC.exists("/logs/sleep_sessions.csv")) SD_MMC.remove("/logs/sleep_sessions.csv");
-    } else {
-      if (SD_MMC.exists("/logs/sleep.csv")) SD_MMC.remove("/logs/sleep.csv");
-    }
-  }
-  firebaseLogsDirtyFlag = true;
+  cmdApplyLogsClear(scope.c_str());
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
 inline void handleWebSleepDismiss() {
+  if (!checkDeviceAuth()) return;
   dismissActiveSleepSession(30);
   webStatusDirty = true;
+  fbStatusDirty.store(true);
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
 inline void handleWebSleepSessionDelete() {
+  if (!checkDeviceAuth()) return;
   String st = webServer.hasArg("startTS") ? webServer.arg("startTS") : "";
   String en = webServer.hasArg("endTS") ? webServer.arg("endTS") : "";
   st.trim();
@@ -977,6 +791,7 @@ inline void handleWebBackupList() {
 }
 
 inline void handleWebBackupRunCloud() {
+  if (!checkDeviceAuth()) return;
   if (!sdCardMounted) {
     webServer.send(400, "application/json", "{\"ok\":false,\"error\":\"SD card not mounted\"}");
     return;
@@ -987,6 +802,7 @@ inline void handleWebBackupRunCloud() {
 }
 
 inline void handleWebBackupDownload() {
+  if (!checkDeviceAuth()) return;
   if (!sdCardMounted) {
     webServer.send(400, "text/plain", "SD card not mounted");
     return;
@@ -1016,7 +832,9 @@ inline void handleWebBackupUploadData() {
   HTTPUpload& upload = webServer.upload();
   if (upload.status == UPLOAD_FILE_START) {
     backupUploadValid = false;
+    backupUploadAuthFail = !isDeviceTokenValid();
     backupUploadBytes = 0;
+    if (backupUploadAuthFail) return;
     if (!sdCardMounted) return;
     stopGifPlayer();
     ensureBackupDirsOnSD();
@@ -1076,62 +894,8 @@ inline void handleWebBackupUploadData() {
   }
 }
 
-inline bool saveLocationConfigToSD(const String& lat, const String& lon, const String& rawLocName = "") {
-  if (!parseValidLatLon(lat, lon)) return false;
-
-  String cleanName = sanitizeWeatherLocName(rawLocName);
-  if (cleanName.length() == 0) {
-    if (lat == WEATHER_LAT && lon == WEATHER_LON) {
-      cleanName = WEATHER_LOC_NAME;
-    } else {
-      cleanName = String("Ở nhà (") + lat.substring(0, min(7, (int)lat.length())) + ")";
-    }
-  }
-
-  String ssidCopy = ssid;
-  String passCopy = pass;
-  if (!netCfgMutex) {
-    netCfg.weatherLat = lat;
-    netCfg.weatherLon = lon;
-    netCfg.weatherName = cleanName;
-    netCfg.hasNvsWeatherLoc = true;
-    ssidCopy = netCfg.wifiSsid;
-    passCopy = netCfg.wifiPass;
-  } else if (xSemaphoreTake(netCfgMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
-    netCfg.weatherLat = lat;
-    netCfg.weatherLon = lon;
-    netCfg.weatherName = cleanName;
-    netCfg.hasNvsWeatherLoc = true;
-    ssidCopy = netCfg.wifiSsid;
-    passCopy = netCfg.wifiPass;
-    xSemaphoreGive(netCfgMutex);
-  } else {
-    return false;
-  }
-
-  saveWeatherLocToNVS(lat, lon, cleanName);
-
-  if (sdCardMounted) {
-    File wf = SD_MMC.open("/config.txt", FILE_WRITE);
-    if (wf) {
-      wf.println("# Cau hinh WiFi va Toa do Thoi tiet Open-Meteo");
-      wf.printf("ssid=%s\n", ssidCopy.c_str());
-      wf.printf("pass=%s\n", passCopy.c_str());
-      wf.printf("lat=%s\n", lat.c_str());
-      wf.printf("lon=%s\n", lon.c_str());
-      wf.printf("locName=%s\n", cleanName.c_str());
-      wf.close();
-    }
-  }
-  weatherForceRefresh = true;
-  weatherRefreshingBadge = true;
-  weatherTabDirtyRedraw = true;
-  webStatusDirty = true;
-  resetDashboardCache();
-  return true;
-}
-
 inline void handleWebLocation() {
+  if (!checkDeviceAuth()) return;
   if (!webServer.hasArg("lat") || !webServer.hasArg("lon")) {
     webServer.send(400, "text/plain", "Missing lat/lon");
     return;
@@ -1158,6 +922,7 @@ inline void handleWebFavoritesGet() {
 }
 
 inline void handleWebFavoritesPost() {
+  if (!checkDeviceAuth()) return;
   if (!webServer.hasArg("plain")) {
     webServer.send(400, "application/json", "{\"ok\":false,\"error\":\"Missing JSON\"}");
     return;
@@ -1188,6 +953,7 @@ inline void handleWebIrExport() {
 }
 
 inline void handleWebIrImport() {
+  if (!checkDeviceAuth()) return;
   if (!webServer.hasArg("plain")) {
     webServer.send(400, "text/plain", "Missing JSON body");
     return;
@@ -1222,19 +988,21 @@ inline void handleWebIrImport() {
   webServer.send(200, "application/json", "{\"ok\":true}");
 }
 
-inline int wdJsonInt(JsonVariantConst v, int defVal = 0) {
-  if (v.isNull()) return defVal;
-  if (v.is<const char*>()) {
-    const char* s = v.as<const char*>();
-    return (s && s[0] != '\0') ? atoi(s) : defVal;
-  }
-  return v.as<int>();
-}
-
 inline void handleWebSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, size_t length) {
   if (type == WStype_CONNECTED) {
-    String snap = buildStatusJson();
-    webSocket.sendTXT(num, snap);
+    if (num < WEBSOCKETS_SERVER_CLIENT_MAX) {
+      wsAuthed[num] = (DEVICE_API_TOKEN[0] == '\0');
+    }
+    if (num < WEBSOCKETS_SERVER_CLIENT_MAX && wsAuthed[num]) {
+      String snap = buildStatusJson();
+      webSocket.sendTXT(num, snap);
+    } else {
+      webSocket.sendTXT(num, "{\"type\":\"hello\",\"authRequired\":true}");
+    }
+    return;
+  }
+  if (type == WStype_DISCONNECTED) {
+    if (num < WEBSOCKETS_SERVER_CLIENT_MAX) wsAuthed[num] = false;
     return;
   }
   if (type != WStype_TEXT || !payload || length == 0) return;
@@ -1243,30 +1011,54 @@ inline void handleWebSocketEvent(uint8_t num, WStype_t type, uint8_t* payload, s
   if (deserializeJson(doc, payload, length)) return;
   const char* t = doc["type"] | "";
 
+  if (strcmp(t, "auth") == 0) {
+    bool ok = isDeviceTokenStringValid(doc["token"] | "");
+    if (num < WEBSOCKETS_SERVER_CLIENT_MAX) wsAuthed[num] = ok;
+    if (ok) {
+      webSocket.sendTXT(num, "{\"type\":\"auth\",\"ok\":true}");
+      String snap = buildStatusJson();
+      webSocket.sendTXT(num, snap);
+    } else {
+      webSocket.sendTXT(num, "{\"type\":\"auth\",\"ok\":false}");
+    }
+    return;
+  }
+
+  if (num >= WEBSOCKETS_SERVER_CLIENT_MAX || (DEVICE_API_TOKEN[0] != '\0' && !wsAuthed[num])) {
+    webSocket.sendTXT(num, "{\"type\":\"error\",\"error\":\"Unauthorized\"}");
+    return;
+  }
+
   if (strcmp(t, "ctrl") == 0) {
     String fftPwr = doc["fft_power"].is<const char*>() ? String(doc["fft_power"].as<const char*>())
                   : (doc["fft_power"].is<int>() ? String(doc["fft_power"].as<int>()) : "");
     applyControlArgs(
-      !doc["lamp"].isNull(), wdJsonInt(doc["lamp"], 0),
-      !doc["fan"].isNull(), wdJsonInt(doc["fan"], 0),
-      !doc["action"].isNull(), wdJsonInt(doc["action"], 0),
+      !doc["lamp"].isNull(), cmdJsonInt(doc["lamp"], 0),
+      !doc["fan"].isNull(), cmdJsonInt(doc["fan"], 0),
+      !doc["action"].isNull(), cmdJsonInt(doc["action"], 0),
       !doc["fft_power"].isNull() ? &fftPwr : nullptr,
-      !doc["fft_br"].isNull(), wdJsonInt(doc["fft_br"], 180),
-      !doc["fft_spd"].isNull(), wdJsonInt(doc["fft_spd"], 100),
-      !doc["fft_theme"].isNull(), wdJsonInt(doc["fft_theme"], 0)
+      !doc["fft_br"].isNull(), cmdJsonInt(doc["fft_br"], 180),
+      !doc["fft_spd"].isNull(), cmdJsonInt(doc["fft_spd"], 100),
+      !doc["fft_theme"].isNull(), cmdJsonInt(doc["fft_theme"], 0)
     );
   } else if (strcmp(t, "scene") == 0) {
     applySceneCmd(String(doc["scene"] | ""));
   } else if (strcmp(t, "sleep") == 0) {
-    setSleepTimerMinutes(constrain(wdJsonInt(doc["min"], 0), 0, 180));
+    setSleepTimerMinutes(constrain(cmdJsonInt(doc["min"], 0), 0, 180));
+    fbNoteActiveWindow();
     webStatusDirty = true;
+    fbStatusDirty.store(true);
   } else if (strcmp(t, "screen") == 0) {
     String cmd = doc["cmd"] | "";
-    int val = wdJsonInt(doc["val"], 0);
+    int val = cmdJsonInt(doc["val"], 0);
     if (applyScreenCmd(cmd, val)) {
       delay(150);
       ESP.restart();
     }
+  } else if (strcmp(t, "settings") == 0) {
+    cmdApplySettingsPatch(doc.as<JsonVariantConst>());
+  } else if (strcmp(t, "slots") == 0) {
+    cmdApplySlotsPatch(doc.as<JsonVariantConst>());
   }
 }
 
@@ -1323,7 +1115,15 @@ inline void broadcastWebStatus() {
     lastWsBroadcastMs = now;
     webStatusDirty = false;
     String snap = buildStatusJson();
-    webSocket.broadcastTXT(snap);
+    if (DEVICE_API_TOKEN[0] == '\0') {
+      webSocket.broadcastTXT(snap);
+    } else {
+      for (uint8_t i = 0; i < WEBSOCKETS_SERVER_CLIENT_MAX; i++) {
+        if (wsAuthed[i] && webSocket.clientIsConnected(i)) {
+          webSocket.sendTXT(i, snap);
+        }
+      }
+    }
   }
 }
 
@@ -1403,6 +1203,8 @@ inline void handleWebWwwUploadData() {
   HTTPUpload& upload = webServer.upload();
   if (upload.status == UPLOAD_FILE_START) {
     wwwUploadValid = false;
+    wwwUploadAuthFail = !isDeviceTokenValid();
+    if (wwwUploadAuthFail) return;
     if (!sdCardMounted) return;
     stopGifPlayer();
     String rel = webServer.hasArg("path") ? sanitizeWwwRelPath(webServer.arg("path")) : sanitizeWwwRelPath(upload.filename);
@@ -1454,8 +1256,13 @@ inline void handleWebOtaUploadData() {
     otaUploadOk = false;
     otaUploadErr = "";
     otaRestartPending = false;
+    otaUploadAuthFail = !isDeviceTokenValid();
     webOtaLastDrawnBytes = 0;
     webOtaLastPct = -1;
+    if (otaUploadAuthFail) {
+      otaUploadErr = "Unauthorized: missing or invalid X-Device-Token";
+      return;
+    }
     webOtaExpectedLen = webServer.hasHeader("Content-Length") ? webServer.header("Content-Length").toInt() : 0;
     String fn = upload.filename;
     fn.toLowerCase();
@@ -1547,6 +1354,8 @@ inline void handleWebOtaUploadData() {
 inline void initWebDashboard() {
   if (webServerStarted) return;
 
+  const char* collectHdrs[] = {"Content-Length", "X-Device-Token", "Origin"};
+  webServer.collectHeaders(collectHdrs, 3);
   webServer.enableCORS(true);
 
   webServer.on("/", HTTP_GET, []() {
@@ -1570,6 +1379,10 @@ inline void initWebDashboard() {
   webServer.on("/api/gifs", HTTP_GET, handleWebGifList);
   webServer.on("/api/gifs/raw", HTTP_GET, handleWebGifRaw);
   webServer.on("/api/gifs/upload", HTTP_POST, []() {
+    if (webUploadAuthFail || !isDeviceTokenValid()) {
+      webServer.send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized\"}");
+      return;
+    }
     webServer.send(webUploadValid ? 200 : 400, "text/plain", webUploadValid ? "OK" : "Invalid GIF or missing SD");
   }, handleWebGifUploadData);
   webServer.on("/api/gifs/delete", HTTP_POST, handleWebGifDelete);
@@ -1580,16 +1393,19 @@ inline void initWebDashboard() {
   webServer.on("/api/sleep_sessions/delete", HTTP_POST, handleWebSleepSessionDelete);
   webServer.on("/api/logs/clear", HTTP_POST, handleWebLogsClear);
   webServer.on("/api/scd40/calibrate", HTTP_POST, []() {
+    if (!checkDeviceAuth()) return;
     sendFftCommand(CMD_SCD40_FRC, 0);
     appendHealthEvent("BED", "INFO", "Gui lenh hieu chuan SCD40 400ppm");
     webServer.send(200, "application/json", "{\"ok\":true,\"message\":\"Da gui lenh hieu chuan SCD40 (400 ppm) sang FFT!\"}");
   });
   webServer.on("/api/scd40/reinit", HTTP_POST, []() {
+    if (!checkDeviceAuth()) return;
     sendFftCommand(CMD_SCD40_REINIT, 0);
     appendHealthEvent("BED", "INFO", "Gui lenh Reset/Reinit SCD40");
     webServer.send(200, "application/json", "{\"ok\":true,\"message\":\"Da gui lenh Reset SCD40 sang FFT!\"}");
   });
   webServer.on("/api/scd40/selftest", HTTP_POST, []() {
+    if (!checkDeviceAuth()) return;
     sendFftCommand(CMD_SCD40_SELFTEST, 0);
     appendHealthEvent("BED", "INFO", "Gui lenh Self-Test SCD40 (~10s)");
     webServer.send(200, "application/json", "{\"ok\":true,\"message\":\"Da gui lenh Self-Test SCD40 sang FFT (cho ~11s)!\"}");
@@ -1598,6 +1414,7 @@ inline void initWebDashboard() {
     webServer.send(200, "application/json", buildHealthJson());
   });
   webServer.on("/api/health/clear", HTTP_POST, []() {
+    if (!checkDeviceAuth()) return;
     clearHealthLogsAll();
     webServer.send(200, "application/json", "{\"ok\":true}");
   });
@@ -1605,6 +1422,10 @@ inline void initWebDashboard() {
   webServer.on("/api/backup/run-cloud", HTTP_POST, handleWebBackupRunCloud);
   webServer.on("/api/backup/download", HTTP_GET, handleWebBackupDownload);
   webServer.on("/api/backup/upload", HTTP_POST, []() {
+    if (backupUploadAuthFail || !isDeviceTokenValid()) {
+      webServer.send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized\"}");
+      return;
+    }
     if (backupUploadValid) {
       webServer.send(200, "application/json", buildBackupListJson());
     } else {
@@ -1617,6 +1438,10 @@ inline void initWebDashboard() {
   webServer.on("/api/ir/export", HTTP_GET, handleWebIrExport);
   webServer.on("/api/ir/import", HTTP_POST, handleWebIrImport);
   webServer.on("/api/www/upload", HTTP_POST, []() {
+    if (wwwUploadAuthFail || !isDeviceTokenValid()) {
+      webServer.send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized\"}");
+      return;
+    }
     if (wwwUploadValid) {
       String res = "{\"ok\":true,\"path\":\"" + wwwUploadPath + "\"}";
       webServer.send(200, "application/json", res);
@@ -1625,6 +1450,10 @@ inline void initWebDashboard() {
     }
   }, handleWebWwwUploadData);
   webServer.on("/api/ota/firmware", HTTP_POST, []() {
+    if (otaUploadAuthFail || (!otaUploadOk && !isDeviceTokenValid())) {
+      webServer.send(401, "application/json", "{\"ok\":false,\"error\":\"Unauthorized\"}");
+      return;
+    }
     if (otaUploadOk) {
       webServer.send(200, "application/json", "{\"ok\":true,\"message\":\"OTA Thanh cong! Dang khoi dong lai ESP32...\"}");
       delay(300);
@@ -1641,6 +1470,9 @@ inline void initWebDashboard() {
 
   webServer.onNotFound([]() {
     if (webServer.method() == HTTP_OPTIONS) {
+      webServer.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      webServer.sendHeader("Access-Control-Allow-Headers", "Content-Type, X-Device-Token");
+      webServer.sendHeader("Access-Control-Max-Age", "600");
       webServer.send(204);
       return;
     }

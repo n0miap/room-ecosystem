@@ -14,7 +14,7 @@ inline String   pendingCloudBackupSlot = "";
 inline String   pendingCloudBackupIso = "";
 inline uint32_t pendingCloudBackupEpoch = 0;
 inline volatile bool pendingCloudBackupReady = false;
-inline volatile bool cloudBackupRequestNow = false;
+inline std::atomic<bool> cloudBackupRequestNow{false};
 inline String   cloudBackupLastStatus = "Chưa chạy";
 inline String   lastAutoCloudSlotStamp = "";
 
@@ -230,7 +230,7 @@ inline String buildBackupListJson() {
   loadBackupMetaDoc(meta);
 
   JsonDocument out;
-  out["sdMounted"] = sdCardMounted;
+  out["sdMounted"] = sdCardMounted.load();
   out["sdUsedMb"] = sdCardMounted ? (uint32_t)(SD_MMC.usedBytes() / (1024ULL * 1024ULL)) : 0;
   out["sdTotalMb"] = sdCardMounted ? (uint32_t)(SD_MMC.totalBytes() / (1024ULL * 1024ULL)) : 0;
 

@@ -415,12 +415,12 @@ inline int selectedSettingRow = 0;  // Dòng đang chọn trên Tab Cài đặt 
 inline bool settingsDirtyRedraw = true;
 inline bool fftTabDirtyRedraw = true;
 inline bool editorTabDirtyRedraw = true;
-inline volatile bool weatherTabDirtyRedraw = true;
+inline std::atomic<bool> weatherTabDirtyRedraw{true};
 inline unsigned long lastWeatherTabDrawUpdateMs = 0;
 inline int lastWeatherTabViewIndex = -1;
 inline int lastWeatherTabTotal = -1;
 inline String lastWeatherTabTitle = "";
-inline volatile bool weatherRefreshingBadge = false;
+inline std::atomic<bool> weatherRefreshingBadge{false};
 inline unsigned long saveBannerUntilMs = 0;
 inline unsigned long editorSaveBannerUntilMs = 0;
 

@@ -51,7 +51,7 @@ inline bool curfewExecuted = false;
 inline bool manualOverride = false;
 inline bool voiceReady = false;
 inline bool wifiConnected = false;
-inline bool ntpSynced = false;
+inline std::atomic<bool> ntpSynced{false};
 
 // Trạng thái Radar UART & Đếm ngược tắt đèn (Grace Period)
 inline uint16_t radarLiveDistCm = 0;
@@ -78,7 +78,7 @@ inline bool fftAutoEnabled = true;       // Công tắc Bật/Tắt Tự động
 
 // Thời tiết + Mutex đa nhân
 inline WeatherInfo weather;
-inline volatile bool weatherForceRefresh = false;
+inline std::atomic<bool> weatherForceRefresh{false};
 inline SemaphoreHandle_t weatherMutex = nullptr;
 
 // Màn hình & Cảm ứng

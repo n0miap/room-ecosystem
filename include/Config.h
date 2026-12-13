@@ -2,6 +2,7 @@
 #define CONFIG_H
 
 #include <Arduino.h>
+#include <atomic>
 #include <FS.h>
 #include <SD_MMC.h>
 #include <WiFi.h>
@@ -35,7 +36,7 @@ inline unsigned long lastFftHeartbeatMs = 0;
 inline EspNowHealthPacket lastFftHealth = {};
 inline unsigned long lastFftHealthMs = 0;
 inline bool fftHealthOnline = false;
-inline volatile uint8_t bedEspNowConsecFails = 0;
+inline std::atomic<uint8_t> bedEspNowConsecFails{0};
 inline uint8_t bedSavedWifiChannel = 0;
 inline EspNowEnvPacket lastFftEnv = {};
 inline unsigned long lastFftEnvMs = 0;
@@ -52,6 +53,21 @@ inline bool fftEnvOnline = false;
 #endif
 #ifndef WIFI_DEFAULT_PASS
 #define WIFI_DEFAULT_PASS ""
+#endif
+#ifndef OTA_PASSWORD
+#define OTA_PASSWORD ""
+#endif
+#ifndef DEVICE_API_TOKEN
+#define DEVICE_API_TOKEN ""
+#endif
+#ifndef HOME_LAT
+#define HOME_LAT "10.7769"
+#endif
+#ifndef HOME_LON
+#define HOME_LON "106.7009"
+#endif
+#ifndef HOME_LOC_NAME
+#define HOME_LOC_NAME "TP.HCM"
 #endif
 inline const char* ssid = WIFI_DEFAULT_SSID;
 inline const char* pass = WIFI_DEFAULT_PASS;
@@ -130,10 +146,17 @@ enum SleepDetectState : uint8_t {
   SLEEP_ST_WAKE_GRACE = 3
 };
 
+inline std::atomic<uint32_t> fbFastWindowUntilMs{0};
+inline void fbNoteActiveWindow(uint32_t durationMs = 60000UL) {
+  uint32_t until = (uint32_t)millis() + durationMs;
+  fbFastWindowUntilMs.store(until == 0 ? 1UL : until, std::memory_order_relaxed);
+}
+
 inline unsigned long lastUserAwakeInteractMs = 0;
 inline void noteUserAwakeInteraction() {
   unsigned long n = millis();
   lastUserAwakeInteractMs = n ? n : 1;
+  fbNoteActiveWindow();
 }
 
 // =============================================================================
@@ -228,9 +251,9 @@ inline const unsigned long CODE_EXIT      = 0xFE010707; // Tắt tất cả (Đ�
 // =============================================================================
 // --- 6. CẤU HÌNH API THỜI TIẾT OPEN-METEO & TRẠNG THÁI THẺ SD ---
 // =============================================================================
-#define WEATHER_LAT         "10.7492"
-#define WEATHER_LON         "106.6425"
-#define WEATHER_LOC_NAME    "P. Bình Tiên, Q.6"
+#define WEATHER_LAT         HOME_LAT
+#define WEATHER_LON         HOME_LON
+#define WEATHER_LOC_NAME    HOME_LOC_NAME
 #define WEATHER_TIMEZONE    "Asia%2FBangkok"
 #define WEATHER_INTERVAL_MS (15 * 60 * 1000)
 
@@ -338,21 +361,25 @@ inline int favLocCount = 0;
 inline uint32_t favLocUpdatedAt = 0;
 inline WeatherInfo favWeather[MAX_FAV_LOCATIONS];
 inline volatile int weatherViewIndex = 0;
-inline volatile int favWeatherForceIdx = -1;
+inline std::atomic<int> favWeatherForceIdx{-1};
 inline volatile bool firebaseFavoritesDirtyFlag = false;
-inline volatile bool firebaseFavoritesPullNow = true;
+inline std::atomic<bool> firebaseFavoritesPullNow{true};
 inline bool webStatusDirty = false;
-inline bool sdCardMounted = false;
+inline std::atomic<bool> fbStatusDirty{true};
+inline std::atomic<bool> fbIdleSleepMode{false};
+inline std::atomic<bool> sdCardMounted{false};
 inline volatile bool isOtaUpdating = false;
 inline volatile bool sdBusyTransfer = false;
 inline volatile bool cloudBackupInProgress = false;
+inline volatile bool firebaseIrDirtyFlag = false;
+inline volatile bool firebaseLogsDirtyFlag = false;
 
 // --- GIÁM SÁT SỨC KHỎE & NHẬT KÝ SỰ CỐ 2 ESP32 ---
 inline uint32_t bedBootCount = 0;
 inline uint8_t  bedResetReason = 0;
-inline volatile uint16_t bedWifiDrops = 0;
-inline volatile uint16_t bedFbFails = 0;
-inline volatile uint16_t bedEspNowFails = 0;
+inline std::atomic<uint16_t> bedWifiDrops{0};
+inline std::atomic<uint16_t> bedFbFails{0};
+inline std::atomic<uint16_t> bedEspNowFails{0};
 inline volatile uint16_t bedVoiceErrors = 0;
 
 #define HEALTH_LOG_CAP 24

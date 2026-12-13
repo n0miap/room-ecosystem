@@ -1478,10 +1478,10 @@ inline void drawHealthMonitorTab() {
   snprintf(bBuf, sizeof(bBuf), "RAM: %u/%u KB", (unsigned int)(ESP.getFreeHeap() / 1024U), (unsigned int)(ESP.getMinFreeHeap() / 1024U));
   drawRowFast(10, 83, 144, bBuf, lcd.color565(175, 200, 225), prevBed[2], sizeof(prevBed[2]), prevBedCol[2]);
 
-  snprintf(bBuf, sizeof(bBuf), "WF:%ddBm | Drop:%u/%u", WiFi.RSSI(), bedWifiDrops, bedFbFails);
+  snprintf(bBuf, sizeof(bBuf), "WF:%ddBm | Drop:%u/%u", WiFi.RSSI(), (unsigned)bedWifiDrops.load(), (unsigned)bedFbFails.load());
   drawRowFast(10, 98, 144, bBuf, lcd.color565(140, 165, 190), prevBed[3], sizeof(prevBed[3]), prevBedCol[3]);
 
-  snprintf(bBuf, sizeof(bBuf), "ESP-NOW Err: %u | SD:%s", bedEspNowFails, sdCardMounted ? "OK" : "NO");
+  snprintf(bBuf, sizeof(bBuf), "ESP-NOW Err: %u | SD:%s", (unsigned)bedEspNowFails.load(), sdCardMounted.load() ? "OK" : "NO");
   drawRowFast(10, 113, 144, bBuf, sdCardMounted ? TFT_GREEN : TFT_ORANGE, prevBed[4], sizeof(prevBed[4]), prevBedCol[4]);
 
   // --- CARD PHẢI: FFT MATRIX ---

@@ -68,8 +68,9 @@ void onBedlightEspNowSend(const uint8_t* mac_addr, esp_now_send_status_t status)
       bedEspNowConsecFails = 0;
     }
   } else {
-    bedEspNowFails++;
-    if (bedEspNowConsecFails < 255) bedEspNowConsecFails++;
+    bedEspNowFails.fetch_add(1, std::memory_order_relaxed);
+    uint8_t cur = bedEspNowConsecFails.load(std::memory_order_relaxed);
+    if (cur < 255) bedEspNowConsecFails.store(cur + 1, std::memory_order_relaxed);
   }
 }
 
@@ -355,6 +356,9 @@ int bedOtaLastPct = -1;
 void setupOTA() {
   if (otaInitialized) return;
   ArduinoOTA.setHostname(OTA_HOSTNAME);
+  if (strlen(OTA_PASSWORD) > 0) {
+    ArduinoOTA.setPassword(OTA_PASSWORD);
+  }
 
   ArduinoOTA.onStart([]() {
     isOtaUpdating = true;
@@ -396,77 +400,6 @@ void setupOTA() {
   Serial.printf("[OTA] San sang tai IP: %s (%s.local)\n",
                 WiFi.localIP().toString().c_str(), OTA_HOSTNAME);
   initWebDashboard();
-}
-
-void networkBackgroundWorker(void* pvParameters) {
-  unsigned long lastWeatherCheck = millis();
-  unsigned long lastWeatherAttemptMs = 0;
-  unsigned long lastNtpAttemptMs = 0;
-  unsigned long lastWifiCheck = millis();
-  bool wasWifiUp = (WiFi.status() == WL_CONNECTED);
-
-  for (;;) {
-    vTaskDelay(pdMS_TO_TICKS(500));
-    if (isOtaUpdating) continue;
-    unsigned long now = millis();
-
-    if (WiFi.status() == WL_CONNECTED) {
-      if (!wasWifiUp) {
-        wasWifiUp = true;
-      }
-      if (!ntpSynced && (lastNtpAttemptMs == 0 || (uint32_t)(now - lastNtpAttemptMs) >= 30000UL)) {
-        lastNtpAttemptMs = now;
-        syncNTPTime();
-      }
-      bool periodicWx = (now - lastWeatherCheck >= WEATHER_INTERVAL_MS);
-      bool retryMissingWx = (!getWeatherSnapshot().valid && (lastWeatherAttemptMs == 0 || (uint32_t)(now - lastWeatherAttemptMs) >= 30000UL));
-      if (weatherForceRefresh || periodicWx || retryMissingWx) {
-        weatherForceRefresh = false;
-        lastWeatherAttemptMs = now;
-        fetchWeather();
-        if (getWeatherSnapshot().valid || periodicWx) {
-          lastWeatherCheck = now;
-        }
-        weatherRefreshingBadge = false;
-        weatherTabDirtyRedraw = true;
-        int curFavCnt = getFavLocCountSafe();
-        if ((periodicWx || retryMissingWx) && curFavCnt > 0 && favWeatherForceIdx == -1) {
-          favWeatherForceIdx = -2;
-        }
-      }
-      int curFavCnt = getFavLocCountSafe();
-      int reqFav = favWeatherForceIdx;
-      if (reqFav >= 0 && reqFav < curFavCnt) {
-        favWeatherForceIdx = -1;
-        fetchFavWeather(reqFav);
-        weatherRefreshingBadge = false;
-        weatherTabDirtyRedraw = true;
-      } else if (reqFav == -2) {
-        favWeatherForceIdx = -1;
-        for (int i = 0; i < curFavCnt && i < MAX_FAV_LOCATIONS; i++) {
-          if (isOtaUpdating || WiFi.status() != WL_CONNECTED) break;
-          WeatherInfo fw = getFavWeatherSnapshot(i);
-          if (!fw.valid || (now - fw.lastUpdate >= WEATHER_INTERVAL_MS)) {
-            fetchFavWeather(i);
-            weatherTabDirtyRedraw = true;
-            vTaskDelay(pdMS_TO_TICKS(200));
-          }
-        }
-        weatherRefreshingBadge = false;
-      }
-    } else {
-      if (wasWifiUp) {
-        wasWifiUp = false;
-        bedWifiDrops++;
-        appendHealthEvent("BED", "WARN", "Mat ket noi Wi-Fi -> Dang reconnect");
-      }
-      if (now - lastWifiCheck >= WIFI_RETRY_MS) {
-        lastWifiCheck = now;
-        Serial.println("[WIFI] Mat ket noi -> Dang thu ket noi lai ngam...");
-        WiFi.reconnect();
-      }
-    }
-  }
 }
 
 void setup() {
@@ -610,18 +543,8 @@ void setup() {
   }
 
   xTaskCreatePinnedToCore(
-    networkBackgroundWorker,
-    "NetWorker",
-    10240,
-    NULL,
-    1,
-    NULL,
-    0
-  );
-
-  xTaskCreatePinnedToCore(
-    firebaseBridgeTask,
-    "FbBridge",
+    unifiedNetworkTask,
+    "NetUnified",
     10240,
     NULL,
     1,
@@ -1451,8 +1374,7 @@ void loop() {
   }
 
   // 8. Lưu cache thời tiết & ghi log giấc ngủ vào thẻ SD
-  if (weatherCacheSavePending) {
-    weatherCacheSavePending = false;
+  if (weatherCacheSavePending.exchange(false)) {
     saveWeatherCacheOnCore1();
   }
   WeatherInfo wLog = getWeatherSnapshot();
