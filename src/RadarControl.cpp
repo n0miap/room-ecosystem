@@ -231,8 +231,10 @@ void processRadarPresenceAndCountdown(int curMinOfDay) {
           }
         }
         if (fftNeedsOff) {
-          bool wasManualMode = (fftPowerMode != PWR_AUTO_SYNC);
+          bool wasManualMode = (fftPowerMode != PWR_AUTO_SYNC) || manualFftLuxFollow;
           fftManualOverride = false;
+          manualFftLuxFollow = false;
+          luxFftAdaptiveActive = false;
           fftHoldEmpty = false;
           fftAutoActive = false;
           if (wasManualMode) {
@@ -275,7 +277,7 @@ void processRadarPresenceAndCountdown(int curMinOfDay) {
     }
 
     bool needBedReenable = (!autoModeEnabled || bedTempManual || manualOverride || manualFanOverride || manualFanOffLock || manualSleep || lampHoldEmpty || fanHoldEmpty);
-    bool needFftReenable = (!fftAutoEnabled || fftTempManual || fftManualOverride || fftManualSleep || fftHoldEmpty || fftPowerMode != PWR_AUTO_SYNC);
+    bool needFftReenable = (!fftAutoEnabled || fftTempManual || fftManualOverride || manualFftLuxFollow || fftManualSleep || fftHoldEmpty || fftPowerMode != PWR_AUTO_SYNC);
     if (needBedReenable || needFftReenable) {
       if (now - radarContinuousAbsentStartMs >= AUTO_REENABLE_AWAY_MS) {
         if (needBedReenable) {
@@ -936,8 +938,11 @@ int computeAdaptiveLampTarget(int curMinOfDay, bool forManualToggle) {
   if (curMinOfDay == -2) curMinOfDay = getMinuteOfDay();
   int fallbackMaxBr = isNightToWakeWindow(curMinOfDay) ? (int)settings.nightModeBr : MAX_BRIGHTNESS;
   fallbackMaxBr = constrain(fallbackMaxBr, 1, MAX_BRIGHTNESS);
+  bool nightCapActive = isNightToWakeWindow(curMinOfDay);
+  int lampCap = nightCapActive ? constrain((int)settings.nightModeBr, 1, MAX_BRIGHTNESS) : MAX_BRIGHTNESS;
   const int minFloor = 3;
-  const int manualMinBr = max(minFloor, (int)roundf((float)MAX_BRIGHTNESS * 0.15f));
+  const int effMinFloor = min(minFloor, lampCap);
+  const int manualMinBr = min(lampCap, max(minFloor, (int)roundf((float)MAX_BRIGHTNESS * 0.15f)));
 
   if (!roomLuxValid || !settings.luxLampAuto) return fallbackMaxBr;
 
@@ -950,14 +955,36 @@ int computeAdaptiveLampTarget(int curMinOfDay, bool forManualToggle) {
   if (forManualToggle) {
     if (pct <= 0.5f) return manualMinBr;
     int val = (int)roundf((pct / 100.0f) * (float)MAX_BRIGHTNESS);
-    return constrain(max(manualMinBr, val), manualMinBr, MAX_BRIGHTNESS);
+    return constrain(max(manualMinBr, val), manualMinBr, lampCap);
   }
 
   float cutoffLux = getLampOffCutoffLux();
   if (cutoffLux > 0.0f && roomAmbientLux >= cutoffLux * 1.15f) return 0;
   if (pct <= 0.5f) return 0;
   int val = (int)roundf((pct / 100.0f) * (float)MAX_BRIGHTNESS);
-  return constrain(val, minFloor, MAX_BRIGHTNESS);
+  return constrain(val, effMinFloor, lampCap);
+}
+
+uint8_t computeAdaptiveFftHw(int curMinOfDay, bool forManualToggle) {
+  if (curMinOfDay == -2) curMinOfDay = getMinuteOfDay();
+  uint8_t fullHiHw = clampFftHw(settings.fftDayBr, settings.fftUnlockLvl);
+  if (fullHiHw == 0) return 0;
+
+  bool nightCapActive = isNightToWakeWindow(curMinOfDay);
+  if (!forManualToggle && isNightTime(curMinOfDay) && settings.fftNightBr == 0) return 0;
+  uint8_t nightCapRaw = (settings.fftNightBr > 0) ? settings.fftNightBr : DEFAULT_FFT_NIGHT_BR;
+  uint8_t capHw = nightCapActive ? min(fullHiHw, clampFftHw(nightCapRaw, settings.fftUnlockLvl)) : fullHiHw;
+  if (capHw == 0) return 0;
+
+  float pct = evalLogLuxCurvePct(roomFftViewLux, settings.luxFftCurveLux, settings.luxFftCurvePct, settings.luxFftCurveCnt);
+  uint8_t fullLoHw = min((uint8_t)2, fullHiHw);
+  uint8_t capLoHw = min((uint8_t)2, capHw);
+  if (pct <= 0.5f) return forManualToggle ? capLoHw : 0;
+
+  float y = cieLstarToLuminance(pct * 2.55f);
+  int rawHw = (int)roundf((float)fullLoHw + y * (float)(fullHiHw - fullLoHw));
+  uint8_t outHw = clampFftHw(min(rawHw, (int)capHw), settings.fftUnlockLvl);
+  return (outHw < capLoHw) ? capLoHw : outHw;
 }
 
 void processLuxAdaptiveAutomation(int curMinOfDay) {
@@ -1063,9 +1090,19 @@ void processLuxAdaptiveAutomation(int curMinOfDay) {
     brightHoldSinceMs = 0;
   }
 
-  // --- B. ADAPTIVE BRIGHTNESS CHO BẢNG LED FFT (5-point Log-Lux + CIE 1931 L*) ---
-  if (settings.luxFftAuto && fftAutoEnabled && !fftTempManual && fftAutoActive && !fftManualOverride && !fftManualSleep && !curDeepSleep) {
-    if (isNightTime(curMinOfDay) && settings.fftNightBr == 0) {
+  // --- B. ADAPTIVE BRIGHTNESS CHO BẢNG LED FFT (Log-Lux + CIE 1931 L* + Trần đêm + Bám tay) ---
+  if (manualFftLuxFollow && !settings.luxFftAuto) {
+    manualFftLuxFollow = false;
+    luxFftAdaptiveActive = false;
+    lastSentFftHw = -1;
+    fftPowerMode = PWR_FORCE_ON;
+    lastFftTelemetry.powerMode = PWR_FORCE_ON;
+    sendFftCommand(CMD_SET_POWER_MODE, PWR_FORCE_ON);
+  }
+  bool fftManualFollowRun = manualFftLuxFollow && settings.luxFftAuto && !fftManualSleep;
+  bool fftAutoLuxRun = settings.luxFftAuto && fftAutoEnabled && !fftTempManual && fftAutoActive && !fftManualOverride && !fftManualSleep && !curDeepSleep;
+  if (fftManualFollowRun || fftAutoLuxRun) {
+    if (!fftManualFollowRun && isNightTime(curMinOfDay) && settings.fftNightBr == 0) {
       if (luxFftAdaptiveActive) {
         luxFftAdaptiveActive = false;
         lastSentFftHw = -1;
@@ -1073,14 +1110,7 @@ void processLuxAdaptiveAutomation(int curMinOfDay) {
       }
       return;
     }
-    float pct = evalLogLuxCurvePct(roomFftViewLux, settings.luxFftCurveLux, settings.luxFftCurvePct, settings.luxFftCurveCnt);
-    uint8_t hiHw = clampFftHw(settings.fftDayBr, settings.fftUnlockLvl);
-    uint8_t targetHw = 0;
-    if (pct > 0.5f && hiHw > 0) {
-      uint8_t loHw = min((uint8_t)2, hiHw);
-      float y = cieLstarToLuminance(pct * 2.55f);
-      targetHw = clampFftHw((int)roundf((float)loHw + y * (float)(hiHw - loHw)), settings.fftUnlockLvl);
-    }
+    uint8_t targetHw = computeAdaptiveFftHw(curMinOfDay, fftManualFollowRun);
 
     bool prevAct = luxFftAdaptiveActive;
     luxFftAdaptiveActive = true;
@@ -1474,8 +1504,8 @@ void processLuxLearning(int curMinOfDay) {
   lastPollMs = now;
 
   if (sLuxLearnResetDwellReq) {
-    lampStartMs = 0; lampTicks = 0; lampRecorded = false;
-    fftStartMs = 0; fftTicks = 0; fftRecorded = false;
+    lampStartMs = 0; lampTicks = 0; lampRecorded = false; lastLampRecordMs = 0;
+    fftStartMs = 0; fftTicks = 0; fftRecorded = false; lastFftRecordMs = 0;
     sLuxLearnResetDwellReq = false;
   }
 
@@ -1513,8 +1543,8 @@ void processLuxLearning(int curMinOfDay) {
     lampStartMs = 0; lampTicks = 0; lampRecorded = false;
   }
 
-  // 2. Theo dõi chỉnh tay LED FFT (slider / IR / cử chỉ PAJ7620 khi PWR_FORCE_ON)
-  if (settings.luxFftAuto && fftNodeOnline && lastFftTelemetry.isMatrixOn && fftPowerMode == PWR_FORCE_ON) {
+  // 2. Theo dõi chỉnh tay LED FFT (slider / IR / cử chỉ PAJ7620 khi PWR_FORCE_ON, không học khi đang Bám tay)
+  if (settings.luxFftAuto && fftNodeOnline && lastFftTelemetry.isMatrixOn && fftPowerMode == PWR_FORCE_ON && !manualFftLuxFollow) {
     uint8_t hiHw = clampFftHw(settings.fftDayBr, settings.fftUnlockLvl);
     if (hiHw < 4) {
       fftStartMs = 0; fftTicks = 0; fftRecorded = false;

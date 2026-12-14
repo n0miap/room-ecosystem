@@ -362,8 +362,11 @@ void sendFftCommand(uint8_t cmdType, int8_t param) {
   // 3. Chiều tối (tối -> đêm)
   bool isEvening = isEveningTime(m);
 
-  // 4. Trạng thái BẬT/TẮT & độ sáng tự động theo từng khung giờ (Ngủ sâu / Đêm / Tối / Ngày / Lux Adaptive)
-  if (isCurfew || !fftAutoActive || fftManualSleep) {
+  // 4. Trạng thái BẬT/TẮT & độ sáng tự động theo từng khung giờ (Bám tay Lux / Ngủ sâu / Đêm / Tối / Ngày / Lux Adaptive)
+  if (manualFftLuxFollow && luxFftAdaptiveActive && settings.luxFftAuto && roomLuxValid && luxCalState != 1 && !fftManualSleep) {
+    cmd.autoTargetOn = 3;
+    cmd.autoBrightness255 = clampFftHw(luxFftAdaptiveHw, settings.fftUnlockLvl);
+  } else if (isCurfew || !fftAutoActive || fftManualSleep) {
     cmd.autoTargetOn = 0;
     cmd.autoBrightness255 = 0;
   } else if (isNight && settings.fftNightBr == 0) {
@@ -485,6 +488,7 @@ void setFftAutoEnabled(bool enabled) {
   if (!luxCalInternalDriving && luxCalState == 1) {
     abortLuxCalibration("Da huy do doi Auto FFT");
   }
+  manualFftLuxFollow = false;
   fftTempManual = false;
   bool changed = (fftAutoEnabled != enabled);
   fftAutoEnabled = enabled;
@@ -566,6 +570,7 @@ void setFftTempManual(bool enabled) {
   if (!luxCalInternalDriving && luxCalState == 1) {
     abortLuxCalibration("Da huy do bat/tat Thu cong tam FFT");
   }
+  manualFftLuxFollow = false;
   fftTempManual = enabled;
   if (enabled) {
     fftManualOverride = true;
@@ -606,13 +611,27 @@ void setFftManualPower(bool on) {
     fftManualOverride = true;
     fftHoldEmpty = !radarOccupied;
     fftManualSleep = false;
-    fftPowerMode = PWR_FORCE_ON;
-    lastFftTelemetry.powerMode = PWR_FORCE_ON;
-    lastFftTelemetry.isMatrixOn = true;
-    sendFftCommand(CMD_SET_POWER_MODE, PWR_FORCE_ON);
-    Serial.printf("[MANUAL FFT] Bat tam thoi (AutoFFT van %s)\n", fftAutoEnabled ? "BAT" : "TAT");
+    if (settings.luxFftAuto && roomLuxValid && luxCalState != 1) {
+      manualFftLuxFollow = true;
+      luxFftAdaptiveHw = computeAdaptiveFftHw(getMinuteOfDay(), true);
+      luxFftAdaptiveActive = true;
+      fftPowerMode = PWR_AUTO_SYNC;
+      lastFftTelemetry.powerMode = PWR_AUTO_SYNC;
+      lastFftTelemetry.isMatrixOn = true;
+      sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
+      Serial.printf("[MANUAL FFT] Bat tam thoi -> Bam Lux (hw=%u)\n", luxFftAdaptiveHw);
+    } else {
+      manualFftLuxFollow = false;
+      fftPowerMode = PWR_FORCE_ON;
+      lastFftTelemetry.powerMode = PWR_FORCE_ON;
+      lastFftTelemetry.isMatrixOn = true;
+      sendFftCommand(CMD_SET_POWER_MODE, PWR_FORCE_ON);
+      Serial.printf("[MANUAL FFT] Bat tam thoi (AutoFFT van %s)\n", fftAutoEnabled ? "BAT" : "TAT");
+    }
   } else {
     fftManualOverride = false;
+    manualFftLuxFollow = false;
+    luxFftAdaptiveActive = false;
     fftHoldEmpty = false;
     fftAutoActive = false;
     if (fftAutoEnabled && !fftTempManual) {
@@ -639,6 +658,8 @@ void setFftManualBrightness(uint8_t br) {
   if (!luxCalInternalDriving && luxCalState == 1) {
     abortLuxCalibration("Da huy do chinh sang FFT tay");
   }
+  manualFftLuxFollow = false;
+  luxFftAdaptiveActive = false;
   br = (uint8_t)constrain((int)br, 10, 255);
   fftManualOverride = true;
   fftHoldEmpty = !radarOccupied;

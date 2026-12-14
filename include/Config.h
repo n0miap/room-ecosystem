@@ -87,6 +87,7 @@ inline float         roomRawLux = 0.0f;
 inline float         roomAmbientLux = 0.0f;
 inline float         roomFftViewLux = 0.0f;
 inline bool          manualLampLuxFollow = false;
+inline bool          manualFftLuxFollow  = false;
 inline bool          lampFadeSlow = false;
 inline unsigned long luxBlankUntilMs = 0;
 inline unsigned long lastVemlSampleMs = 0;

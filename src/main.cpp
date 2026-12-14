@@ -147,7 +147,13 @@ void processPendingFftTelemetry() {
         if (!fftManualOverride && telemCopy.brightness255 >= 10) {
           fftManualBrightness = constrain((int)telemCopy.brightness255, 10, 255);
         }
-        if (fftAutoEnabled && !fftManualOverride) {
+        if (manualFftLuxFollow && settings.luxFftAuto && roomLuxValid) {
+          fftPowerMode = PWR_AUTO_SYNC;
+          if (telemCopy.powerMode != PWR_AUTO_SYNC) {
+            lastFftTelemetry.powerMode = PWR_AUTO_SYNC;
+            sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
+          }
+        } else if (fftAutoEnabled && !fftManualOverride) {
           fftPowerMode = PWR_AUTO_SYNC;
           if (telemCopy.powerMode != PWR_AUTO_SYNC) {
             lastFftTelemetry.powerMode = PWR_AUTO_SYNC;
@@ -173,6 +179,7 @@ void processPendingFftTelemetry() {
           setFftManualPower(false);
           stateChanged = true;
         } else if (telemCopy.powerMode == PWR_FORCE_ON && fftPowerMode != PWR_FORCE_ON) {
+          manualFftLuxFollow = false;
           fftManualOverride = true;
           fftHoldEmpty = !radarOccupied;
           fftManualSleep = false;
@@ -180,11 +187,12 @@ void processPendingFftTelemetry() {
           stateChanged = true;
         } else if (telemCopy.powerMode == PWR_AUTO_SYNC && fftPowerMode != PWR_AUTO_SYNC) {
           if (fftAutoEnabled) {
+            manualFftLuxFollow = false;
             fftPowerMode = PWR_AUTO_SYNC;
             fftManualOverride = false;
             fftHoldEmpty = false;
             stateChanged = true;
-          } else {
+          } else if (!manualFftLuxFollow) {
             fftPowerMode = telemCopy.isMatrixOn ? PWR_FORCE_ON : PWR_OFF;
             lastFftTelemetry.powerMode = fftPowerMode;
             sendFftCommand(CMD_SET_POWER_MODE, fftPowerMode);

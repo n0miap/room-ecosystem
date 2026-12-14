@@ -30,6 +30,8 @@ void processLuxCalibration();
 
 int computeAdaptiveLampTarget(int curMinOfDay, bool forManualToggle = false);
 
+uint8_t computeAdaptiveFftHw(int curMinOfDay = -2, bool forManualToggle = false);
+
 void processLuxAdaptiveAutomation(int curMinOfDay);
 
 float luminanceToCieLstarPct(float y);

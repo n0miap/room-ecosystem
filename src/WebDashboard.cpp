@@ -230,6 +230,7 @@ String buildStatusJson() {
   rm["lampTargetPct"] = roomLuxValid ? (int)roundf(evalLogLuxCurvePct(roomAmbientLux, settings.luxLampCurveLux, settings.luxLampCurvePct, settings.luxLampCurveCnt)) : 0;
   rm["fftTargetPct"] = roomLuxValid ? (int)roundf(evalLogLuxCurvePct(roomFftViewLux, settings.luxFftCurveLux, settings.luxFftCurvePct, settings.luxFftCurveCnt)) : 0;
   rm["lampManualLuxFollow"] = manualLampLuxFollow;
+  rm["fftManualLuxFollow"] = manualFftLuxFollow;
   {
     int lampActPct = (targetBrightness > 0)
                      ? constrain((int)roundf(((float)targetBrightness / (float)MAX_BRIGHTNESS) * 100.0f), 0, 100)
@@ -238,18 +239,39 @@ String buildStatusJson() {
     rm["lampIsManual"] = (manualOverride && !manualLampLuxFollow && targetBrightness > 0);
 
     bool fftOn = fftNodeOnline && lastFftTelemetry.isMatrixOn;
-    bool fftManual = (fftOn && fftPowerMode == PWR_FORCE_ON);
+    bool fftManual = (fftOn && fftPowerMode == PWR_FORCE_ON && !manualFftLuxFollow);
+    uint8_t fullHiHw = clampFftHw(settings.fftDayBr, settings.fftUnlockLvl);
     int fftActPct = 0;
     if (fftManual) {
       fftActPct = constrain((int)roundf(((float)lastFftTelemetry.brightness255 / 255.0f) * 100.0f), 0, 100);
     } else if (fftOn && fftHealthOnline) {
-      uint8_t hiHw = clampFftHw(settings.fftDayBr, settings.fftUnlockLvl);
-      uint8_t loHw = min((uint8_t)2, hiHw);
-      float y = (hiHw > loHw) ? constrain(((float)lastFftHealth.hwBrightness - (float)loHw) / (float)(hiHw - loHw), 0.0f, 1.0f) : 1.0f;
-      fftActPct = (int)roundf(luminanceToCieLstarPct(y));
+      if (fullHiHw == 0) {
+        fftActPct = 0;
+      } else {
+        uint8_t loHw = min((uint8_t)2, fullHiHw);
+        float y = (fullHiHw > loHw) ? constrain(((float)lastFftHealth.hwBrightness - (float)loHw) / (float)(fullHiHw - loHw), 0.0f, 1.0f) : 1.0f;
+        fftActPct = (int)roundf(luminanceToCieLstarPct(y));
+      }
     }
     rm["fftActualPct"] = fftActPct;
     rm["fftIsManual"] = fftManual;
+
+    int curM = getMinuteOfDay();
+    bool nightCap = isNightToWakeWindow(curM);
+    rm["nightCapActive"] = nightCap;
+    rm["lampNightCapPct"] = nightCap ? constrain((int)roundf(((float)settings.nightModeBr / (float)MAX_BRIGHTNESS) * 100.0f), 0, 100) : 100;
+    int fftCapPct = 100;
+    if (nightCap) {
+      if (settings.fftNightBr == 0 || fullHiHw == 0) {
+        fftCapPct = 0;
+      } else {
+        uint8_t nCapHw = min(fullHiHw, clampFftHw(settings.fftNightBr, settings.fftUnlockLvl));
+        uint8_t loHw = min((uint8_t)2, fullHiHw);
+        float yCap = (fullHiHw > loHw) ? constrain(((float)nCapHw - (float)loHw) / (float)(fullHiHw - loHw), 0.0f, 1.0f) : 1.0f;
+        fftCapPct = (int)roundf(luminanceToCieLstarPct(yCap));
+      }
+    }
+    rm["fftNightCapPct"] = fftCapPct;
   }
   rm["luxCalState"] = luxCalState;
   rm["luxCalMsg"] = luxCalMsg;
