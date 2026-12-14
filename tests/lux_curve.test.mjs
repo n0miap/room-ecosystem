@@ -84,5 +84,19 @@ test('Lux learning sample point parser validates, clamps, and ignores malformed 
     { kind: 'fft', lux: 45, pct: 60 },
     { kind: 'fft', lux: 5000, pct: 100 }
   ]);
-  assert.deepEqual(JSON.parse(JSON.stringify(sb.blParseLuxLearnPts(''))), []);
+  assert.equal(JSON.stringify(sb.blParseLuxLearnPts('')), '[]');
+});
+
+test('Variable-length 6-point and 8-point curves parse, sort, evaluate, and round-trip', () => {
+  const sb = createLuxToolsSandbox();
+  const c6 = JSON.parse(JSON.stringify(sb.blParseLuxCurveStr('0:100, 12:85, 5:92, 20:68, 60:30, 120:0')));
+  assert.equal(c6.length, 6);
+  assert.deepEqual(c6[2], [12, 85]);
+  assert.equal(sb.blEvalLogLuxCurve(12, c6), 85);
+  assert.equal(sb.blFormatLuxCurveStr(c6), '0:100,5:92,12:85,20:68,60:30,120:0');
+
+  const c8 = JSON.parse(JSON.stringify(sb.blParseLuxCurveStr('0:10,2:20,5:30,15:40,40:55,100:70,300:88,800:100')));
+  assert.equal(c8.length, 8);
+  assert.equal(sb.blEvalLogLuxCurve(300, c8), 88);
+  assert.equal(sb.blEvalLogLuxCurve(1200, c8), 100);
 });

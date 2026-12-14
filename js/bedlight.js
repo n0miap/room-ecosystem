@@ -1029,7 +1029,7 @@ function buildBedlightUI() {
                     <svg id="blLuxCurveSvg" viewBox="0 0 600 220" class="w-full select-none" style="height:210px;touch-action:none;display:block"></svg>
                   </div>
                   <div id="blLuxPresetBar" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
-                  <div id="blLuxCurveInputs" style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px" class="text-[11px]"></div>
+                  <div id="blLuxCurveInputs" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:6px" class="text-[11px]"></div>
                   <div class="border-t border-slate-800/80 pt-2.5 flex flex-col gap-2 text-xs">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                       <div class="flex flex-wrap items-center gap-2">

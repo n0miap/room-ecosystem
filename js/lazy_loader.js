@@ -4,7 +4,7 @@
 // =========================================================================
 
 (function () {
-  window.EE_ASSET_VER = '50';
+  window.EE_ASSET_VER = '51';
 
   const BUNDLES = {
     bedlight: [
