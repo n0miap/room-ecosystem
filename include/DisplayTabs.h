@@ -79,6 +79,8 @@ enum TouchAction {
   ACT_CFG_SUBTAB_AUTO     = 24, // Sub-tab Tự động Quạt & Lux
   ACT_CFG_SUBTAB_SYSTEM   = 25, // Sub-tab Hệ thống (IR, Health, SD, Reset)
   ACT_FFT_REBOOT          = 26, // Reset node ESP32-S3 LED FFT qua ESP-NOW
+  ACT_TOGGLE_BED_TEMP_MANUAL = 27, // Bật/tắt Thủ công tạm Đèn & Quạt (khóa tự hủy sau 1h)
+  ACT_TOGGLE_FFT_TEMP_MANUAL = 28, // Bật/tắt Thủ công tạm LED FFT (khóa tự hủy sau 1h)
 
   // Tab 3: FFT Control
   ACT_FFT_BACK           = 30,

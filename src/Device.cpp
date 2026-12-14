@@ -408,6 +408,7 @@ void sendFftCommand(uint8_t cmdType, int8_t param) {
 
 
 void setAutoModeEnabled(bool enabled) {
+  bedTempManual = false;
   bool changed = (autoModeEnabled != enabled);
   autoModeEnabled = enabled;
   if (changed) saveAutoModeToNVS();
@@ -450,6 +451,7 @@ void setFftAutoEnabled(bool enabled) {
   if (!luxCalInternalDriving && luxCalState == 1) {
     abortLuxCalibration("Da huy do doi Auto FFT");
   }
+  fftTempManual = false;
   bool changed = (fftAutoEnabled != enabled);
   fftAutoEnabled = enabled;
   if (changed) saveAutoModeToNVS();
@@ -486,6 +488,82 @@ void toggleFftAutoMode() {
 }
 
 
+void setBedTempManual(bool enabled) {
+  if (!luxCalInternalDriving && luxCalState == 1) {
+    abortLuxCalibration("Da huy do bat/tat Thu cong tam");
+  }
+  bedTempManual = enabled;
+  if (enabled) {
+    manualOverride = (targetBrightness > 0);
+    manualFanOverride = fanState;
+    lampHoldEmpty = (targetBrightness > 0);
+    fanHoldEmpty = fanState;
+    if (!fftAutoEnabled || fftTempManual) {
+      radarAbsentStartMs = 0;
+      radarCountdownSec = -1;
+    }
+    appendHealthEvent("BED", "INFO", "Bat Thu cong tam (Den/Quat)");
+  } else {
+    manualOverride = false;
+    manualFanOverride = false;
+    manualFanOffLock = false;
+    manualSleep = false;
+    lampHoldEmpty = false;
+    fanHoldEmpty = false;
+    lastClimateFanChangeMs = 0;
+    radarAbsentStartMs = 0;
+    radarCountdownSec = -1;
+    if (autoModeEnabled) {
+      int m = getMinuteOfDay();
+      bool curDeepSleep = isDeepSleepTime(m);
+      if (radarOccupied && !curDeepSleep && !systemActive) {
+        systemTurnON(false);
+      }
+    }
+    appendHealthEvent("BED", "INFO", "Tat Thu cong tam -> Tro lai Auto");
+  }
+  resetDashboardCache();
+  webStatusDirty = true;
+  fbStatusDirty.store(true);
+}
+
+
+void setFftTempManual(bool enabled) {
+  if (!luxCalInternalDriving && luxCalState == 1) {
+    abortLuxCalibration("Da huy do bat/tat Thu cong tam FFT");
+  }
+  fftTempManual = enabled;
+  if (enabled) {
+    fftManualOverride = true;
+    fftHoldEmpty = true;
+    fftManualSleep = false;
+    fftAutoActive = false;
+    fftPowerMode = lastFftTelemetry.isMatrixOn ? PWR_FORCE_ON : PWR_OFF;
+    lastFftTelemetry.powerMode = fftPowerMode;
+    sendFftCommand(CMD_SET_POWER_MODE, fftPowerMode);
+    appendHealthEvent("FFT", "INFO", "Bat Thu cong tam (LED FFT)");
+  } else {
+    fftManualOverride = false;
+    fftHoldEmpty = false;
+    fftManualSleep = false;
+    if (fftAutoEnabled) {
+      fftPowerMode = PWR_AUTO_SYNC;
+      int m = getMinuteOfDay();
+      bool curDeepSleep = isDeepSleepTime(m);
+      fftAutoActive = (radarOccupied && !curDeepSleep);
+      lastFftTelemetry.powerMode = PWR_AUTO_SYNC;
+      sendFftCommand(CMD_SET_POWER_MODE, PWR_AUTO_SYNC);
+    }
+    appendHealthEvent("FFT", "INFO", "Tat Thu cong tam FFT -> Tro lai Auto");
+  }
+  uiCache.initialized = false;
+  fftTabDirtyRedraw = true;
+  fftCache.initialized = false;
+  webStatusDirty = true;
+  fbStatusDirty.store(true);
+}
+
+
 void setFftManualPower(bool on) {
   if (!luxCalInternalDriving && luxCalState == 1) {
     abortLuxCalibration("Da huy do chinh FFT tay");
@@ -503,7 +581,7 @@ void setFftManualPower(bool on) {
     fftManualOverride = false;
     fftHoldEmpty = false;
     fftAutoActive = false;
-    if (fftAutoEnabled) {
+    if (fftAutoEnabled && !fftTempManual) {
       fftManualSleep = radarOccupied;
       fftPowerMode = PWR_AUTO_SYNC;
       lastFftTelemetry.powerMode = PWR_AUTO_SYNC;
@@ -719,6 +797,14 @@ void executeAction(uint8_t actionId) {
         healthTabDirtyRedraw = true;
         lastUIDrawTime = 0;
       }
+      break;
+
+    case ACT_ID_BED_TEMP_MANUAL:
+      setBedTempManual(!bedTempManual);
+      break;
+
+    case ACT_ID_FFT_TEMP_MANUAL:
+      setFftTempManual(!fftTempManual);
       break;
   }
 }

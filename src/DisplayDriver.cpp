@@ -1,4 +1,5 @@
 #include "DisplayDriver.h"
+#include "DeviceCore.h"
 #include "VietnameseFont.h"
 #include "Storage.h"
 
@@ -330,6 +331,8 @@ ActionDesc getActionDesc(uint8_t id) {
     case ACT_ID_SCREEN_LEFT:    return {"MÀN", "< TRÁI", "MH <", 0x2355};
     case ACT_ID_SCREEN_RIGHT:   return {"MÀN", "PHẢI >", "MH >", 0x2355};
     case ACT_ID_TOGGLE_HEALTH:  return {"BẢNG", "TRẠNG THÁI", "TR.THÁI", 0x04D4};
+    case ACT_ID_BED_TEMP_MANUAL: return {"TẠM", "ĐÈN/Q", "TẠM ĐÈN", 0xC440};
+    case ACT_ID_FFT_TEMP_MANUAL: return {"TẠM", "LED FFT", "TẠM FFT", 0xC440};
     default:                    return {"--", "--", "--", 0x39E7};
   }
 }
@@ -389,9 +392,11 @@ void drawRstButton(uint8_t holdPct) {
 
 void drawFftRstButton(uint8_t holdPct) {
   const int bx = 164, by = 148, bw = 150, bh = 46;
+  bool fftOn = fftNodeOnline && lastFftTelemetryMs > 0 &&
+               (int32_t)(millis() - lastFftTelemetryMs) < (int32_t)ESPNOW_TELEM_TIMEOUT_MS;
   uint16_t baseCol = UiCol::WARN_BG;
   uint16_t fillCol = UiCol::AMBER_BAR;
-  uint16_t brdCol  = (holdPct > 0) ? UiCol::AMBER_AC : UiCol::WARN_AC;
+  uint16_t brdCol  = (holdPct > 0) ? UiCol::AMBER_AC : (fftOn ? UiCol::WARN_AC : UiCol::BORDER);
 
   lcd.fillRoundRect(bx, by, bw, bh, 6, baseCol);
   if (holdPct > 0) {
@@ -401,11 +406,12 @@ void drawFftRstButton(uint8_t holdPct) {
     }
   }
   lcd.drawRoundRect(bx, by, bw, bh, 6, brdCol);
+  lcd.fillCircle(bx + bw - 10, by + 10, 3, fftOn ? UiCol::EMER_AC : UiCol::WARN_AC);
   useVnFont();
   lcd.setTextColor(UiCol::TEXT_PRI);
   lcd.drawCenterString("RST LED FFT", bx + bw / 2, by + 7);
-  lcd.setTextColor(holdPct > 0 ? UiCol::TEXT_PRI : UiCol::TEXT_SEC);
-  lcd.drawCenterString(holdPct > 0 ? "Đang giữ..." : "Giữ 1s (ESP-NOW)", bx + bw / 2, by + 24);
+  lcd.setTextColor(holdPct > 0 ? UiCol::TEXT_PRI : (fftOn ? UiCol::EMER_AC : UiCol::WARN_AC));
+  lcd.drawCenterString(holdPct > 0 ? "Đang giữ..." : (fftOn ? "ONLINE · Giữ 1s" : "CHỜ · Giữ 1s"), bx + bw / 2, by + 24);
 }
 
 
@@ -490,6 +496,24 @@ void drawDashboardSlot(int slot, uint8_t actId, bool isLampOn, bool isFanOn, boo
     bgCol = UiCol::ROSE_BG; brdCol = UiCol::ROSE_AC;
     l1Col = UiCol::TEXT_PRI; l2Col = UiCol::ROSE_AC;
     line1 = "TẮT HẾT"; line2 = "TẤT CẢ";
+  } else if (actId == ACT_ID_BED_TEMP_MANUAL) {
+    line1 = "TẠM ĐÈN";
+    if (bedTempManual) {
+      bgCol = UiCol::AMBER_BG; brdCol = UiCol::AMBER_AC;
+      l1Col = UiCol::TEXT_PRI; l2Col = UiCol::AMBER_AC;
+      dotCol = UiCol::AMBER_AC; line2 = "KHÓA 1H";
+    } else {
+      line2 = "TẮT";
+    }
+  } else if (actId == ACT_ID_FFT_TEMP_MANUAL) {
+    line1 = "TẠM FFT";
+    if (fftTempManual) {
+      bgCol = UiCol::AMBER_BG; brdCol = UiCol::AMBER_AC;
+      l1Col = UiCol::TEXT_PRI; l2Col = UiCol::AMBER_AC;
+      dotCol = UiCol::AMBER_AC; line2 = "KHÓA 1H";
+    } else {
+      line2 = "TẮT";
+    }
   }
 
   lcd.fillRoundRect(bx, by, bw, bh, 7, bgCol);

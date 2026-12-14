@@ -77,6 +77,10 @@ void setFftAutoEnabled(bool enabled);
 
 void toggleFftAutoMode();
 
+void setBedTempManual(bool enabled);
+
+void setFftTempManual(bool enabled);
+
 void setFftManualPower(bool on);
 
 void setFftManualBrightness(uint8_t br);

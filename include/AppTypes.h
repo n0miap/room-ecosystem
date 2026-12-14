@@ -164,9 +164,11 @@ enum ButtonActionId : uint8_t {
   ACT_ID_AUTO_TOGGLE    = 26,
   ACT_ID_SCREEN_LEFT    = 27,
   ACT_ID_SCREEN_RIGHT   = 28,
-  ACT_ID_FFT_THEME_6    = 29,
-  ACT_ID_FFT_THEME_7    = 30,
-  ACT_ID_TOGGLE_HEALTH  = 31
+  ACT_ID_FFT_THEME_6     = 29,
+  ACT_ID_FFT_THEME_7     = 30,
+  ACT_ID_TOGGLE_HEALTH   = 31,
+  ACT_ID_BED_TEMP_MANUAL = 32,
+  ACT_ID_FFT_TEMP_MANUAL = 33
 };
 
 struct IrKeyItem {

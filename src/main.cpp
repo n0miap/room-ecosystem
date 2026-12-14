@@ -1156,6 +1156,15 @@ static void handleTouchInput(unsigned long now) {
               drawHealthMonitorTab();
               break;
 
+            case ACT_TOGGLE_BED_TEMP_MANUAL:
+              setBedTempManual(!bedTempManual);
+              break;
+
+            case ACT_TOGGLE_FFT_TEMP_MANUAL:
+              setFftTempManual(!fftTempManual);
+              drawFftControlTab(fftAutoEnabled);
+              break;
+
             default:
               break;
           }

@@ -165,6 +165,7 @@ struct DashboardCache {
   uint8_t cachedSlots[5] = {0, 0, 0, 0, 0};
   bool isManual = false;
   bool autoModeEnabled = true;
+  bool bedTempManual = false;
   bool fftAutoEnabled = true;
   bool isNightMode = false;
   const char* modeName = nullptr;
@@ -237,6 +238,7 @@ struct FftTabCache {
   uint8_t powerMode = 255;
   bool isMatrixOn = false;
   bool fftAuto = false;
+  bool fftTempManual = false;
   uint8_t br = 255;
   uint8_t spd = 255;
   uint16_t estMa = 0;
@@ -246,6 +248,8 @@ struct FftTabCache {
   char l2[40] = "";
 };
 inline FftTabCache fftCache;
+
+extern unsigned long fftRstHoldStartMs;
 
 void resetDashboardCache();
 

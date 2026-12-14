@@ -64,6 +64,8 @@ inline int radarCountdownSec = -1;
 inline bool fftAutoActive = false;       // Trạng thái bật/tắt tự động thực tế của bảng LED FFT theo HLK
 inline bool autoModeEnabled = true;      // Công tắc Bật/Tắt Tự động riêng cho Đèn ngủ & Quạt
 inline bool fftAutoEnabled = true;       // Công tắc Bật/Tắt Tự động riêng cho Bảng LED Matrix FFT
+inline bool bedTempManual = false;       // Thủ công tạm thời cho Đèn & Quạt (RAM-only, tự hủy sau 1h rời phòng hoặc reboot)
+inline bool fftTempManual = false;       // Thủ công tạm thời cho LED FFT (RAM-only, tự hủy sau 1h rời phòng hoặc reboot)
 #define FFT_NIGHT_LOGIC_BR 60            // Mức sáng logic chế độ ngủ đêm thủ công cho FFT (PWR_FORCE_ON, maxHw=80)
 #define FFT_NIGHT_AUTO_BR  160           // Mức sáng logic chế độ ngủ đêm Auto cho FFT (~hwBr 8/255 trong cap FFT_MAX_HW_BRIGHTNESS_NIGHT=18)
 

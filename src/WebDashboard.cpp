@@ -136,6 +136,8 @@ String buildStatusJson() {
   doc["fan"] = fanState;
   doc["autoMode"] = autoModeEnabled;
   doc["fftAutoMode"] = fftAutoEnabled;
+  doc["bedTempManual"] = bedTempManual;
+  doc["fftTempManual"] = fftTempManual;
   doc["fftManualOvr"] = fftManualOverride;
   doc["wxValid"] = w.valid;
   doc["temp"] = w.temp;

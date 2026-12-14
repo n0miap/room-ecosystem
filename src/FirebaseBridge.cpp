@@ -767,7 +767,7 @@ void syncFirebaseOutgoingSnapshots() {
 
   // 1. Trạng thái tổng thể (Status)
   static int lastBr = -1, lastFan = -1, lastOcc = -1, lastCd = -99, lastTab = -1;
-  static int lastAuto = -1, lastFftAuto = -1, lastFftThm = -1, lastFftPwr = -1, lastFftOn = -1;
+  static int lastAuto = -1, lastFftAuto = -1, lastBedTempMan = -1, lastFftTempMan = -1, lastFftThm = -1, lastFftPwr = -1, lastFftOn = -1;
   static int lastFftBr = -1, lastFftSpd = -1, lastIrIdx = -99;
   static uint32_t lastIrCode = 0;
   static bool lastSd = false, statusInit = false;
@@ -798,6 +798,7 @@ void syncFirebaseOutgoingSnapshots() {
   bool stChanged = !statusInit || fbStatusDirty.exchange(false) ||
     targetBrightness != lastBr || (int)fanState != lastFan ||
     (int)autoModeEnabled != lastAuto || (int)fftAutoEnabled != lastFftAuto ||
+    (int)bedTempManual != lastBedTempMan || (int)fftTempManual != lastFftTempMan ||
     (int)radarOccupied != lastOcc || radarCountdownSec != lastCd ||
     currentTab != lastTab || (int)fftManualBrightness != lastFftBr ||
     (int)fftSpeedPercent != lastFftSpd || (int)lastFftTelemetry.activeTheme != lastFftThm ||
@@ -815,6 +816,8 @@ void syncFirebaseOutgoingSnapshots() {
     lastFan = (int)fanState;
     lastAuto = (int)autoModeEnabled;
     lastFftAuto = (int)fftAutoEnabled;
+    lastBedTempMan = (int)bedTempManual;
+    lastFftTempMan = (int)fftTempManual;
     lastOcc = (int)radarOccupied;
     lastCd = radarCountdownSec;
     lastTab = currentTab;
