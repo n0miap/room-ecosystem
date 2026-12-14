@@ -154,8 +154,7 @@ uint8_t checkAutoBrightness(bool applyMatrix) {
               fftLocalViewLux = fftLocalViewLux * (1.0f - aLux) + estLux * aLux;
             }
           }
-          uint8_t hiHw = isNight ? bedlightFftNightBr : (isEvening ? bedlightFftEveBr : bedlightFftDayBr);
-          hiHw = fftClampHw(hiHw, fftUnlockLvl);
+          uint8_t hiHw = fftClampHw(bedlightFftDayBr, fftUnlockLvl);
           if (isNight && bedlightFftNightBr == 0) {
             maxHw = 0;
             targetBr255 = 0;
