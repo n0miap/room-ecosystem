@@ -397,6 +397,22 @@ void processPendingEspNow() {
         shouldReply = false;
         Serial.println("[ESP-NOW] Cmd: SCD40 Self-Test");
         break;
+
+      case CMD_REBOOT_FFT: {
+        Serial.println("[ESP-NOW] Cmd: Reboot ESP32-S3 FFT!");
+        bool needSave = false;
+        portENTER_CRITICAL(&fftStateMux);
+        needSave = fftNvsDirty;
+        fftNvsDirty = false;
+        portEXIT_CRITICAL(&fftStateMux);
+        if (needSave) saveFftStateToNVS();
+        matrix.fillScreen(0);
+        matrix.setBrightness(0);
+        matrix.show();
+        delay(120);
+        ESP.restart();
+        break;
+      }
     }
 
     if (shouldReply) fftTelemetryImmediate = true;

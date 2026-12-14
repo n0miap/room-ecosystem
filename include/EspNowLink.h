@@ -43,7 +43,8 @@ enum EspNowCmdType : uint8_t {
   CMD_STEP_THEME      = 5, // Nhảy theme (-1: trước, +1: sau)
   CMD_SCD40_FRC       = 6, // Hiệu chuẩn cưỡng bức SCD40 ở 400 ppm
   CMD_SCD40_REINIT    = 7, // Reset/Reinit SCD40 qua I2C
-  CMD_SCD40_SELFTEST  = 8  // Self-Test SCD40 (0x3639)
+  CMD_SCD40_SELFTEST  = 8, // Self-Test SCD40 (0x3639)
+  CMD_REBOOT_FFT      = 9  // Khởi động lại Node ESP32-S3 FFT từ xa
 };
 
 // Chế độ nguồn

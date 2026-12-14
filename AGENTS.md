@@ -23,13 +23,13 @@
 | `platformio.ini` | ~37 | Env esp32-s3-n16r8, lib_deps, espota 192.168.100.145 |
 | `include/Secrets.example.h` | ~11 | Template for local untracked include/Secrets.h |
 | `include/Config.h` | ~347 | `ScreenPowerState`/`FftQueuedCmd`..`FftFavLocation` (`L107-L262`), `getFastLocalTime`/`getWs2812GammaLut`..`markFftNvsDirty` (`L263-L347`) |
-| `include/EspNowLink.h` | ~147 | Shared binary protocol with bedlight (#pragma pack(push,1)): `EspNowCmdType`/`EspNowPowerMode`..`EspNowEnvPacket` (`L37-L147`) |
+| `include/EspNowLink.h` | ~148 | Shared binary protocol with bedlight (#pragma pack(push,1)): `EspNowCmdType`/`EspNowPowerMode`..`EspNowEnvPacket` (`L37-L148`) |
 | `include/RoomSensors.h` | ~71 | Module (71 lines) |
 | `include/AudioFFT.h` | ~71 | Module (71 lines) |
 | `include/APIFetch.h` | ~31 | Config/data (31 lines) |
 | `include/GestureControl.h` | ~13 | Config/data (13 lines) |
 | `include/Effects.h` | ~99 | `CakeConfettiParticle` (`L51`), `SnowFlake` (`L76`), `MeteorBolt` (`L83`) |
-| `src/main.cpp` | ~953 | `readdBedlightPeer`/`onFftEspNowSend`..`sendTelemetryPacket` (`L23-L201`), `onEspNowDataRecv`..`processPendingEspNow` (`L202-L405`), `constantTimeFftStrEq`/`isFftDeviceTokenValid`..`initFftWebServer` (`L406-L647`), `setup`..`loop` (`L648-L864`), `1. Xả hết hàng đợi UDP Audio FFT để…`..`3. Render hiệu ứng hiển thị + đo th…` (`L865-L953`) |
+| `src/main.cpp` | ~969 | `readdBedlightPeer`/`onFftEspNowSend`..`sendTelemetryPacket` (`L23-L201`), `onEspNowDataRecv`..`processPendingEspNow` (`L202-L421`), `constantTimeFftStrEq`/`isFftDeviceTokenValid`..`initFftWebServer` (`L422-L663`), `setup`..`loop` (`L664-L880`), `1. Xả hết hàng đợi UDP Audio FFT để…`..`3. Render hiệu ứng hiển thị + đo th…` (`L881-L969`) |
 | `src/APIFetch.cpp` | ~565 | `fftMetRainProb`/`fetchMetNorwayPoint`..`fetchF1DataFromWeb` (`L5-L268`), `sanitizeLedAsciiTag`..`syncFavoriteLocationsFromFirebase` (`L269-L466`), `fetchFavoriteLocationsWeather`..`f1FetchTask` (`L467-L565`) |
 | `src/AppState.cpp` | ~276 | `buildFftFavoritesTickerLine`/`setF1Texts`..`checkAutoBrightness` (`L17-L186`), `showMatrixSafe`/`loadFftStateFromNVS`..`saveFftWifiChannelIfChanged` (`L187-L276`) |
 | `src/AudioFFT.cpp` | ~405 | `getHannWindowLut`/`HsvToRgb565`..`processAudioFFT` (`L3-L221`), `renderVisualizerFrame` (`L222-L405`) |
