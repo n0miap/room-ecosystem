@@ -125,17 +125,67 @@ uint8_t checkAutoBrightness(bool applyMatrix) {
         targetBr255 = bedlightAutoBrightness255;
       }
     } else {
-      // Fallback khi Bedlight chưa bật hoặc mất kết nối (Ban ngày luôn FULL 255 từ giờ thức dậy)
-      if (!hasTime) {
-        targetBr255 = 255;
-      } else if (isCurfew) {
-        targetBr255 = 0;
-      } else if (isNight) {
-        targetBr255 = bedlightFftNightBr ? 255 : 0;
-      } else if (isEvening) {
-        targetBr255 = bedlightFftEveBr ? 255 : 0;
-      } else {
-        targetBr255 = 255;
+      // Fallback khi Bedlight chưa bật hoặc mất kết nối (tự đọc VEML7700 nếu đã bật Lux Auto)
+      bool usedStandaloneLux = false;
+      if (!isCurfew && fftLuxAutoEn) {
+        uint32_t lx10 = ROOM_LUX_INVALID;
+        uint8_t fl2 = 0;
+        portENTER_CRITICAL(&fftEnvMux);
+        lx10 = roomLuxX10;
+        fl2 = envSensorFlags2;
+        portEXIT_CRITICAL(&fftEnvMux);
+        if ((fl2 & ENV_FLAG2_VEML_OK) && lx10 != ROOM_LUX_INVALID) {
+          usedStandaloneLux = true;
+          float rawLux = (float)lx10 / 10.0f;
+          int ledMa = (fftEstCurrentMa > 100) ? ((int)fftEstCurrentMa - 100) : 0;
+          float estLux = max(0.0f, rawLux - ((float)fftLuxK10 * 0.1f) * ((float)ledMa / 1000.0f));
+          if (applyMatrix) {
+            static unsigned long lastLocalLuxMs = 0;
+            unsigned long nowL = millis();
+            if (!fftLocalLuxInit) {
+              fftLocalViewLux = estLux;
+              fftLocalLuxInit = true;
+              lastLocalLuxMs = nowL;
+            } else {
+              float ldt = constrain((float)(nowL - lastLocalLuxMs) / 1000.0f, 0.004f, 0.20f);
+              lastLocalLuxMs = nowL;
+              float tauLux = (estLux > fftLocalViewLux) ? 2.5f : 6.0f;
+              float aLux = 1.0f - expf(-ldt / tauLux);
+              fftLocalViewLux = fftLocalViewLux * (1.0f - aLux) + estLux * aLux;
+            }
+          }
+          uint8_t hiHw = isNight ? bedlightFftNightBr : (isEvening ? bedlightFftEveBr : bedlightFftDayBr);
+          hiHw = fftClampHw(hiHw, fftUnlockLvl);
+          if (isNight && bedlightFftNightBr == 0) {
+            maxHw = 0;
+            targetBr255 = 0;
+          } else {
+            float pct = evalFftLogLuxCurvePct(fftLocalLuxInit ? fftLocalViewLux : estLux, fftLuxCurveLux, fftLuxCurvePct);
+            if (pct <= 0.5f || hiHw == 0) {
+              maxHw = 0;
+              targetBr255 = 0;
+            } else {
+              uint8_t loHw = min((uint8_t)2, hiHw);
+              float y = fftCieLstarToLuminance(pct * 2.55f);
+              maxHw = fftClampHw((int)roundf((float)loHw + y * (float)(hiHw - loHw)), fftUnlockLvl);
+              isLuxAuto = true;
+              targetBr255 = (maxHw > 0) ? 255 : 0;
+            }
+          }
+        }
+      }
+      if (!usedStandaloneLux) {
+        if (!hasTime) {
+          targetBr255 = 255;
+        } else if (isCurfew) {
+          targetBr255 = 0;
+        } else if (isNight) {
+          targetBr255 = bedlightFftNightBr ? 255 : 0;
+        } else if (isEvening) {
+          targetBr255 = bedlightFftEveBr ? 255 : 0;
+        } else {
+          targetBr255 = 255;
+        }
       }
     }
   }
@@ -167,13 +217,21 @@ uint8_t checkAutoBrightness(bool applyMatrix) {
   }
 
   static float fftFadeMaxHw = (float)FFT_MAX_HW_BRIGHTNESS_DAY;
+  static bool prevWasOn = false;
+  bool curWantOn = (targetBr255 > 0 && maxHw > 0);
   if (maxHw == 0) targetBr255 = 0;
   float targetMaxHwF = (float)maxHw;
   float diffHw = targetMaxHwF - fftFadeMaxHw;
+  float alphaHw = alpha;
+  if (isLuxAuto && prevWasOn && curWantOn) {
+    float tauHw = (diffHw > 0.0f) ? 1.8f : 3.5f;
+    alphaHw = 1.0f - expf(-dtSec / tauHw);
+  }
+  prevWasOn = curWantOn;
   if (fabsf(diffHw) <= 0.15f) {
     fftFadeMaxHw = targetMaxHwF;
   } else {
-    fftFadeMaxHw += diffHw * alpha;
+    fftFadeMaxHw += diffHw * alphaHw;
   }
   uint8_t curMaxHw = (uint8_t)constrain((int)roundf(fftFadeMaxHw), 1, 255);
 
@@ -244,6 +302,15 @@ void loadFftStateFromNVS() {
   bedlightFftEveBr = fftPrefs.getUChar("hwE", FFT_MAX_HW_BRIGHTNESS_DAY);
   bedlightFftNightBr = fftPrefs.getUChar("hwN", 8);
   fftMaxLedMa = fftPrefs.getUShort("mxMa", FFT_MAX_LED_MA);
+  fftLuxAutoEn = fftPrefs.getBool("luxEn", true);
+  fftLuxK10 = (uint16_t)constrain((int)fftPrefs.getUShort("luxKF", 0), 0, 60000);
+  if (fftPrefs.getBytesLength("luxCx") == sizeof(fftLuxCurveLux)) {
+    fftPrefs.getBytes("luxCx", fftLuxCurveLux, sizeof(fftLuxCurveLux));
+  }
+  if (fftPrefs.getBytesLength("luxCy") == sizeof(fftLuxCurvePct)) {
+    fftPrefs.getBytes("luxCy", fftLuxCurvePct, sizeof(fftLuxCurvePct));
+  }
+  sanitizeFftLuxCurve(fftLuxCurveLux, fftLuxCurvePct);
   fftApplyPowerLimits();
   fftPrefs.end();
   Serial.printf("[NVS] Loaded FFT (boot #%lu): theme=%d, br=%u, spd=%u%%, pwr=%u\n",
@@ -261,6 +328,11 @@ void saveFftStateToNVS() {
   fftPrefs.putUChar("hwE", bedlightFftEveBr);
   fftPrefs.putUChar("hwN", bedlightFftNightBr);
   fftPrefs.putUShort("mxMa", fftMaxLedMa);
+  fftPrefs.putBool("luxEn", fftLuxAutoEn);
+  fftPrefs.putUShort("luxKF", fftLuxK10);
+  sanitizeFftLuxCurve(fftLuxCurveLux, fftLuxCurvePct);
+  fftPrefs.putBytes("luxCx", fftLuxCurveLux, sizeof(fftLuxCurveLux));
+  fftPrefs.putBytes("luxCy", fftLuxCurvePct, sizeof(fftLuxCurvePct));
   fftPrefs.end();
   Serial.printf("[NVS] Saved FFT: theme=%d, br=%u, spd=%u%%, pwr=%u\n",
                 standbyTheme, currentLogicBrightness, currentSpeedPercent, currentPowerMode);

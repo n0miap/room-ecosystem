@@ -265,7 +265,7 @@ void processPendingEspNow() {
       if (cfgCopy.eveningMin <= 59) bedlightEveningMin = cfgCopy.eveningMin;
     }
     // Trần độ sáng thật + trần dòng mA + mức mở khóa (phần mở rộng của gói cấu hình)
-    if (cfgLen >= (int)sizeof(EspNowConfigPacket)) {
+    if (cfgLen >= 27) {
       uint8_t lvl = cfgCopy.fftUnlockLvl > 2 ? 2 : cfgCopy.fftUnlockLvl;
       uint8_t d = fftClampHw(cfgCopy.fftDayBr, lvl), e = fftClampHw(cfgCopy.fftEveBr, lvl), n = fftClampHw(cfgCopy.fftNightBr, lvl);
       uint16_t ma = fftClampMa(cfgCopy.fftMaxMa, lvl);
@@ -275,15 +275,33 @@ void processPendingEspNow() {
         fftMaxLedMa = ma;
         markFftNvsDirty();
       }
-    }
-    if (cfgLen >= (int)sizeof(EspNowConfigPacket) && cfgCopy.ntpEpoch >= 1700000000UL) {
-      if ((uint32_t)time(nullptr) < 1700000000UL) {
-        applySystemEpochUtc(cfgCopy.ntpEpoch);
+      if (cfgCopy.ntpEpoch >= 1700000000UL) {
+        if ((uint32_t)time(nullptr) < 1700000000UL) {
+          applySystemEpochUtc(cfgCopy.ntpEpoch);
+        }
+        portENTER_CRITICAL(&fftEnvMux);
+        pendingRtcSyncEpoch = cfgCopy.ntpEpoch;
+        pendingRtcSyncAtMs = millis();
+        portEXIT_CRITICAL(&fftEnvMux);
       }
-      portENTER_CRITICAL(&fftEnvMux);
-      pendingRtcSyncEpoch = cfgCopy.ntpEpoch;
-      pendingRtcSyncAtMs = millis();
-      portEXIT_CRITICAL(&fftEnvMux);
+    }
+    if (cfgLen >= (int)sizeof(EspNowConfigPacket)) {
+      bool lxEn = (cfgCopy.luxFftAuto != 0);
+      uint16_t lxK = (uint16_t)constrain((int)cfgCopy.luxFftK10, 0, 60000);
+      uint16_t cx[LUX_CURVE_POINTS];
+      uint8_t  cy[LUX_CURVE_POINTS];
+      memcpy(cx, cfgCopy.fftCurveLux, sizeof(cx));
+      memcpy(cy, cfgCopy.fftCurvePct, sizeof(cy));
+      sanitizeFftLuxCurve(cx, cy);
+      if (lxEn != fftLuxAutoEn || lxK != fftLuxK10 ||
+          memcmp(cx, fftLuxCurveLux, sizeof(cx)) != 0 ||
+          memcmp(cy, fftLuxCurvePct, sizeof(cy)) != 0) {
+        fftLuxAutoEn = lxEn;
+        fftLuxK10 = lxK;
+        memcpy(fftLuxCurveLux, cx, sizeof(cx));
+        memcpy(fftLuxCurvePct, cy, sizeof(cy));
+        markFftNvsDirty();
+      }
     }
   }
 

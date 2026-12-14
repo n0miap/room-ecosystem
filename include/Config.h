@@ -157,6 +157,14 @@ inline volatile uint8_t bedlightFftNightBr = 8;
 inline volatile uint16_t fftMaxLedMa = FFT_MAX_LED_MA;
 inline volatile uint8_t fftUnlockLvl = 0;
 
+// Đường cong VEML7700 đồng bộ từ Bedlight cho chế độ standalone fallback
+inline bool     fftLuxAutoEn = true;
+inline uint16_t fftLuxK10 = 0;
+inline uint16_t fftLuxCurveLux[LUX_CURVE_POINTS] = {0, 5, 30, 150, 600};
+inline uint8_t  fftLuxCurvePct[LUX_CURVE_POINTS] = {12, 28, 55, 82, 100};
+inline float    fftLocalViewLux = 0.0f;
+inline bool     fftLocalLuxInit = false;
+
 inline uint8_t fftClampHw(int v, uint8_t lvl) {
   return (uint8_t)constrain(v, 0, lvl ? 255 : (int)FFT_MAX_HW_BRIGHTNESS_DAY);
 }
@@ -287,6 +295,53 @@ inline const uint8_t* getWs2812GammaLut() {
 }
 
 // Ánh xạ phi tuyến chuẩn CIE 1931 L* từ thang logic 0..255 sang giới hạn dòng an toàn
+inline float fftCieLstarToLuminance(float p255) {
+  float c = constrain(p255, 0.0f, 255.0f);
+  float L = (c * 100.0f) / 255.0f;
+  if (L <= 8.0f) return L / 903.3f;
+  float f = (L + 16.0f) / 116.0f;
+  return f * f * f;
+}
+
+inline void sanitizeFftLuxCurve(uint16_t luxArr[LUX_CURVE_POINTS], uint8_t pctArr[LUX_CURVE_POINTS], uint16_t maxLux = 5000) {
+  for (int i = 0; i < LUX_CURVE_POINTS; i++) {
+    if (luxArr[i] > maxLux) luxArr[i] = maxLux;
+    if (pctArr[i] > 100) pctArr[i] = 100;
+  }
+  for (int i = 1; i < LUX_CURVE_POINTS; i++) {
+    uint16_t kx = luxArr[i];
+    uint8_t  ky = pctArr[i];
+    int j = i - 1;
+    while (j >= 0 && luxArr[j] > kx) {
+      luxArr[j + 1] = luxArr[j];
+      pctArr[j + 1] = pctArr[j];
+      j--;
+    }
+    luxArr[j + 1] = kx;
+    pctArr[j + 1] = ky;
+  }
+}
+
+inline float evalFftLogLuxCurvePct(float lux, const uint16_t luxArr[LUX_CURVE_POINTS], const uint8_t pctArr[LUX_CURVE_POINTS]) {
+  if (!isfinite(lux) || lux < 0.0f) lux = 0.0f;
+  if (lux <= (float)luxArr[0]) return (float)pctArr[0];
+  if (lux >= (float)luxArr[LUX_CURVE_POINTS - 1]) return (float)pctArr[LUX_CURVE_POINTS - 1];
+  float logL = log1pf(lux);
+  for (int i = 0; i < LUX_CURVE_POINTS - 1; i++) {
+    float x0 = (float)luxArr[i];
+    float x1 = (float)luxArr[i + 1];
+    if (lux <= x1) {
+      float lx0 = log1pf(x0);
+      float lx1 = log1pf(x1);
+      float span = lx1 - lx0;
+      if (span <= 1e-4f) return (float)pctArr[i + 1];
+      float t = constrain((logL - lx0) / span, 0.0f, 1.0f);
+      return (float)pctArr[i] + t * (float)((int)pctArr[i + 1] - (int)pctArr[i]);
+    }
+  }
+  return (float)pctArr[LUX_CURVE_POINTS - 1];
+}
+
 inline uint8_t calculateHwBrightness(uint8_t br255, uint8_t maxHwLimit) {
   if (br255 == 0 || maxHwLimit == 0) return 0;
   float L = ((float)br255 * 100.0f) / 255.0f;

@@ -22,16 +22,16 @@
 | :--- | :--- | :--- |
 | `platformio.ini` | ~37 | Env esp32-s3-n16r8, lib_deps, espota 192.168.100.145 |
 | `include/Secrets.example.h` | ~11 | Template for local untracked include/Secrets.h |
-| `include/Config.h` | ~347 | `ScreenPowerState`/`FftQueuedCmd`..`FftFavLocation` (`L107-L262`), `getFastLocalTime`/`getWs2812GammaLut`..`markFftNvsDirty` (`L263-L347`) |
-| `include/EspNowLink.h` | ~148 | Shared binary protocol with bedlight (#pragma pack(push,1)): `EspNowCmdType`/`EspNowPowerMode`..`EspNowEnvPacket` (`L37-L148`) |
+| `include/Config.h` | ~402 | `ScreenPowerState`/`FftQueuedCmd`..`FftFavLocation` (`L107-L270`), `getFastLocalTime`/`getWs2812GammaLut`..`markFftNvsDirty` (`L271-L402`) |
+| `include/EspNowLink.h` | ~153 | Shared binary protocol with bedlight (#pragma pack(push,1)): `EspNowCmdType`/`EspNowPowerMode`..`EspNowEnvPacket` (`L38-L153`) |
 | `include/RoomSensors.h` | ~71 | Module (71 lines) |
 | `include/AudioFFT.h` | ~71 | Module (71 lines) |
 | `include/APIFetch.h` | ~31 | Config/data (31 lines) |
 | `include/GestureControl.h` | ~13 | Config/data (13 lines) |
 | `include/Effects.h` | ~99 | `CakeConfettiParticle` (`L51`), `SnowFlake` (`L76`), `MeteorBolt` (`L83`) |
-| `src/main.cpp` | ~969 | `readdBedlightPeer`/`onFftEspNowSend`..`sendTelemetryPacket` (`L23-L201`), `onEspNowDataRecv`..`processPendingEspNow` (`L202-L421`), `constantTimeFftStrEq`/`isFftDeviceTokenValid`..`initFftWebServer` (`L422-L663`), `setup`..`loop` (`L664-L880`), `1. Xả hết hàng đợi UDP Audio FFT để…`..`3. Render hiệu ứng hiển thị + đo th…` (`L881-L969`) |
+| `src/main.cpp` | ~992 | `readdBedlightPeer`/`onFftEspNowSend`..`sendTelemetryPacket` (`L23-L201`), `onEspNowDataRecv`..`processPendingEspNow` (`L202-L444`), `constantTimeFftStrEq`/`isFftDeviceTokenValid`..`initFftWebServer` (`L445-L686`), `setup`..`loop` (`L687-L903`), `1. Xả hết hàng đợi UDP Audio FFT để…`..`3. Render hiệu ứng hiển thị + đo th…` (`L904-L992`) |
 | `src/APIFetch.cpp` | ~565 | `fftMetRainProb`/`fetchMetNorwayPoint`..`fetchF1DataFromWeb` (`L5-L268`), `sanitizeLedAsciiTag`..`syncFavoriteLocationsFromFirebase` (`L269-L466`), `fetchFavoriteLocationsWeather`..`f1FetchTask` (`L467-L565`) |
-| `src/AppState.cpp` | ~276 | `buildFftFavoritesTickerLine`/`setF1Texts`..`checkAutoBrightness` (`L17-L186`), `showMatrixSafe`/`loadFftStateFromNVS`..`saveFftWifiChannelIfChanged` (`L187-L276`) |
+| `src/AppState.cpp` | ~348 | `buildFftFavoritesTickerLine`/`setF1Texts`..`checkAutoBrightness` (`L17-L244`), `showMatrixSafe`/`loadFftStateFromNVS`..`saveFftWifiChannelIfChanged` (`L245-L348`) |
 | `src/AudioFFT.cpp` | ~405 | `getHannWindowLut`/`HsvToRgb565`..`processAudioFFT` (`L3-L221`), `renderVisualizerFrame` (`L222-L405`) |
 | `src/Effects.cpp` | ~677 | `drawBitmask8x8`/`drawF1Car`..`renderFireEffect` (`L5-L156`), `renderRainEffect`/`renderOceanWavesEffect`..`renderBirthdayCakeEffect` (`L157-L378`), `drawMini3x5Char`/`mini3x5CharWidth`..`renderMeteorSnowEffect` (`L379-L562`), `renderBedroomEnvEffect`..`renderStandbyThemeManager` (`L563-L677`) |
 | `src/GestureControl.cpp` | ~671 | `probeAndInitGesture`..`gestureTask` (`L8-L671`) |
