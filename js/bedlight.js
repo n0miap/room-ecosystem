@@ -1220,10 +1220,13 @@ function buildBedlightUI() {
               <!-- Khởi động lại hệ thống -->
               <div class="bl-card border-rose-500/30 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div>
-                  <b class="text-rose-300">Khởi động lại ESP32 Bedlight</b>
-                  <p class="text-[11px] text-slate-400 mt-0.5">Dùng khi cần reset kết nối Wi-Fi, SD card hoặc màn hình LCD.</p>
+                  <b class="text-rose-300">Khởi động lại thiết bị</b>
+                  <p class="text-[11px] text-slate-400 mt-0.5">Reset kết nối Wi-Fi, SD card, màn hình LCD hoặc khởi động lại mạch LED FFT từ xa qua ESP-NOW.</p>
                 </div>
-                <button type="button" onclick="if(confirm('Khởi động lại ESP32 Bedlight?'))blScr('reboot')" class="px-3.5 py-2 rounded-xl bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/50 text-rose-200 font-semibold">Khởi động lại ESP32</button>
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" onclick="if(confirm('Khởi động lại ESP32-S3 LED Matrix FFT?'))blScr('fft_reboot')" class="px-3.5 py-2 rounded-xl bg-amber-600/25 hover:bg-amber-600/40 border border-amber-500/50 text-amber-200 font-semibold">Khởi động lại LED FFT</button>
+                  <button type="button" onclick="if(confirm('Khởi động lại ESP32 Bedlight?'))blScr('reboot')" class="px-3.5 py-2 rounded-xl bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/50 text-rose-200 font-semibold">Khởi động lại Bedlight</button>
+                </div>
               </div>
             </div>
           </div>
