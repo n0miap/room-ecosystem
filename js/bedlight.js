@@ -1854,7 +1854,7 @@ function blApplyStatus(d, isOnline = true) {
   const fftTile = blEl('blFftPowerTile');
   if (fftTile) fftTile.classList.toggle('bl-tile-cyan-on', !!(d.fftOnline && d.fftOn));
 
-  const fftModeTxt = d.fftTempManual ? 'THỦ CÔNG TẠM (1H)' : (d.fftMode == 2 ? (d.fftOn ? 'TỰ ĐỘNG SYNC' : 'TỰ ĐỘNG (TẮT)') : (d.fftMode == 1 ? (d.fftAutoMode !== false ? 'THỦ CÔNG (TẠM)' : 'THỦ CÔNG') : 'TẮT'));
+  const fftModeTxt = d.fftTempManual ? 'THỦ CÔNG TẠM (1H)' : ((d.room && d.room.fftManualLuxFollow && d.fftOn) ? 'BÁM LUX (TAY)' : (d.fftMode == 2 ? (d.fftOn ? 'TỰ ĐỘNG SYNC' : 'TỰ ĐỘNG (TẮT)') : (d.fftMode == 1 ? (d.fftAutoMode !== false ? 'THỦ CÔNG (TẠM)' : 'THỦ CÔNG') : 'TẮT')));
   if (blEl('blFftMode')) blEl('blFftMode').textContent = fftModeTxt;
   const blThemeLabels = ['0: F1', '1: Lửa', '2: Mưa', '3: Sóng', '4: Nyan', '5: Bánh kem', '6: Sao băng', '7: Phòng ngủ'];
   if (blEl('blFftTheme')) blEl('blFftTheme').textContent = blThemeLabels[d.fftTheme] || `Chủ đề ${d.fftTheme}`;

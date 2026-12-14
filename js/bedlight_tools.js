@@ -570,8 +570,29 @@ function blRenderLuxCurveSvg() {
     return `<circle cx="${gx}" cy="${gy}" r="3.2" fill="${col}" style="opacity:0.45"/>`;
   }).join('');
 
+  let nightCapLines = '';
+  if (blLuxLiveSample.valid && blLuxLiveSample.nightCapActive) {
+    if (Number(blLuxLiveSample.lampNightCapPct) < 100) {
+      const cyLamp = blPctToSvgY(Number(blLuxLiveSample.lampNightCapPct), b);
+      const actL = (blLuxCurveActive === 'lamp');
+      nightCapLines += `<line x1="${b.padL}" y1="${cyLamp.toFixed(1)}" x2="${b.W - b.padR}" y2="${cyLamp.toFixed(1)}" stroke="#facc15" stroke-width="1.3" stroke-dasharray="4 4" style="opacity:${actL ? 0.7 : 0.25}"/>`;
+      if (actL) {
+        nightCapLines += `<text x="${b.W - b.padR - 2}" y="${(cyLamp - 4).toFixed(1)}" text-anchor="end" fill="#fde047" font-size="9" font-weight="bold">Trần đêm ${blLuxLiveSample.lampNightCapPct}%</text>`;
+      }
+    }
+    if (Number(blLuxLiveSample.fftNightCapPct) < 100) {
+      const cyFft = blPctToSvgY(Number(blLuxLiveSample.fftNightCapPct), b);
+      const actF = (blLuxCurveActive === 'fft');
+      nightCapLines += `<line x1="${b.padL}" y1="${cyFft.toFixed(1)}" x2="${b.W - b.padR}" y2="${cyFft.toFixed(1)}" stroke="#22d3ee" stroke-width="1.3" stroke-dasharray="4 4" style="opacity:${actF ? 0.7 : 0.25}"/>`;
+      if (actF) {
+        nightCapLines += `<text x="${b.W - b.padR - 2}" y="${(cyFft - 4).toFixed(1)}" text-anchor="end" fill="#67e8f9" font-size="9" font-weight="bold">Trần đêm ${blLuxLiveSample.fftNightCapPct}%</text>`;
+      }
+    }
+  }
+
   svg.innerHTML = `
     ${gridLines}
+    ${nightCapLines}
     ${ghostDots}
     <path d="${lampPath}" fill="none" stroke="#facc15" stroke-width="${blLuxCurveActive === 'lamp' ? 2.8 : 1.8}" stroke-linecap="round" stroke-linejoin="round" style="opacity:${blLuxCurveActive === 'lamp' ? 1 : 0.65}"/>
     <path d="${fftPath}" fill="none" stroke="#22d3ee" stroke-width="${blLuxCurveActive === 'fft' ? 2.8 : 1.8}" stroke-linecap="round" stroke-linejoin="round" style="opacity:${blLuxCurveActive === 'fft' ? 1 : 0.65}"/>
@@ -711,6 +732,9 @@ function blUpdateLuxCurveLiveDots(d) {
   const lampIsManual = !!rm.lampIsManual;
   const fftActualPct = Number(rm.fftActualPct ?? 0);
   const fftIsManual = !!rm.fftIsManual;
+  const nightCapActive = !!rm.nightCapActive;
+  const lampNightCapPct = Number(rm.lampNightCapPct ?? 100);
+  const fftNightCapPct = Number(rm.fftNightCapPct ?? 100);
   blLuxLiveSample = {
     valid,
     ambLux,
@@ -719,6 +743,10 @@ function blUpdateLuxCurveLiveDots(d) {
     fftPct,
     fftHw: Number(rm.luxFftHw || d?.fftHwBr || 0),
     manualFollow: !!rm.lampManualLuxFollow,
+    fftManualFollow: !!rm.fftManualLuxFollow,
+    nightCapActive,
+    lampNightCapPct,
+    fftNightCapPct,
     lampOn,
     lampActualPct,
     lampIsManual,
@@ -731,9 +759,11 @@ function blUpdateLuxCurveLiveDots(d) {
     if (!valid) {
       rd.textContent = 'Chưa có VEML7700 — kéo chấm trên đồ thị để chỉnh trước';
     } else {
-      const lTag = lampIsManual ? ` (Tay ${lampActualPct}%)` : (rm.lampManualLuxFollow ? ' (Bám tay)' : '');
-      const fTag = fftIsManual ? ` (Tay ${fftActualPct}%)` : '';
-      rd.textContent = `Đèn: ${ambLux.toFixed(1)}Lx→${lampPct}%${lTag} | FFT: ${fftLux.toFixed(1)}Lx→${fftPct}%${fTag}`;
+      const lBaseTag = lampIsManual ? ` (Tay ${lampActualPct}%)` : (rm.lampManualLuxFollow ? ' (Bám tay)' : '');
+      const fBaseTag = fftIsManual ? ` (Tay ${fftActualPct}%)` : (rm.fftManualLuxFollow ? ' (Bám tay)' : '');
+      const lCapTag = (nightCapActive && !lampIsManual && lampNightCapPct < lampPct) ? ` [Trần ${lampNightCapPct}%]` : '';
+      const fCapTag = (nightCapActive && !fftIsManual && fftNightCapPct < fftPct) ? ` [Trần ${fftNightCapPct}%]` : '';
+      rd.textContent = `Đèn: ${ambLux.toFixed(1)}Lx→${lampPct}%${lBaseTag}${lCapTag} | FFT: ${fftLux.toFixed(1)}Lx→${fftPct}%${fBaseTag}${fCapTag}`;
     }
   }
   if (!blLuxCurveDrag) blRenderLuxCurveSvg();
