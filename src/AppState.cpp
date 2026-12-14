@@ -154,19 +154,24 @@ uint8_t checkAutoBrightness(bool applyMatrix) {
               fftLocalViewLux = fftLocalViewLux * (1.0f - aLux) + estLux * aLux;
             }
           }
-          uint8_t hiHw = fftClampHw(bedlightFftDayBr, fftUnlockLvl);
+          uint8_t fullHiHw = fftClampHw(bedlightFftDayBr, fftUnlockLvl);
           if (isNight && bedlightFftNightBr == 0) {
             maxHw = 0;
             targetBr255 = 0;
           } else {
             float pct = evalFftLogLuxCurvePct(fftLocalLuxInit ? fftLocalViewLux : estLux, fftLuxCurveLux, fftLuxCurvePct, fftLuxCurveCnt);
-            if (pct <= 0.5f || hiHw == 0) {
+            if (pct <= 0.5f || fullHiHw == 0) {
               maxHw = 0;
               targetBr255 = 0;
             } else {
-              uint8_t loHw = min((uint8_t)2, hiHw);
+              uint8_t loHw = min((uint8_t)2, fullHiHw);
               float y = fftCieLstarToLuminance(pct * 2.55f);
-              maxHw = fftClampHw((int)roundf((float)loHw + y * (float)(hiHw - loHw)), fftUnlockLvl);
+              int rawHw = (int)roundf((float)loHw + y * (float)(fullHiHw - loHw));
+              if (isNight) {
+                uint8_t nightCapHw = min(fullHiHw, fftClampHw(bedlightFftNightBr, fftUnlockLvl));
+                rawHw = min(rawHw, (int)nightCapHw);
+              }
+              maxHw = fftClampHw(rawHw, fftUnlockLvl);
               isLuxAuto = true;
               targetBr255 = (maxHw > 0) ? 255 : 0;
             }
