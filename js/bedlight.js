@@ -249,8 +249,9 @@ function blShowSettingsSection(sec) {
 }
 
 function blOpenSettingsSection(sec) {
+  const valid = ['lamp', 'auto', 'fft', 'lcd', 'ir', 'sd', 'system'];
+  if (valid.includes(sec)) blSettingsTab = sec;
   blShowTab(3);
-  blShowSettingsSection(sec);
 }
 
 function buildBedlightUI() {
@@ -344,7 +345,7 @@ function buildBedlightUI() {
         <!-- TẦNG 1: KỊCH BẢN + HẸN GIỜ | MÔI TRƯỜNG PHÒNG -->
         <div class="grid grid-cols-1 xl:grid-cols-12 gap-3.5">
           <!-- Kịch bản & Hẹn giờ ngủ -->
-          <div class="xl:col-span-5 bl-card p-3.5 flex flex-col justify-between gap-2.5">
+          <div class="xl:col-span-5 bl-card relative z-20 p-3.5 flex flex-col justify-between gap-2.5">
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
                 <i data-lucide="wand-2" class="w-3.5 h-3.5 text-cyan-400"></i> Kịch bản nhanh
@@ -589,7 +590,7 @@ function buildBedlightUI() {
       <!-- ==================== TAB 1: NHẬT KÝ & GIẤC NGỦ ==================== -->
       <div id="blPane_1" role="tabpanel" aria-labelledby="blTabBtn_1" class="hidden flex flex-col gap-3.5">
         <!-- Thanh điều hướng con & Trạng thái ngủ Live -->
-        <div class="bl-card p-3 flex flex-wrap items-center justify-between gap-2.5">
+        <div class="bl-card relative z-20 p-3 flex flex-wrap items-center justify-between gap-2.5">
           <div class="flex items-center gap-1 bg-slate-950/80 p-1 rounded-xl border border-slate-800">
             <button type="button" id="blLogSubBtn_env" onclick="blShowLogView('env')" aria-selected="true" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-cyan-500/20 text-cyan-200 border border-cyan-400/40">Biểu đồ Môi trường</button>
             <button type="button" id="blLogSubBtn_sleep" onclick="blShowLogView('sleep')" aria-selected="false" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition text-slate-400 hover:text-white border border-transparent">Phân tích Giấc ngủ</button>

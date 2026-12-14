@@ -127,6 +127,10 @@ details[open] > summary.ph-summary::before {
   border-radius: 1rem;
   backdrop-filter: blur(8px);
 }
+.bl-card:has(details.bl-dropdown[open]) {
+  position: relative;
+  z-index: 35;
+}
 .bl-inset {
   background: rgba(9, 15, 28, 0.72);
   border: 1px solid rgba(148, 163, 184, 0.1);

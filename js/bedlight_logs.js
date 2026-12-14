@@ -25,6 +25,8 @@ function blShowLogView(view) {
   }
   if (next === 'sleep') {
     blRenderSleepAndUsageAnalysis(blCachedLogs, blCachedSessions);
+  } else if (typeof blDrawLogs === 'function' && Array.isArray(blCachedLogs) && blCachedLogs.length) {
+    blDrawLogs();
   }
 }
 
