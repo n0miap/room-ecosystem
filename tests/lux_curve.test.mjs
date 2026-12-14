@@ -35,7 +35,7 @@ function createLuxToolsSandbox() {
   };
   vm.createContext(sandbox);
   vm.runInContext(
-    toolsSrc + '\n;this.BL_LUX_LAMP_PRESETS = BL_LUX_LAMP_PRESETS; this.BL_LUX_FFT_PRESETS = BL_LUX_FFT_PRESETS;',
+    toolsSrc + '\n;this.BL_LUX_LAMP_PRESETS = BL_LUX_LAMP_PRESETS; this.BL_LUX_FFT_PRESETS = BL_LUX_FFT_PRESETS; this.BL_LUX_LAMP_NIGHT_PRESETS = BL_LUX_LAMP_NIGHT_PRESETS; this.BL_LUX_FFT_NIGHT_PRESETS = BL_LUX_FFT_NIGHT_PRESETS;',
     sandbox,
     { filename: 'bedlight_tools.js' }
   );
@@ -99,4 +99,21 @@ test('Variable-length 6-point and 8-point curves parse, sort, evaluate, and roun
   assert.equal(c8.length, 8);
   assert.equal(sb.blEvalLogLuxCurve(300, c8), 88);
   assert.equal(sb.blEvalLogLuxCurve(1200, c8), 100);
+});
+
+test('Day and Night Lux curve profiles hydrate, switch, and evaluate independently', () => {
+  const sb = createLuxToolsSandbox();
+  assert.equal(sb.BL_LUX_LAMP_NIGHT_PRESETS.night_std.pts[0][1], 38);
+  assert.equal(sb.BL_LUX_FFT_NIGHT_PRESETS.night_std.pts[4][1], 65);
+  sb.blHydrateLuxCurves(
+    '0:100,5:92,20:68,60:30,120:0',
+    '0:12,5:28,30:55,150:82,600:100',
+    '0:35,5:28,20:18,60:6,120:0',
+    '0:8,5:16,30:28,150:42,600:55'
+  );
+  sb.blSelectLuxCurvePeriod('day', false);
+  assert.equal(sb.blEvalLogLuxCurve(0, sb.blCurLuxCurves().lamp), 100);
+  sb.blSelectLuxCurvePeriod('night', true);
+  assert.equal(sb.blEvalLogLuxCurve(0, sb.blCurLuxCurves().lamp), 35);
+  assert.equal(sb.blEvalLogLuxCurve(600, sb.blCurLuxCurves().fft), 55);
 });

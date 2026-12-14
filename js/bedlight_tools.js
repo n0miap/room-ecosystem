@@ -149,21 +149,47 @@ const BL_LUX_LAMP_PRESETS = {
 };
 const BL_LUX_FFT_PRESETS = {
   cie_std: { label: 'Chuẩn Mắt người', pts: [[0, 12], [5, 28], [30, 55], [150, 82], [600, 100]] },
-  night_soft: { label: 'Dịu đêm tối', pts: [[0, 5], [8, 16], [40, 38], [180, 68], [700, 100]] },
+  night_soft: { label: 'Dịu mắt tối', pts: [[0, 5], [8, 16], [40, 38], [180, 68], [700, 100]] },
   day_bright: { label: 'Sáng rõ ban ngày', pts: [[0, 20], [5, 45], [25, 72], [120, 92], [500, 100]] }
+};
+const BL_LUX_LAMP_NIGHT_PRESETS = {
+  night_std: { label: 'Đêm dịu chuẩn', pts: [[0, 38], [5, 32], [20, 20], [60, 8], [120, 0]] },
+  night_ultra: { label: 'Siêu tối ngủ', pts: [[0, 20], [5, 16], [20, 10], [50, 4], [100, 0]] },
+  night_read: { label: 'Đọc khuya sáng hơn', pts: [[0, 60], [5, 52], [20, 35], [60, 15], [120, 0]] }
+};
+const BL_LUX_FFT_NIGHT_PRESETS = {
+  night_std: { label: 'FFT Đêm chuẩn', pts: [[0, 10], [5, 20], [30, 34], [150, 50], [600, 65]] },
+  night_soft: { label: 'FFT Đêm siêu dịu', pts: [[0, 6], [8, 14], [35, 24], [150, 36], [600, 48]] },
+  night_bright: { label: 'FFT Đêm rõ hơn', pts: [[0, 15], [5, 30], [30, 50], [150, 70], [600, 85]] }
 };
 
 let blLuxCurves = {
-  lamp: BL_LUX_LAMP_PRESETS.log_std.pts.map((p) => p.slice()),
-  fft: BL_LUX_FFT_PRESETS.cie_std.pts.map((p) => p.slice())
+  day: {
+    lamp: BL_LUX_LAMP_PRESETS.log_std.pts.map((p) => p.slice()),
+    fft: BL_LUX_FFT_PRESETS.cie_std.pts.map((p) => p.slice())
+  },
+  night: {
+    lamp: BL_LUX_LAMP_NIGHT_PRESETS.night_std.pts.map((p) => p.slice()),
+    fft: BL_LUX_FFT_NIGHT_PRESETS.night_std.pts.map((p) => p.slice())
+  }
 };
+let blLuxCurvePeriod = 'day';
+let blLuxPeriodUserPicked = false;
 let blLuxCurveActive = 'lamp';
 let blLuxCurveDrag = null;
-let blLuxLiveSample = { valid: false, ambLux: 0, fftLux: 0, lampPct: 0, fftPct: 0, fftHw: 0, manualFollow: false, lampOn: false, lampActualPct: 0, lampIsManual: false, fftOn: false, fftActualPct: 0, fftIsManual: false };
-let blLastSyncedCurves = { lamp: '', fft: '' };
+let blLuxLiveSample = { valid: false, isNightCurve: false, ambLux: 0, fftLux: 0, lampPct: 0, fftPct: 0, fftHw: 0, manualFollow: false, fftManualFollow: false, lampOn: false, lampActualPct: 0, lampIsManual: false, fftOn: false, fftActualPct: 0, fftIsManual: false };
+let blLastSyncedCurves = { lampDay: '', fftDay: '', lampNight: '', fftNight: '' };
 let blLuxCurvesDirty = false;
-let blLuxLearnState = { mode: 1, lampSamples: 0, fftSamples: 0, hasBackup: false, hasLampLearned: false, hasFftLearned: false, lampLearned: null, fftLearned: null, lampSuggested: null, fftSuggested: null, lampDiff: false, fftDiff: false, lampNewKnot: false, fftNewKnot: false, lampNewIdx: -1, fftNewIdx: -1, lampDwellSec: 0, fftDwellSec: 0, pts: [] };
+const blEmptyLearnPeriod = () => ({ lampSamples: 0, fftSamples: 0, hasBackup: false, hasLampLearned: false, hasFftLearned: false, lampLearned: null, fftLearned: null, lampSuggested: null, fftSuggested: null, lampDiff: false, fftDiff: false, lampNewKnot: false, fftNewKnot: false, lampNewIdx: -1, fftNewIdx: -1, pts: [] });
+let blLuxLearnState = { mode: 1, isNight: false, lampDwellSec: 0, fftDwellSec: 0, day: blEmptyLearnPeriod(), night: blEmptyLearnPeriod() };
 const BL_LEARN_LS_KEY = 'ee_bedlight_learned_presets';
+
+function blCurLuxCurves() {
+  return blLuxCurves[blLuxCurvePeriod] || blLuxCurves.day;
+}
+function blCurLearnPeriod() {
+  return blLuxLearnState[blLuxCurvePeriod] || blLuxLearnState.day;
+}
 
 function blParseLuxLearnPts(str) {
   if (typeof str !== 'string' || !str.trim()) return [];
@@ -237,7 +263,8 @@ function blEvalLogLuxCurve(lux, pts) {
 }
 
 function blGetLuxGraphBounds() {
-  const maxPt = Math.max(1000, ...blLuxCurves.lamp.map((p) => p[0]), ...blLuxCurves.fft.map((p) => p[0]));
+  const c = blCurLuxCurves();
+  const maxPt = Math.max(1000, ...c.lamp.map((p) => p[0]), ...c.fft.map((p) => p[0]));
   const lockedMax = (blLuxCurveDrag && blLuxCurveDrag.maxLux) ? blLuxCurveDrag.maxLux : maxPt;
   return { padL: 42, padR: 24, padT: 16, padB: 34, W: 600, H: 220, plotW: 534, plotH: 170, maxLux: lockedMax };
 }
@@ -262,6 +289,35 @@ function blSvgYToPct(y, b) {
   return Math.round(ratio * 100);
 }
 
+function blRenderPeriodButtons() {
+  const pDay = blEl('blCurvePerDay'), pNight = blEl('blCurvePerNight');
+  const runNight = !!blLuxLiveSample.isNightCurve;
+  const hasLive = !!blLuxLiveSample.valid;
+  if (pDay) {
+    const sel = (blLuxCurvePeriod === 'day');
+    pDay.style.cssText = sel ? 'background:rgba(251,191,36,0.18);border:1px solid rgba(251,191,36,0.5);color:#fde68a' : '';
+    pDay.className = `px-2.5 py-1 rounded-md text-xs font-semibold ${sel ? '' : 'text-slate-400 hover:text-slate-200'}`;
+    pDay.textContent = `☀ Ngày & Tối${hasLive && !runNight ? ' ●' : ''}`;
+  }
+  if (pNight) {
+    const sel = (blLuxCurvePeriod === 'night');
+    pNight.style.cssText = sel ? 'background:rgba(129,140,248,0.22);border:1px solid rgba(129,140,248,0.55);color:#c7d2fe' : '';
+    pNight.className = `px-2.5 py-1 rounded-md text-xs font-semibold ${sel ? '' : 'text-slate-400 hover:text-slate-200'}`;
+    pNight.textContent = `🌙 Giờ Đêm${hasLive && runNight ? ' ●' : ''}`;
+  }
+}
+
+function blSelectLuxCurvePeriod(period, isUser = true) {
+  blLuxCurvePeriod = (period === 'night') ? 'night' : 'day';
+  if (isUser) blLuxPeriodUserPicked = true;
+  blRenderPeriodButtons();
+  blRenderLuxPresetBar();
+  blRenderLuxCurveInputs();
+  blRefreshLuxLearnPeriodUI();
+  blRenderLuxCurveSvg();
+  blRefreshLuxReadoutText();
+}
+
 function blSelectLuxCurveTab(kind) {
   blLuxCurveActive = (kind === 'fft') ? 'fft' : 'lamp';
   const tLamp = blEl('blCurveTabLamp'), tFft = blEl('blCurveTabFft');
@@ -284,28 +340,35 @@ function blSelectLuxCurveTab(kind) {
 }
 
 function blApplyLuxPreset(kind, key) {
-  const map = kind === 'fft' ? BL_LUX_FFT_PRESETS : BL_LUX_LAMP_PRESETS;
+  const isN = (blLuxCurvePeriod === 'night');
+  const map = isN
+    ? (kind === 'fft' ? BL_LUX_FFT_NIGHT_PRESETS : BL_LUX_LAMP_NIGHT_PRESETS)
+    : (kind === 'fft' ? BL_LUX_FFT_PRESETS : BL_LUX_LAMP_PRESETS);
   const preset = map[key];
   if (!preset) return;
-  blLuxCurves[kind] = preset.pts.map((p) => p.slice());
+  blCurLuxCurves()[kind] = preset.pts.map((p) => p.slice());
   blLuxCurvesDirty = true;
   blSelectLuxCurveTab(kind);
 }
 
 function blGetLearnedPresetPts(kind) {
-  const fb = kind === 'fft' ? BL_LUX_FFT_PRESETS.cie_std.pts : BL_LUX_LAMP_PRESETS.log_std.pts;
+  const isN = (blLuxCurvePeriod === 'night');
+  const fb = isN
+    ? (kind === 'fft' ? BL_LUX_FFT_NIGHT_PRESETS.night_std.pts : BL_LUX_LAMP_NIGHT_PRESETS.night_std.pts)
+    : (kind === 'fft' ? BL_LUX_FFT_PRESETS.cie_std.pts : BL_LUX_LAMP_PRESETS.log_std.pts);
+  const lp = blCurLearnPeriod();
   if (kind === 'fft') {
-    if (blLuxLearnState.hasFftLearned && blLuxLearnState.fftLearned) return blLuxLearnState.fftLearned.map((p) => p.slice());
-    if (blLuxLearnState.fftDiff && blLuxLearnState.fftSuggested) return blLuxLearnState.fftSuggested.map((p) => p.slice());
+    if (lp.hasFftLearned && lp.fftLearned) return lp.fftLearned.map((p) => p.slice());
+    if (lp.fftDiff && lp.fftSuggested) return lp.fftSuggested.map((p) => p.slice());
   } else {
-    if (blLuxLearnState.hasLampLearned && blLuxLearnState.lampLearned) return blLuxLearnState.lampLearned.map((p) => p.slice());
-    if (blLuxLearnState.lampDiff && blLuxLearnState.lampSuggested) return blLuxLearnState.lampSuggested.map((p) => p.slice());
+    if (lp.hasLampLearned && lp.lampLearned) return lp.lampLearned.map((p) => p.slice());
+    if (lp.lampDiff && lp.lampSuggested) return lp.lampSuggested.map((p) => p.slice());
   }
   try {
     const raw = localStorage.getItem(BL_LEARN_LS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      const str = kind === 'fft' ? parsed?.fft : parsed?.lamp;
+      const str = parsed?.[`${blLuxCurvePeriod}_${kind}`] || (!isN ? parsed?.[kind] : '');
       if (typeof str === 'string' && str.trim()) return blParseLuxCurveStr(str, fb);
     }
   } catch (e) {}
@@ -315,16 +378,17 @@ function blGetLearnedPresetPts(kind) {
 function blApplyLearnedPreset(kind) {
   const pts = blGetLearnedPresetPts(kind);
   if (!pts) return;
-  blLuxCurves[kind] = pts.map((p) => p.slice());
+  blCurLuxCurves()[kind] = pts.map((p) => p.slice());
   blLuxCurvesDirty = true;
   blSelectLuxCurveTab(kind);
   if (blEl('blLuxSaveMsg')) {
-    blEl('blLuxSaveMsg').textContent = `Đã nạp đường cong Đã học (${kind === 'fft' ? 'LED FFT' : 'Đèn'}) lên đồ thị — bấm "Lưu Ánh sáng" để ghi vào mạch!`;
+    const pLbl = blLuxCurvePeriod === 'night' ? 'Giờ Đêm' : 'Ngày & Tối';
+    blEl('blLuxSaveMsg').textContent = `Đã nạp đường cong Đã học (${kind === 'fft' ? 'LED FFT' : 'Đèn'} · ${pLbl}) lên đồ thị — bấm "Lưu Ánh sáng" để ghi vào mạch!`;
   }
 }
 
 function blAddLuxCurvePoint() {
-  const arr = blLuxCurves[blLuxCurveActive];
+  const arr = blCurLuxCurves()[blLuxCurveActive];
   if (!arr || arr.length >= 8) return;
   let bestIdx = 0;
   let bestSpan = -1;
@@ -340,7 +404,7 @@ function blAddLuxCurvePoint() {
   const midLux = Math.max(0, Math.min(5000, Math.round(Math.expm1((lx0 + lx1) / 2))));
   const midPct = Math.max(0, Math.min(100, Math.round((arr[bestIdx][1] + arr[bestIdx + 1][1]) / 2)));
   arr.push([midLux, midPct]);
-  blLuxCurves[blLuxCurveActive] = blSanitizeLuxCurvePts(arr);
+  blCurLuxCurves()[blLuxCurveActive] = blSanitizeLuxCurvePts(arr);
   blLuxCurvesDirty = true;
   blRenderLuxPresetBar();
   blRenderLuxCurveInputs();
@@ -348,10 +412,10 @@ function blAddLuxCurvePoint() {
 }
 
 function blRemoveLuxCurvePoint(idx) {
-  const arr = blLuxCurves[blLuxCurveActive];
+  const arr = blCurLuxCurves()[blLuxCurveActive];
   if (!arr || arr.length <= 2 || idx < 0 || idx >= arr.length) return;
   arr.splice(idx, 1);
-  blLuxCurves[blLuxCurveActive] = blSanitizeLuxCurvePts(arr);
+  blCurLuxCurves()[blLuxCurveActive] = blSanitizeLuxCurvePts(arr);
   blLuxCurvesDirty = true;
   blRenderLuxPresetBar();
   blRenderLuxCurveInputs();
@@ -362,7 +426,10 @@ function blRenderLuxPresetBar() {
   const bar = blEl('blLuxPresetBar');
   if (!bar) return;
   const kind = blLuxCurveActive;
-  const map = kind === 'fft' ? BL_LUX_FFT_PRESETS : BL_LUX_LAMP_PRESETS;
+  const isN = (blLuxCurvePeriod === 'night');
+  const map = isN
+    ? (kind === 'fft' ? BL_LUX_FFT_NIGHT_PRESETS : BL_LUX_LAMP_NIGHT_PRESETS)
+    : (kind === 'fft' ? BL_LUX_FFT_PRESETS : BL_LUX_LAMP_PRESETS);
   const btns = Object.entries(map).map(([k, v]) =>
     `<button type="button" onclick="blApplyLuxPreset('${kind}','${k}')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200">${v.label}</button>`
   ).join('');
@@ -374,13 +441,15 @@ function blRenderLuxPresetBar() {
         : 'background:rgba(250,204,21,0.14);border-color:rgba(250,204,21,0.5);color:#fde047')
     : 'opacity:0.45;cursor:not-allowed';
   const lrnBtn = `<button type="button" onclick="blApplyLearnedPreset('${kind}')" ${hasLrn ? '' : 'disabled'} title="${hasLrn ? 'Khôi phục đường cong đã học từ thói quen của bạn' : 'Chưa có đường cong đã học'}" class="px-2.5 py-1 rounded-lg border font-semibold ${hasLrn ? '' : 'bg-slate-900 border-slate-700 text-slate-400'}" style="${lrnStyle}">★ Đã học của bạn</button>`;
-  const canAdd = (blLuxCurves[kind] || []).length < 8;
-  const addBtn = `<button type="button" onclick="blAddLuxCurvePoint()" ${canAdd ? '' : 'disabled'} class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 font-semibold" style="${canAdd ? '' : 'opacity:0.45;cursor:not-allowed'}">+ Thêm điểm (${(blLuxCurves[kind] || []).length}/8)</button>`;
-  bar.innerHTML = `<span class="text-slate-400">Mẫu nhanh (${kind === 'fft' ? 'LED FFT' : 'Đèn'}):</span>${btns}${lrnBtn}${addBtn}`;
+  const curPts = blCurLuxCurves()[kind] || [];
+  const canAdd = curPts.length < 8;
+  const addBtn = `<button type="button" onclick="blAddLuxCurvePoint()" ${canAdd ? '' : 'disabled'} class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 font-semibold" style="${canAdd ? '' : 'opacity:0.45;cursor:not-allowed'}">+ Thêm điểm (${curPts.length}/8)</button>`;
+  const pTag = isN ? 'Đêm' : 'Ngày';
+  bar.innerHTML = `<span class="text-slate-400">Mẫu nhanh (${kind === 'fft' ? 'FFT' : 'Đèn'} · ${pTag}):</span>${btns}${lrnBtn}${addBtn}`;
 }
 
 function blOnLuxPointChange(idx, col, val, resort = false) {
-  const arr = blLuxCurves[blLuxCurveActive];
+  const arr = blCurLuxCurves()[blLuxCurveActive];
   if (!arr || !arr[idx]) return;
   let num = Math.round(Number(val) || 0);
   if (col === 0) {
@@ -388,7 +457,7 @@ function blOnLuxPointChange(idx, col, val, resort = false) {
     const maxX = idx < arr.length - 1 ? arr[idx + 1][0] : 5000;
     num = resort ? Math.max(0, Math.min(5000, num)) : Math.max(minX, Math.min(maxX, num));
     arr[idx][0] = num;
-    if (resort) blLuxCurves[blLuxCurveActive] = blSanitizeLuxCurvePts(arr);
+    if (resort) blCurLuxCurves()[blLuxCurveActive] = blSanitizeLuxCurvePts(arr);
   } else {
     arr[idx][1] = Math.max(0, Math.min(100, num));
   }
@@ -400,7 +469,7 @@ function blOnLuxPointChange(idx, col, val, resort = false) {
 function blRenderLuxCurveInputs() {
   const wrap = blEl('blLuxCurveInputs');
   if (!wrap) return;
-  const pts = blLuxCurves[blLuxCurveActive];
+  const pts = blCurLuxCurves()[blLuxCurveActive];
   const accColor = blLuxCurveActive === 'fft' ? 'text-cyan-300' : 'text-yellow-300';
   const canDel = pts.length > 3;
   wrap.innerHTML = pts.map((p, i) => `
@@ -448,7 +517,7 @@ function blBindLuxCurveSvgEvents(svg) {
     ev.preventDefault();
     const { kind, idx } = blLuxCurveDrag;
     const { x, y, b } = getSvgPt(ev);
-    const arr = blLuxCurves[kind];
+    const arr = blCurLuxCurves()[kind];
     const minX = idx > 0 ? arr[idx - 1][0] : 0;
     const maxX = idx < arr.length - 1 ? arr[idx + 1][0] : b.maxLux;
     arr[idx][0] = Math.max(minX, Math.min(maxX, blSvgXToLux(x, b)));
@@ -498,14 +567,15 @@ function blRenderLuxCurveSvg() {
     })
   ].join('');
 
-  const lampPath = blBuildCurveSvgPath(blLuxCurves.lamp, b);
-  const fftPath = blBuildCurveSvgPath(blLuxCurves.fft, b);
+  const c = blCurLuxCurves();
+  const lampPath = blBuildCurveSvgPath(c.lamp, b);
+  const fftPath = blBuildCurveSvgPath(c.fft, b);
   const order = blLuxCurveActive === 'fft' ? ['lamp', 'fft'] : ['fft', 'lamp'];
   const handles = order.map((kind) => {
     const active = (kind === blLuxCurveActive);
     const fill = kind === 'fft' ? '#22d3ee' : '#facc15';
     const r = active ? 7 : 5;
-    return blLuxCurves[kind].map((p, idx) => {
+    return c[kind].map((p, idx) => {
       const cx = blLuxToSvgX(p[0], b).toFixed(1);
       const cy = blPctToSvgY(p[1], b).toFixed(1);
       return `<circle data-curve-kind="${kind}" data-curve-pt="${idx}" cx="${cx}" cy="${cy}" r="${r}" fill="${fill}" stroke="#090d16" stroke-width="2" style="cursor:grab;opacity:${active ? 1 : 0.72}"/>`;
@@ -513,9 +583,10 @@ function blRenderLuxCurveSvg() {
   }).join('');
 
   let liveDots = '';
-  if (blLuxLiveSample.valid) {
-    const curLampPct = Math.round(blEvalLogLuxCurve(blLuxLiveSample.ambLux, blLuxCurves.lamp));
-    const curFftPct = Math.round(blEvalLogLuxCurve(blLuxLiveSample.fftLux, blLuxCurves.fft));
+  const activeRunPer = blLuxLiveSample.isNightCurve ? 'night' : 'day';
+  if (blLuxLiveSample.valid && blLuxCurvePeriod === activeRunPer) {
+    const curLampPct = Math.round(blEvalLogLuxCurve(blLuxLiveSample.ambLux, c.lamp));
+    const curFftPct = Math.round(blEvalLogLuxCurve(blLuxLiveSample.fftLux, c.fft));
     const lx1 = blLuxToSvgX(blLuxLiveSample.ambLux, b);
     const ly1 = blPctToSvgY(curLampPct, b);
     const lx2 = blLuxToSvgX(blLuxLiveSample.fftLux, b);
@@ -546,53 +617,33 @@ function blRenderLuxCurveSvg() {
     }
   }
 
+  const lp = blCurLearnPeriod();
   let sugPaths = '';
-  if (blLuxLearnState.lampDiff && blLuxLearnState.lampSuggested) {
-    sugPaths += `<path d="${blBuildCurveSvgPath(blLuxLearnState.lampSuggested, b)}" fill="none" stroke="#facc15" stroke-width="2" stroke-dasharray="6 4" style="opacity:0.85"/>`;
-    if (blLuxLearnState.lampNewKnot && blLuxLearnState.lampNewIdx >= 0 && blLuxLearnState.lampSuggested[blLuxLearnState.lampNewIdx]) {
-      const np = blLuxLearnState.lampSuggested[blLuxLearnState.lampNewIdx];
+  if (lp.lampDiff && lp.lampSuggested) {
+    sugPaths += `<path d="${blBuildCurveSvgPath(lp.lampSuggested, b)}" fill="none" stroke="#facc15" stroke-width="2" stroke-dasharray="6 4" style="opacity:0.85"/>`;
+    if (lp.lampNewKnot && lp.lampNewIdx >= 0 && lp.lampSuggested[lp.lampNewIdx]) {
+      const np = lp.lampSuggested[lp.lampNewIdx];
       const nx = blLuxToSvgX(np[0], b), ny = blPctToSvgY(np[1], b);
       sugPaths += `<circle cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="7" fill="none" stroke="#fde047" stroke-width="2" stroke-dasharray="2 2"/><text x="${nx.toFixed(1)}" y="${(ny - 9).toFixed(1)}" text-anchor="middle" fill="#fde047" font-size="9" font-weight="bold">+Mốc mới</text>`;
     }
   }
-  if (blLuxLearnState.fftDiff && blLuxLearnState.fftSuggested) {
-    sugPaths += `<path d="${blBuildCurveSvgPath(blLuxLearnState.fftSuggested, b)}" fill="none" stroke="#22d3ee" stroke-width="2" stroke-dasharray="6 4" style="opacity:0.85"/>`;
-    if (blLuxLearnState.fftNewKnot && blLuxLearnState.fftNewIdx >= 0 && blLuxLearnState.fftSuggested[blLuxLearnState.fftNewIdx]) {
-      const np = blLuxLearnState.fftSuggested[blLuxLearnState.fftNewIdx];
+  if (lp.fftDiff && lp.fftSuggested) {
+    sugPaths += `<path d="${blBuildCurveSvgPath(lp.fftSuggested, b)}" fill="none" stroke="#22d3ee" stroke-width="2" stroke-dasharray="6 4" style="opacity:0.85"/>`;
+    if (lp.fftNewKnot && lp.fftNewIdx >= 0 && lp.fftSuggested[lp.fftNewIdx]) {
+      const np = lp.fftSuggested[lp.fftNewIdx];
       const nx = blLuxToSvgX(np[0], b), ny = blPctToSvgY(np[1], b);
       sugPaths += `<circle cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="7" fill="none" stroke="#67e8f9" stroke-width="2" stroke-dasharray="2 2"/><text x="${nx.toFixed(1)}" y="${(ny - 9).toFixed(1)}" text-anchor="middle" fill="#67e8f9" font-size="9" font-weight="bold">+Mốc mới</text>`;
     }
   }
-  const ghostDots = blLuxLearnState.pts.map((pt) => {
+  const ghostDots = lp.pts.map((pt) => {
     const gx = blLuxToSvgX(pt.lux, b).toFixed(1);
     const gy = blPctToSvgY(pt.pct, b).toFixed(1);
     const col = pt.kind === 'fft' ? '#22d3ee' : '#facc15';
     return `<circle cx="${gx}" cy="${gy}" r="3.2" fill="${col}" style="opacity:0.45"/>`;
   }).join('');
 
-  let nightCapLines = '';
-  if (blLuxLiveSample.valid && blLuxLiveSample.nightCapActive) {
-    if (Number(blLuxLiveSample.lampNightCapPct) < 100) {
-      const cyLamp = blPctToSvgY(Number(blLuxLiveSample.lampNightCapPct), b);
-      const actL = (blLuxCurveActive === 'lamp');
-      nightCapLines += `<line x1="${b.padL}" y1="${cyLamp.toFixed(1)}" x2="${b.W - b.padR}" y2="${cyLamp.toFixed(1)}" stroke="#facc15" stroke-width="1.3" stroke-dasharray="4 4" style="opacity:${actL ? 0.7 : 0.25}"/>`;
-      if (actL) {
-        nightCapLines += `<text x="${b.W - b.padR - 2}" y="${(cyLamp - 4).toFixed(1)}" text-anchor="end" fill="#fde047" font-size="9" font-weight="bold">Trần đêm ${blLuxLiveSample.lampNightCapPct}%</text>`;
-      }
-    }
-    if (Number(blLuxLiveSample.fftNightCapPct) < 100) {
-      const cyFft = blPctToSvgY(Number(blLuxLiveSample.fftNightCapPct), b);
-      const actF = (blLuxCurveActive === 'fft');
-      nightCapLines += `<line x1="${b.padL}" y1="${cyFft.toFixed(1)}" x2="${b.W - b.padR}" y2="${cyFft.toFixed(1)}" stroke="#22d3ee" stroke-width="1.3" stroke-dasharray="4 4" style="opacity:${actF ? 0.7 : 0.25}"/>`;
-      if (actF) {
-        nightCapLines += `<text x="${b.W - b.padR - 2}" y="${(cyFft - 4).toFixed(1)}" text-anchor="end" fill="#67e8f9" font-size="9" font-weight="bold">Trần đêm ${blLuxLiveSample.fftNightCapPct}%</text>`;
-      }
-    }
-  }
-
   svg.innerHTML = `
     ${gridLines}
-    ${nightCapLines}
     ${ghostDots}
     <path d="${lampPath}" fill="none" stroke="#facc15" stroke-width="${blLuxCurveActive === 'lamp' ? 2.8 : 1.8}" stroke-linecap="round" stroke-linejoin="round" style="opacity:${blLuxCurveActive === 'lamp' ? 1 : 0.65}"/>
     <path d="${fftPath}" fill="none" stroke="#22d3ee" stroke-width="${blLuxCurveActive === 'fft' ? 2.8 : 1.8}" stroke-linecap="round" stroke-linejoin="round" style="opacity:${blLuxCurveActive === 'fft' ? 1 : 0.65}"/>
@@ -603,61 +654,25 @@ function blRenderLuxCurveSvg() {
   `;
 }
 
-function blUpdateLuxLearnOverlay(d) {
-  const lrn = (d && d.luxLearn) || null;
-  if (!lrn) return;
-  const lampDiff = !!lrn.lampDiff;
-  const fftDiff = !!lrn.fftDiff;
-  const hasLampLrn = !!lrn.hasLampLearned && typeof lrn.lampLearned === 'string' && lrn.lampLearned.trim().length > 0;
-  const hasFftLrn = !!lrn.hasFftLearned && typeof lrn.fftLearned === 'string' && lrn.fftLearned.trim().length > 0;
-  const prevAvail = `${blLuxLearnState.hasLampLearned}|${blLuxLearnState.hasFftLearned}|${blLuxLearnState.lampDiff}|${blLuxLearnState.fftDiff}`;
-  if (hasLampLrn || hasFftLrn) {
-    try {
-      const cur = JSON.parse(localStorage.getItem(BL_LEARN_LS_KEY) || '{}');
-      if (hasLampLrn) cur.lamp = lrn.lampLearned;
-      if (hasFftLrn) cur.fft = lrn.fftLearned;
-      localStorage.setItem(BL_LEARN_LS_KEY, JSON.stringify(cur));
-    } catch (e) {}
-  }
-  blLuxLearnState = {
-    mode: Number(lrn.mode ?? 1),
-    lampSamples: Number(lrn.lampSamples || 0),
-    fftSamples: Number(lrn.fftSamples || 0),
-    hasBackup: !!lrn.hasBackup,
-    hasLampLearned: hasLampLrn,
-    hasFftLearned: hasFftLrn,
-    lampLearned: hasLampLrn ? blParseLuxCurveStr(lrn.lampLearned, blLuxCurves.lamp) : null,
-    fftLearned: hasFftLrn ? blParseLuxCurveStr(lrn.fftLearned, blLuxCurves.fft) : null,
-    lampSuggested: lampDiff ? blParseLuxCurveStr(lrn.lampSuggested, blLuxCurves.lamp) : null,
-    fftSuggested: fftDiff ? blParseLuxCurveStr(lrn.fftSuggested, blLuxCurves.fft) : null,
-    lampDiff,
-    fftDiff,
-    lampNewKnot: !!lrn.lampNewKnot,
-    fftNewKnot: !!lrn.fftNewKnot,
-    lampNewIdx: Number.isInteger(lrn.lampNewIdx) ? lrn.lampNewIdx : -1,
-    fftNewIdx: Number.isInteger(lrn.fftNewIdx) ? lrn.fftNewIdx : -1,
-    lampDwellSec: Number(lrn.lampDwellSec || 0),
-    fftDwellSec: Number(lrn.fftDwellSec || 0),
-    pts: blParseLuxLearnPts(lrn.pts)
-  };
-  const nextAvail = `${blLuxLearnState.hasLampLearned}|${blLuxLearnState.hasFftLearned}|${blLuxLearnState.lampDiff}|${blLuxLearnState.fftDiff}`;
-  if (nextAvail !== prevAvail) blRenderLuxPresetBar();
-
+function blRefreshLuxLearnPeriodUI() {
+  const lp = blCurLearnPeriod();
+  const isViewingActive = (blLuxCurvePeriod === (blLuxLearnState.isNight ? 'night' : 'day'));
   const badge = blEl('blLuxLearnBadge');
   if (badge) {
-    const hasSug = lampDiff || fftDiff;
-    const hasNew = blLuxLearnState.lampNewKnot || blLuxLearnState.fftNewKnot;
-    const lDwell = blLuxLearnState.lampDwellSec > 0 ? ` (giữ ${blLuxLearnState.lampDwellSec}/180s)` : '';
-    const fDwell = blLuxLearnState.fftDwellSec > 0 ? ` (giữ ${blLuxLearnState.fftDwellSec}/180s)` : '';
+    const hasSug = lp.lampDiff || lp.fftDiff;
+    const hasNew = lp.lampNewKnot || lp.fftNewKnot;
+    const lDwell = (isViewingActive && blLuxLearnState.lampDwellSec > 0) ? ` (giữ ${blLuxLearnState.lampDwellSec}/180s)` : '';
+    const fDwell = (isViewingActive && blLuxLearnState.fftDwellSec > 0) ? ` (giữ ${blLuxLearnState.fftDwellSec}/180s)` : '';
     const tag = hasNew ? ' · Có mốc mới đề xuất!' : (hasSug ? ' · Có gợi ý mới!' : '');
-    badge.textContent = `Đèn: ${blLuxLearnState.lampSamples} mẫu${lDwell} · FFT: ${blLuxLearnState.fftSamples} mẫu${fDwell}${tag}`;
+    const pTag = blLuxCurvePeriod === 'night' ? 'Giờ Đêm' : 'Ngày & Tối';
+    badge.textContent = `[${pTag}] Đèn: ${lp.lampSamples} mẫu${lDwell} · FFT: ${lp.fftSamples} mẫu${fDwell}${tag}`;
     badge.className = hasSug
       ? 'text-[11px] px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-200'
       : 'text-[11px] px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-slate-300';
   }
   const applyBtn = blEl('blLuxLearnApplyBtn');
   if (applyBtn) {
-    const hasSug = lampDiff || fftDiff;
+    const hasSug = lp.lampDiff || lp.fftDiff;
     applyBtn.disabled = !hasSug;
     applyBtn.style.opacity = hasSug ? '1' : '0.5';
     applyBtn.style.cursor = hasSug ? 'pointer' : 'not-allowed';
@@ -666,17 +681,84 @@ function blUpdateLuxLearnOverlay(d) {
       : 'px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-semibold';
   }
   const undoBtn = blEl('blLuxLearnUndoBtn');
-  if (undoBtn) undoBtn.classList.toggle('hidden', !blLuxLearnState.hasBackup);
+  if (undoBtn) undoBtn.classList.toggle('hidden', !lp.hasBackup);
+}
+
+function blUpdateLuxLearnOverlay(d) {
+  const lrn = (d && d.luxLearn) || null;
+  if (!lrn) return;
+  const normPeriod = (raw, pKey) => {
+    const src = raw || {};
+    const fbC = blLuxCurves[pKey] || blLuxCurves.day;
+    const hasLampLrn = !!src.hasLampLearned && typeof src.lampLearned === 'string' && src.lampLearned.trim().length > 0;
+    const hasFftLrn = !!src.hasFftLearned && typeof src.fftLearned === 'string' && src.fftLearned.trim().length > 0;
+    const lampDiff = !!src.lampDiff;
+    const fftDiff = !!src.fftDiff;
+    return {
+      lampSamples: Number(src.lampSamples || 0),
+      fftSamples: Number(src.fftSamples || 0),
+      hasBackup: !!src.hasBackup,
+      hasLampLearned: hasLampLrn,
+      hasFftLearned: hasFftLrn,
+      lampLearned: hasLampLrn ? blParseLuxCurveStr(src.lampLearned, fbC.lamp) : null,
+      fftLearned: hasFftLrn ? blParseLuxCurveStr(src.fftLearned, fbC.fft) : null,
+      lampSuggested: lampDiff ? blParseLuxCurveStr(src.lampSuggested, fbC.lamp) : null,
+      fftSuggested: fftDiff ? blParseLuxCurveStr(src.fftSuggested, fbC.fft) : null,
+      lampDiff,
+      fftDiff,
+      lampNewKnot: !!src.lampNewKnot,
+      fftNewKnot: !!src.fftNewKnot,
+      lampNewIdx: Number.isInteger(src.lampNewIdx) ? src.lampNewIdx : -1,
+      fftNewIdx: Number.isInteger(src.fftNewIdx) ? src.fftNewIdx : -1,
+      pts: blParseLuxLearnPts(src.pts)
+    };
+  };
+
+  const prevLp = blCurLearnPeriod();
+  const prevAvail = `${blLuxCurvePeriod}|${prevLp.hasLampLearned}|${prevLp.hasFftLearned}|${prevLp.lampDiff}|${prevLp.fftDiff}`;
+  const dayRaw = lrn.day || lrn;
+  const nightRaw = lrn.night || {};
+  try {
+    const cur = JSON.parse(localStorage.getItem(BL_LEARN_LS_KEY) || '{}');
+    let lsChg = false;
+    if (dayRaw.hasLampLearned && typeof dayRaw.lampLearned === 'string' && dayRaw.lampLearned.trim()) { cur.day_lamp = dayRaw.lampLearned; lsChg = true; }
+    if (dayRaw.hasFftLearned && typeof dayRaw.fftLearned === 'string' && dayRaw.fftLearned.trim()) { cur.day_fft = dayRaw.fftLearned; lsChg = true; }
+    if (nightRaw.hasLampLearned && typeof nightRaw.lampLearned === 'string' && nightRaw.lampLearned.trim()) { cur.night_lamp = nightRaw.lampLearned; lsChg = true; }
+    if (nightRaw.hasFftLearned && typeof nightRaw.fftLearned === 'string' && nightRaw.fftLearned.trim()) { cur.night_fft = nightRaw.fftLearned; lsChg = true; }
+    if (lsChg) localStorage.setItem(BL_LEARN_LS_KEY, JSON.stringify(cur));
+  } catch (e) {}
+
+  blLuxLearnState = {
+    mode: Number(lrn.mode ?? 1),
+    isNight: !!lrn.isNight,
+    lampDwellSec: Number(lrn.lampDwellSec || 0),
+    fftDwellSec: Number(lrn.fftDwellSec || 0),
+    day: normPeriod(dayRaw, 'day'),
+    night: normPeriod(nightRaw, 'night')
+  };
+  const nextLp = blCurLearnPeriod();
+  const nextAvail = `${blLuxCurvePeriod}|${nextLp.hasLampLearned}|${nextLp.hasFftLearned}|${nextLp.lampDiff}|${nextLp.fftDiff}`;
+  if (nextAvail !== prevAvail) blRenderLuxPresetBar();
+
+  blRefreshLuxLearnPeriodUI();
   if (!blLuxCurveDrag) blRenderLuxCurveSvg();
 }
 
 async function blLuxLearnAction(act) {
+  const period = blLuxCurvePeriod;
+  const wireAct = (act.endsWith('_day') || act.endsWith('_night')) ? act : `${act}_${period}`;
   try {
-    const r = await blPostForm('lux/learn', { act });
+    const r = await blPostForm('lux/learn', { act: wireAct });
     const ok = !r || r.ok !== false;
     if (ok) {
       if (act === 'reset') {
-        try { localStorage.removeItem(BL_LEARN_LS_KEY); } catch (e) {}
+        try {
+          const cur = JSON.parse(localStorage.getItem(BL_LEARN_LS_KEY) || '{}');
+          delete cur[`${period}_lamp`];
+          delete cur[`${period}_fft`];
+          if (period === 'day') { delete cur.lamp; delete cur.fft; }
+          localStorage.setItem(BL_LEARN_LS_KEY, JSON.stringify(cur));
+        } catch (e) {}
       }
       blLuxCurvesDirty = false;
       const isFb = typeof getBedlightTransportMode === 'function' && getBedlightTransportMode() === 'firebase';
@@ -684,12 +766,13 @@ async function blLuxLearnAction(act) {
       blCfgInit = false;
       setTimeout(() => { if (typeof blRefreshStatus === 'function') blRefreshStatus(false); }, isFb ? 2700 : 350);
     }
+    const pLbl = period === 'night' ? 'Giờ Đêm' : 'Ngày & Tối';
     const msgMap = {
-      apply_all: 'Đã áp dụng đường cong gợi ý từ thói quen!',
-      apply_lamp: 'Đã áp dụng đường cong gợi ý cho Đèn!',
-      apply_fft: 'Đã áp dụng đường cong gợi ý cho LED FFT!',
-      undo: 'Đã hoàn tác đường cong về mốc trước khi tự học!',
-      reset: 'Đã xóa toàn bộ mẫu thói quen đã học!'
+      apply_all: `Đã áp dụng đường cong gợi ý (${pLbl}) từ thói quen!`,
+      apply_lamp: `Đã áp dụng đường cong gợi ý cho Đèn (${pLbl})!`,
+      apply_fft: `Đã áp dụng đường cong gợi ý cho LED FFT (${pLbl})!`,
+      undo: `Đã hoàn tác đường cong (${pLbl}) về mốc trước khi tự học!`,
+      reset: `Đã xóa mẫu thói quen Lux (${pLbl})!`
     };
     if (blEl('blLuxSaveMsg')) {
       blEl('blLuxSaveMsg').textContent = ok ? (msgMap[act] || 'Đã cập nhật dữ liệu học Lux!') : 'Không thể thực hiện thao tác (chưa có dữ liệu sao lưu)!';
@@ -699,11 +782,19 @@ async function blLuxLearnAction(act) {
   }
 }
 
-function blHydrateLuxCurves(lampStr, fftStr) {
-  blLastSyncedCurves = { lamp: String(lampStr || ''), fft: String(fftStr || '') };
+function blHydrateLuxCurves(lampDayStr, fftDayStr, lampNightStr, fftNightStr) {
+  blLastSyncedCurves = {
+    lampDay: String(lampDayStr || ''),
+    fftDay: String(fftDayStr || ''),
+    lampNight: String(lampNightStr || ''),
+    fftNight: String(fftNightStr || '')
+  };
   blLuxCurvesDirty = false;
-  blLuxCurves.lamp = blParseLuxCurveStr(lampStr, BL_LUX_LAMP_PRESETS.log_std.pts);
-  blLuxCurves.fft = blParseLuxCurveStr(fftStr, BL_LUX_FFT_PRESETS.cie_std.pts);
+  blLuxCurves.day.lamp = blParseLuxCurveStr(lampDayStr, BL_LUX_LAMP_PRESETS.log_std.pts);
+  blLuxCurves.day.fft = blParseLuxCurveStr(fftDayStr, BL_LUX_FFT_PRESETS.cie_std.pts);
+  blLuxCurves.night.lamp = blParseLuxCurveStr(lampNightStr, BL_LUX_LAMP_NIGHT_PRESETS.night_std.pts);
+  blLuxCurves.night.fft = blParseLuxCurveStr(fftNightStr, BL_LUX_FFT_NIGHT_PRESETS.night_std.pts);
+  blRenderPeriodButtons();
   blRenderLuxPresetBar();
   blRenderLuxCurveInputs();
   blRenderLuxCurveSvg();
@@ -711,32 +802,68 @@ function blHydrateLuxCurves(lampStr, fftStr) {
 
 function blSyncLuxCurvesIfServerChanged(d) {
   if (!d || !d.settings || blLuxCurveDrag || blLuxCurvesDirty || Date.now() < blCfgHoldUntilMs) return;
-  const srvLamp = String(d.settings.luxLampCurve || '');
-  const srvFft = String(d.settings.luxFftCurve || '');
-  if (!srvLamp && !srvFft) return;
-  if (srvLamp !== blLastSyncedCurves.lamp || srvFft !== blLastSyncedCurves.fft) {
-    blHydrateLuxCurves(srvLamp, srvFft);
+  const srvLampDay = String(d.settings.luxLampCurve || '');
+  const srvFftDay = String(d.settings.luxFftCurve || '');
+  const srvLampNight = String(d.settings.luxLampNightCurve || '');
+  const srvFftNight = String(d.settings.luxFftNightCurve || '');
+  if (!srvLampDay && !srvFftDay && !srvLampNight && !srvFftNight) return;
+  if (srvLampDay !== blLastSyncedCurves.lampDay || srvFftDay !== blLastSyncedCurves.fftDay ||
+      srvLampNight !== blLastSyncedCurves.lampNight || srvFftNight !== blLastSyncedCurves.fftNight) {
+    blHydrateLuxCurves(srvLampDay, srvFftDay, srvLampNight, srvFftNight);
   }
+}
+
+function blRefreshLuxReadoutText() {
+  const rd = blEl('blLuxCurveLiveReadout');
+  if (!rd) return;
+  const s = blLuxLiveSample;
+  if (!s.valid) {
+    rd.textContent = 'Chưa có VEML7700 — kéo chấm trên đồ thị để chỉnh trước';
+    return;
+  }
+  const activeRunPer = s.isNightCurve ? 'night' : 'day';
+  const cur = blCurLuxCurves();
+  const cLampPct = Math.round(blEvalLogLuxCurve(s.ambLux, cur.lamp));
+  const cFftPct = Math.round(blEvalLogLuxCurve(s.fftLux, cur.fft));
+  if (blLuxCurvePeriod !== activeRunPer) {
+    const runLbl = activeRunPer === 'night' ? 'Giờ Đêm' : 'Ngày & Tối';
+    const viewLbl = blLuxCurvePeriod === 'night' ? 'Giờ Đêm' : 'Ngày & Tối';
+    rd.textContent = `(Đang chạy: ${runLbl} · Đang xem: ${viewLbl}) Thử: Đèn ${cLampPct}% | FFT ${cFftPct}%`;
+    return;
+  }
+  const lTag = s.lampIsManual ? ` (Tay ${s.lampActualPct}%)` : (s.manualFollow ? ' (Bám tay)' : '');
+  const fTag = s.fftIsManual ? ` (Tay ${s.fftActualPct}%)` : (s.fftManualFollow ? ' (Bám tay)' : '');
+  rd.textContent = `Đèn: ${s.ambLux.toFixed(1)}Lx→${cLampPct}%${lTag} | FFT: ${s.fftLux.toFixed(1)}Lx→${cFftPct}%${fTag}`;
 }
 
 function blUpdateLuxCurveLiveDots(d) {
   const rm = (d && d.room) || {};
   const valid = !!rm.vemlOk;
+  const isNightCurve = !!rm.isNightCurve;
+  if (!blLuxPeriodUserPicked && valid && !blLuxCurveDrag) {
+    const wantPer = isNightCurve ? 'night' : 'day';
+    if (blLuxCurvePeriod !== wantPer) {
+      blLuxCurvePeriod = wantPer;
+      blRenderPeriodButtons();
+      blRenderLuxPresetBar();
+      blRenderLuxCurveInputs();
+      blRefreshLuxLearnPeriodUI();
+    }
+  }
   const ambLux = Number(rm.lux || 0);
   const fftLux = Number(rm.fftLux ?? rm.lux ?? 0);
-  const lampPct = Math.round(blEvalLogLuxCurve(ambLux, blLuxCurves.lamp));
-  const fftPct = Math.round(blEvalLogLuxCurve(fftLux, blLuxCurves.fft));
+  const activeRunC = blLuxCurves[isNightCurve ? 'night' : 'day'] || blLuxCurves.day;
+  const lampPct = Math.round(blEvalLogLuxCurve(ambLux, activeRunC.lamp));
+  const fftPct = Math.round(blEvalLogLuxCurve(fftLux, activeRunC.fft));
   const lampOn = Number(d?.lamp || 0) > 0;
   const fftOn = !!d?.fftOn;
   const lampActualPct = Number(rm.lampActualPct ?? 0);
   const lampIsManual = !!rm.lampIsManual;
   const fftActualPct = Number(rm.fftActualPct ?? 0);
   const fftIsManual = !!rm.fftIsManual;
-  const nightCapActive = !!rm.nightCapActive;
-  const lampNightCapPct = Number(rm.lampNightCapPct ?? 100);
-  const fftNightCapPct = Number(rm.fftNightCapPct ?? 100);
   blLuxLiveSample = {
     valid,
+    isNightCurve,
     ambLux,
     fftLux,
     lampPct,
@@ -744,9 +871,6 @@ function blUpdateLuxCurveLiveDots(d) {
     fftHw: Number(rm.luxFftHw || d?.fftHwBr || 0),
     manualFollow: !!rm.lampManualLuxFollow,
     fftManualFollow: !!rm.fftManualLuxFollow,
-    nightCapActive,
-    lampNightCapPct,
-    fftNightCapPct,
     lampOn,
     lampActualPct,
     lampIsManual,
@@ -754,18 +878,8 @@ function blUpdateLuxCurveLiveDots(d) {
     fftActualPct,
     fftIsManual
   };
-  const rd = blEl('blLuxCurveLiveReadout');
-  if (rd) {
-    if (!valid) {
-      rd.textContent = 'Chưa có VEML7700 — kéo chấm trên đồ thị để chỉnh trước';
-    } else {
-      const lBaseTag = lampIsManual ? ` (Tay ${lampActualPct}%)` : (rm.lampManualLuxFollow ? ' (Bám tay)' : '');
-      const fBaseTag = fftIsManual ? ` (Tay ${fftActualPct}%)` : (rm.fftManualLuxFollow ? ' (Bám tay)' : '');
-      const lCapTag = (nightCapActive && !lampIsManual && lampNightCapPct < lampPct) ? ` [Trần ${lampNightCapPct}%]` : '';
-      const fCapTag = (nightCapActive && !fftIsManual && fftNightCapPct < fftPct) ? ` [Trần ${fftNightCapPct}%]` : '';
-      rd.textContent = `Đèn: ${ambLux.toFixed(1)}Lx→${lampPct}%${lBaseTag}${lCapTag} | FFT: ${fftLux.toFixed(1)}Lx→${fftPct}%${fBaseTag}${fCapTag}`;
-    }
-  }
+  blRenderPeriodButtons();
+  blRefreshLuxReadoutText();
   if (!blLuxCurveDrag) blRenderLuxCurveSvg();
 }
 
@@ -774,9 +888,12 @@ async function blSaveLuxSettings(reset) {
   const darkTh = Math.round(pNum('blCLuxDark', 15));
   const brightTh = Math.max(darkTh + 10, Math.round(pNum('blCLuxBright', 100)));
   if (reset) {
-    blLuxCurves.lamp = BL_LUX_LAMP_PRESETS.log_std.pts.map((p) => p.slice());
-    blLuxCurves.fft = BL_LUX_FFT_PRESETS.cie_std.pts.map((p) => p.slice());
+    blLuxCurves.day.lamp = BL_LUX_LAMP_PRESETS.log_std.pts.map((p) => p.slice());
+    blLuxCurves.day.fft = BL_LUX_FFT_PRESETS.cie_std.pts.map((p) => p.slice());
+    blLuxCurves.night.lamp = BL_LUX_LAMP_NIGHT_PRESETS.night_std.pts.map((p) => p.slice());
+    blLuxCurves.night.fft = BL_LUX_FFT_NIGHT_PRESETS.night_std.pts.map((p) => p.slice());
     if (blEl('blCLuxLearnMode')) blEl('blCLuxLearnMode').value = '1';
+    blRenderLuxPresetBar();
     blRenderLuxCurveInputs();
     blRenderLuxCurveSvg();
   }
@@ -789,8 +906,10 @@ async function blSaveLuxSettings(reset) {
     luxSleepBrightVeto: Math.round(pNum('blCLuxSlpBr', 80)),
     luxLampK10: Math.round(Math.max(0, pNum('blCLuxKLamp', 0)) * 10),
     luxFftK10: Math.round(Math.max(0, pNum('blCLuxKFft', 0)) * 10),
-    luxLampCurve: blFormatLuxCurveStr(blLuxCurves.lamp),
-    luxFftCurve: blFormatLuxCurveStr(blLuxCurves.fft),
+    luxLampCurve: blFormatLuxCurveStr(blLuxCurves.day.lamp),
+    luxFftCurve: blFormatLuxCurveStr(blLuxCurves.day.fft),
+    luxLampNightCurve: blFormatLuxCurveStr(blLuxCurves.night.lamp),
+    luxFftNightCurve: blFormatLuxCurveStr(blLuxCurves.night.fft),
     luxLearnMode: Math.round(pNum('blCLuxLearnMode', 1))
   };
   try {

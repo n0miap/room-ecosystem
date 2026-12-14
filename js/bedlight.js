@@ -1020,6 +1020,10 @@ function buildBedlightUI() {
                 <div class="bl-inset p-3 flex flex-col gap-2.5">
                   <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div class="flex flex-wrap items-center gap-1.5">
+                      <div class="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800 mr-1">
+                        <button type="button" id="blCurvePerDay" onclick="blSelectLuxCurvePeriod('day')" class="px-2.5 py-1 rounded-md text-xs font-semibold" style="background:rgba(251,191,36,0.18);border:1px solid rgba(251,191,36,0.5);color:#fde68a">☀ Ngày &amp; Tối</button>
+                        <button type="button" id="blCurvePerNight" onclick="blSelectLuxCurvePeriod('night')" class="px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400">🌙 Giờ Đêm</button>
+                      </div>
                       <button type="button" id="blCurveTabLamp" onclick="blSelectLuxCurveTab('lamp')" class="px-3 py-1.5 rounded-lg border font-semibold" style="background:rgba(250,204,21,0.16);border-color:rgba(250,204,21,0.55);color:#fde047">Đèn Bedlight (Vàng)</button>
                       <button type="button" id="blCurveTabFft" onclick="blSelectLuxCurveTab('fft')" class="px-3 py-1.5 rounded-lg border font-semibold bg-slate-900 border-slate-700 text-slate-300">LED FFT (Xanh)</button>
                     </div>
@@ -1292,6 +1296,7 @@ function buildBedlightUI() {
   blDomBuilt = true;
   if (typeof blRestoreCachedPhoneWeather === 'function') blRestoreCachedPhoneWeather();
   if (typeof blRenderFavGrid === 'function') blRenderFavGrid();
+  if (typeof blSelectLuxCurvePeriod === 'function') blSelectLuxCurvePeriod('day', false);
   if (typeof blSelectLuxCurveTab === 'function') blSelectLuxCurveTab('lamp');
 }
 
@@ -2137,7 +2142,7 @@ function blApplyStatus(d, isOnline = true) {
       if (blEl('blCLuxKFft')) blEl('blCLuxKFft').value = ((Number(d.settings.luxFftK10 || 0)) / 10).toFixed(1);
       if (blEl('blCLuxLearnMode')) blEl('blCLuxLearnMode').value = String(d.settings.luxLearnMode ?? 1);
       if (typeof blHydrateLuxCurves === 'function') {
-        blHydrateLuxCurves(d.settings.luxLampCurve, d.settings.luxFftCurve);
+        blHydrateLuxCurves(d.settings.luxLampCurve, d.settings.luxFftCurve, d.settings.luxLampNightCurve, d.settings.luxFftNightCurve);
       }
     }
     if (blEl('blLatIn')) blEl('blLatIn').value = d.lat;
