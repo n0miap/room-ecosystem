@@ -721,6 +721,8 @@ struct LuxCalSession {
   float baseLux = 0.0f;
   float lampLux = 0.0f;
   float fftLux = 0.0f;
+  uint32_t maSum = 0;
+  uint8_t maCnt = 0;
 
   int prevTargetBr = 0;
   bool prevManualOvr = false;
@@ -825,6 +827,8 @@ bool startLuxCalibration() {
   sLuxCal.baseLux = 0.0f;
   sLuxCal.lampLux = 0.0f;
   sLuxCal.fftLux = 0.0f;
+  sLuxCal.maSum = 0;
+  sLuxCal.maCnt = 0;
 
   luxCalState = 1;
   strlcpy(luxCalMsg, "B1/3: Tat den & FFT do nen toi...", sizeof(luxCalMsg));
@@ -859,13 +863,13 @@ void processLuxCalibration() {
     abortLuxCalibration("Mat tin hieu VEML7700 khi hieu chuan");
     return;
   }
-  if (now - sLuxCal.startMs >= 18000UL) {
-    abortLuxCalibration("Het thoi gian cho VEML7700 (18s)");
+  if (now - sLuxCal.startMs >= 22000UL) {
+    abortLuxCalibration("Het thoi gian cho VEML7700 (22s)");
     return;
   }
 
   unsigned long stepElapsed = now - sLuxCal.stepStartMs;
-  unsigned long settleMs = (sLuxCal.step == 3) ? 2500UL : 2200UL;
+  unsigned long settleMs = (sLuxCal.step == 3) ? 3200UL : 2800UL;
   if (stepElapsed < settleMs) {
     sLuxCal.lastSeenSampleMs = lastVemlSampleMs;
     return;
@@ -875,6 +879,10 @@ void processLuxCalibration() {
     sLuxCal.lastSeenSampleMs = lastVemlSampleMs;
     sLuxCal.sumLux += roomRawLux;
     sLuxCal.sampleCnt++;
+    if (sLuxCal.step == 3 && fftHealthOnline && lastFftTelemetry.isMatrixOn && lastFftHealth.estCurrentMa > 100) {
+      sLuxCal.maSum += (uint32_t)(lastFftHealth.estCurrentMa - 100);
+      sLuxCal.maCnt++;
+    }
   }
   if (sLuxCal.sampleCnt < 2 && stepElapsed < settleMs + 2500UL) return;
 
@@ -897,6 +905,8 @@ void processLuxCalibration() {
     sLuxCal.stepStartMs = now;
     sLuxCal.sumLux = 0.0f;
     sLuxCal.sampleCnt = 0;
+    sLuxCal.maSum = 0;
+    sLuxCal.maCnt = 0;
     strlcpy(luxCalMsg, "B3/3: Bat FFT Max do he so FFT...", sizeof(luxCalMsg));
     luxCalInternalDriving = true;
     setTargetBrightness(0, false, false);
@@ -910,9 +920,11 @@ void processLuxCalibration() {
   } else if (sLuxCal.step == 3) {
     sLuxCal.fftLux = avgLux;
     float kLamp = max(0.0f, sLuxCal.lampLux - sLuxCal.baseLux);
-    int calLedMa = (fftHealthOnline && lastFftTelemetry.isMatrixOn && lastFftHealth.estCurrentMa > 100)
-                   ? ((int)lastFftHealth.estCurrentMa - 100)
-                   : 0;
+    int calLedMa = (sLuxCal.maCnt > 0)
+                   ? (int)((sLuxCal.maSum + (sLuxCal.maCnt / 2U)) / sLuxCal.maCnt)
+                   : ((fftHealthOnline && lastFftTelemetry.isMatrixOn && lastFftHealth.estCurrentMa > 100)
+                      ? ((int)lastFftHealth.estCurrentMa - 100)
+                      : 0);
     float kFft = (calLedMa >= 30) ? max(0.0f, (sLuxCal.fftLux - sLuxCal.baseLux) * 1000.0f / (float)calLedMa) : 0.0f;
 
     settings.luxLampK10 = (uint16_t)constrain((int)lroundf(kLamp * 10.0f), 0, 60000);

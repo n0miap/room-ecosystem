@@ -14,9 +14,15 @@ void syncNTPTime() {
 
 
 bool fetchCurrentTime(struct tm* outTime) {
-  bool ok = getLocalTime(outTime, 0);
-  if (ok) ntpSynced = true;
-  return ok;
+  if (!outTime) return false;
+  time_t nowSec = time(nullptr);
+  if (nowSec <= 0) return false;
+  struct tm tmBuf {};
+  if (!localtime_r(&nowSec, &tmBuf)) return false;
+  if (tmBuf.tm_year <= (2016 - 1900)) return false;
+  *outTime = tmBuf;
+  ntpSynced = true;
+  return true;
 }
 
 
