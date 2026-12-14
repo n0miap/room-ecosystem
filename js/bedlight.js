@@ -997,7 +997,7 @@ function buildBedlightUI() {
               <!-- VEML7700 Adaptive Dimming -->
               <div class="bl-card p-4 flex flex-col gap-3">
                 <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
-                  <span class="text-sm font-bold text-yellow-300">Ánh sáng Thông minh (VEML7700 Adaptive Dimming)</span>
+                  <span class="text-sm font-bold text-yellow-300">Ánh sáng Thông minh (VEML7700 Adaptive Curve)</span>
                   <span id="blLuxLiveBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-slate-300">--</span>
                 </div>
                 <div id="blLuxCalBanner" class="hidden px-3 py-2 rounded-xl border text-xs"></div>
@@ -1015,15 +1015,33 @@ function buildBedlightUI() {
                     <input id="blCLuxSlpEn" type="checkbox" role="switch" class="bl-switch" style="--sw-bg:#eab308">
                   </label>
                 </div>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-                  <div class="bl-inset p-2.5">Ngưỡng Tối (Lux)<input id="blCLuxDark" type="number" min="1" max="500" step="1" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white"></div>
-                  <div class="bl-inset p-2.5">Sáng tắt Đèn (Lux)<input id="blCLuxBright" type="number" min="10" max="2000" step="5" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white"></div>
+
+                <!-- Interactive Log-Lux Curve Graph -->
+                <div class="bl-inset p-3 flex flex-col gap-2.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <button type="button" id="blCurveTabLamp" onclick="blSelectLuxCurveTab('lamp')" class="px-3 py-1.5 rounded-lg border font-semibold" style="background:rgba(250,204,21,0.16);border-color:rgba(250,204,21,0.55);color:#fde047">Đèn Bedlight (Vàng)</button>
+                      <button type="button" id="blCurveTabFft" onclick="blSelectLuxCurveTab('fft')" class="px-3 py-1.5 rounded-lg border font-semibold bg-slate-900 border-slate-700 text-slate-300">LED FFT (Xanh)</button>
+                    </div>
+                    <span id="blLuxCurveLiveReadout" class="text-[11px] text-slate-300 tabular-nums">Kéo chấm trên đồ thị (trục Log-Lux) để chỉnh</span>
+                  </div>
+                  <div class="w-full bg-slate-950 border border-slate-800/80 rounded-xl p-2">
+                    <svg id="blLuxCurveSvg" viewBox="0 0 600 220" class="w-full select-none" style="height:210px;touch-action:none;display:block"></svg>
+                  </div>
+                  <div id="blLuxPresetBar" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
+                  <div id="blLuxCurveInputs" style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px" class="text-[11px]"></div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <div class="bl-inset p-2.5">Chặn ngủ &gt;= (Lux)<input id="blCLuxSlpBr" type="number" min="20" max="2000" step="5" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white"></div>
+                  <div class="bl-inset p-2.5 flex items-center justify-between gap-2">
+                    <span class="text-[11px] text-slate-400">Hiệu chuẩn ánh sáng tự chiếu từ Đèn &amp; FFT vào VEML7700</span>
+                    <button type="button" onclick="blCalibrateLux()" class="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold" style="white-space:nowrap">Tự hiệu chuẩn (~10s)</button>
+                  </div>
                 </div>
                 <div class="flex flex-wrap items-center gap-2 text-xs">
                   <button type="button" onclick="blSaveLuxSettings(false)" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Lưu Ánh sáng</button>
-                  <button type="button" onclick="if(confirm('Khôi phục ngưỡng Ánh sáng về mặc định (vẫn giữ hệ số bù đã đo)?'))blSaveLuxSettings(true)" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-medium">Mặc định</button>
-                  <button type="button" onclick="blCalibrateLux()" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold">Tự hiệu chuẩn 1 chạm (~10s)</button>
+                  <button type="button" onclick="if(confirm('Khôi phục đường cong & ngưỡng Ánh sáng về mặc định (vẫn giữ hệ số bù kDen/kFFT)?'))blSaveLuxSettings(true)" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-medium">Mặc định</button>
                 </div>
                 <div id="blLuxSaveMsg" class="text-xs text-emerald-400"></div>
               </div>
@@ -1031,10 +1049,12 @@ function buildBedlightUI() {
               <!-- Khu Kỹ thuật Nâng cao (đóng mặc định) -->
               <details class="bl-details bl-card">
                 <summary class="bl-summary px-4 py-3 text-xs font-semibold text-slate-300 cursor-pointer select-none">
-                  Tùy chọn nâng cao (Kỹ thuật: Hiệu chuẩn SCD40 &amp; Hệ số bù kDen / kFFT)
+                  Tùy chọn nâng cao (Kỹ thuật: SCD40, Ngưỡng Fallback &amp; Hệ số bù kDen / kFFT)
                 </summary>
                 <div class="px-4 pb-4 pt-2 border-t border-slate-800/70 flex flex-col gap-3 text-xs">
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div class="bl-inset p-2.5">Ngưỡng Tối dự phòng chưa Calib (Lux)<input id="blCLuxDark" type="number" min="1" max="500" step="1" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono"></div>
+                    <div class="bl-inset p-2.5">Ngưỡng Sáng dự phòng (Lux)<input id="blCLuxBright" type="number" min="10" max="2000" step="5" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono"></div>
                     <div class="bl-inset p-2.5">Hệ số bù Đèn 100% (kDen)<input id="blCLuxKLamp" type="number" min="0" max="6000" step="0.1" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono"></div>
                     <div class="bl-inset p-2.5">Hệ số bù FFT / 1A (kFFT)<input id="blCLuxKFft" type="number" min="0" max="6000" step="0.1" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono"></div>
                   </div>
@@ -1253,6 +1273,7 @@ function buildBedlightUI() {
   blDomBuilt = true;
   if (typeof blRestoreCachedPhoneWeather === 'function') blRestoreCachedPhoneWeather();
   if (typeof blRenderFavGrid === 'function') blRenderFavGrid();
+  if (typeof blSelectLuxCurveTab === 'function') blSelectLuxCurveTab('lamp');
 }
 
 function updateAppSwitcherStyles() {
@@ -1769,7 +1790,8 @@ function blApplyStatus(d, isOnline = true) {
   const lampTile = blEl('blLampToggleTile');
   if (lampTile) lampTile.classList.toggle('bl-tile-amber-on', Number(d.lamp || 0) > 0);
   if (blEl('blLampVal')) {
-    blEl('blLampVal').textContent = d.lamp > 0 ? `${lampPctNum}% (${d.lamp})` : 'TẮT';
+    const luxTag = (d.room && d.room.lampManualLuxFollow) ? ' · Bám Lux' : '';
+    blEl('blLampVal').textContent = d.lamp > 0 ? `${lampPctNum}% (${d.lamp})${luxTag}` : 'TẮT';
     blEl('blLampVal').className = d.lamp > 0 ? 'text-xs text-amber-300 tabular-nums' : 'text-xs text-slate-400 tabular-nums';
   }
   if (Date.now() >= blSliderHoldUntil.lamp) {
@@ -1875,8 +1897,13 @@ function blApplyStatus(d, isOnline = true) {
     }
     if (blEl('blLuxLiveBadge')) {
       const hasV = !!rm.vemlOk;
-      blEl('blLuxLiveBadge').textContent = hasV ? `Môi trường: ${Number(rm.lux || 0).toFixed(1)} Lx · Thô: ${Number(rm.rawLux || 0).toFixed(1)} Lx` : 'Chưa thấy VEML7700 (0x10)';
+      const amb = Number(rm.lux || 0);
+      const fftLx = Number(rm.fftLux ?? rm.lux ?? 0);
+      blEl('blLuxLiveBadge').textContent = hasV
+        ? `Nền: ${amb.toFixed(1)} Lx (${rm.lampTargetPct ?? '--'}%) · FFT: ${fftLx.toFixed(1)} Lx (${rm.fftTargetPct ?? '--'}%)`
+        : 'Chưa thấy VEML7700 (0x10)';
     }
+    if (typeof blUpdateLuxCurveLiveDots === 'function') blUpdateLuxCurveLiveDots(d);
     if (blEl('blLuxCalBanner')) {
       const banner = blEl('blLuxCalBanner');
       const stCal = Number(rm.luxCalState || 0);
@@ -2086,6 +2113,9 @@ function blApplyStatus(d, isOnline = true) {
       if (blEl('blCLuxSlpBr')) blEl('blCLuxSlpBr').value = d.settings.luxSleepBrightVeto ?? 80;
       if (blEl('blCLuxKLamp')) blEl('blCLuxKLamp').value = ((Number(d.settings.luxLampK10 || 0)) / 10).toFixed(1);
       if (blEl('blCLuxKFft')) blEl('blCLuxKFft').value = ((Number(d.settings.luxFftK10 || 0)) / 10).toFixed(1);
+      if (typeof blHydrateLuxCurves === 'function') {
+        blHydrateLuxCurves(d.settings.luxLampCurve, d.settings.luxFftCurve);
+      }
     }
     if (blEl('blLatIn')) blEl('blLatIn').value = d.lat;
     if (blEl('blLonIn')) blEl('blLonIn').value = d.lon;

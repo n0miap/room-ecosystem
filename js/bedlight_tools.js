@@ -142,10 +142,322 @@ async function blSelfTestScd40() {
   }
 }
 
+const BL_LUX_LAMP_PRESETS = {
+  log_std: { label: 'Chuẩn Log-Lux', pts: [[0, 100], [5, 92], [20, 68], [60, 30], [120, 0]] },
+  cozy: { label: 'Dịu mắt tối om', pts: [[0, 72], [8, 100], [25, 70], [65, 28], [120, 0]] },
+  ambient: { label: 'Đèn nền nhẹ', pts: [[0, 65], [5, 55], [18, 35], [50, 15], [90, 0]] }
+};
+const BL_LUX_FFT_PRESETS = {
+  cie_std: { label: 'Chuẩn Mắt người', pts: [[0, 12], [5, 28], [30, 55], [150, 82], [600, 100]] },
+  night_soft: { label: 'Dịu đêm tối', pts: [[0, 5], [8, 16], [40, 38], [180, 68], [700, 100]] },
+  day_bright: { label: 'Sáng rõ ban ngày', pts: [[0, 20], [5, 45], [25, 72], [120, 92], [500, 100]] }
+};
+
+let blLuxCurves = {
+  lamp: BL_LUX_LAMP_PRESETS.log_std.pts.map((p) => p.slice()),
+  fft: BL_LUX_FFT_PRESETS.cie_std.pts.map((p) => p.slice())
+};
+let blLuxCurveActive = 'lamp';
+let blLuxCurveDrag = null;
+let blLuxLiveSample = { valid: false, ambLux: 0, fftLux: 0, lampPct: 0, fftPct: 0, fftHw: 0, manualFollow: false };
+
+function blSanitizeLuxCurvePts(pts) {
+  const clean = (Array.isArray(pts) ? pts : []).slice(0, 5).map((p) => [
+    Math.max(0, Math.min(5000, Math.round(Number(p?.[0]) || 0))),
+    Math.max(0, Math.min(100, Math.round(Number(p?.[1]) || 0)))
+  ]);
+  while (clean.length < 5) clean.push([clean.length * 50, 50]);
+  clean.sort((a, b) => a[0] - b[0]);
+  return clean;
+}
+
+function blParseLuxCurveStr(str, fallbackPts) {
+  const fb = blSanitizeLuxCurvePts(fallbackPts || BL_LUX_LAMP_PRESETS.log_std.pts);
+  if (typeof str !== 'string' || !str.trim()) return fb;
+  const parts = str.trim().split(',').map((s) => s.trim()).filter(Boolean);
+  if (parts.length !== 5) return fb;
+  const out = [];
+  for (const part of parts) {
+    const seg = part.split(':');
+    if (seg.length !== 2) return fb;
+    const x = Number(seg[0]);
+    const y = Number(seg[1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return fb;
+    out.push([x, y]);
+  }
+  return blSanitizeLuxCurvePts(out);
+}
+
+function blFormatLuxCurveStr(pts) {
+  return blSanitizeLuxCurvePts(pts).map((p) => `${p[0]}:${p[1]}`).join(',');
+}
+
+function blEvalLogLuxCurve(lux, pts) {
+  const arr = blSanitizeLuxCurvePts(pts);
+  const v = Number.isFinite(lux) && lux > 0 ? lux : 0;
+  if (v <= arr[0][0]) return arr[0][1];
+  if (v >= arr[4][0]) return arr[4][1];
+  const logL = Math.log1p(v);
+  for (let i = 0; i < 4; i++) {
+    const x0 = arr[i][0], x1 = arr[i + 1][0];
+    if (v <= x1) {
+      const lx0 = Math.log1p(x0), lx1 = Math.log1p(x1);
+      const span = lx1 - lx0;
+      if (span <= 1e-4) return arr[i + 1][1];
+      const t = Math.max(0, Math.min(1, (logL - lx0) / span));
+      return arr[i][1] + t * (arr[i + 1][1] - arr[i][1]);
+    }
+  }
+  return arr[4][1];
+}
+
+function blGetLuxGraphBounds() {
+  const maxPt = Math.max(1000, ...blLuxCurves.lamp.map((p) => p[0]), ...blLuxCurves.fft.map((p) => p[0]));
+  const lockedMax = (blLuxCurveDrag && blLuxCurveDrag.maxLux) ? blLuxCurveDrag.maxLux : maxPt;
+  return { padL: 42, padR: 16, padT: 16, padB: 28, W: 600, H: 220, plotW: 542, plotH: 176, maxLux: lockedMax };
+}
+
+function blLuxToSvgX(lux, b) {
+  const ratio = Math.log1p(Math.max(0, Math.min(b.maxLux, lux))) / Math.log1p(b.maxLux);
+  return b.padL + ratio * b.plotW;
+}
+
+function blSvgXToLux(x, b) {
+  const ratio = Math.max(0, Math.min(1, (x - b.padL) / b.plotW));
+  return Math.round(Math.expm1(ratio * Math.log1p(b.maxLux)));
+}
+
+function blPctToSvgY(pct, b) {
+  const ratio = Math.max(0, Math.min(100, pct)) / 100;
+  return b.padT + (1 - ratio) * b.plotH;
+}
+
+function blSvgYToPct(y, b) {
+  const ratio = Math.max(0, Math.min(1, 1 - (y - b.padT) / b.plotH));
+  return Math.round(ratio * 100);
+}
+
+function blSelectLuxCurveTab(kind) {
+  blLuxCurveActive = (kind === 'fft') ? 'fft' : 'lamp';
+  const tLamp = blEl('blCurveTabLamp'), tFft = blEl('blCurveTabFft');
+  if (tLamp && tFft) {
+    if (blLuxCurveActive === 'lamp') {
+      tLamp.style.cssText = 'background:rgba(250,204,21,0.16);border-color:rgba(250,204,21,0.55);color:#fde047';
+      tFft.style.cssText = '';
+      tLamp.className = 'px-3 py-1.5 rounded-lg border font-semibold';
+      tFft.className = 'px-3 py-1.5 rounded-lg border font-semibold bg-slate-900 border-slate-700 text-slate-300';
+    } else {
+      tFft.style.cssText = 'background:rgba(34,211,238,0.16);border-color:rgba(34,211,238,0.55);color:#67e8f9';
+      tLamp.style.cssText = '';
+      tFft.className = 'px-3 py-1.5 rounded-lg border font-semibold';
+      tLamp.className = 'px-3 py-1.5 rounded-lg border font-semibold bg-slate-900 border-slate-700 text-slate-300';
+    }
+  }
+  blRenderLuxPresetBar();
+  blRenderLuxCurveInputs();
+  blRenderLuxCurveSvg();
+}
+
+function blApplyLuxPreset(kind, key) {
+  const map = kind === 'fft' ? BL_LUX_FFT_PRESETS : BL_LUX_LAMP_PRESETS;
+  const preset = map[key];
+  if (!preset) return;
+  blLuxCurves[kind] = preset.pts.map((p) => p.slice());
+  blSelectLuxCurveTab(kind);
+}
+
+function blRenderLuxPresetBar() {
+  const bar = blEl('blLuxPresetBar');
+  if (!bar) return;
+  const kind = blLuxCurveActive;
+  const map = kind === 'fft' ? BL_LUX_FFT_PRESETS : BL_LUX_LAMP_PRESETS;
+  const btns = Object.entries(map).map(([k, v]) =>
+    `<button type="button" onclick="blApplyLuxPreset('${kind}','${k}')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200">${v.label}</button>`
+  ).join('');
+  bar.innerHTML = `<span class="text-slate-400">Mẫu nhanh (${kind === 'fft' ? 'LED FFT' : 'Đèn'}):</span>${btns}`;
+}
+
+function blOnLuxPointChange(idx, col, val, resort = false) {
+  const arr = blLuxCurves[blLuxCurveActive];
+  if (!arr || !arr[idx]) return;
+  let num = Math.round(Number(val) || 0);
+  if (col === 0) {
+    const minX = idx > 0 ? arr[idx - 1][0] : 0;
+    const maxX = idx < 4 ? arr[idx + 1][0] : 5000;
+    num = resort ? Math.max(0, Math.min(5000, num)) : Math.max(minX, Math.min(maxX, num));
+    arr[idx][0] = num;
+    if (resort) blLuxCurves[blLuxCurveActive] = blSanitizeLuxCurvePts(arr);
+  } else {
+    arr[idx][1] = Math.max(0, Math.min(100, num));
+  }
+  if (resort) blRenderLuxCurveInputs();
+  blRenderLuxCurveSvg();
+}
+
+function blRenderLuxCurveInputs() {
+  const wrap = blEl('blLuxCurveInputs');
+  if (!wrap) return;
+  const pts = blLuxCurves[blLuxCurveActive];
+  const accColor = blLuxCurveActive === 'fft' ? 'text-cyan-300' : 'text-yellow-300';
+  wrap.innerHTML = pts.map((p, i) => `
+    <div class="bg-slate-950 border border-slate-800/80 rounded-lg p-1.5 flex flex-col gap-1">
+      <div class="font-semibold ${accColor}">P${i + 1}</div>
+      <label class="text-slate-400">Lx<input type="number" min="0" max="5000" step="1" value="${p[0]}" onchange="blOnLuxPointChange(${i},0,this.value,true)" class="mt-0.5 w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-white font-mono"></label>
+      <label class="text-slate-400">%<input type="number" min="0" max="100" step="1" value="${p[1]}" oninput="blOnLuxPointChange(${i},1,this.value,false)" onchange="blOnLuxPointChange(${i},1,this.value,true)" class="mt-0.5 w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-white font-mono"></label>
+    </div>
+  `).join('');
+}
+
+function blBuildCurveSvgPath(pts, b) {
+  const coords = pts.map((p) => `${blLuxToSvgX(p[0], b).toFixed(1)},${blPctToSvgY(p[1], b).toFixed(1)}`);
+  return `M ${coords.join(' L ')}`;
+}
+
+function blBindLuxCurveSvgEvents(svg) {
+  if (!svg || svg.dataset.bound === '1') return;
+  svg.dataset.bound = '1';
+  const getSvgPt = (ev) => {
+    const rect = svg.getBoundingClientRect();
+    const b = blGetLuxGraphBounds();
+    return {
+      x: ((ev.clientX - rect.left) / Math.max(1, rect.width)) * b.W,
+      y: ((ev.clientY - rect.top) / Math.max(1, rect.height)) * b.H,
+      b
+    };
+  };
+  svg.addEventListener('pointerdown', (ev) => {
+    const handle = ev.target && ev.target.closest ? ev.target.closest('[data-curve-pt]') : null;
+    if (!handle) return;
+    const kind = handle.getAttribute('data-curve-kind');
+    const idx = Number(handle.getAttribute('data-curve-pt'));
+    if (!['lamp', 'fft'].includes(kind) || !Number.isInteger(idx)) return;
+    ev.preventDefault();
+    blLuxCurveDrag = { kind, idx, maxLux: blGetLuxGraphBounds().maxLux };
+    if (blLuxCurveActive !== kind) blSelectLuxCurveTab(kind);
+    try { svg.setPointerCapture(ev.pointerId); } catch (e) {}
+  });
+  svg.addEventListener('pointermove', (ev) => {
+    if (!blLuxCurveDrag) return;
+    ev.preventDefault();
+    const { kind, idx } = blLuxCurveDrag;
+    const { x, y, b } = getSvgPt(ev);
+    const arr = blLuxCurves[kind];
+    const minX = idx > 0 ? arr[idx - 1][0] : 0;
+    const maxX = idx < 4 ? arr[idx + 1][0] : b.maxLux;
+    arr[idx][0] = Math.max(minX, Math.min(maxX, blSvgXToLux(x, b)));
+    arr[idx][1] = blSvgYToPct(y, b);
+    blRenderLuxCurveInputs();
+    blRenderLuxCurveSvg();
+  });
+  const endDrag = (ev) => {
+    if (!blLuxCurveDrag) return;
+    blLuxCurveDrag = null;
+    try { svg.releasePointerCapture(ev.pointerId); } catch (e) {}
+    blRenderLuxCurveSvg();
+  };
+  svg.addEventListener('pointerup', endDrag);
+  svg.addEventListener('pointercancel', endDrag);
+}
+
+function blRenderLuxCurveSvg() {
+  const svg = blEl('blLuxCurveSvg');
+  if (!svg) return;
+  blBindLuxCurveSvgEvents(svg);
+  const b = blGetLuxGraphBounds();
+  const xTicks = [0, 2, 5, 15, 50, 150, 600, b.maxLux];
+  const yTicks = [0, 25, 50, 75, 100];
+
+  const gridLines = [
+    ...yTicks.map((pct) => {
+      const y = blPctToSvgY(pct, b).toFixed(1);
+      return `<line x1="${b.padL}" y1="${y}" x2="${b.W - b.padR}" y2="${y}" stroke="#1e293b" stroke-width="1"/><text x="${b.padL - 6}" y="${Number(y) + 3.5}" text-anchor="end" fill="#64748b" font-size="10">${pct}%</text>`;
+    }),
+    ...xTicks.map((lx) => {
+      const x = blLuxToSvgX(lx, b).toFixed(1);
+      const lbl = lx >= 1000 ? `${lx}+` : String(lx);
+      return `<line x1="${x}" y1="${b.padT}" x2="${x}" y2="${b.H - b.padB}" stroke="#1e293b" stroke-width="1" stroke-dasharray="3 3"/><text x="${x}" y="${b.H - 10}" text-anchor="middle" fill="#64748b" font-size="10">${lbl}</text>`;
+    })
+  ].join('');
+
+  const lampPath = blBuildCurveSvgPath(blLuxCurves.lamp, b);
+  const fftPath = blBuildCurveSvgPath(blLuxCurves.fft, b);
+  const order = blLuxCurveActive === 'fft' ? ['lamp', 'fft'] : ['fft', 'lamp'];
+  const handles = order.map((kind) => {
+    const active = (kind === blLuxCurveActive);
+    const fill = kind === 'fft' ? '#22d3ee' : '#facc15';
+    const r = active ? 7 : 5;
+    return blLuxCurves[kind].map((p, idx) => {
+      const cx = blLuxToSvgX(p[0], b).toFixed(1);
+      const cy = blPctToSvgY(p[1], b).toFixed(1);
+      return `<circle data-curve-kind="${kind}" data-curve-pt="${idx}" cx="${cx}" cy="${cy}" r="${r}" fill="${fill}" stroke="#090d16" stroke-width="2" style="cursor:grab;opacity:${active ? 1 : 0.72}"/>`;
+    }).join('');
+  }).join('');
+
+  let liveDots = '';
+  if (blLuxLiveSample.valid) {
+    const lx1 = blLuxToSvgX(blLuxLiveSample.ambLux, b).toFixed(1);
+    const ly1 = blPctToSvgY(blEvalLogLuxCurve(blLuxLiveSample.ambLux, blLuxCurves.lamp), b).toFixed(1);
+    const lx2 = blLuxToSvgX(blLuxLiveSample.fftLux, b).toFixed(1);
+    const ly2 = blPctToSvgY(blEvalLogLuxCurve(blLuxLiveSample.fftLux, blLuxCurves.fft), b).toFixed(1);
+    liveDots = `
+      <circle cx="${lx1}" cy="${ly1}" r="5.5" fill="none" stroke="#fde047" stroke-width="2.5"/>
+      <circle cx="${lx2}" cy="${ly2}" r="5.5" fill="none" stroke="#67e8f9" stroke-width="2.5"/>
+    `;
+  }
+
+  svg.innerHTML = `
+    ${gridLines}
+    <path d="${lampPath}" fill="none" stroke="#facc15" stroke-width="${blLuxCurveActive === 'lamp' ? 2.8 : 1.8}" stroke-linecap="round" stroke-linejoin="round" style="opacity:${blLuxCurveActive === 'lamp' ? 1 : 0.65}"/>
+    <path d="${fftPath}" fill="none" stroke="#22d3ee" stroke-width="${blLuxCurveActive === 'fft' ? 2.8 : 1.8}" stroke-linecap="round" stroke-linejoin="round" style="opacity:${blLuxCurveActive === 'fft' ? 1 : 0.65}"/>
+    ${liveDots}
+    ${handles}
+    <text x="${b.W - b.padR}" y="${b.H - 10}" text-anchor="end" fill="#94a3b8" font-size="9">Lux (Log)</text>
+  `;
+}
+
+function blHydrateLuxCurves(lampStr, fftStr) {
+  blLuxCurves.lamp = blParseLuxCurveStr(lampStr, BL_LUX_LAMP_PRESETS.log_std.pts);
+  blLuxCurves.fft = blParseLuxCurveStr(fftStr, BL_LUX_FFT_PRESETS.cie_std.pts);
+  blRenderLuxPresetBar();
+  blRenderLuxCurveInputs();
+  blRenderLuxCurveSvg();
+}
+
+function blUpdateLuxCurveLiveDots(d) {
+  const rm = (d && d.room) || {};
+  const valid = !!rm.vemlOk;
+  const ambLux = Number(rm.lux || 0);
+  const fftLux = Number(rm.fftLux ?? rm.lux ?? 0);
+  const lampPct = Math.round(blEvalLogLuxCurve(ambLux, blLuxCurves.lamp));
+  const fftPct = Math.round(blEvalLogLuxCurve(fftLux, blLuxCurves.fft));
+  blLuxLiveSample = {
+    valid,
+    ambLux,
+    fftLux,
+    lampPct,
+    fftPct,
+    fftHw: Number(rm.luxFftHw || d.fftHwBr || 0),
+    manualFollow: !!rm.lampManualLuxFollow
+  };
+  const rd = blEl('blLuxCurveLiveReadout');
+  if (rd) {
+    rd.textContent = valid
+      ? `Đèn: ${ambLux.toFixed(1)}Lx→${lampPct}%${rm.lampManualLuxFollow ? ' (Bám tay)' : ''} | FFT: ${fftLux.toFixed(1)}Lx→${fftPct}%`
+      : 'Chưa có VEML7700 — kéo chấm trên đồ thị để chỉnh trước';
+  }
+  if (!blLuxCurveDrag) blRenderLuxCurveSvg();
+}
+
 async function blSaveLuxSettings(reset) {
   const pNum = (id, fb) => { const n = parseFloat(blEl(id)?.value); return Number.isNaN(n) ? fb : n; };
   const darkTh = Math.round(pNum('blCLuxDark', 15));
   const brightTh = Math.max(darkTh + 10, Math.round(pNum('blCLuxBright', 100)));
+  if (reset) {
+    blLuxCurves.lamp = BL_LUX_LAMP_PRESETS.log_std.pts.map((p) => p.slice());
+    blLuxCurves.fft = BL_LUX_FFT_PRESETS.cie_std.pts.map((p) => p.slice());
+    blRenderLuxCurveInputs();
+    blRenderLuxCurveSvg();
+  }
   const body = reset ? { reset: 5 } : {
     luxLampAuto: blEl('blCLuxLampEn').checked ? 1 : 0,
     luxFftAuto: blEl('blCLuxFftEn').checked ? 1 : 0,
@@ -154,7 +466,9 @@ async function blSaveLuxSettings(reset) {
     luxBrightTh: brightTh,
     luxSleepBrightVeto: Math.round(pNum('blCLuxSlpBr', 80)),
     luxLampK10: Math.round(Math.max(0, pNum('blCLuxKLamp', 0)) * 10),
-    luxFftK10: Math.round(Math.max(0, pNum('blCLuxKFft', 0)) * 10)
+    luxFftK10: Math.round(Math.max(0, pNum('blCLuxKFft', 0)) * 10),
+    luxLampCurve: blFormatLuxCurveStr(blLuxCurves.lamp),
+    luxFftCurve: blFormatLuxCurveStr(blLuxCurves.fft)
   };
   try {
     const r = await blPostForm('settings', body);
