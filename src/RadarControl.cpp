@@ -5,6 +5,7 @@
 #include "DisplayTabs.h"
 #include "Storage.h"
 #include "SleepLogger.h"
+#include <SD_MMC.h>
 
 void pollRadarUART() {
   static uint8_t rxBuf[96];
@@ -1099,5 +1100,323 @@ void processLuxAdaptiveAutomation(int curMinOfDay) {
       if (fftAutoEnabled) sendFftCommand(CMD_SYNC_HEARTBEAT);
     }
   }
+}
+
+static float luminanceToCieLstarPct(float y) {
+  y = constrain(y, 0.0f, 1.0f);
+  float L = (y <= 0.008856f) ? (y * 903.3f) : (116.0f * cbrtf(y) - 16.0f);
+  return constrain(L, 0.0f, 100.0f);
+}
+
+void computeSuggestedLuxCurve(bool isFft, uint8_t outPct[LUX_CURVE_POINTS], bool* outHasDiff) {
+  const uint8_t* curArr = isFft ? settings.luxFftCurvePct : settings.luxLampCurvePct;
+  const LuxLearnKnotAcc* accArr = isFft ? luxLearn.fft : luxLearn.lamp;
+  for (int k = 0; k < LUX_CURVE_POINTS; k++) {
+    uint8_t curPct = curArr[k];
+    const LuxLearnKnotAcc& acc = accArr[k];
+    if (acc.sumW < 1.5f || !isfinite(acc.sumW) || !isfinite(acc.sumPctW)) {
+      outPct[k] = curPct;
+    } else {
+      float meanPct = constrain(acc.sumPctW / acc.sumW, 0.0f, 100.0f);
+      float conf = constrain((acc.sumW - 1.0f) / 4.0f, 0.0f, 1.0f);
+      outPct[k] = (uint8_t)constrain((int)roundf((float)curPct * (1.0f - conf) + meanPct * conf), 0, 100);
+    }
+  }
+  if (isFft) {
+    for (int k = 1; k < LUX_CURVE_POINTS; k++) {
+      if (outPct[k] < outPct[k - 1]) outPct[k] = outPct[k - 1];
+    }
+  }
+  if (outHasDiff) {
+    bool diff = false;
+    for (int k = 0; k < LUX_CURVE_POINTS; k++) {
+      if (abs((int)outPct[k] - (int)curArr[k]) >= 2) {
+        diff = true;
+        break;
+      }
+    }
+    *outHasDiff = diff;
+  }
+}
+
+static void recordLuxLearnSample(bool isFft, float lux, uint8_t pct) {
+  lux = constrain(lux, 0.0f, 5000.0f);
+  pct = (uint8_t)constrain((int)pct, 0, 100);
+
+  const uint16_t* luxArr = isFft ? settings.luxFftCurveLux : settings.luxLampCurveLux;
+  LuxLearnKnotAcc* accArr = isFft ? luxLearn.fft : luxLearn.lamp;
+
+  float wArr[LUX_CURVE_POINTS] = {0.0f};
+  if (lux <= (float)luxArr[0]) {
+    wArr[0] = 1.0f;
+  } else if (lux >= (float)luxArr[LUX_CURVE_POINTS - 1]) {
+    wArr[LUX_CURVE_POINTS - 1] = 1.0f;
+  } else {
+    float logL = log1pf(lux);
+    for (int i = 0; i < LUX_CURVE_POINTS - 1; i++) {
+      float x0 = (float)luxArr[i];
+      float x1 = (float)luxArr[i + 1];
+      if (lux <= x1) {
+        float lx0 = log1pf(x0);
+        float lx1 = log1pf(x1);
+        float span = lx1 - lx0;
+        float t = (span <= 1e-4f) ? 1.0f : constrain((logL - lx0) / span, 0.0f, 1.0f);
+        wArr[i] = 1.0f - t;
+        wArr[i + 1] = t;
+        break;
+      }
+    }
+  }
+
+  bool touched[LUX_CURVE_POINTS] = {false};
+  for (int k = 0; k < LUX_CURVE_POINTS; k++) {
+    if (wArr[k] > 0.05f) {
+      touched[k] = true;
+      if (accArr[k].sumW > 18.0f) {
+        accArr[k].sumW *= 0.85f;
+        accArr[k].sumPctW *= 0.85f;
+      }
+      accArr[k].sumW += wArr[k];
+      accArr[k].sumPctW += (float)pct * wArr[k];
+      if (wArr[k] >= 0.35f && accArr[k].count < 60000) accArr[k].count++;
+    }
+  }
+
+  if (isFft) {
+    if (luxLearn.fftTotal < 60000) luxLearn.fftTotal++;
+  } else {
+    if (luxLearn.lampTotal < 60000) luxLearn.lampTotal++;
+  }
+
+  uint8_t slot = luxLearn.histHead % LUX_LEARN_HIST_CAP;
+  luxLearn.hist[slot].lux = (uint16_t)roundf(lux);
+  luxLearn.hist[slot].pct = pct;
+  luxLearn.hist[slot].kind = isFft ? 1 : 0;
+  luxLearn.histHead = (uint8_t)((slot + 1) % LUX_LEARN_HIST_CAP);
+  if (luxLearn.histCount < LUX_LEARN_HIST_CAP) luxLearn.histCount++;
+
+  uint32_t nowEpoch = (uint32_t)time(nullptr);
+  if (sdCardMounted && !sdBusyTransfer && !isOtaUpdating) {
+    if (!SD_MMC.exists("/logs")) SD_MMC.mkdir("/logs");
+    bool needHdr = !SD_MMC.exists("/logs/lux_learn.csv");
+    File lf = SD_MMC.open("/logs/lux_learn.csv", FILE_APPEND);
+    if (lf) {
+      if (needHdr) lf.println("epoch,kind,lux,pct,mode");
+      lf.printf("%lu,%s,%.1f,%u,%u\n", (unsigned long)nowEpoch, isFft ? "fft" : "lamp", lux, pct, settings.luxLearnMode);
+      lf.close();
+    }
+  }
+
+  if (settings.luxLearnMode == 2) {
+    static unsigned long lastAutoNudgeMs = 0;
+    unsigned long nowMs = millis();
+    bool epochOk = (nowEpoch >= 1700000000UL)
+                   ? (luxLearn.lastAutoCommitEpoch == 0 || nowEpoch >= luxLearn.lastAutoCommitEpoch + 21600UL)
+                   : (lastAutoNudgeMs == 0 || (nowMs - lastAutoNudgeMs >= 21600000UL));
+    if (epochOk) {
+      uint8_t sug[LUX_CURVE_POINTS] = {0};
+      bool hasDiff = false;
+      computeSuggestedLuxCurve(isFft, sug, &hasDiff);
+      if (hasDiff) {
+        uint8_t* curArr = isFft ? settings.luxFftCurvePct : settings.luxLampCurvePct;
+        bool readyToNudge = false;
+        for (int k = 0; k < LUX_CURVE_POINTS; k++) {
+          if (touched[k] && accArr[k].count >= LUX_LEARN_MIN_SAMPLES && accArr[k].sumW >= 2.5f &&
+              abs((int)sug[k] - (int)curArr[k]) >= 2) {
+            readyToNudge = true;
+            break;
+          }
+        }
+        if (readyToNudge) {
+          uint8_t nextArr[LUX_CURVE_POINTS] = {0};
+          memcpy(nextArr, curArr, sizeof(nextArr));
+          bool changed = false;
+          for (int k = 0; k < LUX_CURVE_POINTS; k++) {
+            if (accArr[k].count >= LUX_LEARN_MIN_SAMPLES && accArr[k].sumW >= 2.5f) {
+              int delta = constrain((int)roundf(((float)sug[k] - (float)curArr[k]) * 0.25f), -5, 5);
+              if (abs(delta) >= 2) {
+                nextArr[k] = (uint8_t)constrain((int)curArr[k] + delta, 0, 100);
+                changed = true;
+              }
+            }
+          }
+          if (isFft && changed) {
+            for (int k = 1; k < LUX_CURVE_POINTS; k++) {
+              if (nextArr[k] < nextArr[k - 1]) nextArr[k] = nextArr[k - 1];
+            }
+          }
+          if (changed) {
+            if (!luxLearn.hasBackup) {
+              memcpy(luxLearn.lampBackupPct, settings.luxLampCurvePct, sizeof(luxLearn.lampBackupPct));
+              memcpy(luxLearn.fftBackupPct, settings.luxFftCurvePct, sizeof(luxLearn.fftBackupPct));
+              luxLearn.hasBackup = true;
+            }
+            memcpy(curArr, nextArr, sizeof(nextArr));
+            if (nowEpoch >= 1700000000UL) luxLearn.lastAutoCommitEpoch = nowEpoch;
+            lastAutoNudgeMs = nowMs;
+            saveSettingsToNVS();
+            if (isFft) sendFftConfigSyncPacket(true);
+            appendHealthEvent("BED", "INFO", isFft ? "Tu hoc Lux: cap nhat duong cong FFT" : "Tu hoc Lux: cap nhat duong cong Den");
+          }
+        }
+      }
+    }
+  }
+
+  saveLuxLearnToNVS();
+  webStatusDirty = true;
+  fbStatusDirty.store(true);
+}
+
+void processLuxLearning(int curMinOfDay) {
+  static unsigned long lastPollMs = 0;
+  static unsigned long lampStartMs = 0;
+  static int lampRefBr = -1;
+  static float lampLuxSum = 0.0f;
+  static uint16_t lampTicks = 0;
+  static bool lampRecorded = false;
+  static unsigned long lastLampRecordMs = 0;
+
+  static unsigned long fftStartMs = 0;
+  static int fftRefBr = -1;
+  static float fftLuxSum = 0.0f;
+  static uint16_t fftTicks = 0;
+  static bool fftRecorded = false;
+  static unsigned long lastFftRecordMs = 0;
+
+  unsigned long now = millis();
+  if (lastPollMs != 0 && (now - lastPollMs < 1000UL)) return;
+  lastPollMs = now;
+
+  if (settings.luxLearnMode == 0 || !roomLuxValid || luxCalState == 1 ||
+      !radarOccupied || sleepTimerEndMs > 0 || isDeepSleepTime(curMinOfDay)) {
+    lampStartMs = 0; lampTicks = 0; lampRecorded = false;
+    fftStartMs = 0; fftTicks = 0; fftRecorded = false;
+    return;
+  }
+
+  // 1. Theo dõi chỉnh tay Đèn Bedlight (chỉ học khi người dùng tự đặt mức tay và giữ >= 3 phút)
+  if (settings.luxLampAuto && settings.luxLampK10 > 0 && manualOverride && !manualLampLuxFollow && targetBrightness > 0) {
+    int periodMaxBr = isNightToWakeWindow(curMinOfDay) ? (int)settings.nightModeBr : MAX_BRIGHTNESS;
+    periodMaxBr = constrain(periodMaxBr, 1, MAX_BRIGHTNESS);
+    if (isNightToWakeWindow(curMinOfDay) && targetBrightness > (int)roundf((float)periodMaxBr * 1.15f)) {
+      lampStartMs = 0; lampTicks = 0; lampRecorded = false;
+    } else if (lampStartMs == 0 || abs(targetBrightness - lampRefBr) > 6) {
+      lampStartMs = now;
+      lampRefBr = targetBrightness;
+      lampLuxSum = 0.0f;
+      lampTicks = 0;
+      lampRecorded = false;
+    } else if (!lampRecorded) {
+      lampLuxSum += roomAmbientLux;
+      lampTicks++;
+      if ((now - lampStartMs >= LUX_LEARN_DWELL_MS) &&
+          (lastLampRecordMs == 0 || (now - lastLampRecordMs >= LUX_LEARN_COOLDOWN_MS)) &&
+          lampTicks > 0) {
+        float avgLux = lampLuxSum / (float)lampTicks;
+        uint8_t pct = (uint8_t)constrain((int)roundf(((float)targetBrightness / (float)periodMaxBr) * 100.0f), 0, 100);
+        recordLuxLearnSample(false, avgLux, pct);
+        lampRecorded = true;
+        lastLampRecordMs = now;
+      }
+    }
+  } else {
+    lampStartMs = 0; lampTicks = 0; lampRecorded = false;
+  }
+
+  // 2. Theo dõi chỉnh tay LED FFT (slider / IR / cử chỉ PAJ7620 khi PWR_FORCE_ON)
+  if (settings.luxFftAuto && fftNodeOnline && fftHealthOnline && lastFftTelemetry.isMatrixOn && fftPowerMode == PWR_FORCE_ON) {
+    uint8_t hiHw = clampFftHw(isNightTime(curMinOfDay) ? settings.fftNightBr
+                              : (isEveningTime(curMinOfDay) ? settings.fftEveBr : settings.fftDayBr),
+                              settings.fftUnlockLvl);
+    if (hiHw < 4 || (isNightTime(curMinOfDay) && lastFftHealth.hwBrightness > (int)roundf((float)hiHw * 1.25f))) {
+      fftStartMs = 0; fftTicks = 0; fftRecorded = false;
+    } else {
+      int curFftBr = (int)lastFftTelemetry.brightness255;
+      if (fftStartMs == 0 || abs(curFftBr - fftRefBr) > 8) {
+        fftStartMs = now;
+        fftRefBr = curFftBr;
+        fftLuxSum = 0.0f;
+        fftTicks = 0;
+        fftRecorded = false;
+      } else if (!fftRecorded) {
+        fftLuxSum += roomFftViewLux;
+        fftTicks++;
+        if ((now - fftStartMs >= LUX_LEARN_DWELL_MS) &&
+            (lastFftRecordMs == 0 || (now - lastFftRecordMs >= LUX_LEARN_COOLDOWN_MS)) &&
+            fftTicks > 0) {
+          float avgLux = fftLuxSum / (float)fftTicks;
+          uint8_t loHw = min((uint8_t)2, hiHw);
+          float y = (hiHw > loHw)
+                    ? constrain(((float)lastFftHealth.hwBrightness - (float)loHw) / (float)(hiHw - loHw), 0.0f, 1.0f)
+                    : 1.0f;
+          uint8_t pct = (uint8_t)constrain((int)roundf(luminanceToCieLstarPct(y)), 0, 100);
+          recordLuxLearnSample(true, avgLux, pct);
+          fftRecorded = true;
+          lastFftRecordMs = now;
+        }
+      }
+    }
+  } else {
+    fftStartMs = 0; fftTicks = 0; fftRecorded = false;
+  }
+}
+
+bool applyLuxLearnAction(const char* act) {
+  if (!act || act[0] == '\0') return false;
+  bool did = false;
+  bool syncFft = false;
+
+  if (strcmp(act, "apply_lamp") == 0 || strcmp(act, "apply_fft") == 0 || strcmp(act, "apply_all") == 0) {
+    bool doLamp = (strcmp(act, "apply_lamp") == 0 || strcmp(act, "apply_all") == 0);
+    bool doFft  = (strcmp(act, "apply_fft") == 0 || strcmp(act, "apply_all") == 0);
+    uint8_t lampSug[LUX_CURVE_POINTS] = {0};
+    uint8_t fftSug[LUX_CURVE_POINTS] = {0};
+    bool lampDiff = false, fftDiff = false;
+    if (doLamp) computeSuggestedLuxCurve(false, lampSug, &lampDiff);
+    if (doFft)  computeSuggestedLuxCurve(true, fftSug, &fftDiff);
+    if (!(doLamp && lampDiff) && !(doFft && fftDiff)) return false;
+
+    if (!luxLearn.hasBackup) {
+      memcpy(luxLearn.lampBackupPct, settings.luxLampCurvePct, sizeof(luxLearn.lampBackupPct));
+      memcpy(luxLearn.fftBackupPct, settings.luxFftCurvePct, sizeof(luxLearn.fftBackupPct));
+      luxLearn.hasBackup = true;
+    }
+    if (doLamp && lampDiff) {
+      memcpy(settings.luxLampCurvePct, lampSug, sizeof(lampSug));
+    }
+    if (doFft && fftDiff) {
+      memcpy(settings.luxFftCurvePct, fftSug, sizeof(fftSug));
+      syncFft = true;
+    }
+    saveSettingsToNVS();
+    saveLuxLearnToNVS();
+    appendHealthEvent("BED", "INFO", "Ap dung duong cong Lux tu thoi quen");
+    did = true;
+  } else if (strcmp(act, "undo") == 0) {
+    if (!luxLearn.hasBackup) return false;
+    memcpy(settings.luxLampCurvePct, luxLearn.lampBackupPct, sizeof(settings.luxLampCurvePct));
+    memcpy(settings.luxFftCurvePct, luxLearn.fftBackupPct, sizeof(settings.luxFftCurvePct));
+    saveSettingsToNVS();
+    syncFft = true;
+    appendHealthEvent("BED", "INFO", "Hoan tac duong cong Lux ve truoc khi hoc");
+    did = true;
+  } else if (strcmp(act, "reset") == 0) {
+    luxLearn = LuxLearnData();
+    saveLuxLearnToNVS();
+    appendHealthEvent("BED", "INFO", "Da xoa du lieu hoc thoi quen Lux");
+    did = true;
+  } else {
+    return false;
+  }
+
+  if (syncFft) {
+    sendFftConfigSyncPacket(true);
+    sendFftCommand(CMD_SYNC_HEARTBEAT);
+  }
+  settingsDirtyRedraw = true;
+  webStatusDirty = true;
+  fbStatusDirty.store(true);
+  return did;
 }
 

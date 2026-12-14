@@ -63,6 +63,7 @@ struct SystemSettings {
   uint8_t  luxFftCurvePct[LUX_CURVE_POINTS] = {
     DEFAULT_LUX_FFT_C0_Y, DEFAULT_LUX_FFT_C1_Y, DEFAULT_LUX_FFT_C2_Y, DEFAULT_LUX_FFT_C3_Y, DEFAULT_LUX_FFT_C4_Y
   };
+  uint8_t  luxLearnMode = DEFAULT_LUX_LEARN_MODE;
 };
 
 inline void sanitizeLuxCurve(uint16_t luxArr[LUX_CURVE_POINTS], uint8_t pctArr[LUX_CURVE_POINTS], uint16_t maxLux = 5000) {
@@ -103,6 +104,36 @@ inline float evalLogLuxCurvePct(float lux, const uint16_t luxArr[LUX_CURVE_POINT
   }
   return (float)pctArr[LUX_CURVE_POINTS - 1];
 }
+
+struct LuxLearnKnotAcc {
+  float sumW = 0.0f;
+  float sumPctW = 0.0f;
+  uint16_t count = 0;
+};
+
+struct LuxLearnSamplePt {
+  uint16_t lux = 0;
+  uint8_t  pct = 0;
+  uint8_t  kind = 0; // 0=lamp, 1=fft
+};
+
+struct LuxLearnData {
+  LuxLearnKnotAcc lamp[LUX_CURVE_POINTS];
+  LuxLearnKnotAcc fft[LUX_CURVE_POINTS];
+  uint16_t lampTotal = 0;
+  uint16_t fftTotal = 0;
+  uint8_t  lampBackupPct[LUX_CURVE_POINTS] = {
+    DEFAULT_LUX_LAMP_C0_Y, DEFAULT_LUX_LAMP_C1_Y, DEFAULT_LUX_LAMP_C2_Y, DEFAULT_LUX_LAMP_C3_Y, DEFAULT_LUX_LAMP_C4_Y
+  };
+  uint8_t  fftBackupPct[LUX_CURVE_POINTS] = {
+    DEFAULT_LUX_FFT_C0_Y, DEFAULT_LUX_FFT_C1_Y, DEFAULT_LUX_FFT_C2_Y, DEFAULT_LUX_FFT_C3_Y, DEFAULT_LUX_FFT_C4_Y
+  };
+  bool     hasBackup = false;
+  uint32_t lastAutoCommitEpoch = 0;
+  LuxLearnSamplePt hist[LUX_LEARN_HIST_CAP];
+  uint8_t  histCount = 0;
+  uint8_t  histHead = 0;
+};
 
 inline uint8_t clampFftHw(int v, uint8_t lvl) {
   return (uint8_t)constrain(v, 0, lvl ? 255 : FFT_LOCKED_MAX_HW);

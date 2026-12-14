@@ -119,6 +119,10 @@ void resetSleepSettingsToDefault();
 
 void resetLuxSettingsToDefault(bool resetCal = false);
 
+void loadLuxLearnFromNVS();
+
+void saveLuxLearnToNVS();
+
 void stepScheduleTime15m(uint8_t& hour, uint8_t& min);
 
 

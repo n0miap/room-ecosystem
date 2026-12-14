@@ -309,15 +309,33 @@ void cmdApplySettingsPatch(JsonVariantConst doc) {
       float kv = doc["luxFftK"].is<const char*>() ? atof(doc["luxFftK"].as<const char*>()) : doc["luxFftK"].as<float>();
       settings.luxFftK10 = (uint16_t)constrain((int)lroundf(max(0.0f, kv) * 10.0f), 0, 60000);
     }
+    bool learnReset = false;
     if (doc["luxLampCurve"].is<const char*>()) {
+      uint16_t prevLx[LUX_CURVE_POINTS];
+      memcpy(prevLx, settings.luxLampCurveLux, sizeof(prevLx));
       if (parseLuxCurveString(doc["luxLampCurve"].as<const char*>(), settings.luxLampCurveLux, settings.luxLampCurvePct)) {
         if (doc["luxBrightTh"].isNull() && settings.luxLampCurvePct[LUX_CURVE_POINTS - 1] == 0) {
           settings.luxBrightTh = (uint16_t)constrain((int)settings.luxLampCurveLux[LUX_CURVE_POINTS - 1], (int)settings.luxDarkTh + 10, 2000);
         }
+        if (memcmp(prevLx, settings.luxLampCurveLux, sizeof(prevLx)) != 0) {
+          memset(luxLearn.lamp, 0, sizeof(luxLearn.lamp));
+          learnReset = true;
+        }
       }
     }
     if (doc["luxFftCurve"].is<const char*>()) {
-      parseLuxCurveString(doc["luxFftCurve"].as<const char*>(), settings.luxFftCurveLux, settings.luxFftCurvePct);
+      uint16_t prevFx[LUX_CURVE_POINTS];
+      memcpy(prevFx, settings.luxFftCurveLux, sizeof(prevFx));
+      if (parseLuxCurveString(doc["luxFftCurve"].as<const char*>(), settings.luxFftCurveLux, settings.luxFftCurvePct)) {
+        if (memcmp(prevFx, settings.luxFftCurveLux, sizeof(prevFx)) != 0) {
+          memset(luxLearn.fft, 0, sizeof(luxLearn.fft));
+          learnReset = true;
+        }
+      }
+    }
+    if (learnReset) saveLuxLearnToNVS();
+    if (!doc["luxLearnMode"].isNull()) {
+      settings.luxLearnMode = (uint8_t)constrain(cmdJsonInt(doc["luxLearnMode"], DEFAULT_LUX_LEARN_MODE), 0, 2);
     }
   }
 

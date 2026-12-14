@@ -131,6 +131,12 @@
 #define DEFAULT_LUX_FFT_C3_Y   82
 #define DEFAULT_LUX_FFT_C4_Y   100
 
+#define DEFAULT_LUX_LEARN_MODE      1
+#define LUX_LEARN_DWELL_MS          (180UL * 1000UL)
+#define LUX_LEARN_COOLDOWN_MS       (600UL * 1000UL)
+#define LUX_LEARN_MIN_SAMPLES       3
+#define LUX_LEARN_HIST_CAP          24
+
 #define WEATHER_TIMEZONE    "Asia%2FBangkok"
 #define WEATHER_INTERVAL_MS (15 * 60 * 1000)
 #define MAX_FAV_LOCATIONS   8

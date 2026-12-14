@@ -114,6 +114,7 @@ void loadSettingsFromNVS() {
   }
   sanitizeLuxCurve(settings.luxLampCurveLux, settings.luxLampCurvePct);
   sanitizeLuxCurve(settings.luxFftCurveLux, settings.luxFftCurvePct);
+  settings.luxLearnMode     = (uint8_t)constrain((int)prefs.getUChar("luxLrnMd", DEFAULT_LUX_LEARN_MODE), 0, 2);
   autoModeEnabled           = prefs.getBool("autoEn", true);
   fftAutoEnabled            = prefs.getBool("fftAutoEn", true);
   bedSavedWifiChannel       = prefs.getUChar("wfCh", 0);
@@ -149,6 +150,7 @@ void loadSettingsFromNVS() {
 
   loadIrCodesFromPrefsSafely();
   prefs.end();
+  loadLuxLearnFromNVS();
 
   Serial.printf("[NVS] Da tai cau hinh: MaxDist=%ucm, OffDelay=%us, NightBr=%u, FftBr=%u/%u/%u, AutoDen=%d, AutoFFT=%d, Toi=%02u:%02u, Dem=%02u:%02u, Tat=%02u:%02u, Day=%02u:%02u\n",
                 settings.radarMaxDistCm, settings.radarOffDelaySec, settings.nightModeBr,
@@ -233,6 +235,7 @@ void saveSettingsToNVS() {
   prefs.putBytes("luxLCy", settings.luxLampCurvePct, sizeof(settings.luxLampCurvePct));
   prefs.putBytes("luxFCx", settings.luxFftCurveLux, sizeof(settings.luxFftCurveLux));
   prefs.putBytes("luxFCy", settings.luxFftCurvePct, sizeof(settings.luxFftCurvePct));
+  prefs.putUChar("luxLrnMd", settings.luxLearnMode);
   prefs.putBytes("btnSlots", dashboardSlots, 5);
   prefs.end();
   Serial.println("[NVS] Da luu cau hinh moi vao Flash!");
@@ -331,10 +334,55 @@ void resetLuxSettingsToDefault(bool resetCal) {
   memcpy(settings.luxLampCurvePct, defLy, sizeof(defLy));
   memcpy(settings.luxFftCurveLux,  defFx, sizeof(defFx));
   memcpy(settings.luxFftCurvePct,  defFy, sizeof(defFy));
+  settings.luxLearnMode = DEFAULT_LUX_LEARN_MODE;
   if (resetCal) {
     settings.luxLampK10 = DEFAULT_LUX_LAMP_K10;
     settings.luxFftK10  = DEFAULT_LUX_FFT_K10;
   }
+}
+
+namespace {
+struct LuxLearnNvsBlob {
+  uint32_t magic;
+  uint16_t ver;
+  LuxLearnData data;
+};
+constexpr uint32_t LUX_LEARN_NVS_MAGIC = 0x4C584C4EUL;
+}
+
+void loadLuxLearnFromNVS() {
+  luxLearn = LuxLearnData();
+  Preferences lp;
+  if (!lp.begin("lux_learn", true)) return;
+  LuxLearnNvsBlob blob = {};
+  if (lp.getBytesLength("blob") == sizeof(blob)) {
+    lp.getBytes("blob", &blob, sizeof(blob));
+    if (blob.magic == LUX_LEARN_NVS_MAGIC && blob.ver == 1) {
+      luxLearn = blob.data;
+      if (luxLearn.histCount > LUX_LEARN_HIST_CAP) luxLearn.histCount = LUX_LEARN_HIST_CAP;
+      if (luxLearn.histHead >= LUX_LEARN_HIST_CAP) luxLearn.histHead = 0;
+      for (int i = 0; i < LUX_CURVE_POINTS; i++) {
+        if (!isfinite(luxLearn.lamp[i].sumW) || luxLearn.lamp[i].sumW < 0.0f) luxLearn.lamp[i].sumW = 0.0f;
+        if (!isfinite(luxLearn.lamp[i].sumPctW) || luxLearn.lamp[i].sumPctW < 0.0f) luxLearn.lamp[i].sumPctW = 0.0f;
+        if (!isfinite(luxLearn.fft[i].sumW) || luxLearn.fft[i].sumW < 0.0f) luxLearn.fft[i].sumW = 0.0f;
+        if (!isfinite(luxLearn.fft[i].sumPctW) || luxLearn.fft[i].sumPctW < 0.0f) luxLearn.fft[i].sumPctW = 0.0f;
+        if (luxLearn.lampBackupPct[i] > 100) luxLearn.lampBackupPct[i] = 100;
+        if (luxLearn.fftBackupPct[i] > 100) luxLearn.fftBackupPct[i] = 100;
+      }
+    }
+  }
+  lp.end();
+}
+
+void saveLuxLearnToNVS() {
+  Preferences lp;
+  if (!lp.begin("lux_learn", false)) return;
+  LuxLearnNvsBlob blob = {};
+  blob.magic = LUX_LEARN_NVS_MAGIC;
+  blob.ver = 1;
+  blob.data = luxLearn;
+  lp.putBytes("blob", &blob, sizeof(blob));
+  lp.end();
 }
 
 

@@ -285,6 +285,50 @@ String buildStatusJson() {
            settings.luxFftCurveLux[3], settings.luxFftCurvePct[3],
            settings.luxFftCurveLux[4], settings.luxFftCurvePct[4]);
   st["luxFftCurve"] = cBuf;
+  st["luxLearnMode"] = settings.luxLearnMode;
+
+  uint8_t lampSug[LUX_CURVE_POINTS] = {0};
+  uint8_t fftSug[LUX_CURVE_POINTS] = {0};
+  bool lampDiff = false, fftDiff = false;
+  computeSuggestedLuxCurve(false, lampSug, &lampDiff);
+  computeSuggestedLuxCurve(true, fftSug, &fftDiff);
+  JsonObject lrn = doc["luxLearn"].to<JsonObject>();
+  lrn["mode"] = settings.luxLearnMode;
+  lrn["lampSamples"] = luxLearn.lampTotal;
+  lrn["fftSamples"] = luxLearn.fftTotal;
+  lrn["hasBackup"] = luxLearn.hasBackup;
+  lrn["lampDiff"] = lampDiff;
+  lrn["fftDiff"] = fftDiff;
+  snprintf(cBuf, sizeof(cBuf), "%u:%u,%u:%u,%u:%u,%u:%u,%u:%u",
+           settings.luxLampCurveLux[0], lampSug[0],
+           settings.luxLampCurveLux[1], lampSug[1],
+           settings.luxLampCurveLux[2], lampSug[2],
+           settings.luxLampCurveLux[3], lampSug[3],
+           settings.luxLampCurveLux[4], lampSug[4]);
+  lrn["lampSuggested"] = cBuf;
+  snprintf(cBuf, sizeof(cBuf), "%u:%u,%u:%u,%u:%u,%u:%u,%u:%u",
+           settings.luxFftCurveLux[0], fftSug[0],
+           settings.luxFftCurveLux[1], fftSug[1],
+           settings.luxFftCurveLux[2], fftSug[2],
+           settings.luxFftCurveLux[3], fftSug[3],
+           settings.luxFftCurveLux[4], fftSug[4]);
+  lrn["fftSuggested"] = cBuf;
+  char ptBuf[288] = "";
+  int ptPos = 0;
+  int startIdx = (luxLearn.histCount < LUX_LEARN_HIST_CAP) ? 0 : (int)luxLearn.histHead;
+  for (int i = 0; i < (int)luxLearn.histCount; i++) {
+    int idx = (startIdx + i) % LUX_LEARN_HIST_CAP;
+    const LuxLearnSamplePt& sp = luxLearn.hist[idx];
+    int rem = (int)sizeof(ptBuf) - ptPos;
+    if (rem <= 1) break;
+    int wrote = snprintf(ptBuf + ptPos, rem, "%s%c:%u:%u",
+                         (ptPos > 0) ? "," : "",
+                         (sp.kind == 1) ? 'F' : 'L',
+                         (unsigned)sp.lux, (unsigned)sp.pct);
+    if (wrote < 0 || wrote >= rem) break;
+    ptPos += wrote;
+  }
+  lrn["pts"] = ptBuf;
 
   JsonArray sl = doc["slots"].to<JsonArray>();
   for (int i = 0; i < 5; i++) sl.add(dashboardSlots[i]);
@@ -1472,6 +1516,12 @@ void initWebDashboard() {
     String out = String("{\"ok\":") + (started ? "true" : "false") +
                  ",\"message\":\"" + String(luxCalMsg) + "\"}";
     webServer.send(started ? 200 : 400, "application/json", out);
+  });
+  webServer.on("/api/lux/learn", HTTP_POST, []() {
+    if (!checkDeviceAuth()) return;
+    String act = webServer.arg("act");
+    bool ok = applyLuxLearnAction(act.c_str());
+    webServer.send(ok ? 200 : 400, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
   });
   webServer.on("/api/health", HTTP_GET, []() {
     webServer.send(200, "application/json", buildHealthJson());

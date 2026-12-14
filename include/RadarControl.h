@@ -32,6 +32,12 @@ int computeAdaptiveLampTarget(int curMinOfDay, bool forManualToggle = false);
 
 void processLuxAdaptiveAutomation(int curMinOfDay);
 
+void computeSuggestedLuxCurve(bool isFft, uint8_t outPct[LUX_CURVE_POINTS], bool* outHasDiff = nullptr);
+
+void processLuxLearning(int curMinOfDay);
+
+bool applyLuxLearnAction(const char* act);
+
 void setSleepTimerMinutes(int minutes);
 
 void processSleepTimer();

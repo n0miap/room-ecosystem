@@ -717,6 +717,8 @@ void processPendingFirebaseCommands() {
       appendHealthEvent("BED", "INFO", "Gui lenh Self-Test SCD40 (~10s)");
     } else if (strcmp(op, "lux_calibrate") == 0) {
       startLuxCalibration();
+    } else if (strcmp(op, "lux_learn") == 0) {
+      applyLuxLearnAction(doc["act"] | "");
     } else if (strcmp(op, "logs_refresh") == 0) {
       firebaseLogsDirtyFlag = true;
     } else if (strcmp(op, "backup_cloud") == 0) {

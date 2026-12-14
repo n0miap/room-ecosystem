@@ -1379,6 +1379,9 @@ static void handleAutomationTick(int currentMinOfDay) {
   // 6A. Điều chỉnh sáng Đèn & FFT mượt theo cảm biến ánh sáng VEML7700
   processLuxAdaptiveAutomation(currentMinOfDay);
 
+  // 6A-2. Tự học thói quen chỉnh tay (Hybrid Lux Learning)
+  processLuxLearning(currentMinOfDay);
+
   // 6B. Tự động bật/tắt Quạt theo Nhiệt độ (SHT45) & CO2 (SCD40)
   processClimateFanAutomation(currentMinOfDay);
 }
