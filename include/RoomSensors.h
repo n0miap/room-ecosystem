@@ -8,8 +8,9 @@
 
 #define I2C_ADDR_SHT45   0x44
 #define I2C_ADDR_SCD40   0x62
-#define I2C_ADDR_DS3231  0x68
-#define I2C_ADDR_PAJ7620 0x73
+#define I2C_ADDR_DS3231   0x68
+#define I2C_ADDR_PAJ7620  0x73
+#define I2C_ADDR_VEML7700 0x10
 
 // =============================================================================
 // --- CRC-8 SENSIRION (x^8 + x^5 + x^4 + 1 = 0x31, INIT 0xFF) & THỜI GIAN UTC ---
@@ -59,5 +60,12 @@ bool scd40ForcedRecalibrate(uint16_t targetPpm, int16_t& outCorrection);
 bool readDs3231Epoch(uint32_t& outEpoch, bool& outOscStopped);
 
 bool writeDs3231Epoch(uint32_t utcEpoch);
+
+// =============================================================================
+// --- DRIVER VEML7700 (0x10): ĐO ĐỘ RỌI ÁNH SÁNG (LUX) AUTO-RANGING ---
+// =============================================================================
+bool initVeml7700();
+
+bool readVeml7700Lux(float& outLux);
 
 #endif // ROOM_SENSORS_H

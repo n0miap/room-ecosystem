@@ -90,13 +90,15 @@ void sendEnvPacket() {
   EspNowEnvPacket env = {};
   env.magic = ESPNOW_ENV_MAGIC;
   portENTER_CRITICAL(&fftEnvMux);
-  env.roomTempX10 = roomTempX10;
-  env.roomHumX10  = roomHumX10;
-  env.co2Ppm      = roomCo2Ppm;
-  env.rtcEpoch    = ds3231Epoch;
-  env.sensorFlags = envSensorFlags;
-  env.tempSource  = envTempSource;
-  env.seq         = ++envPacketSeq;
+  env.roomTempX10  = roomTempX10;
+  env.roomHumX10   = roomHumX10;
+  env.co2Ppm       = roomCo2Ppm;
+  env.rtcEpoch     = ds3231Epoch;
+  env.sensorFlags  = envSensorFlags;
+  env.tempSource   = envTempSource;
+  env.seq          = ++envPacketSeq;
+  env.roomLuxX10   = roomLuxX10;
+  env.sensorFlags2 = envSensorFlags2;
   portEXIT_CRITICAL(&fftEnvMux);
 
   bool useBroadcast = (!bedlightPeerAdded || fftEspNowConsecFails >= ESPNOW_FALLBACK_FAIL_TH);
@@ -166,16 +168,19 @@ void sendTelemetryPacket() {
       snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 6: SAO BANG");
       snprintf(telem.infoLine2, sizeof(telem.infoLine2), "Meteor & Soft Snowfall");
     } else if (standbyTheme == 7) {
-      int16_t tX10; uint16_t hX10; uint16_t co2;
+      int16_t tX10; uint16_t hX10; uint16_t co2; uint32_t lx10; uint8_t fl2;
       portENTER_CRITICAL(&fftEnvMux);
-      tX10 = roomTempX10; hX10 = roomHumX10; co2 = roomCo2Ppm;
+      tX10 = roomTempX10; hX10 = roomHumX10; co2 = roomCo2Ppm; lx10 = roomLuxX10; fl2 = envSensorFlags2;
       portEXIT_CRITICAL(&fftEnvMux);
       snprintf(telem.infoLine1, sizeof(telem.infoLine1), "THEME 7: PHONG NGU");
+      bool hasLx = (fl2 & ENV_FLAG2_VEML_OK) && (lx10 != ROOM_LUX_INVALID);
+      char lxBuf[16] = "";
+      if (hasLx) snprintf(lxBuf, sizeof(lxBuf), " | %.0fLx", lx10 / 10.0f);
       if (tX10 != -32768) {
-        snprintf(telem.infoLine2, sizeof(telem.infoLine2), "%.1fC | %d%% | CO2:%uppm",
-                 tX10 / 10.0f, (hX10 != 0xFFFF) ? (int)roundf(hX10 / 10.0f) : 0, (unsigned int)co2);
+        snprintf(telem.infoLine2, sizeof(telem.infoLine2), "%.1fC | %d%% | CO2:%u%s",
+                 tX10 / 10.0f, (hX10 != 0xFFFF) ? (int)roundf(hX10 / 10.0f) : 0, (unsigned int)co2, lxBuf);
       } else {
-        snprintf(telem.infoLine2, sizeof(telem.infoLine2), "CO2:%uppm | Cho SHT45...", (unsigned int)co2);
+        snprintf(telem.infoLine2, sizeof(telem.infoLine2), "CO2:%u%s | Cho SHT45...", (unsigned int)co2, lxBuf);
       }
     }
   }
@@ -467,19 +472,23 @@ void initFftWebServer() {
     doc["tempC"] = (int)currentTemp;
     doc["rainProb"] = (int)rainChance;
     {
-      int16_t tX10; uint16_t hX10; uint16_t co2; uint32_t rtcEp; uint8_t flags; int8_t src; char scanCopy[64];
+      int16_t tX10; uint16_t hX10; uint16_t co2; uint32_t rtcEp; uint32_t lx10; uint8_t flags; uint8_t flags2; int8_t src; char scanCopy[64];
       uint32_t scdAge; uint32_t scdReinits; uint16_t scdRfStreak; uint16_t scdZStreak; uint16_t scdWord;
       portENTER_CRITICAL(&fftEnvMux);
-      tX10 = roomTempX10; hX10 = roomHumX10; co2 = roomCo2Ppm; rtcEp = ds3231Epoch;
-      flags = envSensorFlags; src = envTempSource;
+      tX10 = roomTempX10; hX10 = roomHumX10; co2 = roomCo2Ppm; rtcEp = ds3231Epoch; lx10 = roomLuxX10;
+      flags = envSensorFlags; flags2 = envSensorFlags2; src = envTempSource;
       strlcpy(scanCopy, fftI2cScanStr, sizeof(scanCopy));
       scdAge = scdLastSampleAgeSec; scdReinits = scdReinitCount;
       scdRfStreak = scdReadyFalseStreak; scdZStreak = scdZeroStreak; scdWord = scdLastReadyWord;
       portEXIT_CRITICAL(&fftEnvMux);
-      doc["roomValid"] = (tX10 != -32768 || co2 > 0);
+      doc["roomValid"] = (tX10 != -32768 || co2 > 0 || (flags2 & ENV_FLAG2_VEML_OK));
       doc["roomTemp"] = (tX10 != -32768) ? (tX10 / 10.0f) : 0.0f;
       doc["roomHum"] = (hX10 != 0xFFFF) ? (hX10 / 10.0f) : 0.0f;
       doc["co2Ppm"] = co2;
+      bool vOk = (bool)(flags2 & ENV_FLAG2_VEML_OK) && (lx10 != ROOM_LUX_INVALID);
+      doc["vemlOk"] = (bool)(flags2 & ENV_FLAG2_VEML_OK);
+      if (vOk) doc["roomLux"] = lx10 / 10.0f;
+      else doc["roomLux"] = nullptr;
       doc["shtOk"] = (bool)(flags & ENV_FLAG_SHT45_OK);
       doc["scdOk"] = (bool)(flags & ENV_FLAG_SCD40_OK);
       doc["scdStale"] = (bool)(flags & ENV_FLAG_SCD40_STALE);
@@ -911,7 +920,8 @@ void loop() {
     lastHealthSendMs = now;
     sendHealthPacket();
   }
-  if ((fftEnvImmediate && (now - lastEnvSendMs >= 300)) || (now - lastEnvSendMs >= 2000)) {
+  unsigned long envPeriodicMs = (envSensorFlags2 & ENV_FLAG2_VEML_OK) ? 1000UL : 2000UL;
+  if ((fftEnvImmediate && (now - lastEnvSendMs >= 300)) || (now - lastEnvSendMs >= envPeriodicMs)) {
     fftEnvImmediate = false;
     lastEnvSendMs = now;
     sendEnvPacket();

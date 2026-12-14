@@ -568,12 +568,16 @@ void renderBedroomEnvEffect() {
   int16_t tX10;
   uint16_t hX10;
   uint16_t co2;
+  uint32_t lx10;
   uint8_t flags;
+  uint8_t flags2;
   portENTER_CRITICAL(&fftEnvMux);
   tX10 = roomTempX10;
   hX10 = roomHumX10;
   co2 = roomCo2Ppm;
+  lx10 = roomLuxX10;
   flags = envSensorFlags;
+  flags2 = envSensorFlags2;
   portEXIT_CRITICAL(&fftEnvMux);
 
   // 1. Hàng trên: Đồng hồ HH:MM
@@ -610,9 +614,10 @@ void renderBedroomEnvEffect() {
     matrix.drawPixel(31, 0, matrix.Color(160, 45, 45));
   }
 
-  // 2. Hàng dưới (y = 9..14): Luân phiên mỗi 4s giữa Nhiệt+Ẩm và CO2
-  bool showCo2Phase = ((millis() / 4000UL) % 2 == 1);
-  if (!showCo2Phase) {
+  // 2. Hàng dưới (y = 9..14): Luân phiên Temp+Hum -> CO2 (-> LUX nếu có VEML7700)
+  bool hasLux = (flags2 & ENV_FLAG2_VEML_OK) && (lx10 != ROOM_LUX_INVALID);
+  int phase = hasLux ? (int)((millis() / 3500UL) % 3) : (int)((millis() / 4000UL) % 2);
+  if (phase == 0) {
     char tempStr[12] = "--oC";
     char humStr[12] = "--%";
     if (tX10 != -32768) {
@@ -624,22 +629,35 @@ void renderBedroomEnvEffect() {
     drawMini3x5Text(1, 9, tempStr, matrix.Color(255, 190, 45));
     int hw = mini3x5TextWidth(humStr);
     drawMini3x5Text(max(16, 32 - hw), 9, humStr, matrix.Color(75, 220, 255));
-  } else {
+  } else if (phase == 1) {
     char co2Str[16];
     if (co2 > 0) snprintf(co2Str, sizeof(co2Str), "CO2 %u", (unsigned int)co2);
     else if (flags & ENV_FLAG_SCD40_OK) snprintf(co2Str, sizeof(co2Str), "CO2 ...");
     else snprintf(co2Str, sizeof(co2Str), "CO2 ERR");
     int cw = mini3x5TextWidth(co2Str);
     drawMini3x5Text(max(0, (32 - cw) / 2), 9, co2Str, co2Col);
+  } else {
+    float lx = lx10 / 10.0f;
+    char luxStr[16];
+    if (lx < 10.0f) snprintf(luxStr, sizeof(luxStr), "LUX %.1f", lx);
+    else if (lx < 1000.0f) snprintf(luxStr, sizeof(luxStr), "LUX %u", (unsigned int)lroundf(lx));
+    else snprintf(luxStr, sizeof(luxStr), "%.1fkLx", lx / 1000.0f);
+    uint16_t luxCol = (lx < 15.0f) ? matrix.Color(125, 145, 255)
+                    : ((lx <= 100.0f) ? matrix.Color(255, 200, 60) : matrix.Color(215, 250, 255));
+    int lw = mini3x5TextWidth(luxStr);
+    drawMini3x5Text(max(0, (32 - lw) / 2), 9, luxStr, luxCol);
   }
 
-  // Thanh tiến độ giây + chỉ báo SHT45
+  // Thanh tiến độ giây + chỉ báo SHT45 & VEML7700
   if (hasTime) {
     int secPx = (ti.tm_sec * 32) / 59;
     if (secPx > 0) matrix.drawFastHLine(0, 15, min(32, secPx), co2Col);
   }
   if (flags & ENV_FLAG_SHT45_OK) {
     matrix.drawPixel(0, 0, matrix.Color(0, 210, 170));
+  }
+  if (flags2 & ENV_FLAG2_VEML_OK) {
+    matrix.drawPixel(30, 0, matrix.Color(255, 205, 50));
   }
   showMatrixSafe();
 }

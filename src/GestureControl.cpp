@@ -88,10 +88,23 @@ void gestureTask(void * pvParameters) {
   isPajOK = false;
 #endif
 
+  // 5. Khởi tạo VEML7700 (0x10)
+  bool vemlOk = initVeml7700();
+  portENTER_CRITICAL(&fftEnvMux);
+  if (vemlOk) {
+    envSensorFlags2 |= ENV_FLAG2_VEML_OK;
+  } else {
+    envSensorFlags2 &= ~ENV_FLAG2_VEML_OK;
+    roomLuxX10 = ROOM_LUX_INVALID;
+  }
+  portEXIT_CRITICAL(&fftEnvMux);
+  Serial.println(vemlOk ? "☀️ [VEML7700] Da san sang (0x10)!" : "⚠️ Chua thay VEML7700 (0x10)");
+
   int pajErrCount = 0;
   int shtErrCount = 0;
   int scdErrCount = 0;
   int rtcErrCount = 0;
+  int vemlErrCount = 0;
   int allBusFailCount = 0;
 
   unsigned long lastPajReprobeMs = millis();
@@ -108,6 +121,10 @@ void gestureTask(void * pvParameters) {
   unsigned long lastRtcReadMs = millis();
   unsigned long lastRtcReprobeMs = millis();
   unsigned long lastRtcWriteMs = 0;
+  unsigned long lastVemlPollMs = millis();
+  unsigned long lastVemlReprobeMs = millis();
+  unsigned long lastVemlFastEmitMs = 0;
+  uint32_t lastEmittedLuxX10 = ROOM_LUX_INVALID;
   unsigned long lastScanMs = millis();
 
   for (;;) {
@@ -572,8 +589,59 @@ void gestureTask(void * pvParameters) {
       }
     }
 
+    // --- D2. ĐỌC ÁNH SÁNG VEML7700 (MỖI 500ms) ---
+    if (!vemlOk) {
+      if (nowMs - lastVemlReprobeMs >= 10000UL) {
+        lastVemlReprobeMs = nowMs;
+        if (initVeml7700()) {
+          vemlOk = true;
+          vemlErrCount = 0;
+          lastVemlPollMs = 0;
+          scanI2cBusInto(scanBuf, sizeof(scanBuf));
+          portENTER_CRITICAL(&fftEnvMux);
+          strlcpy(fftI2cScanStr, scanBuf, sizeof(fftI2cScanStr));
+          envSensorFlags2 |= ENV_FLAG2_VEML_OK;
+          portEXIT_CRITICAL(&fftEnvMux);
+          fftEnvImmediate = true;
+          Serial.println("✅ [VEML7700] Da phuc hoi ket noi I2C (0x10)!");
+        }
+      }
+    } else if (nowMs - lastVemlPollMs >= 500UL) {
+      lastVemlPollMs = nowMs;
+      float lux = 0.0f;
+      if (readVeml7700Lux(lux)) {
+        vemlErrCount = 0;
+        uint32_t lx10 = (uint32_t)lroundf(constrain(lux, 0.0f, 200000.0f) * 10.0f);
+        portENTER_CRITICAL(&fftEnvMux);
+        roomLuxX10 = lx10;
+        envSensorFlags2 |= ENV_FLAG2_VEML_OK;
+        portEXIT_CRITICAL(&fftEnvMux);
+        uint32_t diffLx = (lastEmittedLuxX10 == ROOM_LUX_INVALID) ? 99999UL
+                        : (lx10 >= lastEmittedLuxX10 ? (lx10 - lastEmittedLuxX10) : (lastEmittedLuxX10 - lx10));
+        uint32_t thLx = (lastEmittedLuxX10 == ROOM_LUX_INVALID) ? 0UL : (uint32_t)max((uint32_t)20, (uint32_t)(lastEmittedLuxX10 / 20));
+        if (diffLx >= thLx && (nowMs - lastVemlFastEmitMs >= 600UL || lastEmittedLuxX10 == ROOM_LUX_INVALID)) {
+          lastEmittedLuxX10 = lx10;
+          lastVemlFastEmitMs = nowMs;
+          fftEnvImmediate = true;
+        }
+      } else {
+        vemlErrCount++;
+        if (vemlErrCount >= 3) {
+          vemlOk = false;
+          lastVemlReprobeMs = nowMs;
+          lastEmittedLuxX10 = ROOM_LUX_INVALID;
+          portENTER_CRITICAL(&fftEnvMux);
+          roomLuxX10 = ROOM_LUX_INVALID;
+          envSensorFlags2 &= ~ENV_FLAG2_VEML_OK;
+          portEXIT_CRITICAL(&fftEnvMux);
+          fftEnvImmediate = true;
+          Serial.println("⚠️ [VEML7700] Mat ket noi I2C (0x10)!");
+        }
+      }
+    }
+
     // --- E. PHỤC HỒI TOÀN BUS CHỈ KHI TẤT CẢ CẢM BIẾN ĐỀU MẤT KẾT NỐI ---
-    if (!isPajOK && !shtOk && !scdOk && !rtcOk) {
+    if (!isPajOK && !shtOk && !scdOk && !rtcOk && !vemlOk) {
       if (nowMs - lastScanMs >= 15000UL) {
         lastScanMs = nowMs;
         allBusFailCount++;

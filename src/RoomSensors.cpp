@@ -320,3 +320,108 @@ bool writeDs3231Epoch(uint32_t utcEpoch) {
   return (Wire.endTransmission() == 0);
 }
 
+namespace {
+struct VemlGainCfg { uint16_t bits; float mult; };
+struct VemlItCfg { uint16_t bits; uint16_t ms; };
+constexpr VemlGainCfg VEML_GAINS[4] = {
+  { 0x1000, 0.125f }, // Gain 1/8
+  { 0x1800, 0.25f  }, // Gain 1/4
+  { 0x0000, 1.0f   }, // Gain 1x
+  { 0x0800, 2.0f   }  // Gain 2x
+};
+constexpr VemlItCfg VEML_ITS[5] = {
+  { 0x0300, 25  },
+  { 0x0200, 50  },
+  { 0x0000, 100 },
+  { 0x0040, 200 },
+  { 0x0080, 400 }
+};
+
+uint8_t sVemlGainIdx = 2; // 1x
+uint8_t sVemlItIdx = 2;   // 100ms
+unsigned long sVemlSettleUntilMs = 0;
+float sVemlLastLux = 0.0f;
+bool sVemlHasSample = false;
+
+bool vemlWriteReg16(uint8_t reg, uint16_t val) {
+  Wire.beginTransmission(I2C_ADDR_VEML7700);
+  Wire.write(reg);
+  Wire.write((uint8_t)(val & 0xFF));
+  Wire.write((uint8_t)(val >> 8));
+  return (Wire.endTransmission() == 0);
+}
+
+bool vemlReadReg16(uint8_t reg, uint16_t& outVal) {
+  Wire.beginTransmission(I2C_ADDR_VEML7700);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return false; // VEML7700 bat buoc repeated START
+  if (Wire.requestFrom((uint8_t)I2C_ADDR_VEML7700, (uint8_t)2) != 2) return false;
+  uint8_t lo = Wire.read();
+  uint8_t hi = Wire.read();
+  outVal = (uint16_t)lo | ((uint16_t)hi << 8);
+  return true;
+}
+
+bool vemlApplyConfig(uint8_t gIdx, uint8_t itIdx) {
+  uint16_t conf = VEML_GAINS[gIdx].bits | VEML_ITS[itIdx].bits;
+  if (!vemlWriteReg16(0x00, conf)) return false;
+  sVemlGainIdx = gIdx;
+  sVemlItIdx = itIdx;
+  sVemlSettleUntilMs = millis() + (unsigned long)VEML_ITS[itIdx].ms + 30UL;
+  return true;
+}
+} // namespace
+
+bool initVeml7700() {
+  if (!probeI2cAddress(I2C_ADDR_VEML7700)) return false;
+  sVemlHasSample = false;
+  sVemlLastLux = 0.0f;
+  // Tat power saving (reg 0x03 = 0) va khoi dong o Gain 1x, IT 100ms
+  (void)vemlWriteReg16(0x03, 0x0000);
+  return vemlApplyConfig(2, 2);
+}
+
+bool readVeml7700Lux(float& outLux) {
+  unsigned long nowMs = millis();
+  if (sVemlHasSample && (int32_t)(nowMs - sVemlSettleUntilMs) < 0) {
+    outLux = sVemlLastLux;
+    return true;
+  }
+
+  uint16_t rawAls = 0;
+  if (!vemlReadReg16(0x04, rawAls)) return false;
+
+  float res = 0.0042f * (2.0f / VEML_GAINS[sVemlGainIdx].mult) * (800.0f / (float)VEML_ITS[sVemlItIdx].ms);
+  float lux = (float)rawAls * res;
+  if (sVemlGainIdx <= 1 && lux > 1000.0f) {
+    lux = (((6.0135e-13f * lux - 9.3924e-9f) * lux + 8.1488e-5f) * lux + 1.0023f) * lux;
+  }
+  if (!isfinite(lux) || lux < 0.0f) lux = 0.0f;
+  if (lux > 200000.0f) lux = 200000.0f;
+
+  // Auto-ranging cho chu ky do ke tiep
+  uint8_t nextG = sVemlGainIdx;
+  uint8_t nextIt = sVemlItIdx;
+  if (rawAls < 100U) {
+    if (nextG < 3) nextG++;
+    else if (nextIt < 4) nextIt++;
+  } else if (rawAls > 10000U) {
+    if (nextG > 0) nextG--;
+    else if (nextIt > 0) nextIt--;
+  }
+
+  if (nextG != sVemlGainIdx || nextIt != sVemlItIdx) {
+    if (vemlApplyConfig(nextG, nextIt)) {
+      if (rawAls >= 65500U && sVemlHasSample) {
+        outLux = sVemlLastLux;
+        return true;
+      }
+    }
+  }
+
+  sVemlLastLux = lux;
+  sVemlHasSample = true;
+  outLux = lux;
+  return true;
+}
+

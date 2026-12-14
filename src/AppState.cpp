@@ -101,11 +101,13 @@ uint8_t checkAutoBrightness(bool applyMatrix) {
     lastMinOfDay = curMinOfDay;
   }
 
-  bool isNightAuto = (currentPowerMode == PWR_AUTO_SYNC) &&
+  bool isLuxAuto = (currentPowerMode == PWR_AUTO_SYNC) && hasBedlightLink && (bedlightAutoTargetOn == 3);
+  bool isNightAuto = !isLuxAuto && (currentPowerMode == PWR_AUTO_SYNC) &&
                      ((hasBedlightLink && bedlightAutoTargetOn == 2) ||
                       (!hasBedlightLink && isNight));
-  bool isEveAuto = (currentPowerMode == PWR_AUTO_SYNC) && !isNightAuto && isEvening;
-  uint8_t maxHw = isNightAuto ? bedlightFftNightBr : (isEveAuto ? bedlightFftEveBr : bedlightFftDayBr);
+  bool isEveAuto = !isLuxAuto && (currentPowerMode == PWR_AUTO_SYNC) && !isNightAuto && isEvening;
+  uint8_t maxHw = isLuxAuto ? fftClampHw(bedlightAutoBrightness255, fftUnlockLvl)
+                            : (isNightAuto ? bedlightFftNightBr : (isEveAuto ? bedlightFftEveBr : bedlightFftDayBr));
 
   uint8_t targetBr255 = 0;
 
@@ -117,6 +119,8 @@ uint8_t checkAutoBrightness(bool applyMatrix) {
     if (hasBedlightLink) {
       if (bedlightAutoTargetOn == 0) {
         targetBr255 = 0;
+      } else if (bedlightAutoTargetOn == 3) {
+        targetBr255 = (maxHw > 0) ? 255 : 0;
       } else {
         targetBr255 = bedlightAutoBrightness255;
       }
