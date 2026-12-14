@@ -347,9 +347,7 @@ void resetDashboardCache() {
 
 
 static bool isStepActionId(uint8_t id) {
-  return (id == ACT_ID_LAMP_MINUS || id == ACT_ID_LAMP_PLUS ||
-          id == ACT_ID_FFT_BR_DOWN || id == ACT_ID_FFT_BR_UP ||
-          id == ACT_ID_FFT_SPD_DOWN || id == ACT_ID_FFT_SPD_UP);
+  return (id == ACT_ID_LAMP_MINUS || id == ACT_ID_LAMP_PLUS);
 }
 
 

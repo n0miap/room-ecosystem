@@ -43,7 +43,7 @@
 | `include/WebDashboardHtml.h` | ~128 | `getTok`..`upOta` (`L79-L128`) |
 | `include/WebDashboard.h` | ~135 | Module (135 lines) |
 | `include/FirebaseBridge.h` | ~55 | Config/data (55 lines) |
-| `src/main.cpp` | ~1522 | `onFftTelemetryRecv`/`onBedlightEspNowSend`..`processPendingFftTelemetry` (`L56-L341`), `isRepeatableButtonAction`/`isRepeatableTouchAction`..`setup` (`L342-L588`), `handleFftLinkTimeout`..`handleTouchInput` (`L589-L1189`), `handleIrInput`/`handleVoiceInput`..`renderActiveScreenTab` (`L1190-L1435`), `handlePeriodicSdAndCacheFlush`..`loop` (`L1436-L1522`) |
+| `src/main.cpp` | ~1524 | `onFftTelemetryRecv`/`onBedlightEspNowSend`..`processPendingFftTelemetry` (`L56-L341`), `isRepeatableButtonAction`/`isRepeatableTouchAction`..`setup` (`L342-L588`), `handleFftLinkTimeout`..`handleTouchInput` (`L589-L1191`), `handleIrInput`/`handleVoiceInput`..`renderActiveScreenTab` (`L1192-L1437`), `handlePeriodicSdAndCacheFlush`..`loop` (`L1438-L1524`) |
 | `include/AppTypes.h` | ~198 | `SleepDetectState`/`SystemSettings`..`ButtonActionId` (`L8-L171`), `IrKeyItem`..`isCrashResetCode` (`L172-L198`) |
 | `include/CommandRouter.h` | ~36 | Config/data (36 lines) |
 | `include/HardwarePins.h` | ~124 | Module (124 lines) |

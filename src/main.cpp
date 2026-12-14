@@ -656,8 +656,16 @@ static void handleTouchInput(unsigned long now) {
       touchRepeatActive = false;
       swipeCooldownUntilMs = now + 260;
       lastTouchProcessed = now;
-      rstHoldStartMs = 0;
-      fftRstHoldStartMs = 0;
+      if (rstHoldStartMs != 0) {
+        rstHoldStartMs = 0;
+        lastRstHoldPct = 0;
+        if (currentTab == 1 && settingsSubTab == 3) drawRstButton(0);
+      }
+      if (fftRstHoldStartMs != 0) {
+        fftRstHoldStartMs = 0;
+        lastFftRstHoldPct = 0;
+        if (currentTab == 1 && settingsSubTab == 3) drawFftRstButton(0);
+      }
 
       if (currentTab == 0) {
         if (dx > 0) {
