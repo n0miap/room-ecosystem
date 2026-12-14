@@ -75,3 +75,14 @@ test('Lux curve string parser clamps, sorts, and formats round-trip', () => {
   const fb = sb.blParseLuxCurveStr('bad-input', sb.BL_LUX_FFT_PRESETS.cie_std.pts);
   assert.equal(sb.blFormatLuxCurveStr(fb), '0:12,5:28,30:55,150:82,600:100');
 });
+
+test('Lux learning sample point parser validates, clamps, and ignores malformed tokens', () => {
+  const sb = createLuxToolsSandbox();
+  const pts = JSON.parse(JSON.stringify(sb.blParseLuxLearnPts('L:12:75, F:45:60, X:10:10, L:abc:20, F:9000:150')));
+  assert.deepEqual(pts, [
+    { kind: 'lamp', lux: 12, pct: 75 },
+    { kind: 'fft', lux: 45, pct: 60 },
+    { kind: 'fft', lux: 5000, pct: 100 }
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(sb.blParseLuxLearnPts(''))), []);
+});

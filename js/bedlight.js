@@ -1030,6 +1030,25 @@ function buildBedlightUI() {
                   </div>
                   <div id="blLuxPresetBar" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
                   <div id="blLuxCurveInputs" style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px" class="text-[11px]"></div>
+                  <div class="border-t border-slate-800/80 pt-2.5 flex flex-col gap-2 text-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-slate-200 font-semibold">Tự học thói quen:</span>
+                        <select id="blCLuxLearnMode" class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white text-xs">
+                          <option value="0">Tắt</option>
+                          <option value="1">Chỉ gợi ý (Hybrid)</option>
+                          <option value="2">Tự học &amp; Tự áp dụng</option>
+                        </select>
+                      </div>
+                      <span id="blLuxLearnBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-slate-300">Đèn: 0 mẫu · FFT: 0 mẫu</span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <button type="button" id="blLuxLearnApplyBtn" disabled onclick="blLuxLearnAction('apply_all')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-semibold" style="opacity:0.5;cursor:not-allowed">Áp dụng gợi ý</button>
+                      <button type="button" id="blLuxLearnUndoBtn" onclick="blLuxLearnAction('undo')" class="hidden px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-medium">Hoàn tác gốc</button>
+                      <button type="button" onclick="if(confirm('Xóa toàn bộ mẫu thói quen Lux đã học?'))blLuxLearnAction('reset')" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-400">Xóa mẫu học</button>
+                      <span class="text-slate-400">Đường nét đứt = gợi ý từ chỉnh tay giữ ≥3 phút</span>
+                    </div>
+                  </div>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
@@ -1645,8 +1664,9 @@ async function blPostForm(path, obj) {
     if (path === 'scene') return blSendFirebaseCmd({ op: 'scene', scene: obj.scene });
     if (path === 'sleeptimer') return blSendFirebaseCmd({ op: 'sleeptimer', min: Number(obj.min || 0) });
     if (path === 'screen') return blSendFirebaseCmd(Object.assign({ op: 'screen' }, blCoerceIntFields(obj, ['val'])));
-    if (path === 'settings') return blSendFirebaseCmd(Object.assign({ op: 'settings' }, blCoerceIntFields(obj, ['reset', 'resetCal', 'maxDist', 'offDelay', 'nightBr', 'fftDayBr', 'fftEveBr', 'fftNightBr', 'fftUnlockLvl', 'fftMaxMa', 'eveHour', 'eveMin', 'nigHour', 'nigMin', 'curHour', 'curMin', 'wakHour', 'wakMin', 'lcdBrAct', 'lcdBrDim', 'lcdDimSec', 'fanCliEn', 'fanTempOnX10', 'fanCo2On', 'fanSlpEn', 'sleepMinDist', 'sleepMaxDist', 'sleepMoveMax', 'sleepMaxLampBr', 'sleepMinDur', 'sleepDayNap', 'luxLampAuto', 'luxFftAuto', 'luxSleepAssist', 'luxDarkTh', 'luxBrightTh', 'luxSleepBrightVeto', 'luxLampK10', 'luxFftK10'])));
+    if (path === 'settings') return blSendFirebaseCmd(Object.assign({ op: 'settings' }, blCoerceIntFields(obj, ['reset', 'resetCal', 'maxDist', 'offDelay', 'nightBr', 'fftDayBr', 'fftEveBr', 'fftNightBr', 'fftUnlockLvl', 'fftMaxMa', 'eveHour', 'eveMin', 'nigHour', 'nigMin', 'curHour', 'curMin', 'wakHour', 'wakMin', 'lcdBrAct', 'lcdBrDim', 'lcdDimSec', 'fanCliEn', 'fanTempOnX10', 'fanCo2On', 'fanSlpEn', 'sleepMinDist', 'sleepMaxDist', 'sleepMoveMax', 'sleepMaxLampBr', 'sleepMinDur', 'sleepDayNap', 'luxLampAuto', 'luxFftAuto', 'luxSleepAssist', 'luxDarkTh', 'luxBrightTh', 'luxSleepBrightVeto', 'luxLampK10', 'luxFftK10', 'luxLearnMode'])));
     if (path === 'lux/calibrate') return blSendFirebaseCmd({ op: 'lux_calibrate' });
+    if (path === 'lux/learn') return blSendFirebaseCmd({ op: 'lux_learn', act: String(obj.act || '') });
     if (path === 'sleep/dismiss') return blSendFirebaseCmd({ op: 'sleep_dismiss' });
     if (path === 'sleep_sessions/delete') return blSendFirebaseCmd({ op: 'sleep_session_delete', startTS: String(obj.startTS || ''), endTS: String(obj.endTS || '') });
     if (path === 'slots') return blSendFirebaseCmd(Object.assign({ op: 'slots' }, blCoerceIntFields(obj, ['s0', 's1', 's2', 's3', 's4'])));
@@ -1904,6 +1924,8 @@ function blApplyStatus(d, isOnline = true) {
         : 'Chưa thấy VEML7700 (0x10)';
     }
     if (typeof blUpdateLuxCurveLiveDots === 'function') blUpdateLuxCurveLiveDots(d);
+    if (typeof blUpdateLuxLearnOverlay === 'function') blUpdateLuxLearnOverlay(d);
+    if (typeof blSyncLuxCurvesIfServerChanged === 'function') blSyncLuxCurvesIfServerChanged(d);
     if (blEl('blLuxCalBanner')) {
       const banner = blEl('blLuxCalBanner');
       const stCal = Number(rm.luxCalState || 0);
@@ -2113,6 +2135,7 @@ function blApplyStatus(d, isOnline = true) {
       if (blEl('blCLuxSlpBr')) blEl('blCLuxSlpBr').value = d.settings.luxSleepBrightVeto ?? 80;
       if (blEl('blCLuxKLamp')) blEl('blCLuxKLamp').value = ((Number(d.settings.luxLampK10 || 0)) / 10).toFixed(1);
       if (blEl('blCLuxKFft')) blEl('blCLuxKFft').value = ((Number(d.settings.luxFftK10 || 0)) / 10).toFixed(1);
+      if (blEl('blCLuxLearnMode')) blEl('blCLuxLearnMode').value = String(d.settings.luxLearnMode ?? 1);
       if (typeof blHydrateLuxCurves === 'function') {
         blHydrateLuxCurves(d.settings.luxLampCurve, d.settings.luxFftCurve);
       }
