@@ -337,6 +337,7 @@ ActionDesc getActionDesc(uint8_t id) {
 
 void resetDashboardCache() {
   uiCache.initialized = false;
+  uiCache.roomLuxInt = -1;
   settingsDirtyRedraw = true;
   settingsCache.initialized = false;
   fftTabDirtyRedraw = true;

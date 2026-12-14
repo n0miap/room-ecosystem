@@ -9,7 +9,8 @@ void logSleepAndEnvironmentCSV(
     int lampBr, bool fanOn,
     bool roomValid, float roomTempC,
     float roomHumPct, uint16_t co2Ppm,
-    uint8_t moveEng, uint8_t sleepStateCode)
+    uint8_t moveEng, uint8_t sleepStateCode,
+    bool luxValid, float ambientLux)
 {
   if (!sdCardMounted || sdBusyTransfer || isOtaUpdating) return;
   unsigned long now = millis();
@@ -34,7 +35,7 @@ void logSleepAndEnvironmentCSV(
   if (!f) return;
 
   if (writeHeader) {
-    f.println("Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm,MoveEng,SleepState");
+    f.println("Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm,MoveEng,SleepState,RoomLux");
   }
 
   char timeBuf[24];
@@ -53,17 +54,21 @@ void logSleepAndEnvironmentCSV(
   char rtBuf[12] = "";
   char rhBuf[12] = "";
   char co2Buf[12] = "";
+  char luxBuf[12] = "";
   if (roomValid) {
     if (roomTempC > -90.0f) snprintf(rtBuf, sizeof(rtBuf), "%.1f", roomTempC);
     if (roomHumPct > 0.0f) snprintf(rhBuf, sizeof(rhBuf), "%.1f", roomHumPct);
     if (co2Ppm > 0) snprintf(co2Buf, sizeof(co2Buf), "%u", (unsigned int)co2Ppm);
   }
+  if (luxValid && ambientLux >= 0.0f) {
+    snprintf(luxBuf, sizeof(luxBuf), "%.1f", ambientLux);
+  }
 
-  f.printf("%s,%.1f,%d,%d,%s,%u,%d,%d,%s,%s,%s,%u,%u\n",
+  f.printf("%s,%.1f,%d,%d,%s,%u,%d,%d,%s,%s,%s,%u,%u,%s\n",
            timeBuf, w.temp, w.humidity, w.rainProb,
            rStateStr, radarDistCm, lampBr, fanOn ? 1 : 0,
            rtBuf, rhBuf, co2Buf,
-           (unsigned int)moveEng, (unsigned int)sleepStateCode);
+           (unsigned int)moveEng, (unsigned int)sleepStateCode, luxBuf);
   f.close();
   Serial.printf("[SD-LOG] Da ghi 1 dong vao /logs/sleep.csv (%s)\n", timeBuf);
 }
@@ -287,7 +292,8 @@ bool updateSleepSessionTracker(
     int lampBr, bool fanOn, bool isManualSleep, bool isDeepSleep,
     bool fftOnline, bool fftVizActive, const SystemSettings& cfg,
     const WeatherInfo& w,
-    bool roomValid, float roomTempC, float roomHumPct, uint16_t co2Ppm)
+    bool roomValid, float roomTempC, float roomHumPct, uint16_t co2Ppm,
+    bool luxValid, float ambientLux)
 {
   (void)timeinfo;
   static unsigned long lastPreviewMs = 0;
@@ -303,7 +309,9 @@ bool updateSleepSessionTracker(
   }
 
   bool dismissActive = (sleepTracker.dismissUntilMs != 0 && (int32_t)(nowMs - sleepTracker.dismissUntilMs) < 0);
-  bool nightTier = isDeepSleep || isManualSleep || isNightSleepWindow(curMinOfDay, cfg);
+  bool luxDark = cfg.luxSleepAssist && luxValid && (ambientLux <= (float)cfg.luxDarkTh);
+  bool luxBrightVeto = cfg.luxSleepAssist && luxValid && !isManualSleep && (ambientLux >= (float)cfg.luxSleepBrightVeto);
+  bool nightTier = isDeepSleep || isManualSleep || isNightSleepWindow(curMinOfDay, cfg) || luxDark;
   uint32_t interactWinMs = nightTier ? (3UL * 60000UL) : (5UL * 60000UL);
   bool recentInteract = (lastUserAwakeInteractMs != 0) && ((uint32_t)(nowMs - lastUserAwakeInteractMs) < interactWinMs);
   bool fftMusicVeto = fftOnline && fftVizActive;
@@ -315,6 +323,7 @@ bool updateSleepSessionTracker(
   if (dismissActive) vetoReason = "Đang khóa tay 30p";
   else if (fftMusicVeto) vetoReason = "Đang phát nhạc FFT";
   else if (recentInteract) vetoReason = "Vừa thao tác điều khiển";
+  else if (luxBrightVeto) vetoReason = "Phòng đang sáng (Lux cao)";
   else if (lampVeto) vetoReason = nightTier ? "Đèn vượt ngưỡng ngủ" : "Ban ngày đèn đang bật";
   else if (dayNapBlocked) vetoReason = "Đã tắt ngủ trưa tự động";
 

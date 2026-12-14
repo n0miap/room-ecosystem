@@ -91,6 +91,15 @@ void loadSettingsFromNVS() {
   settings.sleepMaxLampBr    = (uint8_t)constrain((int)prefs.getUChar("slpLmpMx", DEFAULT_SLEEP_MAX_LAMP_BR), 0, 100);
   settings.sleepMinDurMin    = (uint16_t)constrain((int)prefs.getUShort("slpMinM", DEFAULT_SLEEP_MIN_DUR_MIN), 15, 180);
   settings.sleepAllowDayNap  = prefs.getBool("slpNapEn", DEFAULT_SLEEP_ALLOW_DAY_NAP);
+  settings.luxLampAuto       = prefs.getBool("luxLmpEn", DEFAULT_LUX_LAMP_AUTO);
+  settings.luxFftAuto        = prefs.getBool("luxFftEn", DEFAULT_LUX_FFT_AUTO);
+  settings.luxSleepAssist    = prefs.getBool("luxSlpEn", DEFAULT_LUX_SLEEP_ASSIST);
+  settings.luxDarkTh         = (uint16_t)constrain((int)prefs.getUShort("luxDark", DEFAULT_LUX_DARK_TH), 1, 500);
+  settings.luxBrightTh       = (uint16_t)constrain((int)prefs.getUShort("luxBrt", DEFAULT_LUX_BRIGHT_TH), 10, 2000);
+  if (settings.luxBrightTh < settings.luxDarkTh + 10) settings.luxBrightTh = settings.luxDarkTh + 10;
+  settings.luxSleepBrightVeto = (uint16_t)constrain((int)prefs.getUShort("luxSlpBr", DEFAULT_LUX_SLEEP_BRIGHT_VETO), 20, 2000);
+  settings.luxLampK10        = (uint16_t)constrain((int)prefs.getUShort("luxKLmp", DEFAULT_LUX_LAMP_K10), 0, 60000);
+  settings.luxFftK10         = (uint16_t)constrain((int)prefs.getUShort("luxKFft", DEFAULT_LUX_FFT_K10), 0, 60000);
   autoModeEnabled           = prefs.getBool("autoEn", true);
   fftAutoEnabled            = prefs.getBool("fftAutoEn", true);
   bedSavedWifiChannel       = prefs.getUChar("wfCh", 0);
@@ -196,6 +205,14 @@ void saveSettingsToNVS() {
   prefs.putUChar("slpLmpMx", settings.sleepMaxLampBr);
   prefs.putUShort("slpMinM", settings.sleepMinDurMin);
   prefs.putBool("slpNapEn", settings.sleepAllowDayNap);
+  prefs.putBool("luxLmpEn", settings.luxLampAuto);
+  prefs.putBool("luxFftEn", settings.luxFftAuto);
+  prefs.putBool("luxSlpEn", settings.luxSleepAssist);
+  prefs.putUShort("luxDark", settings.luxDarkTh);
+  prefs.putUShort("luxBrt", settings.luxBrightTh);
+  prefs.putUShort("luxSlpBr", settings.luxSleepBrightVeto);
+  prefs.putUShort("luxKLmp", settings.luxLampK10);
+  prefs.putUShort("luxKFft", settings.luxFftK10);
   prefs.putBytes("btnSlots", dashboardSlots, 5);
   prefs.end();
   Serial.println("[NVS] Da luu cau hinh moi vao Flash!");
@@ -268,6 +285,20 @@ void resetSleepSettingsToDefault() {
   settings.sleepMaxLampBr   = DEFAULT_SLEEP_MAX_LAMP_BR;
   settings.sleepMinDurMin   = DEFAULT_SLEEP_MIN_DUR_MIN;
   settings.sleepAllowDayNap = DEFAULT_SLEEP_ALLOW_DAY_NAP;
+}
+
+
+void resetLuxSettingsToDefault(bool resetCal) {
+  settings.luxLampAuto        = DEFAULT_LUX_LAMP_AUTO;
+  settings.luxFftAuto         = DEFAULT_LUX_FFT_AUTO;
+  settings.luxSleepAssist     = DEFAULT_LUX_SLEEP_ASSIST;
+  settings.luxDarkTh          = DEFAULT_LUX_DARK_TH;
+  settings.luxBrightTh        = DEFAULT_LUX_BRIGHT_TH;
+  settings.luxSleepBrightVeto = DEFAULT_LUX_SLEEP_BRIGHT_VETO;
+  if (resetCal) {
+    settings.luxLampK10 = DEFAULT_LUX_LAMP_K10;
+    settings.luxFftK10  = DEFAULT_LUX_FFT_K10;
+  }
 }
 
 

@@ -81,6 +81,18 @@ inline EspNowEnvPacket lastFftEnv = {};
 inline unsigned long lastFftEnvMs = 0;
 inline bool fftEnvOnline = false;
 
+// Trạng thái cảm biến ánh sáng VEML7700 & Tự hiệu chuẩn / Adaptive Dimming
+inline bool          roomLuxValid = false;
+inline float         roomRawLux = 0.0f;
+inline float         roomAmbientLux = 0.0f;
+inline unsigned long luxBlankUntilMs = 0;
+inline unsigned long lastVemlSampleMs = 0;
+inline bool          luxFftAdaptiveActive = false;
+inline uint8_t       luxFftAdaptiveHw = 0;
+inline uint8_t       luxCalState = 0; // 0=idle, 1=running, 2=ok, 3=fail
+inline char          luxCalMsg[64] = "Chua hieu chuan";
+inline bool          luxCalInternalDriving = false;
+
 // Cấu hình & trạng thái chung giữa các module
 inline RuntimeNetConfig netCfg = {ssid, pass, WEATHER_LAT, WEATHER_LON, WEATHER_LOC_NAME, false};
 inline SemaphoreHandle_t netCfgMutex = nullptr;

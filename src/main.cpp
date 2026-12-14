@@ -68,10 +68,13 @@ void onFftTelemetryRecv(const uint8_t* mac_addr, const uint8_t* data, int data_l
     memcpy(&fftHealthStage, data, sizeof(EspNowHealthPacket));
     fftHealthRxPending = true;
     portEXIT_CRITICAL(&fftRxMux);
-  } else if (magic == ESPNOW_ENV_MAGIC && data_len >= (int)sizeof(EspNowEnvPacket)) {
+  } else if (magic == ESPNOW_ENV_MAGIC && data_len >= 18) {
     portENTER_CRITICAL(&fftRxMux);
     memcpy(fftEnvRxMac, mac_addr, 6);
-    memcpy(&fftEnvStage, data, sizeof(EspNowEnvPacket));
+    memset(&fftEnvStage, 0, sizeof(EspNowEnvPacket));
+    fftEnvStage.roomLuxX10 = ROOM_LUX_INVALID;
+    int copyLen = min(data_len, (int)sizeof(EspNowEnvPacket));
+    memcpy(&fftEnvStage, data, copyLen);
     fftEnvRxPending = true;
     portEXIT_CRITICAL(&fftRxMux);
   }
@@ -281,7 +284,13 @@ void processPendingFftTelemetry() {
     if (hasEnv) {
       ensureFftPeerPaired(eMac);
       unsigned long now = millis();
-      bool changed = (!fftEnvOnline) ||
+      uint32_t prevLux = lastFftEnv.roomLuxX10;
+      uint8_t prevFl2 = lastFftEnv.sensorFlags2;
+      bool luxChanged = (envCopy.sensorFlags2 != prevFl2) ||
+                        ((prevLux == ROOM_LUX_INVALID) != (envCopy.roomLuxX10 == ROOM_LUX_INVALID)) ||
+                        (envCopy.roomLuxX10 != ROOM_LUX_INVALID && prevLux != ROOM_LUX_INVALID &&
+                         labs((long)envCopy.roomLuxX10 - (long)prevLux) >= max(10L, (long)(prevLux / 20UL)));
+      bool changed = (!fftEnvOnline) || luxChanged ||
                      (abs((int)envCopy.roomTempX10 - (int)lastFftEnv.roomTempX10) >= 1) ||
                      (abs((int)envCopy.roomHumX10 - (int)lastFftEnv.roomHumX10) >= 5) ||
                      (abs((int)envCopy.co2Ppm - (int)lastFftEnv.co2Ppm) >= 2) ||
@@ -290,6 +299,7 @@ void processPendingFftTelemetry() {
       lastFftEnvMs = now;
       fftEnvOnline = true;
       bedEspNowConsecFails = 0;
+      updateRoomLuxFromEnvPacket(now);
 
       // Nếu Bedlight chưa sync NTP khi mới boot/mất Wi-Fi, nhận giờ dự phòng từ DS3231 bên FFT
       if (envCopy.rtcEpoch >= 1700000000UL && (envCopy.sensorFlags & ENV_FLAG_RTC_VALID) &&
@@ -589,6 +599,9 @@ static void handleFftLinkTimeout(unsigned long now) {
   if (fftEnvOnline && lastFftEnvMs > 0 &&
       (int32_t)(now - lastFftEnvMs) > (int32_t)ESPNOW_ENV_TIMEOUT_MS) {
     fftEnvOnline = false;
+    roomLuxValid = false;
+    luxFftAdaptiveActive = false;
+    if (luxCalState == 1) abortLuxCalibration("Mat ket noi FFT khi hieu chuan");
     webStatusDirty = true;
     healthTabDataDirty = true;
   }
@@ -1274,11 +1287,17 @@ static void handleVoiceInput(unsigned long now) {
 }
 
 static void handleAutomationTick(int currentMinOfDay) {
+  // 4B. Chạy state machine tự hiệu chuẩn VEML7700 (nếu đang chạy)
+  processLuxCalibration();
+
   // 5. Đọc UART Radar HLK-LD2410C, kiểm tra ngưỡng khoảng cách và chạy Countdown tắt
   processRadarPresenceAndCountdown(currentMinOfDay);
 
   // 6. Kiểm tra chuyển đổi khung giờ (Chiều tối / Ban đêm / Ngủ sâu / Thức dậy)
   processScheduleTransitions(currentMinOfDay);
+
+  // 6A. Điều chỉnh sáng Đèn & FFT mượt theo cảm biến ánh sáng VEML7700
+  processLuxAdaptiveAutomation(currentMinOfDay);
 
   // 6B. Tự động bật/tắt Quạt theo Nhiệt độ (SHT45) & CO2 (SCD40)
   processClimateFanAutomation(currentMinOfDay);
@@ -1369,14 +1388,16 @@ static void handlePeriodicSdAndCacheFlush(unsigned long now, bool hasTime, const
                                 radarOccupied, radarUartActive, radarTargetType, radarLiveDistCm, radarMoveEnergy,
                                 targetBrightness, fanState, manualSleep, isDeepSleepTime(currentMinOfDay),
                                 fftNodeOnline, lastFftTelemetry.isVisualizerActive, settings,
-                                wLog, roomEnvOk, rTemp, rHum, rCo2)) {
+                                wLog, roomEnvOk, rTemp, rHum, rCo2,
+                                roomLuxValid, roomAmbientLux)) {
     firebaseLogsDirtyFlag = true;
     appendHealthEvent("BED", "INFO", "Luu phien giac ngu (24/7) vao SD");
   }
   uint8_t rMove = (now >= 75000UL) ? sleepTracker.lastMoveEngAvg : radarMoveEnergy;
   logSleepAndEnvironmentCSV(hasTime, timeinfo, wLog, radarTargetType, radarLiveDistCm,
                             currentBrightness, fanState, roomEnvOk, rTemp, rHum, rCo2,
-                            rMove, (uint8_t)sleepTracker.state);
+                            rMove, (uint8_t)sleepTracker.state,
+                            roomLuxValid, roomAmbientLux);
   updateRainAlertRgbPulse(currentMinOfDay, wLog);
 
   // 9. Xử lý Sleep Timer & Tự động chuyển GIF / giảm sáng / tắt đèn nền LCD

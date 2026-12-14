@@ -30,6 +30,9 @@
 #define ENV_FLAG_SCD40_ZERO       (1 << 6)
 #define ENV_FLAG_SCD40_ST_FAIL    (1 << 7)
 
+#define ENV_FLAG2_VEML_OK         (1 << 0)
+#define ROOM_LUX_INVALID          0xFFFFFFFFUL
+
 // Loại lệnh điều khiển
 enum EspNowCmdType : uint8_t {
   CMD_SYNC_HEARTBEAT  = 0, // Đồng bộ nhịp tim định kỳ & trạng thái tự động
@@ -57,7 +60,7 @@ struct EspNowCommandPacket {
   uint32_t magic;               // 0xB3D1
   uint8_t  cmdType;             // EspNowCmdType
   uint8_t  powerMode;           // EspNowPowerMode (0: OFF, 1: FORCE_ON, 2: AUTO_SYNC)
-  uint8_t  autoTargetOn;        // 1 = Bedlight đang bật (có người), 0 = Đang tắt/hết giờ
+  uint8_t  autoTargetOn;        // 0=Tắt, 1=Ngày/Tối, 2=Đêm, 3=Lux Adaptive (autoBrightness255 = maxHw 0..255)
   uint8_t  autoBrightness255;   // Độ sáng Bedlight gợi ý cho Auto
   uint8_t  manualBrightness255; // Độ sáng do người dùng chỉnh trên Slider (0..255)
   uint8_t  speedPercent;        // Tốc độ hiệu ứng (10..200, mặc định 100)
@@ -133,6 +136,8 @@ struct EspNowEnvPacket {
   uint8_t  sensorFlags;         // Bitmask ENV_FLAG_*
   int8_t   tempSource;          // 0=none, 1=SHT45, 2=SCD40
   uint16_t seq;
+  uint32_t roomLuxX10;          // VEML7700 raw Lux * 10 (ROOM_LUX_INVALID nếu lỗi/chưa gắn)
+  uint8_t  sensorFlags2;        // Bitmask ENV_FLAG2_*
 };
 
 #pragma pack(pop)

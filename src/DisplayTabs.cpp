@@ -229,14 +229,15 @@ void drawDashboard(
     snprintf(uiCache.trackName, sizeof(uiCache.trackName), "%s", curTrack);
   }
 
-  // 3. CARD PHẢI: PHÒNG NGỦ (SHT45 + SCD40) KẾT HỢP THỜI TIẾT REAL-TIME (CẬP NHẬT TỪNG DÒNG CHỐNG NHÁY)
+  // 3. CARD PHẢI: PHÒNG NGỦ (SHT45 + SCD40 + VEML7700) KẾT HỢP THỜI TIẾT REAL-TIME
   int curPeriod = getDayPeriod(hour);
   uint8_t rainAlert = getUpcomingRainAlertPct(w);
   bool roomValid = fftEnvOnline &&
                    lastFftEnvMs > 0 &&
                    (int32_t)(millis() - lastFftEnvMs) < (int32_t)ESPNOW_ENV_TIMEOUT_MS &&
-                   (lastFftEnv.roomTempX10 != -32768 || lastFftEnv.co2Ppm > 0);
+                   (lastFftEnv.roomTempX10 != -32768 || lastFftEnv.co2Ppm > 0 || roomLuxValid);
   int curRoomHumInt = (lastFftEnv.roomHumX10 != 0xFFFF) ? (int)roundf(lastFftEnv.roomHumX10 / 10.0f) : -1;
+  int32_t curLuxInt = roomLuxValid ? (int32_t)lroundf(max(0.0f, roomAmbientLux)) : -1;
 
   if (firstDraw || roomValid != uiCache.roomValid) {
     lcd.fillRect(184, 35, 126, 15, cardBg);
@@ -276,16 +277,23 @@ void drawDashboard(
       } else {
         useVnFont();
         lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
-        lcd.drawString("Đang đọc SHT45...", 186, 66);
+        lcd.drawString("Đang đọc SHT45...", 186, 58);
       }
     }
 
-    if (hasTempNow && (tempPresenceChanged || curRoomHumInt != uiCache.roomHumInt)) {
+    if ((hasTempNow || curLuxInt >= 0) &&
+        (tempPresenceChanged || (hasTempNow && curRoomHumInt != uiCache.roomHumInt) || curLuxInt != uiCache.roomLuxInt)) {
       lcd.fillRect(184, 77, 94, 15, cardBg);
       useVnFont();
-      char humBuf[28];
-      if (curRoomHumInt >= 0) {
+      char humBuf[32];
+      if (curRoomHumInt >= 0 && curLuxInt >= 0) {
+        if (curLuxInt >= 1000) snprintf(humBuf, sizeof(humBuf), "Ẩm:%d%% %.1fkLx", curRoomHumInt, curLuxInt / 1000.0f);
+        else snprintf(humBuf, sizeof(humBuf), "Ẩm:%d%% %ldLx", curRoomHumInt, (long)curLuxInt);
+      } else if (curRoomHumInt >= 0) {
         snprintf(humBuf, sizeof(humBuf), "Ẩm: %d%%", curRoomHumInt);
+      } else if (curLuxInt >= 0) {
+        if (curLuxInt >= 1000) snprintf(humBuf, sizeof(humBuf), "Sáng: %.1fkLx", curLuxInt / 1000.0f);
+        else snprintf(humBuf, sizeof(humBuf), "Sáng: %ld Lx", (long)curLuxInt);
       } else {
         snprintf(humBuf, sizeof(humBuf), "Ẩm: --%%");
       }
@@ -350,6 +358,7 @@ void drawDashboard(
     uiCache.roomHumX10 = lastFftEnv.roomHumX10;
     uiCache.roomHumInt = curRoomHumInt;
     uiCache.roomCo2 = lastFftEnv.co2Ppm;
+    uiCache.roomLuxInt = curLuxInt;
     uiCache.weatherValid = w.valid;
     uiCache.weatherCode = w.weatherCode;
     uiCache.weatherLastUpdate = w.lastUpdate;
@@ -1498,13 +1507,21 @@ void drawHealthMonitorTab() {
     drawRowFast(168, 98, 144, bBuf, (lastFftHealth.powerScalePct < 90) ? TFT_YELLOW : TFT_CYAN, prevFft[3], sizeof(prevFft[3]), prevFftCol[3]);
 
     if (fftEnvOnline && (int32_t)(nowMs - lastFftEnvMs) < (int32_t)ESPNOW_ENV_TIMEOUT_MS) {
-      snprintf(bBuf, sizeof(bBuf), "SHT:%s SCD:%s RTC:%s",
-               (lastFftEnv.sensorFlags & ENV_FLAG_SHT45_OK) ? "OK" : "--",
-               (lastFftEnv.sensorFlags & ENV_FLAG_SCD40_OK) ? "OK" : "--",
-               (lastFftEnv.sensorFlags & ENV_FLAG_DS3231_OK) ? ((lastFftEnv.sensorFlags & ENV_FLAG_RTC_VALID) ? "OK" : "0") : "--");
+      if (roomLuxValid) {
+        snprintf(bBuf, sizeof(bBuf), "SHT:%s SCD:%s %ldLx",
+                 (lastFftEnv.sensorFlags & ENV_FLAG_SHT45_OK) ? "OK" : "--",
+                 (lastFftEnv.sensorFlags & ENV_FLAG_SCD40_OK) ? "OK" : "--",
+                 (long)lroundf(max(0.0f, roomAmbientLux)));
+      } else {
+        snprintf(bBuf, sizeof(bBuf), "SHT:%s SCD:%s RTC:%s",
+                 (lastFftEnv.sensorFlags & ENV_FLAG_SHT45_OK) ? "OK" : "--",
+                 (lastFftEnv.sensorFlags & ENV_FLAG_SCD40_OK) ? "OK" : "--",
+                 (lastFftEnv.sensorFlags & ENV_FLAG_DS3231_OK) ? ((lastFftEnv.sensorFlags & ENV_FLAG_RTC_VALID) ? "OK" : "0") : "--");
+      }
       bool allSensOk = (lastFftEnv.sensorFlags & ENV_FLAG_SHT45_OK) &&
                        (lastFftEnv.sensorFlags & ENV_FLAG_SCD40_OK) &&
-                       (lastFftEnv.sensorFlags & ENV_FLAG_RTC_VALID);
+                       (lastFftEnv.sensorFlags & ENV_FLAG_RTC_VALID) &&
+                       roomLuxValid;
       drawRowFast(168, 113, 144, bBuf, allSensOk ? TFT_GREEN : TFT_YELLOW, prevFft[4], sizeof(prevFft[4]), prevFftCol[4]);
     } else {
       snprintf(bBuf, sizeof(bBuf), "Drop WF:%u NOW:%u I2C:%u", lastFftHealth.wifiDrops, lastFftHealth.espNowFails, lastFftHealth.i2cRecoveries);

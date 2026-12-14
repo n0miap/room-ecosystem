@@ -51,6 +51,10 @@ void applyControlArgs(bool hasLamp, int lampVal, bool hasFan, int fanVal,
                      hasFftBr || hasFftSpd || hasFftTheme;
   if (isAwakeCtrl) noteUserAwakeInteraction();
   else fbNoteActiveWindow();
+  if (luxCalState == 1 && !luxCalInternalDriving &&
+      (hasLamp || hasAction || (fftPwrStr && fftPwrStr->length() > 0) || hasFftBr)) {
+    abortLuxCalibration("Da huy do thao tac dieu khien");
+  }
 
   if (hasLamp) {
     setTargetBrightness(constrain(lampVal, 0, MAX_BRIGHTNESS), true);
@@ -90,6 +94,9 @@ void applyControlArgs(bool hasLamp, int lampVal, bool hasFan, int fanVal,
 
 void applySceneCmd(const String& s) {
   wakeScreen();
+  if (luxCalState == 1 && !luxCalInternalDriving) {
+    abortLuxCalibration("Da huy do doi kich ban");
+  }
   if (s != "sleep" && s != "off") noteUserAwakeInteraction();
   else fbNoteActiveWindow();
   if (s == "work") {
@@ -198,6 +205,8 @@ void cmdApplySettingsPatch(JsonVariantConst doc) {
       resetClimateSettingsToDefault();
     } else if (rstInt == 4 || (rstStr && strcasecmp(rstStr, "sleep") == 0)) {
       resetSleepSettingsToDefault();
+    } else if (rstInt == 5 || (rstStr && strcasecmp(rstStr, "lux") == 0)) {
+      resetLuxSettingsToDefault(cmdJsonBool(doc["resetCal"], false));
     } else if (rstInt != 0 || (rstStr && (strcasecmp(rstStr, "all") == 0 || strcasecmp(rstStr, "true") == 0))) {
       resetSettingsToDefault();
     }
@@ -255,6 +264,23 @@ void cmdApplySettingsPatch(JsonVariantConst doc) {
     if (!doc["sleepMaxLampBr"].isNull()) settings.sleepMaxLampBr    = (uint8_t)constrain(cmdJsonInt(doc["sleepMaxLampBr"], DEFAULT_SLEEP_MAX_LAMP_BR), 0, 100);
     if (!doc["sleepMinDur"].isNull())    settings.sleepMinDurMin    = (uint16_t)constrain(cmdJsonInt(doc["sleepMinDur"], DEFAULT_SLEEP_MIN_DUR_MIN), 15, 180);
     if (!doc["sleepDayNap"].isNull())    settings.sleepAllowDayNap  = cmdJsonBool(doc["sleepDayNap"], true);
+    if (!doc["luxLampAuto"].isNull())    settings.luxLampAuto       = cmdJsonBool(doc["luxLampAuto"], DEFAULT_LUX_LAMP_AUTO);
+    if (!doc["luxFftAuto"].isNull())     settings.luxFftAuto        = cmdJsonBool(doc["luxFftAuto"], DEFAULT_LUX_FFT_AUTO);
+    if (!doc["luxSleepAssist"].isNull()) settings.luxSleepAssist    = cmdJsonBool(doc["luxSleepAssist"], DEFAULT_LUX_SLEEP_ASSIST);
+    if (!doc["luxDarkTh"].isNull())      settings.luxDarkTh         = (uint16_t)constrain(cmdJsonInt(doc["luxDarkTh"], DEFAULT_LUX_DARK_TH), 1, 500);
+    if (!doc["luxBrightTh"].isNull())    settings.luxBrightTh       = (uint16_t)constrain(cmdJsonInt(doc["luxBrightTh"], DEFAULT_LUX_BRIGHT_TH), 10, 2000);
+    if (settings.luxBrightTh < settings.luxDarkTh + 10) settings.luxBrightTh = settings.luxDarkTh + 10;
+    if (!doc["luxSleepBrightVeto"].isNull()) settings.luxSleepBrightVeto = (uint16_t)constrain(cmdJsonInt(doc["luxSleepBrightVeto"], DEFAULT_LUX_SLEEP_BRIGHT_VETO), 20, 2000);
+    if (!doc["luxLampK10"].isNull())     settings.luxLampK10        = (uint16_t)constrain(cmdJsonInt(doc["luxLampK10"], DEFAULT_LUX_LAMP_K10), 0, 60000);
+    else if (!doc["luxLampK"].isNull()) {
+      float kv = doc["luxLampK"].is<const char*>() ? atof(doc["luxLampK"].as<const char*>()) : doc["luxLampK"].as<float>();
+      settings.luxLampK10 = (uint16_t)constrain((int)lroundf(max(0.0f, kv) * 10.0f), 0, 60000);
+    }
+    if (!doc["luxFftK10"].isNull())      settings.luxFftK10         = (uint16_t)constrain(cmdJsonInt(doc["luxFftK10"], DEFAULT_LUX_FFT_K10), 0, 60000);
+    else if (!doc["luxFftK"].isNull()) {
+      float kv = doc["luxFftK"].is<const char*>() ? atof(doc["luxFftK"].as<const char*>()) : doc["luxFftK"].as<float>();
+      settings.luxFftK10 = (uint16_t)constrain((int)lroundf(max(0.0f, kv) * 10.0f), 0, 60000);
+    }
   }
 
   saveSettingsToNVS();

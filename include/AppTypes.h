@@ -42,6 +42,14 @@ struct SystemSettings {
   uint8_t  sleepMaxLampBr    = DEFAULT_SLEEP_MAX_LAMP_BR;
   uint16_t sleepMinDurMin    = DEFAULT_SLEEP_MIN_DUR_MIN;
   bool     sleepAllowDayNap  = DEFAULT_SLEEP_ALLOW_DAY_NAP;
+  bool     luxLampAuto       = DEFAULT_LUX_LAMP_AUTO;
+  bool     luxFftAuto        = DEFAULT_LUX_FFT_AUTO;
+  bool     luxSleepAssist    = DEFAULT_LUX_SLEEP_ASSIST;
+  uint16_t luxDarkTh         = DEFAULT_LUX_DARK_TH;
+  uint16_t luxBrightTh       = DEFAULT_LUX_BRIGHT_TH;
+  uint16_t luxSleepBrightVeto = DEFAULT_LUX_SLEEP_BRIGHT_VETO;
+  uint16_t luxLampK10        = DEFAULT_LUX_LAMP_K10;
+  uint16_t luxFftK10         = DEFAULT_LUX_FFT_K10;
 };
 
 inline uint8_t clampFftHw(int v, uint8_t lvl) {

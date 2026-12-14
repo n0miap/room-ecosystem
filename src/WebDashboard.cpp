@@ -201,13 +201,19 @@ String buildStatusJson() {
 
   bool roomValid = fftEnvOnline && lastFftEnvMs > 0 &&
                    (int32_t)(millis() - lastFftEnvMs) < (int32_t)ESPNOW_ENV_TIMEOUT_MS &&
-                   (lastFftEnv.roomTempX10 != -32768 || lastFftEnv.co2Ppm > 0);
+                   (lastFftEnv.roomTempX10 != -32768 || lastFftEnv.co2Ppm > 0 || roomLuxValid);
   JsonObject rm = doc["room"].to<JsonObject>();
   rm["valid"] = roomValid;
   rm["hasTemp"] = (lastFftEnv.roomTempX10 != -32768);
   rm["temp"] = (lastFftEnv.roomTempX10 != -32768) ? (lastFftEnv.roomTempX10 / 10.0f) : 0.0f;
   rm["hum"] = (lastFftEnv.roomHumX10 != 0xFFFF) ? (lastFftEnv.roomHumX10 / 10.0f) : 0.0f;
   rm["co2"] = lastFftEnv.co2Ppm;
+  rm["vemlOk"] = roomLuxValid;
+  rm["lux"] = roomLuxValid ? (roundf(roomAmbientLux * 10.0f) / 10.0f) : 0.0f;
+  rm["rawLux"] = roomLuxValid ? (roundf(roomRawLux * 10.0f) / 10.0f) : 0.0f;
+  rm["luxCalState"] = luxCalState;
+  rm["luxCalMsg"] = luxCalMsg;
+  rm["luxFftHw"] = luxFftAdaptiveActive ? luxFftAdaptiveHw : 0;
   rm["rtcEpoch"] = lastFftEnv.rtcEpoch;
   rm["shtOk"] = (bool)(lastFftEnv.sensorFlags & ENV_FLAG_SHT45_OK);
   rm["scdOk"] = (bool)(lastFftEnv.sensorFlags & ENV_FLAG_SCD40_OK);
@@ -250,6 +256,14 @@ String buildStatusJson() {
   st["sleepMaxLampBr"] = settings.sleepMaxLampBr;
   st["sleepMinDur"] = settings.sleepMinDurMin;
   st["sleepDayNap"] = settings.sleepAllowDayNap;
+  st["luxLampAuto"] = settings.luxLampAuto;
+  st["luxFftAuto"] = settings.luxFftAuto;
+  st["luxSleepAssist"] = settings.luxSleepAssist;
+  st["luxDarkTh"] = settings.luxDarkTh;
+  st["luxBrightTh"] = settings.luxBrightTh;
+  st["luxSleepBrightVeto"] = settings.luxSleepBrightVeto;
+  st["luxLampK10"] = settings.luxLampK10;
+  st["luxFftK10"] = settings.luxFftK10;
 
   JsonArray sl = doc["slots"].to<JsonArray>();
   for (int i = 0; i < 5; i++) sl.add(dashboardSlots[i]);
@@ -310,6 +324,8 @@ String buildHealthJson() {
   f["roomTemp"] = (envOn && lastFftEnv.roomTempX10 != -32768) ? (lastFftEnv.roomTempX10 / 10.0f) : 0.0f;
   f["roomHum"] = (envOn && lastFftEnv.roomHumX10 != 0xFFFF) ? (lastFftEnv.roomHumX10 / 10.0f) : 0.0f;
   f["co2Ppm"] = envOn ? lastFftEnv.co2Ppm : 0;
+  f["vemlOk"] = envOn && roomLuxValid;
+  f["roomLux"] = (envOn && roomLuxValid) ? (roundf(roomAmbientLux * 10.0f) / 10.0f) : 0.0f;
 
   JsonArray evArr = doc["events"].to<JsonArray>();
   auto fillEvents = [&]() {
@@ -449,14 +465,11 @@ void handleWebScreen() {
 void handleWebSettings() {
   if (!checkDeviceAuth()) return;
   JsonDocument doc;
-  const char* argKeys[] = {
-    "reset", "maxDist", "offDelay", "nightBr", "fftUnlockLvl", "fftDayBr", "fftEveBr", "fftNightBr",
-    "fftMaxMa", "eveHour", "nigHour", "curHour", "wakHour", "eveMin", "nigMin", "curMin", "wakMin",
-    "lcdBrAct", "lcdBrDim", "lcdDimSec", "fanCliEn", "fanTempOnX10", "fanTempOn", "fanCo2On",
-    "fanSlpEn", "sleepMinDist", "sleepMaxDist", "sleepMoveMax", "sleepMaxLampBr", "sleepMinDur", "sleepDayNap"
-  };
-  for (const char* k : argKeys) {
-    if (webServer.hasArg(k)) doc[k] = webServer.arg(k);
+  for (int i = 0; i < webServer.args(); i++) {
+    String k = webServer.argName(i);
+    if (k.length() > 0 && k != "plain" && k != "token") {
+      doc[k] = webServer.arg(i);
+    }
   }
   cmdApplySettingsPatch(doc.as<JsonVariantConst>());
   webServer.send(200, "application/json", "{\"ok\":true}");
@@ -1431,6 +1444,13 @@ void initWebDashboard() {
     sendFftCommand(CMD_SCD40_SELFTEST, 0);
     appendHealthEvent("BED", "INFO", "Gui lenh Self-Test SCD40 (~10s)");
     webServer.send(200, "application/json", "{\"ok\":true,\"message\":\"Da gui lenh Self-Test SCD40 sang FFT (cho ~11s)!\"}");
+  });
+  webServer.on("/api/lux/calibrate", HTTP_POST, []() {
+    if (!checkDeviceAuth()) return;
+    bool started = startLuxCalibration();
+    String out = String("{\"ok\":") + (started ? "true" : "false") +
+                 ",\"message\":\"" + String(luxCalMsg) + "\"}";
+    webServer.send(started ? 200 : 400, "application/json", out);
   });
   webServer.on("/api/health", HTTP_GET, []() {
     webServer.send(200, "application/json", buildHealthJson());

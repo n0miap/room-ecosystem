@@ -4,6 +4,7 @@
 #include "DisplayTabs.h"
 #include "Storage.h"
 #include "WeatherClient.h"
+#include "RadarControl.h"
 #include <esp_now.h>
 
 void syncNTPTime() {
@@ -97,6 +98,9 @@ const char* getActiveModeName(int curMinOfDay) {
 
 void setTargetBrightness(int target, bool isManual, bool wakeLcd) {
   target = constrain(target, 0, MAX_BRIGHTNESS);
+  if (isManual && !luxCalInternalDriving && luxCalState == 1) {
+    abortLuxCalibration("Da huy do chinh den tay");
+  }
   targetBrightness = target;
   targetPwmDuty = logicalToGammaDuty(target);
 
@@ -184,12 +188,24 @@ void updateLightFade() {
       currentBrightness = constrain((int)roundf(currentPerceptualBr), 0, MAX_BRIGHTNESS);
     }
   }
+  static int lastBlankDuty = -1;
+  if (abs(currentPwmDuty - lastBlankDuty) > 6) {
+    lastBlankDuty = currentPwmDuty;
+    unsigned long until = millis() + 1800UL;
+    luxBlankUntilMs = until ? until : 1UL;
+  }
 }
 
 
 void turnOnLightOnly(bool isManual) {
   int m = getMinuteOfDay();
   int targetLight = 0;
+
+  if (!isManual && settings.luxLampAuto && roomLuxValid && luxCalState != 1 && !isDeepSleepTime(m)) {
+    targetLight = computeAdaptiveLampTarget(m);
+    if (targetLight > 0) setTargetBrightness(targetLight, false);
+    return;
+  }
 
   if (m < 0) {
     targetLight = isManual ? MAX_BRIGHTNESS : max((int)settings.nightModeBr, (int)FALLBACK_NO_NTP_BR);
@@ -312,19 +328,20 @@ void sendFftCommand(uint8_t cmdType, int8_t param) {
   // 3. Chiều tối (tối -> đêm)
   bool isEvening = isEveningTime(m);
 
-  // 4. Trạng thái BẬT/TẮT & độ sáng tự động theo từng khung giờ (Ngủ sâu / Đêm / Tối / Ngày)
+  // 4. Trạng thái BẬT/TẮT & độ sáng tự động theo từng khung giờ (Ngủ sâu / Đêm / Tối / Ngày / Lux Adaptive)
   if (isCurfew || !fftAutoActive || fftManualSleep) {
     cmd.autoTargetOn = 0;
     cmd.autoBrightness255 = 0;
+  } else if (isNight && settings.fftNightBr == 0) {
+    cmd.autoTargetOn = 0;
+    cmd.autoBrightness255 = 0;
+  } else if (luxFftAdaptiveActive && settings.luxFftAuto && roomLuxValid && luxCalState != 1) {
+    cmd.autoTargetOn = 3;
+    cmd.autoBrightness255 = clampFftHw(luxFftAdaptiveHw, settings.fftUnlockLvl);
   } else if (isNight) {
-    if (settings.fftNightBr == 0) { // 0 = Tắt
-      cmd.autoTargetOn = 0;
-      cmd.autoBrightness255 = 0;
-    } else {
-      // Từ đêm tới giờ tắt: giữ nguyên theme hiện tại, chỉ giảm độ sáng ngủ (autoTargetOn=2 -> cap maxHw=18)
-      cmd.autoTargetOn = 2;
-      cmd.autoBrightness255 = 255; // độ sáng thật nằm ở trần phần cứng (settings.fftNightBr)
-    }
+    // Từ đêm tới giờ tắt: giữ nguyên theme hiện tại, chỉ giảm độ sáng ngủ (autoTargetOn=2 -> cap maxHw=18)
+    cmd.autoTargetOn = 2;
+    cmd.autoBrightness255 = 255; // độ sáng thật nằm ở trần phần cứng (settings.fftNightBr)
   } else if (isEvening) {
     if (settings.fftEveBr == 0) {
       cmd.autoTargetOn = 0;
@@ -428,6 +445,9 @@ void toggleAutoMode() {
 
 
 void setFftAutoEnabled(bool enabled) {
+  if (!luxCalInternalDriving && luxCalState == 1) {
+    abortLuxCalibration("Da huy do doi Auto FFT");
+  }
   bool changed = (fftAutoEnabled != enabled);
   fftAutoEnabled = enabled;
   if (changed) saveAutoModeToNVS();
@@ -465,6 +485,9 @@ void toggleFftAutoMode() {
 
 
 void setFftManualPower(bool on) {
+  if (!luxCalInternalDriving && luxCalState == 1) {
+    abortLuxCalibration("Da huy do chinh FFT tay");
+  }
   if (on) {
     fftManualOverride = true;
     fftHoldEmpty = !radarOccupied;
@@ -499,6 +522,9 @@ void setFftManualPower(bool on) {
 
 
 void setFftManualBrightness(uint8_t br) {
+  if (!luxCalInternalDriving && luxCalState == 1) {
+    abortLuxCalibration("Da huy do chinh sang FFT tay");
+  }
   br = (uint8_t)constrain((int)br, 10, 255);
   fftManualOverride = true;
   fftHoldEmpty = !radarOccupied;

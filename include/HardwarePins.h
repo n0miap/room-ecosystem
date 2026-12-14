@@ -100,6 +100,15 @@
 #define FAN_CO2_HYST_PPM             150
 #define FAN_CLIMATE_MIN_HOLD_MS      180000UL
 
+#define DEFAULT_LUX_LAMP_AUTO         true
+#define DEFAULT_LUX_FFT_AUTO          true
+#define DEFAULT_LUX_SLEEP_ASSIST      true
+#define DEFAULT_LUX_DARK_TH           15
+#define DEFAULT_LUX_BRIGHT_TH         100
+#define DEFAULT_LUX_SLEEP_BRIGHT_VETO 80
+#define DEFAULT_LUX_LAMP_K10          0
+#define DEFAULT_LUX_FFT_K10           0
+
 #define WEATHER_TIMEZONE    "Asia%2FBangkok"
 #define WEATHER_INTERVAL_MS (15 * 60 * 1000)
 #define MAX_FAV_LOCATIONS   8

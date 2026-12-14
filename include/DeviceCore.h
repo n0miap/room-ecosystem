@@ -115,6 +115,8 @@ void resetClimateSettingsToDefault();
 
 void resetSleepSettingsToDefault();
 
+void resetLuxSettingsToDefault(bool resetCal = false);
+
 void stepScheduleTime15m(uint8_t& hour, uint8_t& min);
 
 

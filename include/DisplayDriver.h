@@ -146,6 +146,7 @@ struct DashboardCache {
   uint16_t roomHumX10 = 0xFFFF;
   int roomHumInt = -1;
   uint16_t roomCo2 = 0;
+  int32_t roomLuxInt = -1;
 };
 
 inline DashboardCache uiCache;

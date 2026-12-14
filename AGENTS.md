@@ -28,36 +28,36 @@
 | :--- | :--- | :--- |
 | `platformio.ini` | ~33 | Env esp32-s3-n16r8, lib_deps, espota esp32-s3-bedlight.local |
 | `include/Secrets.example.h` | ~11 | Template for local untracked include/Secrets.h |
-| `include/Config.h` | ~137 | Module (137 lines) |
-| `include/EspNowLink.h` | ~142 | Shared binary protocol with esp32s3 fft (#pragma pack(push,1)): `EspNowCmdType`/`EspNowPowerMode`..`EspNowEnvPacket` (`L34-L142`) |
+| `include/Config.h` | ~149 | Module (149 lines) |
+| `include/EspNowLink.h` | ~147 | Shared binary protocol with esp32s3 fft (#pragma pack(push,1)): `EspNowCmdType`/`EspNowPowerMode`..`EspNowEnvPacket` (`L37-L147`) |
 | `include/VietnameseFont.h` | ~1326 | Embedded GFXfont bitmap data for Vietnamese UI text (no logic) |
-| `include/DisplayDriver.h` | ~217 | `DashboardCache` (`L115`), `ActionDesc` (`L178`), `SettingsLiveCache` (`L187`), `FftTabCache` (`L195`) |
+| `include/DisplayDriver.h` | ~218 | `DashboardCache` (`L115`), `ActionDesc` (`L179`), `SettingsLiveCache` (`L188`), `FftTabCache` (`L196`) |
 | `include/DisplayTabs.h` | ~129 | `TouchAction` (`L52`) |
 | `include/Storage.h` | ~78 | Module (78 lines) |
-| `include/SleepLogger.h` | ~132 | `SleepRadarWindow` (`L21`), `SleepSessionTracker` (`L54`) |
+| `include/SleepLogger.h` | ~134 | `SleepRadarWindow` (`L22`), `SleepSessionTracker` (`L55`) |
 | `include/BackupManager.h` | ~58 | Config/data (58 lines) |
-| `include/DeviceCore.h` | ~151 | Module (151 lines) |
+| `include/DeviceCore.h` | ~153 | Module (153 lines) |
 | `include/WeatherClient.h` | ~66 | `WeatherCacheFile` (`L36`) |
 | `include/Device.h` | ~89 | `TimePeriod` (`L27`) |
-| `include/RadarControl.h` | ~31 | Config/data (31 lines) |
+| `include/RadarControl.h` | ~46 | Config/data (46 lines) |
 | `include/WebDashboardHtml.h` | ~128 | `getTok`..`upOta` (`L79-L128`) |
 | `include/WebDashboard.h` | ~135 | Module (135 lines) |
 | `include/FirebaseBridge.h` | ~55 | Config/data (55 lines) |
-| `src/main.cpp` | ~1440 | `onFftTelemetryRecv`/`onBedlightEspNowSend`..`processPendingFftTelemetry` (`L54-L329`), `isRepeatableButtonAction`/`isRepeatableTouchAction`..`setup` (`L330-L576`), `handleFftLinkTimeout`..`handleTouchInput` (`L577-L1115`), `handleIrInput`/`handleVoiceInput`..`renderActiveScreenTab` (`L1116-L1355`), `handlePeriodicSdAndCacheFlush`..`loop` (`L1356-L1440`) |
-| `include/AppTypes.h` | ~190 | `SleepDetectState`/`SystemSettings`..`ButtonActionId` (`L8-L163`), `IrKeyItem`..`isCrashResetCode` (`L164-L190`) |
+| `src/main.cpp` | ~1461 | `onFftTelemetryRecv`/`onBedlightEspNowSend`..`processPendingFftTelemetry` (`L54-L339`), `isRepeatableButtonAction`/`isRepeatableTouchAction`..`setup` (`L340-L586`), `handleFftLinkTimeout`..`handleTouchInput` (`L587-L1128`), `handleIrInput`/`handleVoiceInput`..`renderActiveScreenTab` (`L1129-L1374`), `handlePeriodicSdAndCacheFlush`..`loop` (`L1375-L1461`) |
+| `include/AppTypes.h` | ~198 | `SleepDetectState`/`SystemSettings`..`ButtonActionId` (`L8-L171`), `IrKeyItem`..`isCrashResetCode` (`L172-L198`) |
 | `include/CommandRouter.h` | ~36 | Config/data (36 lines) |
-| `include/HardwarePins.h` | ~115 | Module (115 lines) |
+| `include/HardwarePins.h` | ~124 | Module (124 lines) |
 | `src/AppState.cpp` | ~161 | `fbNoteActiveWindow`/`noteUserAwakeInteraction`..`appendHealthEvent` (`L69-L161`) |
 | `src/BackupManager.cpp` | ~421 | `setCloudBackupStatus`/`getCloudBackupStatus`..`saveBackupMetaDoc` (`L5-L167`), `hasBackupForDateSlot`..`processPendingCloudBackupWrite` (`L168-L421`) |
-| `src/CommandRouter.cpp` | ~402 | `cmdJsonInt`/`cmdParseBool`..`applyScreenCmd` (`L13-L188`), `cmdApplySettingsPatch`..`cmdApplyIrAction` (`L189-L328`), `cmdApplyLogsClear`..`saveLocationConfigToSD` (`L329-L402`) |
-| `src/Device.cpp` | ~697 | `syncNTPTime`/`fetchCurrentTime`..`updateLightFade` (`L9-L189`), `turnOnLightOnly`/`systemTurnON`..`sendFftCommand` (`L190-L390`), `setAutoModeEnabled`/`toggleAutoMode`..`stepScreenTab` (`L391-L544`), `executeAction` (`L545-L697`) |
-| `src/DeviceCore.cpp` | ~399 | `loadIrCodesFromPrefsSafely`..`saveAutoModeToNVS` (`L5-L148`), `saveWeatherLocToNVS`/`saveBedWifiChannelIfChanged`..`cieLstarToLuminance` (`L149-L291`), `ciePerceptualToDuty10`/`getCieDutyLut`..`toggleFan` (`L292-L399`) |
-| `src/DisplayDriver.cpp` | ~423 | `initBacklight`/`setBacklight`..`getTouch` (`L5-L160`), `getWeatherDesc`/`getDayPeriod`..`getActionDesc` (`L161-L337`), `resetDashboardCache`..`drawDashboardSlot` (`L338-L423`) |
-| `src/DisplayTabs.cpp` | ~1816 | `drawSettingsTab`..`drawFftControlTab` (`L466-L915`), `drawRemoteSetupTab`..`drawMiniWeatherIcon` (`L916-L1141`), `getShortWeatherText`..`drawWeatherForecastTab` (`L1142-L1364`), `drawHealthMonitorTab`..`checkTouchAction` (`L1365-L1736`), `adjustSettingRow` (`L1737-L1816`) |
-| `src/FirebaseBridge.cpp` | ~1043 | `fbEnqueueCmd`..`performCloudBackupToPsram` (`L16-L261`), `unifiedNetworkTask` (`L262-L642`), `processPendingFirebaseCommands`..`syncFirebaseOutgoingSnapshots` (`L643-L1043`) |
-| `src/RadarControl.cpp` | ~669 | `pollRadarUART`..`processRadarPresenceAndCountdown` (`L9-L297`), `processScheduleTransitions`..`processClimateFanAutomation` (`L298-L517`), `setSleepTimerMinutes`/`processSleepTimer`..`updateRainAlertRgbPulse` (`L518-L669`) |
-| `src/SleepLogger.cpp` | ~595 | `isDistInSleepZone`/`isNightSleepWindow`..`persistSleepSessionRecord` (`L72-L211`), `dismissActiveSleepSession`..`deleteSleepSessionFromCsv` (`L212-L524`), `processPendingHealthLogWrites`..`clearHealthLogsAll` (`L525-L595`) |
+| `src/CommandRouter.cpp` | ~428 | `cmdJsonInt`/`cmdParseBool`..`applyScreenCmd` (`L13-L195`), `cmdApplySettingsPatch`..`cmdApplyIrAction` (`L196-L354`), `cmdApplyLogsClear`..`saveLocationConfigToSD` (`L355-L428`) |
+| `src/Device.cpp` | ~723 | `syncNTPTime`/`fetchCurrentTime`..`updateLightFade` (`L10-L199`), `turnOnLightOnly`/`systemTurnON`..`sendFftCommand` (`L200-L407`), `setAutoModeEnabled`/`toggleAutoMode`..`stepScreenTab` (`L408-L570`), `executeAction` (`L571-L723`) |
+| `src/DeviceCore.cpp` | ~430 | `loadIrCodesFromPrefsSafely`..`loadSettingsFromNVS` (`L5-L149`), `saveAutoModeToNVS`/`saveWeatherLocToNVS`..`resetSleepSettingsToDefault` (`L150-L290`), `resetLuxSettingsToDefault`/`stepScheduleTime15m`..`toggleFan` (`L291-L430`) |
+| `src/DisplayDriver.cpp` | ~424 | `initBacklight`/`setBacklight`..`getTouch` (`L5-L160`), `getWeatherDesc`/`getDayPeriod`..`getActionDesc` (`L161-L337`), `resetDashboardCache`..`drawDashboardSlot` (`L338-L424`) |
+| `src/DisplayTabs.cpp` | ~1833 | `drawSettingsTab`..`drawFftControlTab` (`L475-L924`), `drawRemoteSetupTab`..`drawMiniWeatherIcon` (`L925-L1150`), `getShortWeatherText`..`drawWeatherForecastTab` (`L1151-L1373`), `drawHealthMonitorTab`..`checkTouchAction` (`L1374-L1753`), `adjustSettingRow` (`L1754-L1833`) |
+| `src/FirebaseBridge.cpp` | ~1057 | `fbEnqueueCmd`..`performCloudBackupToPsram` (`L16-L261`), `unifiedNetworkTask` (`L262-L642`), `processPendingFirebaseCommands`..`syncFirebaseOutgoingSnapshots` (`L643-L1057`) |
+| `src/RadarControl.cpp` | ~1030 | `pollRadarUART`..`processRadarPresenceAndCountdown` (`L9-L297`), `processScheduleTransitions`..`processClimateFanAutomation` (`L298-L526`), `setSleepTimerMinutes`/`processSleepTimer`..`LuxCalSession` (`L527-L702`), `restorePreCalibrationState`/`updateRoomLuxFromEnvPacket`..`processLuxCalibration` (`L703-L891`), `computeAdaptiveLampTarget`..`processLuxAdaptiveAutomation` (`L892-L1030`) |
+| `src/SleepLogger.cpp` | ~604 | `isDistInSleepZone`/`isNightSleepWindow`..`persistSleepSessionRecord` (`L77-L216`), `dismissActiveSleepSession`..`deleteSleepSessionFromCsv` (`L217-L533`), `processPendingHealthLogWrites`..`clearHealthLogsAll` (`L534-L604`) |
 | `src/Storage.cpp` | ~533 | `GIFOpenFile`/`GIFCloseFile`..`loadConfigFromSD` (`L6-L247`), `initSDCard`/`stopGifPlayer`..`startGifAtIndex` (`L248-L397`), `startRandomGif`/`startSpecificGifPath`..`updateGifScreen` (`L398-L533`) |
 | `src/WeatherClient.cpp` | ~796 | `calcDayOfWeek`/`wxDaysFromCivil`..`fetchMetNorwayForCoords` (`L8-L240`), `fetchWeatherForCoords`..`fetchWeather` (`L241-L382`), `saveWeatherCacheOnCore1`/`loadWeatherCacheOnCore1`..`getWeatherSnapshot` (`L383-L531`), `getFavWeatherSnapshot`/`getActiveWeatherTabSnapshot`..`applyFavoritesJson` (`L532-L773`), `loadFavoritesFromNVS`..`loadFavoritesFromSDIfEmpty` (`L774-L796`) |
-| `src/WebDashboard.cpp` | ~1515 | `constantTimeStrEq`/`isDeviceTokenStringValid`..`buildStatusJson` (`L17-L262`), `buildHealthJson`/`handleWebStatus`..`buildIrListJson` (`L263-L501`), `handleWebIrList`/`handleWebIrAction`..`streamCsvTailResponse` (`L502-L722`), `handleWebLogs`/`handleWebSleepSessions`..`handleWebFavoritesPost` (`L723-L948`), `handleWebIrExport`/`handleWebIrImport`..`ensureParentDirsOnSD` (`L949-L1175`), `getMimeType`/`serveStaticFromSD`..`initWebDashboard` (`L1176-L1515`) |
+| `src/WebDashboard.cpp` | ~1535 | `constantTimeStrEq`/`isDeviceTokenStringValid`..`buildStatusJson` (`L17-L276`), `buildHealthJson`/`handleWebStatus`..`buildIrListJson` (`L277-L514`), `handleWebIrList`/`handleWebIrAction`..`streamCsvTailResponse` (`L515-L735`), `handleWebLogs`/`handleWebSleepSessions`..`handleWebFavoritesPost` (`L736-L961`), `handleWebIrExport`/`handleWebIrImport`..`ensureParentDirsOnSD` (`L962-L1188`), `getMimeType`/`serveStaticFromSD`..`initWebDashboard` (`L1189-L1535`) |
 <!-- AUTO-TOC:END -->

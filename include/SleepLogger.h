@@ -13,7 +13,8 @@ void logSleepAndEnvironmentCSV(
     int lampBr, bool fanOn,
     bool roomValid = false, float roomTempC = 0.0f,
     float roomHumPct = 0.0f, uint16_t co2Ppm = 0,
-    uint8_t moveEng = 0, uint8_t sleepStateCode = 0);
+    uint8_t moveEng = 0, uint8_t sleepStateCode = 0,
+    bool luxValid = false, float ambientLux = 0.0f);
 
 // =============================================================================
 // --- 5B. NHẬN DIỆN GIẤC NGỦ 4 TRẠNG THÁI (24/7) -> /logs/sleep_sessions.csv ---
@@ -122,7 +123,8 @@ bool updateSleepSessionTracker(
     int lampBr, bool fanOn, bool isManualSleep, bool isDeepSleep,
     bool fftOnline, bool fftVizActive, const SystemSettings& cfg,
     const WeatherInfo& w,
-    bool roomValid, float roomTempC, float roomHumPct, uint16_t co2Ppm);
+    bool roomValid, float roomTempC, float roomHumPct, uint16_t co2Ppm,
+    bool luxValid = false, float ambientLux = 0.0f);
 
 void processPendingHealthLogWrites();
 

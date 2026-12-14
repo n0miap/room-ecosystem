@@ -17,6 +17,21 @@ void processScheduleTransitions(int curMinOfDay);
 // =============================================================================
 void processClimateFanAutomation(int curMinOfDay);
 
+// =============================================================================
+// --- 11C. CẢM BIẾN ÁNH SÁNG VEML7700, TỰ HIỆU CHUẨN & ADAPTIVE DIMMING ---
+// =============================================================================
+void updateRoomLuxFromEnvPacket(unsigned long now);
+
+bool startLuxCalibration();
+
+void abortLuxCalibration(const char* reason);
+
+void processLuxCalibration();
+
+int computeAdaptiveLampTarget(int curMinOfDay);
+
+void processLuxAdaptiveAutomation(int curMinOfDay);
+
 void setSleepTimerMinutes(int minutes);
 
 void processSleepTimer();

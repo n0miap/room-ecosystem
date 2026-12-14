@@ -358,7 +358,10 @@ void processScheduleTransitions(int curMinOfDay) {
 
   if (curPeriod == PERIOD_DAY) {
     if (autoModeEnabled && !manualOverride && targetBrightness > 0) {
-      setTargetBrightness(0, false, false);
+      if (!(settings.luxLampAuto && roomLuxValid && luxCalState != 1 &&
+            roomAmbientLux < (float)max((int)settings.luxDarkTh + 10, (int)settings.luxBrightTh))) {
+        setTargetBrightness(0, false, false);
+      }
     }
     if (prevPeriod == PERIOD_DEEP_SLEEP && radarOccupied) {
       if (autoModeEnabled && !fanState && !manualFanOverride && !manualFanOffLock) {
@@ -377,8 +380,11 @@ void processScheduleTransitions(int curMinOfDay) {
     }
   } else if (curPeriod == PERIOD_EVENING) {
     if (radarOccupied && autoModeEnabled && !manualSleep && !manualOverride) {
-      if (targetBrightness < MAX_BRIGHTNESS) {
-        setTargetBrightness(MAX_BRIGHTNESS, false, false);
+      int tgt = (settings.luxLampAuto && roomLuxValid && luxCalState != 1)
+                ? computeAdaptiveLampTarget(curMinOfDay)
+                : MAX_BRIGHTNESS;
+      if (tgt > 0 && targetBrightness < tgt) {
+        setTargetBrightness(tgt, false, false);
       }
       if (!fanState && !manualFanOverride && !manualFanOffLock) {
         if (settings.fanClimateAuto && hasValidRoomClimateSensors()) {
@@ -396,8 +402,11 @@ void processScheduleTransitions(int curMinOfDay) {
     }
   } else if (curPeriod == PERIOD_NIGHT) {
     if (radarOccupied && autoModeEnabled && !manualSleep && !manualOverride) {
-      if (targetBrightness != settings.nightModeBr) {
-        setTargetBrightness(settings.nightModeBr, false, false);
+      int tgt = (settings.luxLampAuto && roomLuxValid && luxCalState != 1)
+                ? computeAdaptiveLampTarget(curMinOfDay)
+                : settings.nightModeBr;
+      if (targetBrightness != tgt) {
+        setTargetBrightness(tgt, false, false);
       }
       if (!fanState && !manualFanOverride && !manualFanOffLock) {
         if (settings.fanClimateAuto && hasValidRoomClimateSensors()) {
@@ -664,6 +673,358 @@ void updateRainAlertRgbPulse(int curMinOfDay, const WeatherInfo& w) {
     uint8_t red = (uint8_t)(14 + (half * 54UL) / 1600UL);
     uint8_t green = (uint8_t)(4 + (half * 14UL) / 1600UL);
     setRgb(red, green, 0);
+  }
+}
+
+namespace {
+struct LuxCalSession {
+  uint8_t step = 0; // 1=dark, 2=lamp, 3=fft
+  unsigned long startMs = 0;
+  unsigned long stepStartMs = 0;
+  unsigned long lastSeenSampleMs = 0;
+  float sumLux = 0.0f;
+  uint8_t sampleCnt = 0;
+  float baseLux = 0.0f;
+  float lampLux = 0.0f;
+  float fftLux = 0.0f;
+
+  int prevTargetBr = 0;
+  bool prevManualOvr = false;
+  bool prevManualSleep = false;
+  bool prevAutoEn = true;
+  bool prevFftAutoEn = true;
+  uint8_t prevFftMode = PWR_AUTO_SYNC;
+  uint8_t prevFftManualBr = 180;
+  bool prevFftManualOvr = false;
+  bool prevFftManualSleep = false;
+  bool prevFftAutoActive = false;
+} sLuxCal;
+
+void restorePreCalibrationState() {
+  luxCalInternalDriving = true;
+  autoModeEnabled = sLuxCal.prevAutoEn;
+  manualOverride = sLuxCal.prevManualOvr;
+  manualSleep = sLuxCal.prevManualSleep;
+  setTargetBrightness(sLuxCal.prevTargetBr, sLuxCal.prevManualOvr, false);
+  manualOverride = sLuxCal.prevManualOvr;
+  manualSleep = sLuxCal.prevManualSleep;
+
+  fftAutoEnabled = sLuxCal.prevFftAutoEn;
+  fftManualOverride = sLuxCal.prevFftManualOvr;
+  fftManualSleep = sLuxCal.prevFftManualSleep;
+  fftAutoActive = sLuxCal.prevFftAutoActive;
+  fftPowerMode = sLuxCal.prevFftMode;
+  fftManualBrightness = sLuxCal.prevFftManualBr;
+  lastFftTelemetry.powerMode = sLuxCal.prevFftMode;
+  if (sLuxCal.prevFftMode == PWR_FORCE_ON) {
+    sendFftCommand(CMD_SET_BRIGHTNESS, sLuxCal.prevFftManualBr);
+  } else {
+    sendFftCommand(CMD_SET_POWER_MODE, sLuxCal.prevFftMode);
+  }
+  luxCalInternalDriving = false;
+}
+} // namespace
+
+void updateRoomLuxFromEnvPacket(unsigned long now) {
+  bool ok = (lastFftEnv.sensorFlags2 & ENV_FLAG2_VEML_OK) && (lastFftEnv.roomLuxX10 != ROOM_LUX_INVALID);
+  if (!ok) {
+    roomLuxValid = false;
+    luxFftAdaptiveActive = false;
+    return;
+  }
+  roomRawLux = (float)lastFftEnv.roomLuxX10 / 10.0f;
+  lastVemlSampleMs = now ? now : 1UL;
+
+  float lampLinFrac = constrain((float)currentPwmDuty / (float)PWM_MAX_DUTY, 0.0f, 1.0f);
+  float fftMaFrac = (fftHealthOnline && lastFftTelemetry.isMatrixOn)
+                    ? ((float)lastFftHealth.estCurrentMa / 1000.0f)
+                    : 0.0f;
+  float selfLux = ((float)settings.luxLampK10 * 0.1f) * lampLinFrac +
+                  ((float)settings.luxFftK10 * 0.1f) * fftMaFrac;
+  float estAmb = max(0.0f, roomRawLux - selfLux);
+
+  if (!roomLuxValid) {
+    roomAmbientLux = estAmb;
+    roomLuxValid = true;
+  } else if ((int32_t)(now - luxBlankUntilMs) >= 0 && abs(targetPwmDuty - currentPwmDuty) <= 8) {
+    roomAmbientLux = roomAmbientLux * 0.78f + estAmb * 0.22f;
+  }
+}
+
+bool startLuxCalibration() {
+  if (!roomLuxValid) {
+    luxCalState = 3;
+    strlcpy(luxCalMsg, "Chua thay VEML7700 tren bus I2C", sizeof(luxCalMsg));
+    webStatusDirty = true;
+    fbStatusDirty.store(true);
+    return false;
+  }
+  if (luxCalState == 1) return true;
+
+  unsigned long now = millis();
+  sLuxCal.prevTargetBr = targetBrightness;
+  sLuxCal.prevManualOvr = manualOverride;
+  sLuxCal.prevManualSleep = manualSleep;
+  sLuxCal.prevAutoEn = autoModeEnabled;
+  sLuxCal.prevFftAutoEn = fftAutoEnabled;
+  sLuxCal.prevFftMode = fftPowerMode;
+  sLuxCal.prevFftManualBr = fftManualBrightness;
+  sLuxCal.prevFftManualOvr = fftManualOverride;
+  sLuxCal.prevFftManualSleep = fftManualSleep;
+  sLuxCal.prevFftAutoActive = fftAutoActive;
+
+  sLuxCal.step = 1;
+  sLuxCal.startMs = now;
+  sLuxCal.stepStartMs = now;
+  sLuxCal.lastSeenSampleMs = lastVemlSampleMs;
+  sLuxCal.sumLux = 0.0f;
+  sLuxCal.sampleCnt = 0;
+  sLuxCal.baseLux = 0.0f;
+  sLuxCal.lampLux = 0.0f;
+  sLuxCal.fftLux = 0.0f;
+
+  luxCalState = 1;
+  strlcpy(luxCalMsg, "B1/3: Tat den & FFT do nen toi...", sizeof(luxCalMsg));
+
+  luxCalInternalDriving = true;
+  setTargetBrightness(0, false, false);
+  fftPowerMode = PWR_OFF;
+  lastFftTelemetry.powerMode = PWR_OFF;
+  sendFftCommand(CMD_SET_POWER_MODE, PWR_OFF);
+  luxCalInternalDriving = false;
+
+  webStatusDirty = true;
+  fbStatusDirty.store(true);
+  appendHealthEvent("BED", "INFO", "Bat dau Tu hieu chuan VEML7700 (~10s)");
+  return true;
+}
+
+void abortLuxCalibration(const char* reason) {
+  if (luxCalState != 1) return;
+  restorePreCalibrationState();
+  luxCalState = 3;
+  strlcpy(luxCalMsg, (reason && reason[0]) ? reason : "Da huy hieu chuan", sizeof(luxCalMsg));
+  sLuxCal.step = 0;
+  webStatusDirty = true;
+  fbStatusDirty.store(true);
+}
+
+void processLuxCalibration() {
+  if (luxCalState != 1) return;
+  unsigned long now = millis();
+  if (!roomLuxValid) {
+    abortLuxCalibration("Mat tin hieu VEML7700 khi hieu chuan");
+    return;
+  }
+  if (now - sLuxCal.startMs >= 18000UL) {
+    abortLuxCalibration("Het thoi gian cho VEML7700 (18s)");
+    return;
+  }
+
+  unsigned long stepElapsed = now - sLuxCal.stepStartMs;
+  unsigned long settleMs = (sLuxCal.step == 3) ? 2500UL : 2200UL;
+  if (stepElapsed < settleMs) {
+    sLuxCal.lastSeenSampleMs = lastVemlSampleMs;
+    return;
+  }
+
+  if (lastVemlSampleMs != sLuxCal.lastSeenSampleMs) {
+    sLuxCal.lastSeenSampleMs = lastVemlSampleMs;
+    sLuxCal.sumLux += roomRawLux;
+    sLuxCal.sampleCnt++;
+  }
+  if (sLuxCal.sampleCnt < 2 && stepElapsed < settleMs + 2500UL) return;
+
+  float avgLux = (sLuxCal.sampleCnt > 0) ? (sLuxCal.sumLux / (float)sLuxCal.sampleCnt) : roomRawLux;
+  if (sLuxCal.step == 1) {
+    sLuxCal.baseLux = avgLux;
+    sLuxCal.step = 2;
+    sLuxCal.stepStartMs = now;
+    sLuxCal.sumLux = 0.0f;
+    sLuxCal.sampleCnt = 0;
+    strlcpy(luxCalMsg, "B2/3: Bat Den 100% do he so tu chieu...", sizeof(luxCalMsg));
+    luxCalInternalDriving = true;
+    setTargetBrightness(MAX_BRIGHTNESS, false, false);
+    luxCalInternalDriving = false;
+    webStatusDirty = true;
+    fbStatusDirty.store(true);
+  } else if (sLuxCal.step == 2) {
+    sLuxCal.lampLux = avgLux;
+    sLuxCal.step = 3;
+    sLuxCal.stepStartMs = now;
+    sLuxCal.sumLux = 0.0f;
+    sLuxCal.sampleCnt = 0;
+    strlcpy(luxCalMsg, "B3/3: Bat FFT Max do he so FFT...", sizeof(luxCalMsg));
+    luxCalInternalDriving = true;
+    setTargetBrightness(0, false, false);
+    fftPowerMode = PWR_FORCE_ON;
+    fftManualBrightness = 255;
+    lastFftTelemetry.powerMode = PWR_FORCE_ON;
+    sendFftCommand(CMD_SET_BRIGHTNESS, 255);
+    luxCalInternalDriving = false;
+    webStatusDirty = true;
+    fbStatusDirty.store(true);
+  } else if (sLuxCal.step == 3) {
+    sLuxCal.fftLux = avgLux;
+    float kLamp = max(0.0f, sLuxCal.lampLux - sLuxCal.baseLux);
+    uint16_t calMa = (fftHealthOnline && lastFftTelemetry.isMatrixOn) ? lastFftHealth.estCurrentMa : 0;
+    float kFft = (calMa >= 30) ? max(0.0f, (sLuxCal.fftLux - sLuxCal.baseLux) * 1000.0f / (float)calMa) : 0.0f;
+
+    settings.luxLampK10 = (uint16_t)constrain((int)lroundf(kLamp * 10.0f), 0, 60000);
+    settings.luxFftK10  = (uint16_t)constrain((int)lroundf(kFft * 10.0f), 0, 60000);
+    saveSettingsToNVS();
+    restorePreCalibrationState();
+
+    // Dat lai ambientLux ve gia tri thuc sau hieu chuan
+    roomAmbientLux = sLuxCal.baseLux;
+    luxBlankUntilMs = now + 1800UL;
+    luxCalState = 2;
+    sLuxCal.step = 0;
+    snprintf(luxCalMsg, sizeof(luxCalMsg), "OK: kDen=%.1f, kFFT=%.1f (nen %.1fLx)", kLamp, kFft, sLuxCal.baseLux);
+    appendHealthEvent("BED", "INFO", luxCalMsg);
+    settingsDirtyRedraw = true;
+    resetDashboardCache();
+    webStatusDirty = true;
+    fbStatusDirty.store(true);
+  }
+}
+
+int computeAdaptiveLampTarget(int curMinOfDay) {
+  int periodMaxBr = isNightTime(curMinOfDay) ? (int)settings.nightModeBr : MAX_BRIGHTNESS;
+  float darkTh = (float)settings.luxDarkTh;
+  float brightTh = (float)max((int)settings.luxDarkTh + 10, (int)settings.luxBrightTh);
+  if (!roomLuxValid || !settings.luxLampAuto) return periodMaxBr;
+  if (settings.luxLampK10 == 0) {
+    return (roomAmbientLux <= darkTh) ? periodMaxBr : 0;
+  }
+  if (roomAmbientLux >= brightTh * 1.15f) return 0;
+  float t = constrain((brightTh - roomAmbientLux) / (brightTh - darkTh), 0.0f, 1.0f);
+  int minBr = min(18, periodMaxBr);
+  return constrain((int)roundf((float)minBr + t * (float)max(0, periodMaxBr - minBr)), 0, periodMaxBr);
+}
+
+void processLuxAdaptiveAutomation(int curMinOfDay) {
+  static unsigned long darkHoldSinceMs = 0;
+  static unsigned long brightHoldSinceMs = 0;
+  static unsigned long lastLampAdjMs = 0;
+  static unsigned long lastFftLuxSendMs = 0;
+  static int16_t lastSentFftHw = -1;
+
+  unsigned long now = millis();
+  if (luxCalState == 1 || !roomLuxValid) {
+    darkHoldSinceMs = 0;
+    brightHoldSinceMs = 0;
+    if (!roomLuxValid) {
+      luxFftAdaptiveActive = false;
+      lastSentFftHw = -1;
+    }
+    return;
+  }
+
+  float darkTh = (float)settings.luxDarkTh;
+  float brightTh = (float)max((int)settings.luxDarkTh + 10, (int)settings.luxBrightTh);
+  bool curDeepSleep = isDeepSleepTime(curMinOfDay);
+
+  // --- A. FULL ADAPTIVE DIMMING CHO ĐÈN BEDLIGHT ---
+  if (radarOccupied && autoModeEnabled && !manualOverride && !manualSleep && !curDeepSleep && settings.luxLampAuto) {
+    int periodMaxBr = isNightTime(curMinOfDay) ? (int)settings.nightModeBr : MAX_BRIGHTNESS;
+    if (settings.luxLampK10 == 0) {
+      // Chua hieu chuan: chi tu bat khi phong that toi, khong tu tat do anh den tu chieu
+      brightHoldSinceMs = 0;
+      if (targetBrightness == 0) {
+        if (roomAmbientLux <= darkTh) {
+          if (darkHoldSinceMs == 0) darkHoldSinceMs = now;
+          if (now - darkHoldSinceMs >= 4000UL) {
+            darkHoldSinceMs = 0;
+            setTargetBrightness(periodMaxBr, false, false);
+            lastLampAdjMs = now;
+          }
+        } else {
+          darkHoldSinceMs = 0;
+        }
+      } else {
+        darkHoldSinceMs = 0;
+        if (targetBrightness > periodMaxBr && (now - lastLampAdjMs >= 2500UL)) {
+          setTargetBrightness(periodMaxBr, false, false);
+          lastLampAdjMs = now;
+        }
+      }
+    } else {
+      if (targetBrightness == 0) {
+        brightHoldSinceMs = 0;
+        if (roomAmbientLux <= brightTh * 0.80f) {
+          if (darkHoldSinceMs == 0) darkHoldSinceMs = now;
+          if (now - darkHoldSinceMs >= 4000UL) {
+            darkHoldSinceMs = 0;
+            int br = computeAdaptiveLampTarget(curMinOfDay);
+            if (br > 0) {
+              setTargetBrightness(br, false, false);
+              lastLampAdjMs = now;
+            }
+          }
+        } else {
+          darkHoldSinceMs = 0;
+        }
+      } else {
+        darkHoldSinceMs = 0;
+        if (roomAmbientLux >= brightTh * 1.15f) {
+          if (brightHoldSinceMs == 0) brightHoldSinceMs = now;
+          if (now - brightHoldSinceMs >= 10000UL) {
+            brightHoldSinceMs = 0;
+            setTargetBrightness(0, false, false);
+            lastLampAdjMs = now;
+          }
+        } else {
+          brightHoldSinceMs = 0;
+          int desiredBr = computeAdaptiveLampTarget(curMinOfDay);
+          if (desiredBr > 0 && abs(desiredBr - targetBrightness) >= 6 && (now - lastLampAdjMs >= 2500UL)) {
+            setTargetBrightness(desiredBr, false, false);
+            lastLampAdjMs = now;
+          }
+        }
+      }
+    }
+  } else {
+    darkHoldSinceMs = 0;
+    brightHoldSinceMs = 0;
+  }
+
+  // --- B. ADAPTIVE BRIGHTNESS CHO BẢNG LED FFT ---
+  if (settings.luxFftAuto && fftAutoEnabled && fftAutoActive && !fftManualOverride && !fftManualSleep && !curDeepSleep) {
+    if (isNightTime(curMinOfDay) && settings.fftNightBr == 0) {
+      if (luxFftAdaptiveActive) {
+        luxFftAdaptiveActive = false;
+        lastSentFftHw = -1;
+        sendFftCommand(CMD_SYNC_HEARTBEAT);
+      }
+      return;
+    }
+    float lampLinFrac = constrain((float)currentPwmDuty / (float)PWM_MAX_DUTY, 0.0f, 1.0f);
+    float lampSelfLux = ((float)settings.luxLampK10 * 0.1f) * lampLinFrac;
+    float displayLux = roomAmbientLux + 0.12f * lampSelfLux;
+    float u = constrain((log1pf(max(0.0f, displayLux)) - log1pf(darkTh)) / max(0.1f, log1pf(brightTh) - log1pf(darkTh)), 0.0f, 1.0f);
+
+    uint8_t loHw = (settings.fftNightBr > 0) ? settings.fftNightBr : 4;
+    uint8_t hiHw = isNightTime(curMinOfDay)
+                   ? max(loHw, min(settings.fftEveBr, (uint8_t)30))
+                   : (isEveningTime(curMinOfDay) ? settings.fftEveBr : settings.fftDayBr);
+    if (hiHw < loHw) hiHw = loHw;
+    uint8_t targetHw = clampFftHw((int)roundf((float)loHw + u * (float)(hiHw - loHw)), settings.fftUnlockLvl);
+
+    bool prevAct = luxFftAdaptiveActive;
+    luxFftAdaptiveActive = true;
+    luxFftAdaptiveHw = targetHw;
+    if (!prevAct || (abs((int)targetHw - (int)lastSentFftHw) >= 2 && (now - lastFftLuxSendMs >= 1500UL))) {
+      lastSentFftHw = targetHw;
+      lastFftLuxSendMs = now;
+      sendFftCommand(CMD_SYNC_HEARTBEAT);
+    }
+  } else {
+    if (luxFftAdaptiveActive) {
+      luxFftAdaptiveActive = false;
+      lastSentFftHw = -1;
+      if (fftAutoEnabled) sendFftCommand(CMD_SYNC_HEARTBEAT);
+    }
   }
 }
 
