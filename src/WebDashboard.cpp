@@ -227,8 +227,16 @@ String buildStatusJson() {
   rm["lux"] = roomLuxValid ? (roundf(roomAmbientLux * 10.0f) / 10.0f) : 0.0f;
   rm["rawLux"] = roomLuxValid ? (roundf(roomRawLux * 10.0f) / 10.0f) : 0.0f;
   rm["fftLux"] = roomLuxValid ? (roundf(roomFftViewLux * 10.0f) / 10.0f) : 0.0f;
-  rm["lampTargetPct"] = roomLuxValid ? (int)roundf(evalLogLuxCurvePct(roomAmbientLux, settings.luxLampCurveLux, settings.luxLampCurvePct, settings.luxLampCurveCnt)) : 0;
-  rm["fftTargetPct"] = roomLuxValid ? (int)roundf(evalLogLuxCurvePct(roomFftViewLux, settings.luxFftCurveLux, settings.luxFftCurvePct, settings.luxFftCurveCnt)) : 0;
+  bool curIsNightCurve = isNightToWakeWindow(getMinuteOfDay());
+  const uint16_t* activeLampLux = curIsNightCurve ? settings.luxLampNightCurveLux : settings.luxLampCurveLux;
+  const uint8_t*  activeLampPct = curIsNightCurve ? settings.luxLampNightCurvePct : settings.luxLampCurvePct;
+  uint8_t         activeLampCnt = curIsNightCurve ? settings.luxLampNightCurveCnt : settings.luxLampCurveCnt;
+  const uint16_t* activeFftLux  = curIsNightCurve ? settings.luxFftNightCurveLux  : settings.luxFftCurveLux;
+  const uint8_t*  activeFftPct  = curIsNightCurve ? settings.luxFftNightCurvePct  : settings.luxFftCurvePct;
+  uint8_t         activeFftCnt  = curIsNightCurve ? settings.luxFftNightCurveCnt  : settings.luxFftCurveCnt;
+  rm["isNightCurve"] = curIsNightCurve;
+  rm["lampTargetPct"] = roomLuxValid ? (int)roundf(evalLogLuxCurvePct(roomAmbientLux, activeLampLux, activeLampPct, activeLampCnt)) : 0;
+  rm["fftTargetPct"] = roomLuxValid ? (int)roundf(evalLogLuxCurvePct(roomFftViewLux, activeFftLux, activeFftPct, activeFftCnt)) : 0;
   rm["lampManualLuxFollow"] = manualLampLuxFollow;
   rm["fftManualLuxFollow"] = manualFftLuxFollow;
   {
@@ -255,23 +263,6 @@ String buildStatusJson() {
     }
     rm["fftActualPct"] = fftActPct;
     rm["fftIsManual"] = fftManual;
-
-    int curM = getMinuteOfDay();
-    bool nightCap = isNightToWakeWindow(curM);
-    rm["nightCapActive"] = nightCap;
-    rm["lampNightCapPct"] = nightCap ? constrain((int)roundf(((float)settings.nightModeBr / (float)MAX_BRIGHTNESS) * 100.0f), 0, 100) : 100;
-    int fftCapPct = 100;
-    if (nightCap) {
-      if (settings.fftNightBr == 0 || fullHiHw == 0) {
-        fftCapPct = 0;
-      } else {
-        uint8_t nCapHw = min(fullHiHw, clampFftHw(settings.fftNightBr, settings.fftUnlockLvl));
-        uint8_t loHw = min((uint8_t)2, fullHiHw);
-        float yCap = (fullHiHw > loHw) ? constrain(((float)nCapHw - (float)loHw) / (float)(fullHiHw - loHw), 0.0f, 1.0f) : 1.0f;
-        fftCapPct = (int)roundf(luminanceToCieLstarPct(yCap));
-      }
-    }
-    rm["fftNightCapPct"] = fftCapPct;
   }
   rm["luxCalState"] = luxCalState;
   rm["luxCalMsg"] = luxCalMsg;
@@ -331,62 +322,77 @@ String buildStatusJson() {
   st["luxLampCurve"] = cBuf;
   formatLuxCurveStr(cBuf, sizeof(cBuf), settings.luxFftCurveLux, settings.luxFftCurvePct, settings.luxFftCurveCnt);
   st["luxFftCurve"] = cBuf;
+  formatLuxCurveStr(cBuf, sizeof(cBuf), settings.luxLampNightCurveLux, settings.luxLampNightCurvePct, settings.luxLampNightCurveCnt);
+  st["luxLampNightCurve"] = cBuf;
+  formatLuxCurveStr(cBuf, sizeof(cBuf), settings.luxFftNightCurveLux, settings.luxFftNightCurvePct, settings.luxFftNightCurveCnt);
+  st["luxFftNightCurve"] = cBuf;
   st["luxLearnMode"] = settings.luxLearnMode;
 
-  uint16_t lampSugLux[LUX_CURVE_MAX_POINTS] = {0}, fftSugLux[LUX_CURVE_MAX_POINTS] = {0};
-  uint8_t  lampSugPct[LUX_CURVE_MAX_POINTS] = {0}, fftSugPct[LUX_CURVE_MAX_POINTS] = {0};
-  uint8_t  lampSugCnt = settings.luxLampCurveCnt, fftSugCnt = settings.luxFftCurveCnt;
-  bool lampDiff = false, fftDiff = false, lampNew = false, fftNew = false;
-  int lampNewIdx = -1, fftNewIdx = -1;
-  computeSuggestedLuxCurve(false, lampSugLux, lampSugPct, &lampSugCnt, &lampDiff, &lampNew, &lampNewIdx);
-  computeSuggestedLuxCurve(true,  fftSugLux,  fftSugPct,  &fftSugCnt,  &fftDiff,  &fftNew,  &fftNewIdx);
   JsonObject lrn = doc["luxLearn"].to<JsonObject>();
   lrn["mode"] = settings.luxLearnMode;
-  lrn["lampSamples"] = luxLearn.lampTotal;
-  lrn["fftSamples"] = luxLearn.fftTotal;
-  lrn["hasBackup"] = luxLearn.hasBackup;
-  lrn["lampDiff"] = lampDiff;
-  lrn["fftDiff"] = fftDiff;
-  lrn["lampNewKnot"] = lampNew;
-  lrn["fftNewKnot"] = fftNew;
-  lrn["lampNewIdx"] = lampNewIdx;
-  lrn["fftNewIdx"] = fftNewIdx;
+  lrn["isNight"] = curIsNightCurve;
   lrn["lampDwellSec"] = luxLearnLampDwellSec;
   lrn["fftDwellSec"] = luxLearnFftDwellSec;
-  formatLuxCurveStr(cBuf, sizeof(cBuf), lampSugLux, lampSugPct, lampSugCnt);
-  lrn["lampSuggested"] = cBuf;
-  formatLuxCurveStr(cBuf, sizeof(cBuf), fftSugLux, fftSugPct, fftSugCnt);
-  lrn["fftSuggested"] = cBuf;
-  lrn["hasLampLearned"] = luxLearn.hasLampLearned;
-  lrn["hasFftLearned"] = luxLearn.hasFftLearned;
-  if (luxLearn.hasLampLearned) {
-    formatLuxCurveStr(cBuf, sizeof(cBuf), luxLearn.lampLearnedLux, luxLearn.lampLearnedPct, luxLearn.lampLearnedCnt);
-    lrn["lampLearned"] = cBuf;
-  } else {
-    lrn["lampLearned"] = "";
-  }
-  if (luxLearn.hasFftLearned) {
-    formatLuxCurveStr(cBuf, sizeof(cBuf), luxLearn.fftLearnedLux, luxLearn.fftLearnedPct, luxLearn.fftLearnedCnt);
-    lrn["fftLearned"] = cBuf;
-  } else {
-    lrn["fftLearned"] = "";
-  }
-  char ptBuf[288] = "";
-  int ptPos = 0;
-  int startIdx = (luxLearn.histCount < LUX_LEARN_HIST_CAP) ? 0 : (int)luxLearn.histHead;
-  for (int i = 0; i < (int)luxLearn.histCount; i++) {
-    int idx = (startIdx + i) % LUX_LEARN_HIST_CAP;
-    const LuxLearnSamplePt& sp = luxLearn.hist[idx];
-    int rem = (int)sizeof(ptBuf) - ptPos;
-    if (rem <= 1) break;
-    int wrote = snprintf(ptBuf + ptPos, rem, "%s%c:%u:%u",
-                         (ptPos > 0) ? "," : "",
-                         (sp.kind == 1) ? 'F' : 'L',
-                         (unsigned)sp.lux, (unsigned)sp.pct);
-    if (wrote < 0 || wrote >= rem) break;
-    ptPos += wrote;
-  }
-  lrn["pts"] = ptBuf;
+
+  auto fillLearnPeriod = [&](JsonObject dst, bool periodNight) {
+    const LuxLearnPeriodData& lp = periodNight ? luxLearn.night : luxLearn.day;
+    uint16_t lampSugLux[LUX_CURVE_MAX_POINTS] = {0}, fftSugLux[LUX_CURVE_MAX_POINTS] = {0};
+    uint8_t  lampSugPct[LUX_CURVE_MAX_POINTS] = {0}, fftSugPct[LUX_CURVE_MAX_POINTS] = {0};
+    uint8_t  lampSugCnt = periodNight ? settings.luxLampNightCurveCnt : settings.luxLampCurveCnt;
+    uint8_t  fftSugCnt  = periodNight ? settings.luxFftNightCurveCnt  : settings.luxFftCurveCnt;
+    bool lampDiff = false, fftDiff = false, lampNew = false, fftNew = false;
+    int lampNewIdx = -1, fftNewIdx = -1;
+    computeSuggestedLuxCurve(false, periodNight, lampSugLux, lampSugPct, &lampSugCnt, &lampDiff, &lampNew, &lampNewIdx);
+    computeSuggestedLuxCurve(true,  periodNight, fftSugLux,  fftSugPct,  &fftSugCnt,  &fftDiff,  &fftNew,  &fftNewIdx);
+
+    dst["lampSamples"] = lp.lampTotal;
+    dst["fftSamples"] = lp.fftTotal;
+    dst["hasBackup"] = lp.hasBackup;
+    dst["lampDiff"] = lampDiff;
+    dst["fftDiff"] = fftDiff;
+    dst["lampNewKnot"] = lampNew;
+    dst["fftNewKnot"] = fftNew;
+    dst["lampNewIdx"] = lampNewIdx;
+    dst["fftNewIdx"] = fftNewIdx;
+    formatLuxCurveStr(cBuf, sizeof(cBuf), lampSugLux, lampSugPct, lampSugCnt);
+    dst["lampSuggested"] = cBuf;
+    formatLuxCurveStr(cBuf, sizeof(cBuf), fftSugLux, fftSugPct, fftSugCnt);
+    dst["fftSuggested"] = cBuf;
+    dst["hasLampLearned"] = lp.hasLampLearned;
+    dst["hasFftLearned"] = lp.hasFftLearned;
+    if (lp.hasLampLearned) {
+      formatLuxCurveStr(cBuf, sizeof(cBuf), lp.lampLearnedLux, lp.lampLearnedPct, lp.lampLearnedCnt);
+      dst["lampLearned"] = cBuf;
+    } else {
+      dst["lampLearned"] = "";
+    }
+    if (lp.hasFftLearned) {
+      formatLuxCurveStr(cBuf, sizeof(cBuf), lp.fftLearnedLux, lp.fftLearnedPct, lp.fftLearnedCnt);
+      dst["fftLearned"] = cBuf;
+    } else {
+      dst["fftLearned"] = "";
+    }
+    char ptBuf[288] = "";
+    int ptPos = 0;
+    int startIdx = (luxLearn.histCount < LUX_LEARN_HIST_CAP) ? 0 : (int)luxLearn.histHead;
+    for (int i = 0; i < (int)luxLearn.histCount; i++) {
+      int idx = (startIdx + i) % LUX_LEARN_HIST_CAP;
+      const LuxLearnSamplePt& sp = luxLearn.hist[idx];
+      bool spNight = ((sp.kind & 2) != 0);
+      if (spNight != periodNight) continue;
+      int rem = (int)sizeof(ptBuf) - ptPos;
+      if (rem <= 1) break;
+      int wrote = snprintf(ptBuf + ptPos, rem, "%s%c:%u:%u",
+                           (ptPos > 0) ? "," : "",
+                           ((sp.kind & 1) != 0) ? 'F' : 'L',
+                           (unsigned)sp.lux, (unsigned)sp.pct);
+      if (wrote < 0 || wrote >= rem) break;
+      ptPos += wrote;
+    }
+    dst["pts"] = ptBuf;
+  };
+  fillLearnPeriod(lrn["day"].to<JsonObject>(), false);
+  fillLearnPeriod(lrn["night"].to<JsonObject>(), true);
 
   JsonArray sl = doc["slots"].to<JsonArray>();
   for (int i = 0; i < 5; i++) sl.add(dashboardSlots[i]);

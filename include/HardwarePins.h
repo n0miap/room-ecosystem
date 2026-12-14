@@ -131,6 +131,29 @@
 #define DEFAULT_LUX_FFT_C3_Y   82
 #define DEFAULT_LUX_FFT_C4_Y   100
 
+// Đường cong mặc định cho Giờ Đêm (Night -> Wake, độc lập hoàn toàn với Ngày & Tối)
+#define DEFAULT_LUX_LAMP_N0_X  0
+#define DEFAULT_LUX_LAMP_N1_X  5
+#define DEFAULT_LUX_LAMP_N2_X  20
+#define DEFAULT_LUX_LAMP_N3_X  60
+#define DEFAULT_LUX_LAMP_N4_X  120
+#define DEFAULT_LUX_LAMP_N0_Y  38
+#define DEFAULT_LUX_LAMP_N1_Y  32
+#define DEFAULT_LUX_LAMP_N2_Y  20
+#define DEFAULT_LUX_LAMP_N3_Y  8
+#define DEFAULT_LUX_LAMP_N4_Y  0
+
+#define DEFAULT_LUX_FFT_N0_X   0
+#define DEFAULT_LUX_FFT_N1_X   5
+#define DEFAULT_LUX_FFT_N2_X   30
+#define DEFAULT_LUX_FFT_N3_X   150
+#define DEFAULT_LUX_FFT_N4_X   600
+#define DEFAULT_LUX_FFT_N0_Y   10
+#define DEFAULT_LUX_FFT_N1_Y   20
+#define DEFAULT_LUX_FFT_N2_Y   34
+#define DEFAULT_LUX_FFT_N3_Y   50
+#define DEFAULT_LUX_FFT_N4_Y   65
+
 #define DEFAULT_LUX_LEARN_MODE      1
 #define LUX_LEARN_DWELL_MS          (180UL * 1000UL)
 #define LUX_LEARN_COOLDOWN_MS       (600UL * 1000UL)

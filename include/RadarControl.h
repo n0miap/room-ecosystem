@@ -37,6 +37,7 @@ void processLuxAdaptiveAutomation(int curMinOfDay);
 float luminanceToCieLstarPct(float y);
 
 void computeSuggestedLuxCurve(bool isFft,
+                              bool isNight,
                               uint16_t outLux[LUX_CURVE_MAX_POINTS],
                               uint8_t  outPct[LUX_CURVE_MAX_POINTS],
                               uint8_t* outCount,

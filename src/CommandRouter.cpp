@@ -326,8 +326,8 @@ void cmdApplySettingsPatch(JsonVariantConst doc) {
           settings.luxBrightTh = (uint16_t)constrain((int)settings.luxLampCurveLux[lEnd], (int)settings.luxDarkTh + 10, 2000);
         }
         if (prevLCnt != settings.luxLampCurveCnt || memcmp(prevLx, settings.luxLampCurveLux, prevLCnt * sizeof(uint16_t)) != 0) {
-          memset(luxLearn.lamp, 0, sizeof(luxLearn.lamp));
-          memset(luxLearn.lampGaps, 0, sizeof(luxLearn.lampGaps));
+          memset(luxLearn.day.lamp, 0, sizeof(luxLearn.day.lamp));
+          memset(luxLearn.day.lampGaps, 0, sizeof(luxLearn.day.lampGaps));
           learnReset = true;
         }
       }
@@ -338,8 +338,32 @@ void cmdApplySettingsPatch(JsonVariantConst doc) {
       memcpy(prevFx, settings.luxFftCurveLux, sizeof(prevFx));
       if (parseLuxCurveString(doc["luxFftCurve"].as<const char*>(), settings.luxFftCurveLux, settings.luxFftCurvePct, settings.luxFftCurveCnt)) {
         if (prevFCnt != settings.luxFftCurveCnt || memcmp(prevFx, settings.luxFftCurveLux, prevFCnt * sizeof(uint16_t)) != 0) {
-          memset(luxLearn.fft, 0, sizeof(luxLearn.fft));
-          memset(luxLearn.fftGaps, 0, sizeof(luxLearn.fftGaps));
+          memset(luxLearn.day.fft, 0, sizeof(luxLearn.day.fft));
+          memset(luxLearn.day.fftGaps, 0, sizeof(luxLearn.day.fftGaps));
+          learnReset = true;
+        }
+      }
+    }
+    if (doc["luxLampNightCurve"].is<const char*>()) {
+      uint16_t prevLnx[LUX_CURVE_MAX_POINTS];
+      uint8_t prevLNCnt = settings.luxLampNightCurveCnt;
+      memcpy(prevLnx, settings.luxLampNightCurveLux, sizeof(prevLnx));
+      if (parseLuxCurveString(doc["luxLampNightCurve"].as<const char*>(), settings.luxLampNightCurveLux, settings.luxLampNightCurvePct, settings.luxLampNightCurveCnt)) {
+        if (prevLNCnt != settings.luxLampNightCurveCnt || memcmp(prevLnx, settings.luxLampNightCurveLux, prevLNCnt * sizeof(uint16_t)) != 0) {
+          memset(luxLearn.night.lamp, 0, sizeof(luxLearn.night.lamp));
+          memset(luxLearn.night.lampGaps, 0, sizeof(luxLearn.night.lampGaps));
+          learnReset = true;
+        }
+      }
+    }
+    if (doc["luxFftNightCurve"].is<const char*>()) {
+      uint16_t prevFnx[LUX_CURVE_MAX_POINTS];
+      uint8_t prevFNCnt = settings.luxFftNightCurveCnt;
+      memcpy(prevFnx, settings.luxFftNightCurveLux, sizeof(prevFnx));
+      if (parseLuxCurveString(doc["luxFftNightCurve"].as<const char*>(), settings.luxFftNightCurveLux, settings.luxFftNightCurvePct, settings.luxFftNightCurveCnt)) {
+        if (prevFNCnt != settings.luxFftNightCurveCnt || memcmp(prevFnx, settings.luxFftNightCurveLux, prevFNCnt * sizeof(uint16_t)) != 0) {
+          memset(luxLearn.night.fft, 0, sizeof(luxLearn.night.fft));
+          memset(luxLearn.night.fftGaps, 0, sizeof(luxLearn.night.fftGaps));
           learnReset = true;
         }
       }

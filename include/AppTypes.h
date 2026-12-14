@@ -65,6 +65,20 @@ struct SystemSettings {
   uint8_t  luxFftCurvePct[LUX_CURVE_MAX_POINTS] = {
     DEFAULT_LUX_FFT_C0_Y, DEFAULT_LUX_FFT_C1_Y, DEFAULT_LUX_FFT_C2_Y, DEFAULT_LUX_FFT_C3_Y, DEFAULT_LUX_FFT_C4_Y, 0, 0, 0
   };
+  uint8_t  luxLampNightCurveCnt = LUX_CURVE_POINTS;
+  uint8_t  luxFftNightCurveCnt  = LUX_CURVE_POINTS;
+  uint16_t luxLampNightCurveLux[LUX_CURVE_MAX_POINTS] = {
+    DEFAULT_LUX_LAMP_N0_X, DEFAULT_LUX_LAMP_N1_X, DEFAULT_LUX_LAMP_N2_X, DEFAULT_LUX_LAMP_N3_X, DEFAULT_LUX_LAMP_N4_X, 0, 0, 0
+  };
+  uint8_t  luxLampNightCurvePct[LUX_CURVE_MAX_POINTS] = {
+    DEFAULT_LUX_LAMP_N0_Y, DEFAULT_LUX_LAMP_N1_Y, DEFAULT_LUX_LAMP_N2_Y, DEFAULT_LUX_LAMP_N3_Y, DEFAULT_LUX_LAMP_N4_Y, 0, 0, 0
+  };
+  uint16_t luxFftNightCurveLux[LUX_CURVE_MAX_POINTS] = {
+    DEFAULT_LUX_FFT_N0_X, DEFAULT_LUX_FFT_N1_X, DEFAULT_LUX_FFT_N2_X, DEFAULT_LUX_FFT_N3_X, DEFAULT_LUX_FFT_N4_X, 0, 0, 0
+  };
+  uint8_t  luxFftNightCurvePct[LUX_CURVE_MAX_POINTS] = {
+    DEFAULT_LUX_FFT_N0_Y, DEFAULT_LUX_FFT_N1_Y, DEFAULT_LUX_FFT_N2_Y, DEFAULT_LUX_FFT_N3_Y, DEFAULT_LUX_FFT_N4_Y, 0, 0, 0
+  };
   uint8_t  luxLearnMode = DEFAULT_LUX_LEARN_MODE;
 };
 
@@ -128,10 +142,10 @@ struct LuxLearnGapCluster {
 struct LuxLearnSamplePt {
   uint16_t lux = 0;
   uint8_t  pct = 0;
-  uint8_t  kind = 0; // 0=lamp, 1=fft
+  uint8_t  kind = 0; // bit0: 0=lamp, 1=fft; bit1: 0=day, 1=night
 };
 
-struct LuxLearnData {
+struct LuxLearnPeriodData {
   LuxLearnKnotAcc lamp[LUX_CURVE_MAX_POINTS];
   LuxLearnKnotAcc fft[LUX_CURVE_MAX_POINTS];
   LuxLearnGapCluster lampGaps[LUX_LEARN_GAP_SLOTS];
@@ -162,6 +176,11 @@ struct LuxLearnData {
   uint16_t fftLearnedLux[LUX_CURVE_MAX_POINTS] = {0};
   uint8_t  fftLearnedPct[LUX_CURVE_MAX_POINTS] = {0};
   uint32_t lastAutoCommitEpoch = 0;
+};
+
+struct LuxLearnData {
+  LuxLearnPeriodData day;
+  LuxLearnPeriodData night;
   LuxLearnSamplePt hist[LUX_LEARN_HIST_CAP];
   uint8_t  histCount = 0;
   uint8_t  histHead = 0;

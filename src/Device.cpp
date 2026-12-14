@@ -336,6 +336,9 @@ void sendFftConfigSyncPacket(bool force) {
     cfg.fftCurveLuxExt[i] = settings.luxFftCurveLux[LUX_CURVE_POINTS + i];
     cfg.fftCurvePctExt[i] = settings.luxFftCurvePct[LUX_CURVE_POINTS + i];
   }
+  cfg.fftNightCurveCount = (uint8_t)constrain((int)settings.luxFftNightCurveCnt, 2, LUX_CURVE_MAX_POINTS);
+  memcpy(cfg.fftNightCurveLux, settings.luxFftNightCurveLux, sizeof(cfg.fftNightCurveLux));
+  memcpy(cfg.fftNightCurvePct, settings.luxFftNightCurvePct, sizeof(cfg.fftNightCurvePct));
   uint32_t sysNow = (uint32_t)time(nullptr);
   cfg.ntpEpoch = (wifiConnected && sysNow >= 1700000000UL) ? sysNow : 0;
 

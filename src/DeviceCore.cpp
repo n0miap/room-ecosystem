@@ -100,8 +100,10 @@ void loadSettingsFromNVS() {
   settings.luxSleepBrightVeto = (uint16_t)constrain((int)prefs.getUShort("luxSlpBr", DEFAULT_LUX_SLEEP_BRIGHT_VETO), 20, 2000);
   settings.luxLampK10        = (uint16_t)constrain((int)prefs.getUShort("luxKLmp", DEFAULT_LUX_LAMP_K10), 0, 60000);
   settings.luxFftK10         = (uint16_t)constrain((int)prefs.getUShort("luxKFft", DEFAULT_LUX_FFT_K10), 0, 60000);
-  settings.luxLampCurveCnt = (uint8_t)constrain((int)prefs.getUChar("luxLCn", LUX_CURVE_POINTS), 2, LUX_CURVE_MAX_POINTS);
-  settings.luxFftCurveCnt  = (uint8_t)constrain((int)prefs.getUChar("luxFCn", LUX_CURVE_POINTS), 2, LUX_CURVE_MAX_POINTS);
+  settings.luxLampCurveCnt      = (uint8_t)constrain((int)prefs.getUChar("luxLCn", LUX_CURVE_POINTS), 2, LUX_CURVE_MAX_POINTS);
+  settings.luxFftCurveCnt       = (uint8_t)constrain((int)prefs.getUChar("luxFCn", LUX_CURVE_POINTS), 2, LUX_CURVE_MAX_POINTS);
+  settings.luxLampNightCurveCnt = (uint8_t)constrain((int)prefs.getUChar("luxLNCn", LUX_CURVE_POINTS), 2, LUX_CURVE_MAX_POINTS);
+  settings.luxFftNightCurveCnt  = (uint8_t)constrain((int)prefs.getUChar("luxFNCn", LUX_CURVE_POINTS), 2, LUX_CURVE_MAX_POINTS);
   {
     size_t lcxLen = prefs.getBytesLength("luxLCx");
     if (lcxLen == (LUX_CURVE_POINTS * sizeof(uint16_t)) || lcxLen == sizeof(settings.luxLampCurveLux)) {
@@ -119,9 +121,27 @@ void loadSettingsFromNVS() {
     if (fcyLen == LUX_CURVE_POINTS || fcyLen == sizeof(settings.luxFftCurvePct)) {
       prefs.getBytes("luxFCy", settings.luxFftCurvePct, fcyLen);
     }
+    size_t lncxLen = prefs.getBytesLength("luxLNCx");
+    if (lncxLen == (LUX_CURVE_POINTS * sizeof(uint16_t)) || lncxLen == sizeof(settings.luxLampNightCurveLux)) {
+      prefs.getBytes("luxLNCx", settings.luxLampNightCurveLux, lncxLen);
+    }
+    size_t lncyLen = prefs.getBytesLength("luxLNCy");
+    if (lncyLen == LUX_CURVE_POINTS || lncyLen == sizeof(settings.luxLampNightCurvePct)) {
+      prefs.getBytes("luxLNCy", settings.luxLampNightCurvePct, lncyLen);
+    }
+    size_t fncxLen = prefs.getBytesLength("luxFNCx");
+    if (fncxLen == (LUX_CURVE_POINTS * sizeof(uint16_t)) || fncxLen == sizeof(settings.luxFftNightCurveLux)) {
+      prefs.getBytes("luxFNCx", settings.luxFftNightCurveLux, fncxLen);
+    }
+    size_t fncyLen = prefs.getBytesLength("luxFNCy");
+    if (fncyLen == LUX_CURVE_POINTS || fncyLen == sizeof(settings.luxFftNightCurvePct)) {
+      prefs.getBytes("luxFNCy", settings.luxFftNightCurvePct, fncyLen);
+    }
   }
   sanitizeLuxCurve(settings.luxLampCurveLux, settings.luxLampCurvePct, settings.luxLampCurveCnt);
   sanitizeLuxCurve(settings.luxFftCurveLux, settings.luxFftCurvePct, settings.luxFftCurveCnt);
+  sanitizeLuxCurve(settings.luxLampNightCurveLux, settings.luxLampNightCurvePct, settings.luxLampNightCurveCnt);
+  sanitizeLuxCurve(settings.luxFftNightCurveLux, settings.luxFftNightCurvePct, settings.luxFftNightCurveCnt);
   settings.luxLearnMode     = (uint8_t)constrain((int)prefs.getUChar("luxLrnMd", DEFAULT_LUX_LEARN_MODE), 0, 2);
   autoModeEnabled           = prefs.getBool("autoEn", true);
   fftAutoEnabled            = prefs.getBool("fftAutoEn", true);
@@ -239,12 +259,20 @@ void saveSettingsToNVS() {
   prefs.putUShort("luxKFft", settings.luxFftK10);
   sanitizeLuxCurve(settings.luxLampCurveLux, settings.luxLampCurvePct, settings.luxLampCurveCnt);
   sanitizeLuxCurve(settings.luxFftCurveLux, settings.luxFftCurvePct, settings.luxFftCurveCnt);
+  sanitizeLuxCurve(settings.luxLampNightCurveLux, settings.luxLampNightCurvePct, settings.luxLampNightCurveCnt);
+  sanitizeLuxCurve(settings.luxFftNightCurveLux, settings.luxFftNightCurvePct, settings.luxFftNightCurveCnt);
   prefs.putUChar("luxLCn", settings.luxLampCurveCnt);
   prefs.putUChar("luxFCn", settings.luxFftCurveCnt);
+  prefs.putUChar("luxLNCn", settings.luxLampNightCurveCnt);
+  prefs.putUChar("luxFNCn", settings.luxFftNightCurveCnt);
   prefs.putBytes("luxLCx", settings.luxLampCurveLux, sizeof(settings.luxLampCurveLux));
   prefs.putBytes("luxLCy", settings.luxLampCurvePct, sizeof(settings.luxLampCurvePct));
   prefs.putBytes("luxFCx", settings.luxFftCurveLux, sizeof(settings.luxFftCurveLux));
   prefs.putBytes("luxFCy", settings.luxFftCurvePct, sizeof(settings.luxFftCurvePct));
+  prefs.putBytes("luxLNCx", settings.luxLampNightCurveLux, sizeof(settings.luxLampNightCurveLux));
+  prefs.putBytes("luxLNCy", settings.luxLampNightCurvePct, sizeof(settings.luxLampNightCurvePct));
+  prefs.putBytes("luxFNCx", settings.luxFftNightCurveLux, sizeof(settings.luxFftNightCurveLux));
+  prefs.putBytes("luxFNCy", settings.luxFftNightCurvePct, sizeof(settings.luxFftNightCurvePct));
   prefs.putUChar("luxLrnMd", settings.luxLearnMode);
   prefs.putBytes("btnSlots", dashboardSlots, 5);
   prefs.end();
@@ -340,16 +368,38 @@ void resetLuxSettingsToDefault(bool resetCal) {
   const uint8_t defFy[LUX_CURVE_POINTS] = {
     DEFAULT_LUX_FFT_C0_Y, DEFAULT_LUX_FFT_C1_Y, DEFAULT_LUX_FFT_C2_Y, DEFAULT_LUX_FFT_C3_Y, DEFAULT_LUX_FFT_C4_Y
   };
-  memset(settings.luxLampCurveLux, 0, sizeof(settings.luxLampCurveLux));
-  memset(settings.luxLampCurvePct, 0, sizeof(settings.luxLampCurvePct));
-  memset(settings.luxFftCurveLux,  0, sizeof(settings.luxFftCurveLux));
-  memset(settings.luxFftCurvePct,  0, sizeof(settings.luxFftCurvePct));
-  settings.luxLampCurveCnt = LUX_CURVE_POINTS;
-  settings.luxFftCurveCnt  = LUX_CURVE_POINTS;
-  memcpy(settings.luxLampCurveLux, defLx, sizeof(defLx));
-  memcpy(settings.luxLampCurvePct, defLy, sizeof(defLy));
-  memcpy(settings.luxFftCurveLux,  defFx, sizeof(defFx));
-  memcpy(settings.luxFftCurvePct,  defFy, sizeof(defFy));
+  const uint16_t defLnx[LUX_CURVE_POINTS] = {
+    DEFAULT_LUX_LAMP_N0_X, DEFAULT_LUX_LAMP_N1_X, DEFAULT_LUX_LAMP_N2_X, DEFAULT_LUX_LAMP_N3_X, DEFAULT_LUX_LAMP_N4_X
+  };
+  const uint8_t defLny[LUX_CURVE_POINTS] = {
+    DEFAULT_LUX_LAMP_N0_Y, DEFAULT_LUX_LAMP_N1_Y, DEFAULT_LUX_LAMP_N2_Y, DEFAULT_LUX_LAMP_N3_Y, DEFAULT_LUX_LAMP_N4_Y
+  };
+  const uint16_t defFnx[LUX_CURVE_POINTS] = {
+    DEFAULT_LUX_FFT_N0_X, DEFAULT_LUX_FFT_N1_X, DEFAULT_LUX_FFT_N2_X, DEFAULT_LUX_FFT_N3_X, DEFAULT_LUX_FFT_N4_X
+  };
+  const uint8_t defFny[LUX_CURVE_POINTS] = {
+    DEFAULT_LUX_FFT_N0_Y, DEFAULT_LUX_FFT_N1_Y, DEFAULT_LUX_FFT_N2_Y, DEFAULT_LUX_FFT_N3_Y, DEFAULT_LUX_FFT_N4_Y
+  };
+  memset(settings.luxLampCurveLux,      0, sizeof(settings.luxLampCurveLux));
+  memset(settings.luxLampCurvePct,      0, sizeof(settings.luxLampCurvePct));
+  memset(settings.luxFftCurveLux,       0, sizeof(settings.luxFftCurveLux));
+  memset(settings.luxFftCurvePct,       0, sizeof(settings.luxFftCurvePct));
+  memset(settings.luxLampNightCurveLux, 0, sizeof(settings.luxLampNightCurveLux));
+  memset(settings.luxLampNightCurvePct, 0, sizeof(settings.luxLampNightCurvePct));
+  memset(settings.luxFftNightCurveLux,  0, sizeof(settings.luxFftNightCurveLux));
+  memset(settings.luxFftNightCurvePct,  0, sizeof(settings.luxFftNightCurvePct));
+  settings.luxLampCurveCnt      = LUX_CURVE_POINTS;
+  settings.luxFftCurveCnt       = LUX_CURVE_POINTS;
+  settings.luxLampNightCurveCnt = LUX_CURVE_POINTS;
+  settings.luxFftNightCurveCnt  = LUX_CURVE_POINTS;
+  memcpy(settings.luxLampCurveLux,      defLx,  sizeof(defLx));
+  memcpy(settings.luxLampCurvePct,      defLy,  sizeof(defLy));
+  memcpy(settings.luxFftCurveLux,       defFx,  sizeof(defFx));
+  memcpy(settings.luxFftCurvePct,       defFy,  sizeof(defFy));
+  memcpy(settings.luxLampNightCurveLux, defLnx, sizeof(defLnx));
+  memcpy(settings.luxLampNightCurvePct, defLny, sizeof(defLny));
+  memcpy(settings.luxFftNightCurveLux,  defFnx, sizeof(defFnx));
+  memcpy(settings.luxFftNightCurvePct,  defFny, sizeof(defFny));
   settings.luxLearnMode = DEFAULT_LUX_LEARN_MODE;
   if (resetCal) {
     settings.luxLampK10 = DEFAULT_LUX_LAMP_K10;
@@ -366,6 +416,35 @@ struct LuxLearnNvsBlob {
 constexpr uint32_t LUX_LEARN_NVS_MAGIC = 0x4C584C4EUL;
 }
 
+static void sanitizeLuxLearnPeriod(LuxLearnPeriodData& p) {
+  p.lampBackupCnt  = (uint8_t)constrain((int)p.lampBackupCnt, 2, LUX_CURVE_MAX_POINTS);
+  p.fftBackupCnt   = (uint8_t)constrain((int)p.fftBackupCnt,  2, LUX_CURVE_MAX_POINTS);
+  p.lampLearnedCnt = (uint8_t)constrain((int)p.lampLearnedCnt, 2, LUX_CURVE_MAX_POINTS);
+  p.fftLearnedCnt  = (uint8_t)constrain((int)p.fftLearnedCnt,  2, LUX_CURVE_MAX_POINTS);
+  for (int i = 0; i < LUX_CURVE_MAX_POINTS; i++) {
+    if (!isfinite(p.lamp[i].sumW) || p.lamp[i].sumW < 0.0f) p.lamp[i].sumW = 0.0f;
+    if (!isfinite(p.lamp[i].sumPctW) || p.lamp[i].sumPctW < 0.0f) p.lamp[i].sumPctW = 0.0f;
+    if (!isfinite(p.fft[i].sumW) || p.fft[i].sumW < 0.0f) p.fft[i].sumW = 0.0f;
+    if (!isfinite(p.fft[i].sumPctW) || p.fft[i].sumPctW < 0.0f) p.fft[i].sumPctW = 0.0f;
+    if (p.lampBackupLux[i] > 5000) p.lampBackupLux[i] = 5000;
+    if (p.fftBackupLux[i] > 5000) p.fftBackupLux[i] = 5000;
+    if (p.lampBackupPct[i] > 100) p.lampBackupPct[i] = 100;
+    if (p.fftBackupPct[i] > 100) p.fftBackupPct[i] = 100;
+    if (p.lampLearnedLux[i] > 5000) p.lampLearnedLux[i] = 5000;
+    if (p.fftLearnedLux[i] > 5000) p.fftLearnedLux[i] = 5000;
+    if (p.lampLearnedPct[i] > 100) p.lampLearnedPct[i] = 100;
+    if (p.fftLearnedPct[i] > 100) p.fftLearnedPct[i] = 100;
+  }
+  for (int i = 0; i < LUX_LEARN_GAP_SLOTS; i++) {
+    if (!isfinite(p.lampGaps[i].sumLogW) || p.lampGaps[i].sumLogW < 0.0f) p.lampGaps[i].sumLogW = 0.0f;
+    if (!isfinite(p.lampGaps[i].sumPctW) || p.lampGaps[i].sumPctW < 0.0f) p.lampGaps[i].sumPctW = 0.0f;
+    if (!isfinite(p.lampGaps[i].sumW) || p.lampGaps[i].sumW < 0.0f) p.lampGaps[i].sumW = 0.0f;
+    if (!isfinite(p.fftGaps[i].sumLogW) || p.fftGaps[i].sumLogW < 0.0f) p.fftGaps[i].sumLogW = 0.0f;
+    if (!isfinite(p.fftGaps[i].sumPctW) || p.fftGaps[i].sumPctW < 0.0f) p.fftGaps[i].sumPctW = 0.0f;
+    if (!isfinite(p.fftGaps[i].sumW) || p.fftGaps[i].sumW < 0.0f) p.fftGaps[i].sumW = 0.0f;
+  }
+}
+
 void loadLuxLearnFromNVS() {
   luxLearn = LuxLearnData();
   Preferences lp;
@@ -373,36 +452,12 @@ void loadLuxLearnFromNVS() {
   LuxLearnNvsBlob blob = {};
   if (lp.getBytesLength("blob") == sizeof(blob)) {
     lp.getBytes("blob", &blob, sizeof(blob));
-    if (blob.magic == LUX_LEARN_NVS_MAGIC && blob.ver == 2) {
+    if (blob.magic == LUX_LEARN_NVS_MAGIC && blob.ver == 3) {
       luxLearn = blob.data;
       if (luxLearn.histCount > LUX_LEARN_HIST_CAP) luxLearn.histCount = LUX_LEARN_HIST_CAP;
       if (luxLearn.histHead >= LUX_LEARN_HIST_CAP) luxLearn.histHead = 0;
-      luxLearn.lampBackupCnt = (uint8_t)constrain((int)luxLearn.lampBackupCnt, 2, LUX_CURVE_MAX_POINTS);
-      luxLearn.fftBackupCnt  = (uint8_t)constrain((int)luxLearn.fftBackupCnt,  2, LUX_CURVE_MAX_POINTS);
-      luxLearn.lampLearnedCnt = (uint8_t)constrain((int)luxLearn.lampLearnedCnt, 2, LUX_CURVE_MAX_POINTS);
-      luxLearn.fftLearnedCnt  = (uint8_t)constrain((int)luxLearn.fftLearnedCnt,  2, LUX_CURVE_MAX_POINTS);
-      for (int i = 0; i < LUX_CURVE_MAX_POINTS; i++) {
-        if (!isfinite(luxLearn.lamp[i].sumW) || luxLearn.lamp[i].sumW < 0.0f) luxLearn.lamp[i].sumW = 0.0f;
-        if (!isfinite(luxLearn.lamp[i].sumPctW) || luxLearn.lamp[i].sumPctW < 0.0f) luxLearn.lamp[i].sumPctW = 0.0f;
-        if (!isfinite(luxLearn.fft[i].sumW) || luxLearn.fft[i].sumW < 0.0f) luxLearn.fft[i].sumW = 0.0f;
-        if (!isfinite(luxLearn.fft[i].sumPctW) || luxLearn.fft[i].sumPctW < 0.0f) luxLearn.fft[i].sumPctW = 0.0f;
-        if (luxLearn.lampBackupLux[i] > 5000) luxLearn.lampBackupLux[i] = 5000;
-        if (luxLearn.fftBackupLux[i] > 5000) luxLearn.fftBackupLux[i] = 5000;
-        if (luxLearn.lampBackupPct[i] > 100) luxLearn.lampBackupPct[i] = 100;
-        if (luxLearn.fftBackupPct[i] > 100) luxLearn.fftBackupPct[i] = 100;
-        if (luxLearn.lampLearnedLux[i] > 5000) luxLearn.lampLearnedLux[i] = 5000;
-        if (luxLearn.fftLearnedLux[i] > 5000) luxLearn.fftLearnedLux[i] = 5000;
-        if (luxLearn.lampLearnedPct[i] > 100) luxLearn.lampLearnedPct[i] = 100;
-        if (luxLearn.fftLearnedPct[i] > 100) luxLearn.fftLearnedPct[i] = 100;
-      }
-      for (int i = 0; i < LUX_LEARN_GAP_SLOTS; i++) {
-        if (!isfinite(luxLearn.lampGaps[i].sumLogW) || luxLearn.lampGaps[i].sumLogW < 0.0f) luxLearn.lampGaps[i].sumLogW = 0.0f;
-        if (!isfinite(luxLearn.lampGaps[i].sumPctW) || luxLearn.lampGaps[i].sumPctW < 0.0f) luxLearn.lampGaps[i].sumPctW = 0.0f;
-        if (!isfinite(luxLearn.lampGaps[i].sumW) || luxLearn.lampGaps[i].sumW < 0.0f) luxLearn.lampGaps[i].sumW = 0.0f;
-        if (!isfinite(luxLearn.fftGaps[i].sumLogW) || luxLearn.fftGaps[i].sumLogW < 0.0f) luxLearn.fftGaps[i].sumLogW = 0.0f;
-        if (!isfinite(luxLearn.fftGaps[i].sumPctW) || luxLearn.fftGaps[i].sumPctW < 0.0f) luxLearn.fftGaps[i].sumPctW = 0.0f;
-        if (!isfinite(luxLearn.fftGaps[i].sumW) || luxLearn.fftGaps[i].sumW < 0.0f) luxLearn.fftGaps[i].sumW = 0.0f;
-      }
+      sanitizeLuxLearnPeriod(luxLearn.day);
+      sanitizeLuxLearnPeriod(luxLearn.night);
     }
   }
   lp.end();
@@ -413,7 +468,7 @@ void saveLuxLearnToNVS() {
   if (!lp.begin("lux_learn", false)) return;
   LuxLearnNvsBlob blob = {};
   blob.magic = LUX_LEARN_NVS_MAGIC;
-  blob.ver = 2;
+  blob.ver = 3;
   blob.data = luxLearn;
   lp.putBytes("blob", &blob, sizeof(blob));
   lp.end();
