@@ -399,6 +399,11 @@ void processPendingEspNow() {
         break;
 
       case CMD_REBOOT_FFT: {
+        if (isOtaUpdating) {
+          shouldReply = false;
+          Serial.println("[ESP-NOW] Bo qua CMD_REBOOT_FFT vi dang OTA!");
+          break;
+        }
         Serial.println("[ESP-NOW] Cmd: Reboot ESP32-S3 FFT!");
         bool needSave = false;
         portENTER_CRITICAL(&fftStateMux);
