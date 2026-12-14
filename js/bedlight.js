@@ -14,7 +14,8 @@ const BL_ACTIONS = [
   [25, '25. FFT Ngủ/Max'], [26, '26. Bật/Tắt Tự động Đèn'],
   [27, '27. Màn hình < Trái'], [28, '28. Màn hình Phải >'],
   [29, '29. Chủ đề 6: Sao băng'], [30, '30. Chủ đề 7: Phòng ngủ'],
-  [31, '31. Bảng Trạng thái']
+  [31, '31. Bảng Trạng thái'],
+  [32, '32. Thủ công tạm Đèn/Quạt'], [33, '33. Thủ công tạm LED FFT']
 ];
 
 let blCurrentApp = sessionStorage.getItem('ee_active_workspace_app') || 'inventory';
@@ -434,10 +435,16 @@ function buildBedlightUI() {
                 <span class="text-sm font-bold text-white">Đèn ngủ &amp; Quạt</span>
                 <span id="blRadarBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-slate-400">--</span>
               </div>
-              <button id="blAutoModeBtn" type="button" role="switch" aria-checked="true" onclick="blCtrl({action:26})" class="bl-toggle-pill">
-                <span class="bl-toggle-pill-track"><span class="bl-toggle-pill-knob"></span></span>
-                <span>Auto Đèn</span>
-              </button>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button id="blBedTempManBtn" type="button" role="switch" aria-checked="false" onclick="blCtrl({action:32})" title="Giữ nguyên trạng thái Đèn/Quạt hiện tại, bỏ qua Radar ngắn & Auto (tự tắt nếu rời phòng >= 1 giờ)" class="bl-toggle-pill bl-toggle-pill-amber">
+                  <span class="bl-toggle-pill-track"><span class="bl-toggle-pill-knob"></span></span>
+                  <span>Thủ công tạm</span>
+                </button>
+                <button id="blAutoModeBtn" type="button" role="switch" aria-checked="true" onclick="blCtrl({action:26})" class="bl-toggle-pill">
+                  <span class="bl-toggle-pill-track"><span class="bl-toggle-pill-knob"></span></span>
+                  <span>Auto Đèn</span>
+                </button>
+              </div>
             </div>
 
             <!-- 2 Tile Công tắc thiết bị -->
@@ -500,10 +507,16 @@ function buildBedlightUI() {
                 <span class="text-sm font-bold text-white truncate">LED Matrix FFT 32×16</span>
                 <span id="blFftBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-slate-400 font-mono">--</span>
               </div>
-              <button id="blFftAutoBtn" type="button" role="switch" aria-checked="true" onclick="blCtrl({action:11})" class="bl-toggle-pill">
-                <span class="bl-toggle-pill-track"><span class="bl-toggle-pill-knob"></span></span>
-                <span>Auto FFT</span>
-              </button>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button id="blFftTempManBtn" type="button" role="switch" aria-checked="false" onclick="blCtrl({action:33})" title="Giữ nguyên trạng thái LED FFT hiện tại, bỏ qua Radar ngắn & Auto (tự tắt nếu rời phòng >= 1 giờ)" class="bl-toggle-pill bl-toggle-pill-amber">
+                  <span class="bl-toggle-pill-track"><span class="bl-toggle-pill-knob"></span></span>
+                  <span>Thủ công tạm</span>
+                </button>
+                <button id="blFftAutoBtn" type="button" role="switch" aria-checked="true" onclick="blCtrl({action:11})" class="bl-toggle-pill">
+                  <span class="bl-toggle-pill-track"><span class="bl-toggle-pill-knob"></span></span>
+                  <span>Auto FFT</span>
+                </button>
+              </div>
             </div>
 
             <!-- Nguồn FFT + Chế độ + Ngủ/Max -->
@@ -1726,10 +1739,18 @@ function blApplyStatus(d, isOnline = true) {
     const autoOn = d.autoMode !== false;
     ab.setAttribute('aria-checked', autoOn ? 'true' : 'false');
   }
+  const btm = blEl('blBedTempManBtn');
+  if (btm) {
+    btm.setAttribute('aria-checked', d.bedTempManual ? 'true' : 'false');
+  }
   const fbBtn = blEl('blFftAutoBtn');
   if (fbBtn) {
     const fftAutoOn = d.fftAutoMode !== false;
     fbBtn.setAttribute('aria-checked', fftAutoOn ? 'true' : 'false');
+  }
+  const ftm = blEl('blFftTempManBtn');
+  if (ftm) {
+    ftm.setAttribute('aria-checked', d.fftTempManual ? 'true' : 'false');
   }
 
   const rb = blEl('blRadarBadge');
@@ -1791,7 +1812,7 @@ function blApplyStatus(d, isOnline = true) {
   const fftTile = blEl('blFftPowerTile');
   if (fftTile) fftTile.classList.toggle('bl-tile-cyan-on', !!(d.fftOnline && d.fftOn));
 
-  const fftModeTxt = d.fftMode == 2 ? (d.fftOn ? 'TỰ ĐỘNG SYNC' : 'TỰ ĐỘNG (TẮT)') : (d.fftMode == 1 ? (d.fftAutoMode !== false ? 'THỦ CÔNG (TẠM)' : 'THỦ CÔNG') : 'TẮT');
+  const fftModeTxt = d.fftTempManual ? 'THỦ CÔNG TẠM (1H)' : (d.fftMode == 2 ? (d.fftOn ? 'TỰ ĐỘNG SYNC' : 'TỰ ĐỘNG (TẮT)') : (d.fftMode == 1 ? (d.fftAutoMode !== false ? 'THỦ CÔNG (TẠM)' : 'THỦ CÔNG') : 'TẮT'));
   if (blEl('blFftMode')) blEl('blFftMode').textContent = fftModeTxt;
   const blThemeLabels = ['0: F1', '1: Lửa', '2: Mưa', '3: Sóng', '4: Nyan', '5: Bánh kem', '6: Sao băng', '7: Phòng ngủ'];
   if (blEl('blFftTheme')) blEl('blFftTheme').textContent = blThemeLabels[d.fftTheme] || `Chủ đề ${d.fftTheme}`;

@@ -250,6 +250,8 @@ test('Bedlight 4-tab navigation, settings sub-sections, log sub-views, and blApp
     fftTheme: 1,
     fftBr: 180,
     fftSpd: 100,
+    bedTempManual: true,
+    fftTempManual: true,
     fftTrack: 'Test Track',
     room: { valid: true, hasTemp: true, temp: 26.5, hum: 60, co2: 750, shtOk: true, scdOk: true, rtcValid: true, pajOk: true, vemlOk: true, lux: 12.3, rawLux: 14.0 },
   }, true);

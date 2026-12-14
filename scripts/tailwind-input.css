@@ -265,6 +265,14 @@ input.bl-switch[type="checkbox"]:focus-visible {
   transform: translateX(0.75rem);
   background: #ffffff;
 }
+.bl-toggle-pill.bl-toggle-pill-amber[aria-checked="true"] {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(251, 191, 36, 0.5);
+  color: #fcd34d;
+}
+.bl-toggle-pill.bl-toggle-pill-amber[aria-checked="true"] .bl-toggle-pill-track {
+  background: #f59e0b;
+}
 
 /* Smooth glowing range sliders */
 input.bl-range[type="range"] {
