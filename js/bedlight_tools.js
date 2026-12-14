@@ -142,6 +142,46 @@ async function blSelfTestScd40() {
   }
 }
 
+async function blSaveLuxSettings(reset) {
+  const pNum = (id, fb) => { const n = parseFloat(blEl(id)?.value); return Number.isNaN(n) ? fb : n; };
+  const darkTh = Math.round(pNum('blCLuxDark', 15));
+  const brightTh = Math.max(darkTh + 10, Math.round(pNum('blCLuxBright', 100)));
+  const body = reset ? { reset: 5 } : {
+    luxLampAuto: blEl('blCLuxLampEn').checked ? 1 : 0,
+    luxFftAuto: blEl('blCLuxFftEn').checked ? 1 : 0,
+    luxSleepAssist: blEl('blCLuxSlpEn').checked ? 1 : 0,
+    luxDarkTh: darkTh,
+    luxBrightTh: brightTh,
+    luxSleepBrightVeto: Math.round(pNum('blCLuxSlpBr', 80)),
+    luxLampK10: Math.round(Math.max(0, pNum('blCLuxKLamp', 0)) * 10),
+    luxFftK10: Math.round(Math.max(0, pNum('blCLuxKFft', 0)) * 10)
+  };
+  try {
+    const r = await blPostForm('settings', body);
+    const ok = !r || r.ok !== false;
+    if (ok) {
+      blCfgHoldUntilMs = Date.now() + 3000;
+      blCfgInit = false;
+    }
+    blEl('blLuxSaveMsg').textContent = ok ? 'Đã lưu cài đặt Ánh sáng VEML7700 vào Flash NVS!' : 'Lỗi lưu cài đặt Ánh sáng!';
+  } catch (e) {
+    blEl('blLuxSaveMsg').textContent = 'Lỗi lưu cài đặt Ánh sáng: ' + (e.message || e);
+  }
+}
+
+async function blCalibrateLux() {
+  if (!confirm('Hãy TẮT đèn trần phòng ngủ (~10 giây), sau đó bấm OK để hệ thống tự bật/tắt Đèn & FFT đo hệ số dội vào VEML7700?')) return;
+  try {
+    const r = await blPostForm('lux/calibrate', {});
+    const ok = !r || r.ok !== false;
+    blEl('blLuxSaveMsg').textContent = ok
+      ? 'Đã bắt đầu Tự hiệu chuẩn VEML7700 (~10s) — xin chờ xong không bấm tay...'
+      : 'Không khởi động được hiệu chuẩn (kiểm tra VEML7700)!';
+  } catch (e) {
+    blEl('blLuxSaveMsg').textContent = 'Lỗi hiệu chuẩn VEML7700: ' + (e.message || e);
+  }
+}
+
 async function blSaveSleepSettings(reset) {
   const pInt = (v, fb) => { const n = parseInt(v, 10); return Number.isNaN(n) ? fb : n; };
   const body = reset ? { reset: 4 } : {
@@ -494,7 +534,7 @@ function blRenderHealth(d) {
         <div class="bg-slate-900 border border-slate-800 rounded p-1.5">Rớt Wi-Fi / NOW: <b class="${(fft.wifiDrops || fft.espNowFails) ? 'text-amber-300' : 'text-white'}">${Number(fft.wifiDrops || 0)} / ${Number(fft.espNowFails || 0)}</b></div>
         <div class="bg-slate-900 border border-slate-800 rounded p-1.5">PAJ7620 / I2C Rec: <b class="text-white">${fft.pajOk ? 'OK' : 'ERR'} · ${Number(fft.i2cRecoveries || 0)}</b></div>
         <div class="bg-slate-900 border border-slate-800 rounded p-1.5">Max Frame / Br: <b class="text-white">${Number(fft.maxFrameMs || 0)}ms · ${Number(fft.hwBrightness || 0)}</b></div>
-        <div class="bg-slate-900 border border-slate-800 rounded p-1.5 col-span-2 sm:col-span-3">Cảm biến I2C: <b class="text-cyan-300">SHT45:${fft.shtOk ? 'OK' : '--'} · SCD40:${fft.scdOk ? 'OK' : '--'} · DS3231:${fft.rtcValid ? 'OK' : (fft.rtcOk ? '0' : '--')}</b></div>
+        <div class="bg-slate-900 border border-slate-800 rounded p-1.5 col-span-2 sm:col-span-3">Cảm biến I2C: <b class="text-cyan-300">SHT45:${fft.shtOk ? 'OK' : '--'} · SCD40:${fft.scdOk ? 'OK' : '--'} · DS3231:${fft.rtcValid ? 'OK' : (fft.rtcOk ? '0' : '--')} · VEML7700:${fft.vemlOk ? Number(fft.roomLux || 0).toFixed(1) + 'Lx' : '--'}</b></div>
       </div>
       <div class="bg-slate-900 border border-slate-800 rounded p-2">
         <div class="flex items-center justify-between text-[11px] mb-1">

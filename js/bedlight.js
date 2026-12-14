@@ -25,7 +25,7 @@ let blLastIrVer = '';
 let blCachedLogs = [];
 let blCachedSessions = [];
 let blLogActiveRows = [];
-let blLogVisible = { roomT: true, outT: true, roomH: true, outH: false, rain: true, thresh: true, dist: true, lamp: true, moveEng: true };
+let blLogVisible = { roomT: true, outT: true, roomH: true, outH: false, rain: true, thresh: true, dist: true, lamp: true, moveEng: true, lux: true };
 let blLogHoverIdx = -1;
 let blSleepFilter = 'ALL';
 let blHourlyMetric = 'temp';
@@ -321,16 +321,16 @@ function buildBedlightUI() {
           </div>
         </div>
 
-        <!-- Môi trường Phòng ngủ (SHT45 • SCD40 • DS3231) -->
+        <!-- Môi trường Phòng ngủ (SHT45 • SCD40 • DS3231 • VEML7700) -->
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2.5 border-b border-slate-800">
-            <span class="text-xs font-bold text-cyan-400 uppercase tracking-wide">Môi trường Phòng Ngủ (SHT45 • SCD40 • DS3231)</span>
+            <span class="text-xs font-bold text-cyan-400 uppercase tracking-wide">Môi trường Phòng Ngủ (SHT45 • SCD40 • DS3231 • VEML7700)</span>
             <div class="flex items-center gap-2">
               <span id="blFanAutoLbl" class="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-cyan-300">Auto Quạt: --</span>
               <span id="blRoomBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-400">CHỜ DỮ LIỆU</span>
             </div>
           </div>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
             <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5">
               <div class="text-[11px] text-slate-400 mb-0.5">Nhiệt độ phòng</div>
               <b id="blRoomTemp" class="text-base text-amber-300">--</b>
@@ -344,6 +344,11 @@ function buildBedlightUI() {
               <b id="blRoomCo2" class="text-base text-white">--</b>
             </div>
             <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5">
+              <div class="text-[11px] text-slate-400 mb-0.5">Ánh sáng (VEML7700)</div>
+              <b id="blRoomLux" class="text-base text-yellow-300">--</b>
+              <div id="blRoomLuxSub" class="text-[10px] text-slate-400 mt-0.5">--</div>
+            </div>
+            <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-2.5 col-span-2 sm:col-span-1">
               <div class="text-[11px] text-slate-400 mb-1">Cụm I2C (IO8/9 FFT)</div>
               <div id="blRoomSensors" class="flex flex-wrap gap-1 text-[10px]">--</div>
             </div>
@@ -439,6 +444,42 @@ function buildBedlightUI() {
             <span class="text-[11px] text-slate-400">Hysteresis tắt: -1.0°C &amp; -150 ppm (giữ tối thiểu 3 phút).</span>
           </div>
           <div id="blFanCliSaveMsg" class="text-xs text-emerald-400 mt-2"></div>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2.5 border-b border-slate-800">
+            <span class="text-xs font-bold text-yellow-300 uppercase tracking-wide">Ánh sáng Thông minh (VEML7700 Adaptive Dimming)</span>
+            <span id="blLuxLiveBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300">--</span>
+          </div>
+          <div id="blLuxCalBanner" class="hidden mb-2.5 px-3 py-2 rounded-xl border text-xs"></div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs mb-2.5">
+            <label class="bg-slate-950/70 border border-slate-800 rounded-lg p-2 flex items-center gap-2 cursor-pointer">
+              <input id="blCLuxLampEn" type="checkbox" class="accent-yellow-400">
+              <span>Full Adaptive Đèn Bedlight</span>
+            </label>
+            <label class="bg-slate-950/70 border border-slate-800 rounded-lg p-2 flex items-center gap-2 cursor-pointer">
+              <input id="blCLuxFftEn" type="checkbox" class="accent-yellow-400">
+              <span>Auto sáng Bảng LED FFT</span>
+            </label>
+            <label class="bg-slate-950/70 border border-slate-800 rounded-lg p-2 flex items-center gap-2 cursor-pointer">
+              <input id="blCLuxSlpEn" type="checkbox" class="accent-yellow-400">
+              <span>Hỗ trợ Giấc ngủ 24/7 (Lux)</span>
+            </label>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+            <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-2">Ngưỡng Tối (Lux)<input id="blCLuxDark" type="number" min="1" max="500" step="1" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white"></div>
+            <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-2">Sáng tắt Đèn (Lux)<input id="blCLuxBright" type="number" min="10" max="2000" step="5" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white"></div>
+            <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-2">Chặn ngủ &gt;= (Lux)<input id="blCLuxSlpBr" type="number" min="20" max="2000" step="5" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white"></div>
+            <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-2">Bù Đèn 100% (kDen)<input id="blCLuxKLamp" type="number" min="0" max="6000" step="0.1" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white font-mono"></div>
+            <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-2">Bù FFT / 1A (kFFT)<input id="blCLuxKFft" type="number" min="0" max="6000" step="0.1" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white font-mono"></div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 mt-3 text-xs">
+            <button onclick="blSaveLuxSettings(false)" class="px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 border border-emerald-500 text-white font-medium">Lưu Ánh sáng</button>
+            <button onclick="if(confirm('Khôi phục ngưỡng Ánh sáng về mặc định (vẫn giữ hệ số bù đã đo)?'))blSaveLuxSettings(true)" class="px-3.5 py-2 rounded-lg bg-amber-800 hover:bg-amber-700 border border-amber-500 text-white font-medium">Mặc định</button>
+            <button onclick="blCalibrateLux()" class="px-3.5 py-2 rounded-lg bg-yellow-700 hover:bg-yellow-600 border border-yellow-500 text-white font-semibold">Tự hiệu chuẩn 1 chạm (~10s)</button>
+            <span class="text-[11px] text-slate-400">Hãy tắt đèn trần phòng trước khi bấm Tự hiệu chuẩn để đo chuẩn độ dội từ Đèn &amp; FFT.</span>
+          </div>
+          <div id="blLuxSaveMsg" class="text-xs text-emerald-400 mt-2"></div>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1227,7 +1268,8 @@ async function blPostForm(path, obj) {
     if (path === 'scene') return blSendFirebaseCmd({ op: 'scene', scene: obj.scene });
     if (path === 'sleeptimer') return blSendFirebaseCmd({ op: 'sleeptimer', min: Number(obj.min || 0) });
     if (path === 'screen') return blSendFirebaseCmd(Object.assign({ op: 'screen' }, blCoerceIntFields(obj, ['val'])));
-    if (path === 'settings') return blSendFirebaseCmd(Object.assign({ op: 'settings' }, blCoerceIntFields(obj, ['reset', 'maxDist', 'offDelay', 'nightBr', 'fftDayBr', 'fftEveBr', 'fftNightBr', 'fftUnlockLvl', 'fftMaxMa', 'eveHour', 'eveMin', 'nigHour', 'nigMin', 'curHour', 'curMin', 'wakHour', 'wakMin', 'lcdBrAct', 'lcdBrDim', 'lcdDimSec', 'fanCliEn', 'fanTempOnX10', 'fanCo2On', 'fanSlpEn', 'sleepMinDist', 'sleepMaxDist', 'sleepMoveMax', 'sleepMaxLampBr', 'sleepMinDur', 'sleepDayNap'])));
+    if (path === 'settings') return blSendFirebaseCmd(Object.assign({ op: 'settings' }, blCoerceIntFields(obj, ['reset', 'resetCal', 'maxDist', 'offDelay', 'nightBr', 'fftDayBr', 'fftEveBr', 'fftNightBr', 'fftUnlockLvl', 'fftMaxMa', 'eveHour', 'eveMin', 'nigHour', 'nigMin', 'curHour', 'curMin', 'wakHour', 'wakMin', 'lcdBrAct', 'lcdBrDim', 'lcdDimSec', 'fanCliEn', 'fanTempOnX10', 'fanCo2On', 'fanSlpEn', 'sleepMinDist', 'sleepMaxDist', 'sleepMoveMax', 'sleepMaxLampBr', 'sleepMinDur', 'sleepDayNap', 'luxLampAuto', 'luxFftAuto', 'luxSleepAssist', 'luxDarkTh', 'luxBrightTh', 'luxSleepBrightVeto', 'luxLampK10', 'luxFftK10'])));
+    if (path === 'lux/calibrate') return blSendFirebaseCmd({ op: 'lux_calibrate' });
     if (path === 'sleep/dismiss') return blSendFirebaseCmd({ op: 'sleep_dismiss' });
     if (path === 'sleep_sessions/delete') return blSendFirebaseCmd({ op: 'sleep_session_delete', startTS: String(obj.startTS || ''), endTS: String(obj.endTS || '') });
     if (path === 'slots') return blSendFirebaseCmd(Object.assign({ op: 'slots' }, blCoerceIntFields(obj, ['s0', 's1', 's2', 's3', 's4'])));
@@ -1393,7 +1435,40 @@ function blApplyStatus(d, isOnline = true) {
       mkChip('SHT45', !!rm.shtOk) +
       mkChip(scdChipTxt, !!rm.scdOk && !rm.scdStale && !rm.scdZero && !rm.scdFail, !!(rm.scdStale || rm.scdZero), !!rm.scdFail) +
       mkChip(rm.rtcValid ? 'DS3231' : (rm.rtcOk ? 'RTC:0' : 'DS3231'), !!rm.rtcValid, !!rm.rtcOk && !rm.rtcValid) +
-      mkChip('PAJ7620', !!rm.pajOk);
+      mkChip('PAJ7620', !!rm.pajOk) +
+      mkChip('VEML7700', !!rm.vemlOk);
+    if (blEl('blRoomLux')) {
+      const hasV = !!rm.vemlOk;
+      const amb = Number(rm.lux || 0);
+      const rawL = Number(rm.rawLux || 0);
+      blEl('blRoomLux').textContent = hasV ? `${amb >= 100 ? Math.round(amb) : amb.toFixed(1)} Lx` : '--';
+      blEl('blRoomLux').className = `text-base ${hasV ? (amb <= (d.settings?.luxDarkTh ?? 15) ? 'text-indigo-300' : (amb >= (d.settings?.luxBrightTh ?? 100) ? 'text-cyan-200' : 'text-yellow-300')) : 'text-slate-400'}`;
+      blEl('blRoomLuxSub').textContent = hasV ? `Thô: ${rawL.toFixed(1)} Lx${Number(d.settings?.luxLampK10 || 0) === 0 ? ' · Chưa calib' : ''}` : 'Chưa thấy 0x10';
+    }
+    if (blEl('blLuxLiveBadge')) {
+      const hasV = !!rm.vemlOk;
+      blEl('blLuxLiveBadge').textContent = hasV ? `Môi trường: ${Number(rm.lux || 0).toFixed(1)} Lx · Thô: ${Number(rm.rawLux || 0).toFixed(1)} Lx` : 'Chưa thấy VEML7700 (0x10)';
+    }
+    if (blEl('blLuxCalBanner')) {
+      const banner = blEl('blLuxCalBanner');
+      const stCal = Number(rm.luxCalState || 0);
+      const uncal = !!rm.vemlOk && Number(d.settings?.luxLampK10 || 0) === 0;
+      if (stCal === 1) {
+        banner.textContent = `⏳ Đang hiệu chuẩn: ${rm.luxCalMsg || 'Vui lòng chờ ~10s...'}`;
+        banner.className = 'mb-2.5 px-3 py-2 rounded-xl border text-xs bg-cyan-950/60 border-cyan-500/50 text-cyan-200';
+      } else if (stCal === 3) {
+        banner.textContent = `⚠ Hiệu chuẩn thất bại / đã hủy: ${rm.luxCalMsg || '--'}`;
+        banner.className = 'mb-2.5 px-3 py-2 rounded-xl border text-xs bg-rose-950/50 border-rose-500/40 text-rose-200';
+      } else if (stCal === 2 && rm.luxCalMsg) {
+        banner.textContent = `✅ ${rm.luxCalMsg}`;
+        banner.className = 'mb-2.5 px-3 py-2 rounded-xl border text-xs bg-emerald-950/50 border-emerald-500/40 text-emerald-200';
+      } else if (uncal) {
+        banner.textContent = '⚠ Chưa có hệ số bù đèn (kDen = 0). Hãy tắt đèn trần phòng rồi bấm "Tự hiệu chuẩn 1 chạm (~10s)" để Full Adaptive Dimming hoạt động chuẩn nhất.';
+        banner.className = 'mb-2.5 px-3 py-2 rounded-xl border text-xs bg-amber-950/50 border-amber-500/40 text-amber-200';
+      } else {
+        banner.className = 'hidden mb-2.5 px-3 py-2 rounded-xl border text-xs';
+      }
+    }
   }
   if (Date.now() >= blHomeLocOverrideUntilMs && d.lat && d.lon) {
     const nextHome = {
@@ -1559,6 +1634,16 @@ function blApplyStatus(d, isOnline = true) {
       blEl('blCSlpMaxLampBr').value = d.settings.sleepMaxLampBr ?? 12;
       blEl('blCSlpMinDur').value = d.settings.sleepMinDur ?? 30;
       blEl('blCSlpDayNap').checked = d.settings.sleepDayNap !== false;
+    }
+    if (blEl('blCLuxLampEn')) {
+      blEl('blCLuxLampEn').checked = d.settings.luxLampAuto !== false;
+      blEl('blCLuxFftEn').checked = d.settings.luxFftAuto !== false;
+      blEl('blCLuxSlpEn').checked = d.settings.luxSleepAssist !== false;
+      blEl('blCLuxDark').value = d.settings.luxDarkTh ?? 15;
+      blEl('blCLuxBright').value = d.settings.luxBrightTh ?? 100;
+      blEl('blCLuxSlpBr').value = d.settings.luxSleepBrightVeto ?? 80;
+      blEl('blCLuxKLamp').value = ((Number(d.settings.luxLampK10 || 0)) / 10).toFixed(1);
+      blEl('blCLuxKFft').value = ((Number(d.settings.luxFftK10 || 0)) / 10).toFixed(1);
     }
     blEl('blLatIn').value = d.lat;
     blEl('blLonIn').value = d.lon;

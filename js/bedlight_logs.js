@@ -36,6 +36,8 @@ async function blLoadLogs() {
       const co2 = (p.length >= 11 && p[10].trim() !== '') ? (parseInt(p[10], 10) || 0) : 0;
       const moveEng = (p.length >= 12 && p[11].trim() !== '') ? (parseInt(p[11], 10) || 0) : null;
       const sleepState = (p.length >= 13 && p[12].trim() !== '') ? (parseInt(p[12], 10) || 0) : null;
+      const luxRaw = (p.length >= 14 && p[13].trim() !== '') ? parseFloat(p[13]) : NaN;
+      const lux = isNaN(luxRaw) ? null : luxRaw;
       return {
         ts: (p[0] || '').trim(),
         outT,
@@ -52,6 +54,7 @@ async function blLoadLogs() {
         co2,
         moveEng,
         sleepState,
+        lux,
         occ: !!(rs && rs !== 'NONE' && rs !== '0'),
         lampBr,
         lampPct: Math.round(Math.min(255, Math.max(0, lampBr)) * 100 / 255),
@@ -159,6 +162,7 @@ function blRenderLogLegends() {
   if (l3) {
     l3.innerHTML = mkChip('dist', 'Khoảng cách', '#22d3ee', false)
       + mkChip('lamp', 'Đèn %', '#f59e0b', false)
+      + mkChip('lux', 'Ánh sáng (Lx)', '#fde047', false)
       + mkChip('moveEng', 'MoveEng', '#fb7185', true)
       + `<span class="px-1.5 py-0.5 rounded bg-purple-500/25 border border-purple-500/50 text-purple-300">Đang ngủ</span>`
       + `<span class="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/40 text-indigo-300">Nằm yên</span>`
@@ -242,6 +246,7 @@ function blShowChartTooltip(rw, clientX, clientY) {
     <div class="flex justify-between gap-2"><span class="text-slate-400">CO₂ / Quạt:</span><b class="${co2Col}">${co2Label}</b> <span class="${rw.fan ? 'text-cyan-300' : 'text-slate-500'}">(${rw.fan ? 'Quạt BẬT' : 'Tắt'})</span></div>
     <div class="flex justify-between gap-2"><span class="text-slate-400">Radar:</span><span class="text-emerald-300">${rStateTxt}${rw.occ ? ` (${rw.rDist}cm)` : ''}${rw.moveEng !== null ? ` · M:${rw.moveEng}` : ''}</span></div>
     <div class="flex justify-between gap-2"><span class="text-slate-400">Đèn / Ngủ:</span><span class="text-amber-200">${rw.lampPct}% (${rw.lampBr}/255)${slpTxt}</span></div>
+    ${rw.lux !== null ? `<div class="flex justify-between gap-2"><span class="text-slate-400">Ánh sáng (VEML):</span><b class="text-yellow-300">${rw.lux.toFixed(1)} Lx</b></div>` : ''}
   `;
   tip.classList.remove('hidden');
   const wr = wrap.getBoundingClientRect();
@@ -420,6 +425,7 @@ function blRenderChartsOnly() {
   const liveC = (lrm.valid && Number(lrm.co2) > 0) ? Number(lrm.co2) : null;
   const liveD = (ls && ls.radar && Number(ls.dist) > 0) ? Number(ls.dist) : null;
   const liveL = (ls && ls.lamp !== undefined) ? Math.round(Math.min(255, Math.max(0, Number(ls.lamp) || 0)) * 100 / 255) : null;
+  const liveLux = (lrm.vemlOk && isFinite(Number(lrm.lux))) ? Number(lrm.lux) : null;
 
   // --- CHART 1: NHIỆT ĐỘ & ĐỘ ẨM (PHÒNG SHT45 VS NGOÀI TRỜI + MƯA) ---
   {
@@ -588,6 +594,18 @@ function blRenderChartsOnly() {
     if (blLogVisible.moveEng) {
       drawSeries(ctx, W, H, rows.map(r => r.moveEng), 0, 100, '#fb7185', true);
     }
+    let luxNormMax = 100;
+    const hasLuxLog = rows.some(r => r.lux !== null);
+    if (blLogVisible.lux && (hasLuxLog || liveLux !== null)) {
+      let mxLux = liveLux !== null ? liveLux : 0;
+      rows.forEach(r => { if (r.lux !== null && r.lux > mxLux) mxLux = r.lux; });
+      luxNormMax = Math.max(100, mxLux);
+      const luxPctVals = rows.map(r => r.lux !== null ? (Math.log1p(Math.max(0, r.lux)) / Math.log1p(luxNormMax)) * 100 : null);
+      drawSeries(ctx, W, H, luxPctVals, 0, 100, '#fde047', false);
+      if (liveLux !== null) {
+        drawLiveDot(ctx, W, H, (Math.log1p(Math.max(0, liveLux)) / Math.log1p(luxNormMax)) * 100, 0, 100, '#fde047');
+      }
+    }
     if (blLogVisible.dist) {
       drawSeries(ctx, W, H, rows.map(r => (r.occ && r.rDist > 0) ? r.rDist : null), dMin, dMax, '#22d3ee', false);
       drawLiveDot(ctx, W, H, liveD, dMin, dMax, '#22d3ee');
@@ -597,6 +615,7 @@ function blRenderChartsOnly() {
       drawCrosshair(ctx, c3, W, H, [
         blLogVisible.dist ? { v: (hr.occ && hr.rDist > 0) ? hr.rDist : null, mn: dMin, mx: dMax, col: '#22d3ee' } : {},
         blLogVisible.lamp ? { v: hr.lampPct, mn: 0, mx: 100, col: '#f59e0b' } : {},
+        (blLogVisible.lux && hr.lux !== null) ? { v: (Math.log1p(Math.max(0, hr.lux)) / Math.log1p(luxNormMax)) * 100, mn: 0, mx: 100, col: '#fde047' } : {},
         blLogVisible.moveEng ? { v: hr.moveEng, mn: 0, mx: 100, col: '#fb7185' } : {}
       ]);
     }
@@ -673,7 +692,10 @@ function blRenderLogKpiCards() {
   } else if (s) {
     lBig = `${s.lampPct}%`;
   }
-  const lSub = s ? `CSV: ${s.lampPct}% · Tổng ${(s.lampMin / 60).toFixed(1)} giờ` : 'Chờ log 1p...';
+  const liveLuxTxt = (rm.vemlOk && isFinite(Number(rm.lux))) ? `${Number(rm.lux).toFixed(0)}Lx` : null;
+  const lSub = s
+    ? `CSV: ${s.lampPct}% (${(s.lampMin / 60).toFixed(1)}g)${liveLuxTxt ? ` · ${liveLuxTxt}` : (s.luxN ? ` · TB ${Math.round(s.luxAvg)}Lx` : '')}`
+    : (liveLuxTxt ? `Ánh sáng: ${liveLuxTxt}` : 'Chờ log 1p...');
 
   let fBig = '--';
   if (ls && ls.fan !== undefined) {
@@ -744,6 +766,7 @@ function blDrawLogs() {
     let rTSum = 0, rTN = 0, rTMin = 99, rTMax = -99, oTSum = 0, oTN = 0;
     let rHSum = 0, rHN = 0, rHMin = 100, rHMax = 0, oHSum = 0, oHN = 0;
     let co2Sum = 0, co2N = 0, co2Max = 0, co2OverMin = 0;
+    let luxSum = 0, luxN = 0, luxMax = 0;
     let occMin = 0, staticMin = 0, movingMin = 0, lampMin = 0, fanMin = 0, totalMin = 0;
     rows.forEach((r, i) => {
       const step = blRowStepMin(rows, i);
@@ -772,6 +795,10 @@ function blDrawLogs() {
       }
       if (r.lamp) lampMin += step;
       if (r.fan) fanMin += step;
+      if (r.lux !== null) {
+        luxSum += r.lux; luxN++;
+        if (r.lux > luxMax) luxMax = r.lux;
+      }
     });
     const fmtM = m => {
       const x = Math.round(m);
@@ -795,6 +822,7 @@ function blDrawLogs() {
     blLogSpanSummary = {
       avgRoomT, tRangeStr, tDelta, hAvg, hSub,
       co2Avg, co2N, co2Max, co2Cls, fanCo2On: thr.fanCo2On, co2OverStr: fmtM(co2OverMin),
+      luxAvg: luxN ? (luxSum / luxN) : 0, luxN, luxMax,
       occPct, staticPct, movingPct, lampPct, lampMin, fanPct, fanMin
     };
     blRenderLogKpiCards();

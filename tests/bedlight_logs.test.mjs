@@ -98,16 +98,34 @@ test('blLoadLogs parses 13-col sleep.csv and 10-col sleep_sessions.csv accuratel
   assert.equal(blCachedLogs[0].co2, 780);
   assert.equal(blCachedLogs[0].sleepState, 1);
   assert.equal(blCachedLogs[0].fan, true);
+  assert.equal(blCachedLogs[0].lux, null);
 
   assert.equal(blCachedLogs[1].occ, false);
   assert.equal(blCachedLogs[1].roomT, null);
   assert.equal(blCachedLogs[1].co2, 0);
+  assert.equal(blCachedLogs[1].lux, null);
 
   assert.equal(blCachedSessions.length, 1);
   assert.equal(blCachedSessions[0].durMin, 465);
   assert.equal(blCachedSessions[0].type, 'NIGHT');
   assert.equal(blCachedSessions[0].stillPct, 92);
   assert.equal(ctx.getDrawCalls(), 1);
+});
+
+test('blLoadLogs parses mixed 13-col and 14-col RoomLux rows accurately', async () => {
+  const sleepCsv = [
+    'Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm,MoveEng,SleepState,RoomLux',
+    '2026-12-14 21:00:00,27.0,78,10,STATIC_SLEEP,100,25,1,26.0,55.0,850,5,1',
+    '2026-12-14 21:01:00,27.0,78,10,STATIC_SLEEP,100,25,1,26.0,55.0,855,4,1,12.4',
+    '2026-12-14 21:02:00,27.0,78,10,NONE,0,0,0,26.1,55.1,860,0,0,',
+  ].join('\n');
+  const ctx = createBedlightLogsSandbox({ sleepCsv });
+  await ctx.blLoadLogs();
+  const { blCachedLogs } = ctx.readState();
+  assert.equal(blCachedLogs.length, 3);
+  assert.equal(blCachedLogs[0].lux, null);
+  assert.equal(blCachedLogs[1].lux, 12.4);
+  assert.equal(blCachedLogs[2].lux, null);
 });
 
 test('blCalcAutoRange and blRowStepMin respect bounds and timestamps', () => {
