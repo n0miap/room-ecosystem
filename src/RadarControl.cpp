@@ -305,8 +305,9 @@ void processRadarPresenceAndCountdown(int curMinOfDay) {
 
 
 static float getLampOffCutoffLux() {
-  if (settings.luxLampCurvePct[LUX_CURVE_POINTS - 1] != 0) return 0.0f;
-  int idx = LUX_CURVE_POINTS - 1;
+  int cnt = constrain((int)settings.luxLampCurveCnt, 2, LUX_CURVE_MAX_POINTS);
+  if (settings.luxLampCurvePct[cnt - 1] != 0) return 0.0f;
+  int idx = cnt - 1;
   while (idx > 0 && settings.luxLampCurvePct[idx - 1] == 0) idx--;
   return max(10.0f, (float)settings.luxLampCurveLux[idx]);
 }
@@ -945,7 +946,7 @@ int computeAdaptiveLampTarget(int curMinOfDay, bool forManualToggle) {
     return (roomAmbientLux <= darkOnLux) ? periodMaxBr : 0;
   }
 
-  float pct = evalLogLuxCurvePct(roomAmbientLux, settings.luxLampCurveLux, settings.luxLampCurvePct);
+  float pct = evalLogLuxCurvePct(roomAmbientLux, settings.luxLampCurveLux, settings.luxLampCurvePct, settings.luxLampCurveCnt);
   if (forManualToggle) {
     if (pct <= 0.5f) return manualMinBr;
     int val = (int)roundf((float)minFloor + (pct / 100.0f) * (float)max(0, periodMaxBr - minFloor));
@@ -1072,7 +1073,7 @@ void processLuxAdaptiveAutomation(int curMinOfDay) {
       }
       return;
     }
-    float pct = evalLogLuxCurvePct(roomFftViewLux, settings.luxFftCurveLux, settings.luxFftCurvePct);
+    float pct = evalLogLuxCurvePct(roomFftViewLux, settings.luxFftCurveLux, settings.luxFftCurvePct, settings.luxFftCurveCnt);
     uint8_t hiHw = isNightTime(curMinOfDay)
                    ? settings.fftNightBr
                    : (isEveningTime(curMinOfDay) ? settings.fftEveBr : settings.fftDayBr);
@@ -1102,17 +1103,32 @@ void processLuxAdaptiveAutomation(int curMinOfDay) {
   }
 }
 
-static float luminanceToCieLstarPct(float y) {
+float luminanceToCieLstarPct(float y) {
   y = constrain(y, 0.0f, 1.0f);
   float L = (y <= 0.008856f) ? (y * 903.3f) : (116.0f * cbrtf(y) - 16.0f);
   return constrain(L, 0.0f, 100.0f);
 }
 
-void computeSuggestedLuxCurve(bool isFft, uint8_t outPct[LUX_CURVE_POINTS], bool* outHasDiff) {
-  const uint8_t* curArr = isFft ? settings.luxFftCurvePct : settings.luxLampCurvePct;
+void computeSuggestedLuxCurve(bool isFft,
+                              uint16_t outLux[LUX_CURVE_MAX_POINTS],
+                              uint8_t  outPct[LUX_CURVE_MAX_POINTS],
+                              uint8_t* outCount,
+                              bool*    outHasDiff,
+                              bool*    outHasNewKnot,
+                              int*     outNewKnotIdx,
+                              uint16_t minGapCount) {
+  uint8_t curCnt = isFft ? settings.luxFftCurveCnt : settings.luxLampCurveCnt;
+  curCnt = (uint8_t)constrain((int)curCnt, 2, LUX_CURVE_MAX_POINTS);
+  const uint16_t* curLuxArr = isFft ? settings.luxFftCurveLux : settings.luxLampCurveLux;
+  const uint8_t*  curPctArr = isFft ? settings.luxFftCurvePct : settings.luxLampCurvePct;
   const LuxLearnKnotAcc* accArr = isFft ? luxLearn.fft : luxLearn.lamp;
-  for (int k = 0; k < LUX_CURVE_POINTS; k++) {
-    uint8_t curPct = curArr[k];
+  const LuxLearnGapCluster* gapArr = isFft ? luxLearn.fftGaps : luxLearn.lampGaps;
+
+  memset(outLux, 0, sizeof(uint16_t) * LUX_CURVE_MAX_POINTS);
+  memset(outPct, 0, sizeof(uint8_t)  * LUX_CURVE_MAX_POINTS);
+  for (int k = 0; k < (int)curCnt; k++) {
+    outLux[k] = curLuxArr[k];
+    uint8_t curPct = curPctArr[k];
     const LuxLearnKnotAcc& acc = accArr[k];
     if (acc.sumW < 1.5f || !isfinite(acc.sumW) || !isfinite(acc.sumPctW)) {
       outPct[k] = curPct;
@@ -1122,17 +1138,74 @@ void computeSuggestedLuxCurve(bool isFft, uint8_t outPct[LUX_CURVE_POINTS], bool
       outPct[k] = (uint8_t)constrain((int)roundf((float)curPct * (1.0f - conf) + meanPct * conf), 0, 100);
     }
   }
+
+  bool addedNew = false;
+  int newIdx = -1;
+  uint8_t outCnt = curCnt;
+  if (outCnt < LUX_CURVE_MAX_POINTS) {
+    int bestSlot = -1;
+    float bestScore = 0.0f;
+    uint16_t bestLux = 0;
+    uint8_t bestPct = 0;
+    for (int s = 0; s < LUX_LEARN_GAP_SLOTS; s++) {
+      const LuxLearnGapCluster& g = gapArr[s];
+      if (g.count < minGapCount || g.sumW < (float)minGapCount ||
+          !isfinite(g.sumLogW) || !isfinite(g.sumPctW)) continue;
+      float avgLog = g.sumLogW / g.sumW;
+      uint16_t candLux = (uint16_t)constrain((int)roundf(expm1f(avgLog)), 0, 5000);
+      uint8_t  candPct = (uint8_t)constrain((int)roundf(g.sumPctW / g.sumW), 0, 100);
+      float minLogD = 99.0f;
+      for (int k = 0; k < (int)outCnt; k++) {
+        float d = fabsf(log1pf((float)candLux) - log1pf((float)outLux[k]));
+        if (d < minLogD) minLogD = d;
+      }
+      float pred = evalLogLuxCurvePct((float)candLux, outLux, outPct, outCnt);
+      float dev = fabsf((float)candPct - pred);
+      if (minLogD >= 0.45f && dev >= 8.0f) {
+        float score = g.sumW * dev;
+        if (score > bestScore) {
+          bestScore = score;
+          bestSlot = s;
+          bestLux = candLux;
+          bestPct = candPct;
+        }
+      }
+    }
+    if (bestSlot >= 0) {
+      int ins = (int)outCnt;
+      for (int k = (int)outCnt; k > 0; k--) {
+        if (outLux[k - 1] > bestLux) {
+          outLux[k] = outLux[k - 1];
+          outPct[k] = outPct[k - 1];
+          ins = k - 1;
+        } else {
+          break;
+        }
+      }
+      outLux[ins] = bestLux;
+      outPct[ins] = bestPct;
+      outCnt++;
+      addedNew = true;
+      newIdx = ins;
+    }
+  }
+
   if (isFft) {
-    for (int k = 1; k < LUX_CURVE_POINTS; k++) {
+    for (int k = 1; k < (int)outCnt; k++) {
       if (outPct[k] < outPct[k - 1]) outPct[k] = outPct[k - 1];
     }
   }
+  if (outCount) *outCount = outCnt;
+  if (outHasNewKnot) *outHasNewKnot = addedNew;
+  if (outNewKnotIdx) *outNewKnotIdx = newIdx;
   if (outHasDiff) {
-    bool diff = false;
-    for (int k = 0; k < LUX_CURVE_POINTS; k++) {
-      if (abs((int)outPct[k] - (int)curArr[k]) >= 2) {
-        diff = true;
-        break;
+    bool diff = addedNew || (outCnt != curCnt);
+    if (!diff) {
+      for (int k = 0; k < (int)outCnt; k++) {
+        if (abs((int)outPct[k] - (int)curPctArr[k]) >= 2) {
+          diff = true;
+          break;
+        }
       }
     }
     *outHasDiff = diff;
@@ -1143,17 +1216,69 @@ static void recordLuxLearnSample(bool isFft, float lux, uint8_t pct) {
   lux = constrain(lux, 0.0f, 5000.0f);
   pct = (uint8_t)constrain((int)pct, 0, 100);
 
-  const uint16_t* luxArr = isFft ? settings.luxFftCurveLux : settings.luxLampCurveLux;
+  uint8_t& curCntRef = isFft ? settings.luxFftCurveCnt : settings.luxLampCurveCnt;
+  int curCnt = constrain((int)curCntRef, 2, LUX_CURVE_MAX_POINTS);
+  uint16_t* luxArr = isFft ? settings.luxFftCurveLux : settings.luxLampCurveLux;
+  uint8_t*  pctArr = isFft ? settings.luxFftCurvePct : settings.luxLampCurvePct;
   LuxLearnKnotAcc* accArr = isFft ? luxLearn.fft : luxLearn.lamp;
+  LuxLearnGapCluster* gapArr = isFft ? luxLearn.fftGaps : luxLearn.lampGaps;
 
-  float wArr[LUX_CURVE_POINTS] = {0.0f};
+  float logL = log1pf(lux);
+  float minLogDist = 99.0f;
+  for (int k = 0; k < curCnt; k++) {
+    float d = fabsf(logL - log1pf((float)luxArr[k]));
+    if (d < minLogDist) minLogDist = d;
+  }
+  float predPct = evalLogLuxCurvePct(lux, luxArr, pctArr, (uint8_t)curCnt);
+  float devPct = fabsf((float)pct - predPct);
+
+  float knotScale = 1.0f;
+  if (curCnt < LUX_CURVE_MAX_POINTS && minLogDist >= 0.45f) {
+    int gIdx = -1;
+    float bestDist = 99.0f;
+    for (int s = 0; s < LUX_LEARN_GAP_SLOTS; s++) {
+      if (gapArr[s].sumW > 0.0f) {
+        float cLog = gapArr[s].sumLogW / gapArr[s].sumW;
+        float d = fabsf(logL - cLog);
+        if (d <= 0.35f && d < bestDist) {
+          bestDist = d;
+          gIdx = s;
+        }
+      }
+    }
+    if (gIdx < 0) {
+      for (int s = 0; s < LUX_LEARN_GAP_SLOTS; s++) {
+        if (gapArr[s].sumW <= 0.0f) { gIdx = s; break; }
+      }
+    }
+    if (gIdx < 0) {
+      float minW = 2.0f;
+      for (int s = 0; s < LUX_LEARN_GAP_SLOTS; s++) {
+        if (gapArr[s].sumW < minW) { minW = gapArr[s].sumW; gIdx = s; }
+      }
+      if (gIdx >= 0) gapArr[gIdx] = LuxLearnGapCluster();
+    }
+    if (gIdx >= 0) {
+      if (gapArr[gIdx].sumW > 12.0f) {
+        gapArr[gIdx].sumLogW *= 0.85f;
+        gapArr[gIdx].sumPctW *= 0.85f;
+        gapArr[gIdx].sumW *= 0.85f;
+      }
+      gapArr[gIdx].sumLogW += logL;
+      gapArr[gIdx].sumPctW += (float)pct;
+      gapArr[gIdx].sumW += 1.0f;
+      if (gapArr[gIdx].count < 60000) gapArr[gIdx].count++;
+      if (devPct >= 8.0f) knotScale = 0.35f;
+    }
+  }
+
+  float wArr[LUX_CURVE_MAX_POINTS] = {0.0f};
   if (lux <= (float)luxArr[0]) {
-    wArr[0] = 1.0f;
-  } else if (lux >= (float)luxArr[LUX_CURVE_POINTS - 1]) {
-    wArr[LUX_CURVE_POINTS - 1] = 1.0f;
+    wArr[0] = knotScale;
+  } else if (lux >= (float)luxArr[curCnt - 1]) {
+    wArr[curCnt - 1] = knotScale;
   } else {
-    float logL = log1pf(lux);
-    for (int i = 0; i < LUX_CURVE_POINTS - 1; i++) {
+    for (int i = 0; i < curCnt - 1; i++) {
       float x0 = (float)luxArr[i];
       float x1 = (float)luxArr[i + 1];
       if (lux <= x1) {
@@ -1161,15 +1286,15 @@ static void recordLuxLearnSample(bool isFft, float lux, uint8_t pct) {
         float lx1 = log1pf(x1);
         float span = lx1 - lx0;
         float t = (span <= 1e-4f) ? 1.0f : constrain((logL - lx0) / span, 0.0f, 1.0f);
-        wArr[i] = 1.0f - t;
-        wArr[i + 1] = t;
+        wArr[i] = (1.0f - t) * knotScale;
+        wArr[i + 1] = t * knotScale;
         break;
       }
     }
   }
 
-  bool touched[LUX_CURVE_POINTS] = {false};
-  for (int k = 0; k < LUX_CURVE_POINTS; k++) {
+  bool touched[LUX_CURVE_MAX_POINTS] = {false};
+  for (int k = 0; k < curCnt; k++) {
     if (wArr[k] > 0.05f) {
       touched[k] = true;
       if (accArr[k].sumW > 18.0f) {
@@ -1214,44 +1339,105 @@ static void recordLuxLearnSample(bool isFft, float lux, uint8_t pct) {
                    ? (luxLearn.lastAutoCommitEpoch == 0 || nowEpoch >= luxLearn.lastAutoCommitEpoch + 21600UL)
                    : (lastAutoNudgeMs == 0 || (nowMs - lastAutoNudgeMs >= 21600000UL));
     if (epochOk) {
-      uint8_t sug[LUX_CURVE_POINTS] = {0};
-      bool hasDiff = false;
-      computeSuggestedLuxCurve(isFft, sug, &hasDiff);
-      if (hasDiff) {
-        uint8_t* curArr = isFft ? settings.luxFftCurvePct : settings.luxLampCurvePct;
+      uint16_t sugLux[LUX_CURVE_MAX_POINTS] = {0};
+      uint8_t  sugPct[LUX_CURVE_MAX_POINTS] = {0};
+      uint8_t  sugCnt = (uint8_t)curCnt;
+      bool hasDiff = false, hasNewKnot = false;
+      int newIdx = -1;
+      computeSuggestedLuxCurve(isFft, sugLux, sugPct, &sugCnt, &hasDiff, &hasNewKnot, &newIdx, LUX_LEARN_MIN_SAMPLES);
+
+      if (hasNewKnot && newIdx >= 0 && sugCnt > curCnt) {
+        if (!luxLearn.hasBackup) {
+          luxLearn.lampBackupCnt = settings.luxLampCurveCnt;
+          memcpy(luxLearn.lampBackupLux, settings.luxLampCurveLux, sizeof(luxLearn.lampBackupLux));
+          memcpy(luxLearn.lampBackupPct, settings.luxLampCurvePct, sizeof(luxLearn.lampBackupPct));
+          luxLearn.fftBackupCnt = settings.luxFftCurveCnt;
+          memcpy(luxLearn.fftBackupLux, settings.luxFftCurveLux, sizeof(luxLearn.fftBackupLux));
+          memcpy(luxLearn.fftBackupPct, settings.luxFftCurvePct, sizeof(luxLearn.fftBackupPct));
+          luxLearn.hasBackup = true;
+        }
+        // Giữ mức dịch nhẹ ±5% cho các mốc cũ và chèn thẳng mốc mới đã hội tụ (>= 3 mẫu)
+        for (int k = 0; k < (int)sugCnt; k++) {
+          if (k == newIdx) continue;
+          int origIdx = (k < newIdx) ? k : (k - 1);
+          int delta = constrain((int)sugPct[k] - (int)pctArr[origIdx], -5, 5);
+          sugPct[k] = (uint8_t)constrain((int)pctArr[origIdx] + delta, 0, 100);
+        }
+        if (isFft) {
+          for (int k = 1; k < (int)sugCnt; k++) {
+            if (sugPct[k] < sugPct[k - 1]) sugPct[k] = sugPct[k - 1];
+          }
+        }
+        curCntRef = sugCnt;
+        memcpy(luxArr, sugLux, sizeof(uint16_t) * LUX_CURVE_MAX_POINTS);
+        memcpy(pctArr, sugPct, sizeof(uint8_t)  * LUX_CURVE_MAX_POINTS);
+        if (isFft) {
+          luxLearn.hasFftLearned = true;
+          luxLearn.fftLearnedCnt = sugCnt;
+          memcpy(luxLearn.fftLearnedLux, sugLux, sizeof(luxLearn.fftLearnedLux));
+          memcpy(luxLearn.fftLearnedPct, sugPct, sizeof(luxLearn.fftLearnedPct));
+        } else {
+          luxLearn.hasLampLearned = true;
+          luxLearn.lampLearnedCnt = sugCnt;
+          memcpy(luxLearn.lampLearnedLux, sugLux, sizeof(luxLearn.lampLearnedLux));
+          memcpy(luxLearn.lampLearnedPct, sugPct, sizeof(luxLearn.lampLearnedPct));
+        }
+        memset(accArr, 0, sizeof(LuxLearnKnotAcc) * LUX_CURVE_MAX_POINTS);
+        memset(gapArr, 0, sizeof(LuxLearnGapCluster) * LUX_LEARN_GAP_SLOTS);
+        if (nowEpoch >= 1700000000UL) luxLearn.lastAutoCommitEpoch = nowEpoch;
+        lastAutoNudgeMs = nowMs;
+        saveSettingsToNVS();
+        if (isFft) sendFftConfigSyncPacket(true);
+        appendHealthEvent("BED", "INFO", isFft ? "Tu hoc Lux: them moc moi cho FFT" : "Tu hoc Lux: them moc moi cho Den");
+      } else if (hasDiff) {
         bool readyToNudge = false;
-        for (int k = 0; k < LUX_CURVE_POINTS; k++) {
+        for (int k = 0; k < curCnt; k++) {
           if (touched[k] && accArr[k].count >= LUX_LEARN_MIN_SAMPLES && accArr[k].sumW >= 2.5f &&
-              abs((int)sug[k] - (int)curArr[k]) >= 2) {
+              abs((int)sugPct[k] - (int)pctArr[k]) >= 2) {
             readyToNudge = true;
             break;
           }
         }
         if (readyToNudge) {
-          uint8_t nextArr[LUX_CURVE_POINTS] = {0};
-          memcpy(nextArr, curArr, sizeof(nextArr));
+          uint8_t nextArr[LUX_CURVE_MAX_POINTS] = {0};
+          memcpy(nextArr, pctArr, sizeof(nextArr));
           bool changed = false;
-          for (int k = 0; k < LUX_CURVE_POINTS; k++) {
+          for (int k = 0; k < curCnt; k++) {
             if (accArr[k].count >= LUX_LEARN_MIN_SAMPLES && accArr[k].sumW >= 2.5f) {
-              int delta = constrain((int)roundf(((float)sug[k] - (float)curArr[k]) * 0.25f), -5, 5);
+              int delta = constrain((int)roundf(((float)sugPct[k] - (float)pctArr[k]) * 0.25f), -5, 5);
               if (abs(delta) >= 2) {
-                nextArr[k] = (uint8_t)constrain((int)curArr[k] + delta, 0, 100);
+                nextArr[k] = (uint8_t)constrain((int)pctArr[k] + delta, 0, 100);
                 changed = true;
               }
             }
           }
           if (isFft && changed) {
-            for (int k = 1; k < LUX_CURVE_POINTS; k++) {
+            for (int k = 1; k < curCnt; k++) {
               if (nextArr[k] < nextArr[k - 1]) nextArr[k] = nextArr[k - 1];
             }
           }
           if (changed) {
             if (!luxLearn.hasBackup) {
+              luxLearn.lampBackupCnt = settings.luxLampCurveCnt;
+              memcpy(luxLearn.lampBackupLux, settings.luxLampCurveLux, sizeof(luxLearn.lampBackupLux));
               memcpy(luxLearn.lampBackupPct, settings.luxLampCurvePct, sizeof(luxLearn.lampBackupPct));
+              luxLearn.fftBackupCnt = settings.luxFftCurveCnt;
+              memcpy(luxLearn.fftBackupLux, settings.luxFftCurveLux, sizeof(luxLearn.fftBackupLux));
               memcpy(luxLearn.fftBackupPct, settings.luxFftCurvePct, sizeof(luxLearn.fftBackupPct));
               luxLearn.hasBackup = true;
             }
-            memcpy(curArr, nextArr, sizeof(nextArr));
+            memcpy(pctArr, nextArr, sizeof(nextArr));
+            if (isFft) {
+              luxLearn.hasFftLearned = true;
+              luxLearn.fftLearnedCnt = (uint8_t)curCnt;
+              memcpy(luxLearn.fftLearnedLux, luxArr, sizeof(luxLearn.fftLearnedLux));
+              memcpy(luxLearn.fftLearnedPct, nextArr, sizeof(luxLearn.fftLearnedPct));
+            } else {
+              luxLearn.hasLampLearned = true;
+              luxLearn.lampLearnedCnt = (uint8_t)curCnt;
+              memcpy(luxLearn.lampLearnedLux, luxArr, sizeof(luxLearn.lampLearnedLux));
+              memcpy(luxLearn.lampLearnedPct, nextArr, sizeof(luxLearn.lampLearnedPct));
+            }
             if (nowEpoch >= 1700000000UL) luxLearn.lastAutoCommitEpoch = nowEpoch;
             lastAutoNudgeMs = nowMs;
             saveSettingsToNVS();
@@ -1292,6 +1478,8 @@ void processLuxLearning(int curMinOfDay) {
       !radarOccupied || sleepTimerEndMs > 0 || isDeepSleepTime(curMinOfDay)) {
     lampStartMs = 0; lampTicks = 0; lampRecorded = false;
     fftStartMs = 0; fftTicks = 0; fftRecorded = false;
+    luxLearnLampDwellSec = 0;
+    luxLearnFftDwellSec = 0;
     return;
   }
 
@@ -1360,6 +1548,11 @@ void processLuxLearning(int curMinOfDay) {
   } else {
     fftStartMs = 0; fftTicks = 0; fftRecorded = false;
   }
+
+  luxLearnLampDwellSec = (!lampRecorded && lampStartMs > 0)
+                         ? (uint16_t)min(180UL, (now - lampStartMs) / 1000UL) : 0;
+  luxLearnFftDwellSec  = (!fftRecorded && fftStartMs > 0)
+                         ? (uint16_t)min(180UL, (now - fftStartMs) / 1000UL) : 0;
 }
 
 bool applyLuxLearnAction(const char* act) {
@@ -1370,23 +1563,49 @@ bool applyLuxLearnAction(const char* act) {
   if (strcmp(act, "apply_lamp") == 0 || strcmp(act, "apply_fft") == 0 || strcmp(act, "apply_all") == 0) {
     bool doLamp = (strcmp(act, "apply_lamp") == 0 || strcmp(act, "apply_all") == 0);
     bool doFft  = (strcmp(act, "apply_fft") == 0 || strcmp(act, "apply_all") == 0);
-    uint8_t lampSug[LUX_CURVE_POINTS] = {0};
-    uint8_t fftSug[LUX_CURVE_POINTS] = {0};
+    uint16_t lampSugLux[LUX_CURVE_MAX_POINTS] = {0}, fftSugLux[LUX_CURVE_MAX_POINTS] = {0};
+    uint8_t  lampSugPct[LUX_CURVE_MAX_POINTS] = {0}, fftSugPct[LUX_CURVE_MAX_POINTS] = {0};
+    uint8_t  lampSugCnt = settings.luxLampCurveCnt, fftSugCnt = settings.luxFftCurveCnt;
     bool lampDiff = false, fftDiff = false;
-    if (doLamp) computeSuggestedLuxCurve(false, lampSug, &lampDiff);
-    if (doFft)  computeSuggestedLuxCurve(true, fftSug, &fftDiff);
+    bool lampNew = false, fftNew = false;
+    if (doLamp) computeSuggestedLuxCurve(false, lampSugLux, lampSugPct, &lampSugCnt, &lampDiff, &lampNew);
+    if (doFft)  computeSuggestedLuxCurve(true,  fftSugLux,  fftSugPct,  &fftSugCnt,  &fftDiff,  &fftNew);
     if (!(doLamp && lampDiff) && !(doFft && fftDiff)) return false;
 
     if (!luxLearn.hasBackup) {
+      luxLearn.lampBackupCnt = settings.luxLampCurveCnt;
+      memcpy(luxLearn.lampBackupLux, settings.luxLampCurveLux, sizeof(luxLearn.lampBackupLux));
       memcpy(luxLearn.lampBackupPct, settings.luxLampCurvePct, sizeof(luxLearn.lampBackupPct));
+      luxLearn.fftBackupCnt = settings.luxFftCurveCnt;
+      memcpy(luxLearn.fftBackupLux, settings.luxFftCurveLux, sizeof(luxLearn.fftBackupLux));
       memcpy(luxLearn.fftBackupPct, settings.luxFftCurvePct, sizeof(luxLearn.fftBackupPct));
       luxLearn.hasBackup = true;
     }
     if (doLamp && lampDiff) {
-      memcpy(settings.luxLampCurvePct, lampSug, sizeof(lampSug));
+      settings.luxLampCurveCnt = lampSugCnt;
+      memcpy(settings.luxLampCurveLux, lampSugLux, sizeof(lampSugLux));
+      memcpy(settings.luxLampCurvePct, lampSugPct, sizeof(lampSugPct));
+      luxLearn.hasLampLearned = true;
+      luxLearn.lampLearnedCnt = lampSugCnt;
+      memcpy(luxLearn.lampLearnedLux, lampSugLux, sizeof(luxLearn.lampLearnedLux));
+      memcpy(luxLearn.lampLearnedPct, lampSugPct, sizeof(luxLearn.lampLearnedPct));
+      if (lampNew) {
+        memset(luxLearn.lamp, 0, sizeof(luxLearn.lamp));
+        memset(luxLearn.lampGaps, 0, sizeof(luxLearn.lampGaps));
+      }
     }
     if (doFft && fftDiff) {
-      memcpy(settings.luxFftCurvePct, fftSug, sizeof(fftSug));
+      settings.luxFftCurveCnt = fftSugCnt;
+      memcpy(settings.luxFftCurveLux, fftSugLux, sizeof(fftSugLux));
+      memcpy(settings.luxFftCurvePct, fftSugPct, sizeof(fftSugPct));
+      luxLearn.hasFftLearned = true;
+      luxLearn.fftLearnedCnt = fftSugCnt;
+      memcpy(luxLearn.fftLearnedLux, fftSugLux, sizeof(luxLearn.fftLearnedLux));
+      memcpy(luxLearn.fftLearnedPct, fftSugPct, sizeof(luxLearn.fftLearnedPct));
+      if (fftNew) {
+        memset(luxLearn.fft, 0, sizeof(luxLearn.fft));
+        memset(luxLearn.fftGaps, 0, sizeof(luxLearn.fftGaps));
+      }
       syncFft = true;
     }
     saveSettingsToNVS();
@@ -1395,14 +1614,46 @@ bool applyLuxLearnAction(const char* act) {
     did = true;
   } else if (strcmp(act, "undo") == 0) {
     if (!luxLearn.hasBackup) return false;
+    uint8_t prevLampCnt = settings.luxLampCurveCnt;
+    uint8_t prevFftCnt = settings.luxFftCurveCnt;
+    uint16_t prevLampLux[LUX_CURVE_MAX_POINTS];
+    uint16_t prevFftLux[LUX_CURVE_MAX_POINTS];
+    memcpy(prevLampLux, settings.luxLampCurveLux, sizeof(prevLampLux));
+    memcpy(prevFftLux, settings.luxFftCurveLux, sizeof(prevFftLux));
+
+    settings.luxLampCurveCnt = (uint8_t)constrain((int)luxLearn.lampBackupCnt, 2, LUX_CURVE_MAX_POINTS);
+    memcpy(settings.luxLampCurveLux, luxLearn.lampBackupLux, sizeof(settings.luxLampCurveLux));
     memcpy(settings.luxLampCurvePct, luxLearn.lampBackupPct, sizeof(settings.luxLampCurvePct));
+    settings.luxFftCurveCnt = (uint8_t)constrain((int)luxLearn.fftBackupCnt, 2, LUX_CURVE_MAX_POINTS);
+    memcpy(settings.luxFftCurveLux, luxLearn.fftBackupLux, sizeof(settings.luxFftCurveLux));
     memcpy(settings.luxFftCurvePct, luxLearn.fftBackupPct, sizeof(settings.luxFftCurvePct));
+    sanitizeLuxCurve(settings.luxLampCurveLux, settings.luxLampCurvePct, settings.luxLampCurveCnt);
+    sanitizeLuxCurve(settings.luxFftCurveLux, settings.luxFftCurvePct, settings.luxFftCurveCnt);
+
+    bool lampXChanged = (settings.luxLampCurveCnt != prevLampCnt) ||
+                        (memcmp(settings.luxLampCurveLux, prevLampLux, sizeof(prevLampLux)) != 0);
+    bool fftXChanged = (settings.luxFftCurveCnt != prevFftCnt) ||
+                       (memcmp(settings.luxFftCurveLux, prevFftLux, sizeof(prevFftLux)) != 0);
+    if (lampXChanged) {
+      memset(luxLearn.lamp, 0, sizeof(luxLearn.lamp));
+      memset(luxLearn.lampGaps, 0, sizeof(luxLearn.lampGaps));
+    }
+    if (fftXChanged) {
+      memset(luxLearn.fft, 0, sizeof(luxLearn.fft));
+      memset(luxLearn.fftGaps, 0, sizeof(luxLearn.fftGaps));
+    }
+    if (lampXChanged || fftXChanged) {
+      saveLuxLearnToNVS();
+    }
+
     saveSettingsToNVS();
     syncFft = true;
     appendHealthEvent("BED", "INFO", "Hoan tac duong cong Lux ve truoc khi hoc");
     did = true;
   } else if (strcmp(act, "reset") == 0) {
     luxLearn = LuxLearnData();
+    luxLearnLampDwellSec = 0;
+    luxLearnFftDwellSec = 0;
     saveLuxLearnToNVS();
     appendHealthEvent("BED", "INFO", "Da xoa du lieu hoc thoi quen Lux");
     did = true;

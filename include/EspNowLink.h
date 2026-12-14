@@ -33,6 +33,8 @@
 #define ENV_FLAG2_VEML_OK         (1 << 0)
 #define ROOM_LUX_INVALID          0xFFFFFFFFUL
 #define LUX_CURVE_POINTS          5
+#define LUX_CURVE_MAX_POINTS      8
+#define LUX_CURVE_EXT_POINTS      (LUX_CURVE_MAX_POINTS - LUX_CURVE_POINTS)
 
 // Loại lệnh điều khiển
 enum EspNowCmdType : uint8_t {
@@ -108,6 +110,9 @@ struct EspNowConfigPacket {
   uint16_t luxFftK10;                       // Hệ số tự chiếu FFT * 10 (Lux / 1A)
   uint16_t fftCurveLux[LUX_CURVE_POINTS];   // 5 mốc Lux tăng dần (0..5000)
   uint8_t  fftCurvePct[LUX_CURVE_POINTS];   // 5 mốc % cảm nhận CIE L* (0..100)
+  uint8_t  fftCurveCount;                   // Số điểm thực tế (2..8, mặc định 5)
+  uint16_t fftCurveLuxExt[LUX_CURVE_EXT_POINTS];
+  uint8_t  fftCurvePctExt[LUX_CURVE_EXT_POINTS];
 };
 
 // 4. Gói Sức khỏe & Giám sát Nguồn từ ESP32-S3 FFT -> Bedlight (32 bytes)

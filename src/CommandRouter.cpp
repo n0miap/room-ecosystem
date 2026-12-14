@@ -39,14 +39,15 @@ bool cmdJsonBool(JsonVariantConst v, bool defVal) {
   return v.as<int>() != 0;
 }
 
-static bool parseLuxCurveString(const char* raw, uint16_t outLux[LUX_CURVE_POINTS], uint8_t outPct[LUX_CURVE_POINTS]) {
+static bool parseLuxCurveString(const char* raw, uint16_t outLux[LUX_CURVE_MAX_POINTS], uint8_t outPct[LUX_CURVE_MAX_POINTS], uint8_t& outCnt) {
   if (!raw || raw[0] == '\0') return false;
-  uint16_t lx[LUX_CURVE_POINTS] = {0};
-  uint8_t  pc[LUX_CURVE_POINTS] = {0};
+  uint16_t lx[LUX_CURVE_MAX_POINTS] = {0};
+  uint8_t  pc[LUX_CURVE_MAX_POINTS] = {0};
   const char* p = raw;
-  for (int i = 0; i < LUX_CURVE_POINTS; i++) {
+  int cnt = 0;
+  while (*p && cnt < LUX_CURVE_MAX_POINTS) {
     while (*p == ' ' || *p == ',') p++;
-    if (*p == '\0') return false;
+    if (*p == '\0') break;
     char* end1 = nullptr;
     long xVal = strtol(p, &end1, 10);
     if (end1 == p || !end1 || *end1 != ':') return false;
@@ -54,11 +55,16 @@ static bool parseLuxCurveString(const char* raw, uint16_t outLux[LUX_CURVE_POINT
     char* end2 = nullptr;
     long yVal = strtol(p, &end2, 10);
     if (end2 == p) return false;
-    lx[i] = (uint16_t)constrain((int)xVal, 0, 5000);
-    pc[i] = (uint8_t)constrain((int)yVal, 0, 100);
+    lx[cnt] = (uint16_t)constrain((int)xVal, 0, 5000);
+    pc[cnt] = (uint8_t)constrain((int)yVal, 0, 100);
+    cnt++;
     p = end2;
   }
-  sanitizeLuxCurve(lx, pc);
+  while (*p == ' ' || *p == ',') p++;
+  if (cnt < 2 || *p != '\0') return false;
+  uint8_t c = (uint8_t)cnt;
+  sanitizeLuxCurve(lx, pc, c);
+  outCnt = c;
   memcpy(outLux, lx, sizeof(lx));
   memcpy(outPct, pc, sizeof(pc));
   return true;
@@ -311,24 +317,29 @@ void cmdApplySettingsPatch(JsonVariantConst doc) {
     }
     bool learnReset = false;
     if (doc["luxLampCurve"].is<const char*>()) {
-      uint16_t prevLx[LUX_CURVE_POINTS];
+      uint16_t prevLx[LUX_CURVE_MAX_POINTS];
+      uint8_t prevLCnt = settings.luxLampCurveCnt;
       memcpy(prevLx, settings.luxLampCurveLux, sizeof(prevLx));
-      if (parseLuxCurveString(doc["luxLampCurve"].as<const char*>(), settings.luxLampCurveLux, settings.luxLampCurvePct)) {
-        if (doc["luxBrightTh"].isNull() && settings.luxLampCurvePct[LUX_CURVE_POINTS - 1] == 0) {
-          settings.luxBrightTh = (uint16_t)constrain((int)settings.luxLampCurveLux[LUX_CURVE_POINTS - 1], (int)settings.luxDarkTh + 10, 2000);
+      if (parseLuxCurveString(doc["luxLampCurve"].as<const char*>(), settings.luxLampCurveLux, settings.luxLampCurvePct, settings.luxLampCurveCnt)) {
+        int lEnd = constrain((int)settings.luxLampCurveCnt, 2, LUX_CURVE_MAX_POINTS) - 1;
+        if (doc["luxBrightTh"].isNull() && settings.luxLampCurvePct[lEnd] == 0) {
+          settings.luxBrightTh = (uint16_t)constrain((int)settings.luxLampCurveLux[lEnd], (int)settings.luxDarkTh + 10, 2000);
         }
-        if (memcmp(prevLx, settings.luxLampCurveLux, sizeof(prevLx)) != 0) {
+        if (prevLCnt != settings.luxLampCurveCnt || memcmp(prevLx, settings.luxLampCurveLux, prevLCnt * sizeof(uint16_t)) != 0) {
           memset(luxLearn.lamp, 0, sizeof(luxLearn.lamp));
+          memset(luxLearn.lampGaps, 0, sizeof(luxLearn.lampGaps));
           learnReset = true;
         }
       }
     }
     if (doc["luxFftCurve"].is<const char*>()) {
-      uint16_t prevFx[LUX_CURVE_POINTS];
+      uint16_t prevFx[LUX_CURVE_MAX_POINTS];
+      uint8_t prevFCnt = settings.luxFftCurveCnt;
       memcpy(prevFx, settings.luxFftCurveLux, sizeof(prevFx));
-      if (parseLuxCurveString(doc["luxFftCurve"].as<const char*>(), settings.luxFftCurveLux, settings.luxFftCurvePct)) {
-        if (memcmp(prevFx, settings.luxFftCurveLux, sizeof(prevFx)) != 0) {
+      if (parseLuxCurveString(doc["luxFftCurve"].as<const char*>(), settings.luxFftCurveLux, settings.luxFftCurvePct, settings.luxFftCurveCnt)) {
+        if (prevFCnt != settings.luxFftCurveCnt || memcmp(prevFx, settings.luxFftCurveLux, prevFCnt * sizeof(uint16_t)) != 0) {
           memset(luxLearn.fft, 0, sizeof(luxLearn.fft));
+          memset(luxLearn.fftGaps, 0, sizeof(luxLearn.fftGaps));
           learnReset = true;
         }
       }

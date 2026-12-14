@@ -51,27 +51,31 @@ struct SystemSettings {
   uint16_t luxSleepBrightVeto = DEFAULT_LUX_SLEEP_BRIGHT_VETO;
   uint16_t luxLampK10        = DEFAULT_LUX_LAMP_K10;
   uint16_t luxFftK10         = DEFAULT_LUX_FFT_K10;
-  uint16_t luxLampCurveLux[LUX_CURVE_POINTS] = {
-    DEFAULT_LUX_LAMP_C0_X, DEFAULT_LUX_LAMP_C1_X, DEFAULT_LUX_LAMP_C2_X, DEFAULT_LUX_LAMP_C3_X, DEFAULT_LUX_LAMP_C4_X
+  uint8_t  luxLampCurveCnt = LUX_CURVE_POINTS;
+  uint8_t  luxFftCurveCnt  = LUX_CURVE_POINTS;
+  uint16_t luxLampCurveLux[LUX_CURVE_MAX_POINTS] = {
+    DEFAULT_LUX_LAMP_C0_X, DEFAULT_LUX_LAMP_C1_X, DEFAULT_LUX_LAMP_C2_X, DEFAULT_LUX_LAMP_C3_X, DEFAULT_LUX_LAMP_C4_X, 0, 0, 0
   };
-  uint8_t  luxLampCurvePct[LUX_CURVE_POINTS] = {
-    DEFAULT_LUX_LAMP_C0_Y, DEFAULT_LUX_LAMP_C1_Y, DEFAULT_LUX_LAMP_C2_Y, DEFAULT_LUX_LAMP_C3_Y, DEFAULT_LUX_LAMP_C4_Y
+  uint8_t  luxLampCurvePct[LUX_CURVE_MAX_POINTS] = {
+    DEFAULT_LUX_LAMP_C0_Y, DEFAULT_LUX_LAMP_C1_Y, DEFAULT_LUX_LAMP_C2_Y, DEFAULT_LUX_LAMP_C3_Y, DEFAULT_LUX_LAMP_C4_Y, 0, 0, 0
   };
-  uint16_t luxFftCurveLux[LUX_CURVE_POINTS] = {
-    DEFAULT_LUX_FFT_C0_X, DEFAULT_LUX_FFT_C1_X, DEFAULT_LUX_FFT_C2_X, DEFAULT_LUX_FFT_C3_X, DEFAULT_LUX_FFT_C4_X
+  uint16_t luxFftCurveLux[LUX_CURVE_MAX_POINTS] = {
+    DEFAULT_LUX_FFT_C0_X, DEFAULT_LUX_FFT_C1_X, DEFAULT_LUX_FFT_C2_X, DEFAULT_LUX_FFT_C3_X, DEFAULT_LUX_FFT_C4_X, 0, 0, 0
   };
-  uint8_t  luxFftCurvePct[LUX_CURVE_POINTS] = {
-    DEFAULT_LUX_FFT_C0_Y, DEFAULT_LUX_FFT_C1_Y, DEFAULT_LUX_FFT_C2_Y, DEFAULT_LUX_FFT_C3_Y, DEFAULT_LUX_FFT_C4_Y
+  uint8_t  luxFftCurvePct[LUX_CURVE_MAX_POINTS] = {
+    DEFAULT_LUX_FFT_C0_Y, DEFAULT_LUX_FFT_C1_Y, DEFAULT_LUX_FFT_C2_Y, DEFAULT_LUX_FFT_C3_Y, DEFAULT_LUX_FFT_C4_Y, 0, 0, 0
   };
   uint8_t  luxLearnMode = DEFAULT_LUX_LEARN_MODE;
 };
 
-inline void sanitizeLuxCurve(uint16_t luxArr[LUX_CURVE_POINTS], uint8_t pctArr[LUX_CURVE_POINTS], uint16_t maxLux = 5000) {
-  for (int i = 0; i < LUX_CURVE_POINTS; i++) {
+inline void sanitizeLuxCurve(uint16_t luxArr[LUX_CURVE_MAX_POINTS], uint8_t pctArr[LUX_CURVE_MAX_POINTS], uint8_t& count, uint16_t maxLux = 5000) {
+  if (count < 2) count = 2;
+  if (count > LUX_CURVE_MAX_POINTS) count = LUX_CURVE_MAX_POINTS;
+  for (int i = 0; i < (int)count; i++) {
     if (luxArr[i] > maxLux) luxArr[i] = maxLux;
     if (pctArr[i] > 100) pctArr[i] = 100;
   }
-  for (int i = 1; i < LUX_CURVE_POINTS; i++) {
+  for (int i = 1; i < (int)count; i++) {
     uint16_t kx = luxArr[i];
     uint8_t  ky = pctArr[i];
     int j = i - 1;
@@ -85,12 +89,13 @@ inline void sanitizeLuxCurve(uint16_t luxArr[LUX_CURVE_POINTS], uint8_t pctArr[L
   }
 }
 
-inline float evalLogLuxCurvePct(float lux, const uint16_t luxArr[LUX_CURVE_POINTS], const uint8_t pctArr[LUX_CURVE_POINTS]) {
+inline float evalLogLuxCurvePct(float lux, const uint16_t luxArr[], const uint8_t pctArr[], uint8_t count = LUX_CURVE_POINTS) {
+  int cnt = (int)constrain((int)count, 2, LUX_CURVE_MAX_POINTS);
   if (!isfinite(lux) || lux < 0.0f) lux = 0.0f;
   if (lux <= (float)luxArr[0]) return (float)pctArr[0];
-  if (lux >= (float)luxArr[LUX_CURVE_POINTS - 1]) return (float)pctArr[LUX_CURVE_POINTS - 1];
+  if (lux >= (float)luxArr[cnt - 1]) return (float)pctArr[cnt - 1];
   float logL = log1pf(lux);
-  for (int i = 0; i < LUX_CURVE_POINTS - 1; i++) {
+  for (int i = 0; i < cnt - 1; i++) {
     float x0 = (float)luxArr[i];
     float x1 = (float)luxArr[i + 1];
     if (lux <= x1) {
@@ -102,12 +107,21 @@ inline float evalLogLuxCurvePct(float lux, const uint16_t luxArr[LUX_CURVE_POINT
       return (float)pctArr[i] + t * (float)((int)pctArr[i + 1] - (int)pctArr[i]);
     }
   }
-  return (float)pctArr[LUX_CURVE_POINTS - 1];
+  return (float)pctArr[cnt - 1];
 }
+
+#define LUX_LEARN_GAP_SLOTS 3
 
 struct LuxLearnKnotAcc {
   float sumW = 0.0f;
   float sumPctW = 0.0f;
+  uint16_t count = 0;
+};
+
+struct LuxLearnGapCluster {
+  float sumLogW = 0.0f;
+  float sumPctW = 0.0f;
+  float sumW = 0.0f;
   uint16_t count = 0;
 };
 
@@ -118,17 +132,35 @@ struct LuxLearnSamplePt {
 };
 
 struct LuxLearnData {
-  LuxLearnKnotAcc lamp[LUX_CURVE_POINTS];
-  LuxLearnKnotAcc fft[LUX_CURVE_POINTS];
+  LuxLearnKnotAcc lamp[LUX_CURVE_MAX_POINTS];
+  LuxLearnKnotAcc fft[LUX_CURVE_MAX_POINTS];
+  LuxLearnGapCluster lampGaps[LUX_LEARN_GAP_SLOTS];
+  LuxLearnGapCluster fftGaps[LUX_LEARN_GAP_SLOTS];
   uint16_t lampTotal = 0;
   uint16_t fftTotal = 0;
-  uint8_t  lampBackupPct[LUX_CURVE_POINTS] = {
-    DEFAULT_LUX_LAMP_C0_Y, DEFAULT_LUX_LAMP_C1_Y, DEFAULT_LUX_LAMP_C2_Y, DEFAULT_LUX_LAMP_C3_Y, DEFAULT_LUX_LAMP_C4_Y
+  uint8_t  lampBackupCnt = LUX_CURVE_POINTS;
+  uint16_t lampBackupLux[LUX_CURVE_MAX_POINTS] = {
+    DEFAULT_LUX_LAMP_C0_X, DEFAULT_LUX_LAMP_C1_X, DEFAULT_LUX_LAMP_C2_X, DEFAULT_LUX_LAMP_C3_X, DEFAULT_LUX_LAMP_C4_X, 0, 0, 0
   };
-  uint8_t  fftBackupPct[LUX_CURVE_POINTS] = {
-    DEFAULT_LUX_FFT_C0_Y, DEFAULT_LUX_FFT_C1_Y, DEFAULT_LUX_FFT_C2_Y, DEFAULT_LUX_FFT_C3_Y, DEFAULT_LUX_FFT_C4_Y
+  uint8_t  lampBackupPct[LUX_CURVE_MAX_POINTS] = {
+    DEFAULT_LUX_LAMP_C0_Y, DEFAULT_LUX_LAMP_C1_Y, DEFAULT_LUX_LAMP_C2_Y, DEFAULT_LUX_LAMP_C3_Y, DEFAULT_LUX_LAMP_C4_Y, 0, 0, 0
+  };
+  uint8_t  fftBackupCnt = LUX_CURVE_POINTS;
+  uint16_t fftBackupLux[LUX_CURVE_MAX_POINTS] = {
+    DEFAULT_LUX_FFT_C0_X, DEFAULT_LUX_FFT_C1_X, DEFAULT_LUX_FFT_C2_X, DEFAULT_LUX_FFT_C3_X, DEFAULT_LUX_FFT_C4_X, 0, 0, 0
+  };
+  uint8_t  fftBackupPct[LUX_CURVE_MAX_POINTS] = {
+    DEFAULT_LUX_FFT_C0_Y, DEFAULT_LUX_FFT_C1_Y, DEFAULT_LUX_FFT_C2_Y, DEFAULT_LUX_FFT_C3_Y, DEFAULT_LUX_FFT_C4_Y, 0, 0, 0
   };
   bool     hasBackup = false;
+  bool     hasLampLearned = false;
+  uint8_t  lampLearnedCnt = LUX_CURVE_POINTS;
+  uint16_t lampLearnedLux[LUX_CURVE_MAX_POINTS] = {0};
+  uint8_t  lampLearnedPct[LUX_CURVE_MAX_POINTS] = {0};
+  bool     hasFftLearned = false;
+  uint8_t  fftLearnedCnt = LUX_CURVE_POINTS;
+  uint16_t fftLearnedLux[LUX_CURVE_MAX_POINTS] = {0};
+  uint8_t  fftLearnedPct[LUX_CURVE_MAX_POINTS] = {0};
   uint32_t lastAutoCommitEpoch = 0;
   LuxLearnSamplePt hist[LUX_LEARN_HIST_CAP];
   uint8_t  histCount = 0;

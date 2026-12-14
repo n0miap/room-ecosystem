@@ -96,6 +96,8 @@ inline uint8_t       luxCalState = 0; // 0=idle, 1=running, 2=ok, 3=fail
 inline char          luxCalMsg[64] = "Chua hieu chuan";
 inline bool          luxCalInternalDriving = false;
 inline LuxLearnData  luxLearn = {};
+inline uint16_t      luxLearnLampDwellSec = 0;
+inline uint16_t      luxLearnFftDwellSec  = 0;
 
 // Cấu hình & trạng thái chung giữa các module
 inline RuntimeNetConfig netCfg = {ssid, pass, WEATHER_LAT, WEATHER_LON, WEATHER_LOC_NAME, false};

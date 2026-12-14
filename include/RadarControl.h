@@ -32,7 +32,16 @@ int computeAdaptiveLampTarget(int curMinOfDay, bool forManualToggle = false);
 
 void processLuxAdaptiveAutomation(int curMinOfDay);
 
-void computeSuggestedLuxCurve(bool isFft, uint8_t outPct[LUX_CURVE_POINTS], bool* outHasDiff = nullptr);
+float luminanceToCieLstarPct(float y);
+
+void computeSuggestedLuxCurve(bool isFft,
+                              uint16_t outLux[LUX_CURVE_MAX_POINTS],
+                              uint8_t  outPct[LUX_CURVE_MAX_POINTS],
+                              uint8_t* outCount,
+                              bool*    outHasDiff = nullptr,
+                              bool*    outHasNewKnot = nullptr,
+                              int*     outNewKnotIdx = nullptr,
+                              uint16_t minGapCount = 2);
 
 void processLuxLearning(int curMinOfDay);
 
