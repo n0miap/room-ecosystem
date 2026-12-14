@@ -2,6 +2,7 @@
 #define APP_TYPES_H
 
 #include <Arduino.h>
+#include <math.h>
 #include "HardwarePins.h"
 #include "EspNowLink.h"
 
@@ -50,7 +51,58 @@ struct SystemSettings {
   uint16_t luxSleepBrightVeto = DEFAULT_LUX_SLEEP_BRIGHT_VETO;
   uint16_t luxLampK10        = DEFAULT_LUX_LAMP_K10;
   uint16_t luxFftK10         = DEFAULT_LUX_FFT_K10;
+  uint16_t luxLampCurveLux[LUX_CURVE_POINTS] = {
+    DEFAULT_LUX_LAMP_C0_X, DEFAULT_LUX_LAMP_C1_X, DEFAULT_LUX_LAMP_C2_X, DEFAULT_LUX_LAMP_C3_X, DEFAULT_LUX_LAMP_C4_X
+  };
+  uint8_t  luxLampCurvePct[LUX_CURVE_POINTS] = {
+    DEFAULT_LUX_LAMP_C0_Y, DEFAULT_LUX_LAMP_C1_Y, DEFAULT_LUX_LAMP_C2_Y, DEFAULT_LUX_LAMP_C3_Y, DEFAULT_LUX_LAMP_C4_Y
+  };
+  uint16_t luxFftCurveLux[LUX_CURVE_POINTS] = {
+    DEFAULT_LUX_FFT_C0_X, DEFAULT_LUX_FFT_C1_X, DEFAULT_LUX_FFT_C2_X, DEFAULT_LUX_FFT_C3_X, DEFAULT_LUX_FFT_C4_X
+  };
+  uint8_t  luxFftCurvePct[LUX_CURVE_POINTS] = {
+    DEFAULT_LUX_FFT_C0_Y, DEFAULT_LUX_FFT_C1_Y, DEFAULT_LUX_FFT_C2_Y, DEFAULT_LUX_FFT_C3_Y, DEFAULT_LUX_FFT_C4_Y
+  };
 };
+
+inline void sanitizeLuxCurve(uint16_t luxArr[LUX_CURVE_POINTS], uint8_t pctArr[LUX_CURVE_POINTS], uint16_t maxLux = 5000) {
+  for (int i = 0; i < LUX_CURVE_POINTS; i++) {
+    if (luxArr[i] > maxLux) luxArr[i] = maxLux;
+    if (pctArr[i] > 100) pctArr[i] = 100;
+  }
+  for (int i = 1; i < LUX_CURVE_POINTS; i++) {
+    uint16_t kx = luxArr[i];
+    uint8_t  ky = pctArr[i];
+    int j = i - 1;
+    while (j >= 0 && luxArr[j] > kx) {
+      luxArr[j + 1] = luxArr[j];
+      pctArr[j + 1] = pctArr[j];
+      j--;
+    }
+    luxArr[j + 1] = kx;
+    pctArr[j + 1] = ky;
+  }
+}
+
+inline float evalLogLuxCurvePct(float lux, const uint16_t luxArr[LUX_CURVE_POINTS], const uint8_t pctArr[LUX_CURVE_POINTS]) {
+  if (!isfinite(lux) || lux < 0.0f) lux = 0.0f;
+  if (lux <= (float)luxArr[0]) return (float)pctArr[0];
+  if (lux >= (float)luxArr[LUX_CURVE_POINTS - 1]) return (float)pctArr[LUX_CURVE_POINTS - 1];
+  float logL = log1pf(lux);
+  for (int i = 0; i < LUX_CURVE_POINTS - 1; i++) {
+    float x0 = (float)luxArr[i];
+    float x1 = (float)luxArr[i + 1];
+    if (lux <= x1) {
+      float lx0 = log1pf(x0);
+      float lx1 = log1pf(x1);
+      float span = lx1 - lx0;
+      if (span <= 1e-4f) return (float)pctArr[i + 1];
+      float t = constrain((logL - lx0) / span, 0.0f, 1.0f);
+      return (float)pctArr[i] + t * (float)((int)pctArr[i + 1] - (int)pctArr[i]);
+    }
+  }
+  return (float)pctArr[LUX_CURVE_POINTS - 1];
+}
 
 inline uint8_t clampFftHw(int v, uint8_t lvl) {
   return (uint8_t)constrain(v, 0, lvl ? 255 : FFT_LOCKED_MAX_HW);

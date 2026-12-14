@@ -22,6 +22,8 @@ bool isDeepSleepTime(int curMinOfDay = -2);
 
 bool isNightTime(int curMinOfDay = -2);
 
+bool isNightToWakeWindow(int curMinOfDay = -2);
+
 bool isEveningTime(int curMinOfDay = -2);
 
 enum TimePeriod : uint8_t {
@@ -39,7 +41,7 @@ const char* getActiveModeName(int curMinOfDay = -2);
 // =============================================================================
 // --- 9. ĐIỀU KHIỂN ĐÈN 10-BIT 24kHz GAMMA FADE NON-BLOCKING ---
 // =============================================================================
-void setTargetBrightness(int target, bool isManual = false, bool wakeLcd = true);
+void setTargetBrightness(int target, bool isManual = false, bool wakeLcd = true, bool slowLuxFade = false);
 
 void changeBrightness(int amount);
 

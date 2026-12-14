@@ -100,6 +100,20 @@ void loadSettingsFromNVS() {
   settings.luxSleepBrightVeto = (uint16_t)constrain((int)prefs.getUShort("luxSlpBr", DEFAULT_LUX_SLEEP_BRIGHT_VETO), 20, 2000);
   settings.luxLampK10        = (uint16_t)constrain((int)prefs.getUShort("luxKLmp", DEFAULT_LUX_LAMP_K10), 0, 60000);
   settings.luxFftK10         = (uint16_t)constrain((int)prefs.getUShort("luxKFft", DEFAULT_LUX_FFT_K10), 0, 60000);
+  if (prefs.getBytesLength("luxLCx") == sizeof(settings.luxLampCurveLux)) {
+    prefs.getBytes("luxLCx", settings.luxLampCurveLux, sizeof(settings.luxLampCurveLux));
+  }
+  if (prefs.getBytesLength("luxLCy") == sizeof(settings.luxLampCurvePct)) {
+    prefs.getBytes("luxLCy", settings.luxLampCurvePct, sizeof(settings.luxLampCurvePct));
+  }
+  if (prefs.getBytesLength("luxFCx") == sizeof(settings.luxFftCurveLux)) {
+    prefs.getBytes("luxFCx", settings.luxFftCurveLux, sizeof(settings.luxFftCurveLux));
+  }
+  if (prefs.getBytesLength("luxFCy") == sizeof(settings.luxFftCurvePct)) {
+    prefs.getBytes("luxFCy", settings.luxFftCurvePct, sizeof(settings.luxFftCurvePct));
+  }
+  sanitizeLuxCurve(settings.luxLampCurveLux, settings.luxLampCurvePct);
+  sanitizeLuxCurve(settings.luxFftCurveLux, settings.luxFftCurvePct);
   autoModeEnabled           = prefs.getBool("autoEn", true);
   fftAutoEnabled            = prefs.getBool("fftAutoEn", true);
   bedSavedWifiChannel       = prefs.getUChar("wfCh", 0);
@@ -213,6 +227,12 @@ void saveSettingsToNVS() {
   prefs.putUShort("luxSlpBr", settings.luxSleepBrightVeto);
   prefs.putUShort("luxKLmp", settings.luxLampK10);
   prefs.putUShort("luxKFft", settings.luxFftK10);
+  sanitizeLuxCurve(settings.luxLampCurveLux, settings.luxLampCurvePct);
+  sanitizeLuxCurve(settings.luxFftCurveLux, settings.luxFftCurvePct);
+  prefs.putBytes("luxLCx", settings.luxLampCurveLux, sizeof(settings.luxLampCurveLux));
+  prefs.putBytes("luxLCy", settings.luxLampCurvePct, sizeof(settings.luxLampCurvePct));
+  prefs.putBytes("luxFCx", settings.luxFftCurveLux, sizeof(settings.luxFftCurveLux));
+  prefs.putBytes("luxFCy", settings.luxFftCurvePct, sizeof(settings.luxFftCurvePct));
   prefs.putBytes("btnSlots", dashboardSlots, 5);
   prefs.end();
   Serial.println("[NVS] Da luu cau hinh moi vao Flash!");
@@ -295,6 +315,22 @@ void resetLuxSettingsToDefault(bool resetCal) {
   settings.luxDarkTh          = DEFAULT_LUX_DARK_TH;
   settings.luxBrightTh        = DEFAULT_LUX_BRIGHT_TH;
   settings.luxSleepBrightVeto = DEFAULT_LUX_SLEEP_BRIGHT_VETO;
+  const uint16_t defLx[LUX_CURVE_POINTS] = {
+    DEFAULT_LUX_LAMP_C0_X, DEFAULT_LUX_LAMP_C1_X, DEFAULT_LUX_LAMP_C2_X, DEFAULT_LUX_LAMP_C3_X, DEFAULT_LUX_LAMP_C4_X
+  };
+  const uint8_t defLy[LUX_CURVE_POINTS] = {
+    DEFAULT_LUX_LAMP_C0_Y, DEFAULT_LUX_LAMP_C1_Y, DEFAULT_LUX_LAMP_C2_Y, DEFAULT_LUX_LAMP_C3_Y, DEFAULT_LUX_LAMP_C4_Y
+  };
+  const uint16_t defFx[LUX_CURVE_POINTS] = {
+    DEFAULT_LUX_FFT_C0_X, DEFAULT_LUX_FFT_C1_X, DEFAULT_LUX_FFT_C2_X, DEFAULT_LUX_FFT_C3_X, DEFAULT_LUX_FFT_C4_X
+  };
+  const uint8_t defFy[LUX_CURVE_POINTS] = {
+    DEFAULT_LUX_FFT_C0_Y, DEFAULT_LUX_FFT_C1_Y, DEFAULT_LUX_FFT_C2_Y, DEFAULT_LUX_FFT_C3_Y, DEFAULT_LUX_FFT_C4_Y
+  };
+  memcpy(settings.luxLampCurveLux, defLx, sizeof(defLx));
+  memcpy(settings.luxLampCurvePct, defLy, sizeof(defLy));
+  memcpy(settings.luxFftCurveLux,  defFx, sizeof(defFx));
+  memcpy(settings.luxFftCurvePct,  defFy, sizeof(defFy));
   if (resetCal) {
     settings.luxLampK10 = DEFAULT_LUX_LAMP_K10;
     settings.luxFftK10  = DEFAULT_LUX_FFT_K10;

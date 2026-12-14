@@ -65,6 +65,15 @@ bool isNightTime(int curMinOfDay) {
 }
 
 
+bool isNightToWakeWindow(int curMinOfDay) {
+  if (curMinOfDay == -2) curMinOfDay = getMinuteOfDay();
+  if (curMinOfDay < 0) return false;
+  return isMinuteInRange(curMinOfDay,
+                         toMinuteOfDay(settings.nightHour, settings.nightMin),
+                         toMinuteOfDay(settings.wakeHour, settings.wakeMin));
+}
+
+
 bool isEveningTime(int curMinOfDay) {
   if (curMinOfDay == -2) curMinOfDay = getMinuteOfDay();
   if (curMinOfDay < 0) return false;
@@ -96,11 +105,15 @@ const char* getActiveModeName(int curMinOfDay) {
 }
 
 
-void setTargetBrightness(int target, bool isManual, bool wakeLcd) {
+void setTargetBrightness(int target, bool isManual, bool wakeLcd, bool slowLuxFade) {
   target = constrain(target, 0, MAX_BRIGHTNESS);
   if (isManual && !luxCalInternalDriving && luxCalState == 1) {
     abortLuxCalibration("Da huy do chinh den tay");
   }
+  if (isManual || target == 0) {
+    manualLampLuxFollow = false;
+  }
+  lampFadeSlow = slowLuxFade && (target > 0) && (currentBrightness > 0);
   targetBrightness = target;
   targetPwmDuty = logicalToGammaDuty(target);
 
@@ -150,6 +163,7 @@ void updateLightFade() {
 
   if (currentPwmDuty == targetPwmDuty && fabsf(currentPerceptualBr - targetF) <= 0.15f) {
     fadeActive = false;
+    lampFadeSlow = false;
     return;
   }
 
@@ -164,11 +178,12 @@ void updateLightFade() {
     float dtSec = constrain((float)(now - lastFadeTime) / 1000.0f, 0.004f, 0.040f);
     lastFadeTime = now;
 
-    // Fade trực tiếp trong không gian cảm nhận CIE 1931 L* -> mắt người thấy mượt đều từ 1%..100%
+    // Fade trực tiếp trong không gian cảm nhận CIE 1931 L*; Lux Auto trượt chậm bất đối xứng kiểu điện thoại
     float diff = targetF - currentPerceptualBr;
-    float alpha = 1.0f - expf(-dtSec / 0.16f);
+    float tau = lampFadeSlow ? ((diff > 0.0f) ? 2.2f : 4.5f) : 0.16f;
+    float alpha = 1.0f - expf(-dtSec / tau);
     float step = diff * alpha;
-    float minStep = 35.0f * dtSec;
+    float minStep = (lampFadeSlow ? ((diff > 0.0f) ? 3.5f : 2.0f) : 35.0f) * dtSec;
     if (fabsf(step) < minStep) step = copysignf(minStep, diff);
 
     if (fabsf(step) >= fabsf(diff) || fabsf(diff - step) <= 0.15f) {
@@ -177,6 +192,7 @@ void updateLightFade() {
       ledcWrite(PWM_CHANNEL, currentPwmDuty);
       currentBrightness = targetBrightness;
       fadeActive = false;
+      lampFadeSlow = false;
       updateRgbIndicator();
     } else {
       currentPerceptualBr += step;
@@ -189,9 +205,11 @@ void updateLightFade() {
     }
   }
   static int lastBlankDuty = -1;
-  if (abs(currentPwmDuty - lastBlankDuty) > 6) {
+  if (lampFadeSlow) {
     lastBlankDuty = currentPwmDuty;
-    unsigned long until = millis() + 1800UL;
+  } else if (abs(currentPwmDuty - lastBlankDuty) > 12) {
+    lastBlankDuty = currentPwmDuty;
+    unsigned long until = millis() + 1400UL;
     luxBlankUntilMs = until ? until : 1UL;
   }
 }
@@ -202,14 +220,21 @@ void turnOnLightOnly(bool isManual) {
   int targetLight = 0;
 
   if (!isManual && settings.luxLampAuto && roomLuxValid && luxCalState != 1 && !isDeepSleepTime(m)) {
-    targetLight = computeAdaptiveLampTarget(m);
+    targetLight = computeAdaptiveLampTarget(m, false);
     if (targetLight > 0) setTargetBrightness(targetLight, false);
+    return;
+  }
+
+  if (isManual && settings.luxLampAuto && roomLuxValid && luxCalState != 1) {
+    targetLight = computeAdaptiveLampTarget(m, true);
+    setTargetBrightness(targetLight, true);
+    manualLampLuxFollow = (settings.luxLampK10 > 0);
     return;
   }
 
   if (m < 0) {
     targetLight = isManual ? MAX_BRIGHTNESS : max((int)settings.nightModeBr, (int)FALLBACK_NO_NTP_BR);
-  } else if (isNightTime(m)) {
+  } else if (isManual ? isNightToWakeWindow(m) : isNightTime(m)) {
     targetLight = settings.nightModeBr;
   } else if (isEveningTime(m)) {
     targetLight = MAX_BRIGHTNESS;
@@ -302,6 +327,10 @@ void sendFftConfigSyncPacket(bool force) {
   cfg.fftNightBr = settings.fftNightBr;
   cfg.fftUnlockLvl = settings.fftUnlockLvl;
   cfg.fftMaxMa = settings.fftMaxMa;
+  cfg.luxFftAuto = settings.luxFftAuto ? 1 : 0;
+  cfg.luxFftK10 = settings.luxFftK10;
+  memcpy(cfg.fftCurveLux, settings.luxFftCurveLux, sizeof(cfg.fftCurveLux));
+  memcpy(cfg.fftCurvePct, settings.luxFftCurvePct, sizeof(cfg.fftCurvePct));
   uint32_t sysNow = (uint32_t)time(nullptr);
   cfg.ntpEpoch = (wifiConnected && sysNow >= 1700000000UL) ? sysNow : 0;
 

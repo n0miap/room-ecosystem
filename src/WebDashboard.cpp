@@ -213,6 +213,10 @@ String buildStatusJson() {
   rm["vemlOk"] = roomLuxValid;
   rm["lux"] = roomLuxValid ? (roundf(roomAmbientLux * 10.0f) / 10.0f) : 0.0f;
   rm["rawLux"] = roomLuxValid ? (roundf(roomRawLux * 10.0f) / 10.0f) : 0.0f;
+  rm["fftLux"] = roomLuxValid ? (roundf(roomFftViewLux * 10.0f) / 10.0f) : 0.0f;
+  rm["lampTargetPct"] = roomLuxValid ? (int)roundf(evalLogLuxCurvePct(roomAmbientLux, settings.luxLampCurveLux, settings.luxLampCurvePct)) : 0;
+  rm["fftTargetPct"] = roomLuxValid ? (int)roundf(evalLogLuxCurvePct(roomFftViewLux, settings.luxFftCurveLux, settings.luxFftCurvePct)) : 0;
+  rm["lampManualLuxFollow"] = manualLampLuxFollow;
   rm["luxCalState"] = luxCalState;
   rm["luxCalMsg"] = luxCalMsg;
   rm["luxFftHw"] = luxFftAdaptiveActive ? luxFftAdaptiveHw : 0;
@@ -266,6 +270,21 @@ String buildStatusJson() {
   st["luxSleepBrightVeto"] = settings.luxSleepBrightVeto;
   st["luxLampK10"] = settings.luxLampK10;
   st["luxFftK10"] = settings.luxFftK10;
+  char cBuf[48];
+  snprintf(cBuf, sizeof(cBuf), "%u:%u,%u:%u,%u:%u,%u:%u,%u:%u",
+           settings.luxLampCurveLux[0], settings.luxLampCurvePct[0],
+           settings.luxLampCurveLux[1], settings.luxLampCurvePct[1],
+           settings.luxLampCurveLux[2], settings.luxLampCurvePct[2],
+           settings.luxLampCurveLux[3], settings.luxLampCurvePct[3],
+           settings.luxLampCurveLux[4], settings.luxLampCurvePct[4]);
+  st["luxLampCurve"] = cBuf;
+  snprintf(cBuf, sizeof(cBuf), "%u:%u,%u:%u,%u:%u,%u:%u,%u:%u",
+           settings.luxFftCurveLux[0], settings.luxFftCurvePct[0],
+           settings.luxFftCurveLux[1], settings.luxFftCurvePct[1],
+           settings.luxFftCurveLux[2], settings.luxFftCurvePct[2],
+           settings.luxFftCurveLux[3], settings.luxFftCurvePct[3],
+           settings.luxFftCurveLux[4], settings.luxFftCurvePct[4]);
+  st["luxFftCurve"] = cBuf;
 
   JsonArray sl = doc["slots"].to<JsonArray>();
   for (int i = 0; i < 5; i++) sl.add(dashboardSlots[i]);

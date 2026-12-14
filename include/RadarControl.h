@@ -28,7 +28,7 @@ void abortLuxCalibration(const char* reason);
 
 void processLuxCalibration();
 
-int computeAdaptiveLampTarget(int curMinOfDay);
+int computeAdaptiveLampTarget(int curMinOfDay, bool forManualToggle = false);
 
 void processLuxAdaptiveAutomation(int curMinOfDay);
 

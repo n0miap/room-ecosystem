@@ -32,6 +32,7 @@
 
 #define ENV_FLAG2_VEML_OK         (1 << 0)
 #define ROOM_LUX_INVALID          0xFFFFFFFFUL
+#define LUX_CURVE_POINTS          5
 
 // Loại lệnh điều khiển
 enum EspNowCmdType : uint8_t {
@@ -103,6 +104,10 @@ struct EspNowConfigPacket {
   uint32_t ntpEpoch;            // Epoch UTC chuẩn NTP từ Bedlight (0 nếu chưa có NTP)
   uint8_t  fftUnlockLvl;        // 0 = khóa, 1 = mở (<=4000mA), 2 = xác nhận lần 2 (<=8000mA)
   uint16_t fftMaxMa;            // Trần dòng LED FFT (mA, 500..8000)
+  uint8_t  luxFftAuto;                      // 1 = bật auto Lux trên FFT (standalone fallback)
+  uint16_t luxFftK10;                       // Hệ số tự chiếu FFT * 10 (Lux / 1A)
+  uint16_t fftCurveLux[LUX_CURVE_POINTS];   // 5 mốc Lux tăng dần (0..5000)
+  uint8_t  fftCurvePct[LUX_CURVE_POINTS];   // 5 mốc % cảm nhận CIE L* (0..100)
 };
 
 // 4. Gói Sức khỏe & Giám sát Nguồn từ ESP32-S3 FFT -> Bedlight (32 bytes)

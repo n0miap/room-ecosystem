@@ -39,6 +39,31 @@ bool cmdJsonBool(JsonVariantConst v, bool defVal) {
   return v.as<int>() != 0;
 }
 
+static bool parseLuxCurveString(const char* raw, uint16_t outLux[LUX_CURVE_POINTS], uint8_t outPct[LUX_CURVE_POINTS]) {
+  if (!raw || raw[0] == '\0') return false;
+  uint16_t lx[LUX_CURVE_POINTS] = {0};
+  uint8_t  pc[LUX_CURVE_POINTS] = {0};
+  const char* p = raw;
+  for (int i = 0; i < LUX_CURVE_POINTS; i++) {
+    while (*p == ' ' || *p == ',') p++;
+    if (*p == '\0') return false;
+    char* end1 = nullptr;
+    long xVal = strtol(p, &end1, 10);
+    if (end1 == p || !end1 || *end1 != ':') return false;
+    p = end1 + 1;
+    char* end2 = nullptr;
+    long yVal = strtol(p, &end2, 10);
+    if (end2 == p) return false;
+    lx[i] = (uint16_t)constrain((int)xVal, 0, 5000);
+    pc[i] = (uint8_t)constrain((int)yVal, 0, 100);
+    p = end2;
+  }
+  sanitizeLuxCurve(lx, pc);
+  memcpy(outLux, lx, sizeof(lx));
+  memcpy(outPct, pc, sizeof(pc));
+  return true;
+}
+
 
 void applyControlArgs(bool hasLamp, int lampVal, bool hasFan, int fanVal,
                              bool hasAction, int actVal, const String* fftPwrStr,
@@ -283,6 +308,16 @@ void cmdApplySettingsPatch(JsonVariantConst doc) {
     else if (!doc["luxFftK"].isNull()) {
       float kv = doc["luxFftK"].is<const char*>() ? atof(doc["luxFftK"].as<const char*>()) : doc["luxFftK"].as<float>();
       settings.luxFftK10 = (uint16_t)constrain((int)lroundf(max(0.0f, kv) * 10.0f), 0, 60000);
+    }
+    if (doc["luxLampCurve"].is<const char*>()) {
+      if (parseLuxCurveString(doc["luxLampCurve"].as<const char*>(), settings.luxLampCurveLux, settings.luxLampCurvePct)) {
+        if (doc["luxBrightTh"].isNull() && settings.luxLampCurvePct[LUX_CURVE_POINTS - 1] == 0) {
+          settings.luxBrightTh = (uint16_t)constrain((int)settings.luxLampCurveLux[LUX_CURVE_POINTS - 1], (int)settings.luxDarkTh + 10, 2000);
+        }
+      }
+    }
+    if (doc["luxFftCurve"].is<const char*>()) {
+      parseLuxCurveString(doc["luxFftCurve"].as<const char*>(), settings.luxFftCurveLux, settings.luxFftCurvePct);
     }
   }
 
