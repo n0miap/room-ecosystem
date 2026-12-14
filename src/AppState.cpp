@@ -160,7 +160,7 @@ uint8_t checkAutoBrightness(bool applyMatrix) {
             maxHw = 0;
             targetBr255 = 0;
           } else {
-            float pct = evalFftLogLuxCurvePct(fftLocalLuxInit ? fftLocalViewLux : estLux, fftLuxCurveLux, fftLuxCurvePct);
+            float pct = evalFftLogLuxCurvePct(fftLocalLuxInit ? fftLocalViewLux : estLux, fftLuxCurveLux, fftLuxCurvePct, fftLuxCurveCnt);
             if (pct <= 0.5f || hiHw == 0) {
               maxHw = 0;
               targetBr255 = 0;
@@ -304,13 +304,18 @@ void loadFftStateFromNVS() {
   fftMaxLedMa = fftPrefs.getUShort("mxMa", FFT_MAX_LED_MA);
   fftLuxAutoEn = fftPrefs.getBool("luxEn", true);
   fftLuxK10 = (uint16_t)constrain((int)fftPrefs.getUShort("luxKF", 0), 0, 60000);
-  if (fftPrefs.getBytesLength("luxCx") == sizeof(fftLuxCurveLux)) {
-    fftPrefs.getBytes("luxCx", fftLuxCurveLux, sizeof(fftLuxCurveLux));
+  fftLuxCurveCnt = (uint8_t)constrain((int)fftPrefs.getUChar("luxCn", LUX_CURVE_POINTS), 2, LUX_CURVE_MAX_POINTS);
+  {
+    size_t cxLen = fftPrefs.getBytesLength("luxCx");
+    if (cxLen == (LUX_CURVE_POINTS * sizeof(uint16_t)) || cxLen == sizeof(fftLuxCurveLux)) {
+      fftPrefs.getBytes("luxCx", fftLuxCurveLux, cxLen);
+    }
+    size_t cyLen = fftPrefs.getBytesLength("luxCy");
+    if (cyLen == LUX_CURVE_POINTS || cyLen == sizeof(fftLuxCurvePct)) {
+      fftPrefs.getBytes("luxCy", fftLuxCurvePct, cyLen);
+    }
   }
-  if (fftPrefs.getBytesLength("luxCy") == sizeof(fftLuxCurvePct)) {
-    fftPrefs.getBytes("luxCy", fftLuxCurvePct, sizeof(fftLuxCurvePct));
-  }
-  sanitizeFftLuxCurve(fftLuxCurveLux, fftLuxCurvePct);
+  sanitizeFftLuxCurve(fftLuxCurveLux, fftLuxCurvePct, fftLuxCurveCnt);
   fftApplyPowerLimits();
   fftPrefs.end();
   Serial.printf("[NVS] Loaded FFT (boot #%lu): theme=%d, br=%u, spd=%u%%, pwr=%u\n",
@@ -330,7 +335,8 @@ void saveFftStateToNVS() {
   fftPrefs.putUShort("mxMa", fftMaxLedMa);
   fftPrefs.putBool("luxEn", fftLuxAutoEn);
   fftPrefs.putUShort("luxKF", fftLuxK10);
-  sanitizeFftLuxCurve(fftLuxCurveLux, fftLuxCurvePct);
+  sanitizeFftLuxCurve(fftLuxCurveLux, fftLuxCurvePct, fftLuxCurveCnt);
+  fftPrefs.putUChar("luxCn", fftLuxCurveCnt);
   fftPrefs.putBytes("luxCx", fftLuxCurveLux, sizeof(fftLuxCurveLux));
   fftPrefs.putBytes("luxCy", fftLuxCurvePct, sizeof(fftLuxCurvePct));
   fftPrefs.end();

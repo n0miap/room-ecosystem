@@ -285,19 +285,28 @@ void processPendingEspNow() {
         portEXIT_CRITICAL(&fftEnvMux);
       }
     }
-    if (cfgLen >= (int)sizeof(EspNowConfigPacket)) {
+    if (cfgLen >= 45) {
       bool lxEn = (cfgCopy.luxFftAuto != 0);
       uint16_t lxK = (uint16_t)constrain((int)cfgCopy.luxFftK10, 0, 60000);
-      uint16_t cx[LUX_CURVE_POINTS];
-      uint8_t  cy[LUX_CURVE_POINTS];
-      memcpy(cx, cfgCopy.fftCurveLux, sizeof(cx));
-      memcpy(cy, cfgCopy.fftCurvePct, sizeof(cy));
-      sanitizeFftLuxCurve(cx, cy);
-      if (lxEn != fftLuxAutoEn || lxK != fftLuxK10 ||
+      uint8_t c = LUX_CURVE_POINTS;
+      uint16_t cx[LUX_CURVE_MAX_POINTS] = {0};
+      uint8_t  cy[LUX_CURVE_MAX_POINTS] = {0};
+      memcpy(cx, cfgCopy.fftCurveLux, sizeof(cfgCopy.fftCurveLux));
+      memcpy(cy, cfgCopy.fftCurvePct, sizeof(cfgCopy.fftCurvePct));
+      if (cfgLen >= (int)sizeof(EspNowConfigPacket)) {
+        c = (uint8_t)constrain((int)cfgCopy.fftCurveCount, 2, LUX_CURVE_MAX_POINTS);
+        for (int i = 0; i < LUX_CURVE_EXT_POINTS; i++) {
+          cx[LUX_CURVE_POINTS + i] = cfgCopy.fftCurveLuxExt[i];
+          cy[LUX_CURVE_POINTS + i] = cfgCopy.fftCurvePctExt[i];
+        }
+      }
+      sanitizeFftLuxCurve(cx, cy, c);
+      if (lxEn != fftLuxAutoEn || lxK != fftLuxK10 || c != fftLuxCurveCnt ||
           memcmp(cx, fftLuxCurveLux, sizeof(cx)) != 0 ||
           memcmp(cy, fftLuxCurvePct, sizeof(cy)) != 0) {
         fftLuxAutoEn = lxEn;
         fftLuxK10 = lxK;
+        fftLuxCurveCnt = c;
         memcpy(fftLuxCurveLux, cx, sizeof(cx));
         memcpy(fftLuxCurvePct, cy, sizeof(cy));
         markFftNvsDirty();
