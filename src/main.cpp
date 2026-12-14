@@ -293,7 +293,7 @@ void processPendingEspNow() {
       uint8_t  cy[LUX_CURVE_MAX_POINTS] = {0};
       memcpy(cx, cfgCopy.fftCurveLux, sizeof(cfgCopy.fftCurveLux));
       memcpy(cy, cfgCopy.fftCurvePct, sizeof(cfgCopy.fftCurvePct));
-      if (cfgLen >= (int)sizeof(EspNowConfigPacket)) {
+      if (cfgLen >= 55) {
         c = (uint8_t)constrain((int)cfgCopy.fftCurveCount, 2, LUX_CURVE_MAX_POINTS);
         for (int i = 0; i < LUX_CURVE_EXT_POINTS; i++) {
           cx[LUX_CURVE_POINTS + i] = cfgCopy.fftCurveLuxExt[i];
@@ -310,6 +310,22 @@ void processPendingEspNow() {
         memcpy(fftLuxCurveLux, cx, sizeof(cx));
         memcpy(fftLuxCurvePct, cy, sizeof(cy));
         markFftNvsDirty();
+      }
+      if (cfgLen >= (int)sizeof(EspNowConfigPacket)) {
+        uint8_t nc = (uint8_t)constrain((int)cfgCopy.fftNightCurveCount, 2, LUX_CURVE_MAX_POINTS);
+        uint16_t ncx[LUX_CURVE_MAX_POINTS] = {0};
+        uint8_t  ncy[LUX_CURVE_MAX_POINTS] = {0};
+        memcpy(ncx, cfgCopy.fftNightCurveLux, sizeof(ncx));
+        memcpy(ncy, cfgCopy.fftNightCurvePct, sizeof(ncy));
+        sanitizeFftLuxCurve(ncx, ncy, nc);
+        if (nc != fftLuxNightCurveCnt ||
+            memcmp(ncx, fftLuxNightCurveLux, sizeof(ncx)) != 0 ||
+            memcmp(ncy, fftLuxNightCurvePct, sizeof(ncy)) != 0) {
+          fftLuxNightCurveCnt = nc;
+          memcpy(fftLuxNightCurveLux, ncx, sizeof(ncx));
+          memcpy(fftLuxNightCurvePct, ncy, sizeof(ncy));
+          markFftNvsDirty();
+        }
       }
     }
   }

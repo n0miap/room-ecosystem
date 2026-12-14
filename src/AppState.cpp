@@ -159,19 +159,17 @@ uint8_t checkAutoBrightness(bool applyMatrix) {
             maxHw = 0;
             targetBr255 = 0;
           } else {
-            float pct = evalFftLogLuxCurvePct(fftLocalLuxInit ? fftLocalViewLux : estLux, fftLuxCurveLux, fftLuxCurvePct, fftLuxCurveCnt);
+            const uint16_t* lx = isNight ? fftLuxNightCurveLux : fftLuxCurveLux;
+            const uint8_t*  py = isNight ? fftLuxNightCurvePct : fftLuxCurvePct;
+            uint8_t cnt        = isNight ? fftLuxNightCurveCnt : fftLuxCurveCnt;
+            float pct = evalFftLogLuxCurvePct(fftLocalLuxInit ? fftLocalViewLux : estLux, lx, py, cnt);
             if (pct <= 0.5f || fullHiHw == 0) {
               maxHw = 0;
               targetBr255 = 0;
             } else {
               uint8_t loHw = min((uint8_t)2, fullHiHw);
               float y = fftCieLstarToLuminance(pct * 2.55f);
-              int rawHw = (int)roundf((float)loHw + y * (float)(fullHiHw - loHw));
-              if (isNight) {
-                uint8_t nightCapHw = min(fullHiHw, fftClampHw(bedlightFftNightBr, fftUnlockLvl));
-                rawHw = min(rawHw, (int)nightCapHw);
-              }
-              maxHw = fftClampHw(rawHw, fftUnlockLvl);
+              maxHw = fftClampHw((int)roundf((float)loHw + y * (float)(fullHiHw - loHw)), fftUnlockLvl);
               isLuxAuto = true;
               targetBr255 = (maxHw > 0) ? 255 : 0;
             }
@@ -309,6 +307,7 @@ void loadFftStateFromNVS() {
   fftLuxAutoEn = fftPrefs.getBool("luxEn", true);
   fftLuxK10 = (uint16_t)constrain((int)fftPrefs.getUShort("luxKF", 0), 0, 60000);
   fftLuxCurveCnt = (uint8_t)constrain((int)fftPrefs.getUChar("luxCn", LUX_CURVE_POINTS), 2, LUX_CURVE_MAX_POINTS);
+  fftLuxNightCurveCnt = (uint8_t)constrain((int)fftPrefs.getUChar("luxNCn", LUX_CURVE_POINTS), 2, LUX_CURVE_MAX_POINTS);
   {
     size_t cxLen = fftPrefs.getBytesLength("luxCx");
     if (cxLen == (LUX_CURVE_POINTS * sizeof(uint16_t)) || cxLen == sizeof(fftLuxCurveLux)) {
@@ -318,8 +317,17 @@ void loadFftStateFromNVS() {
     if (cyLen == LUX_CURVE_POINTS || cyLen == sizeof(fftLuxCurvePct)) {
       fftPrefs.getBytes("luxCy", fftLuxCurvePct, cyLen);
     }
+    size_t ncxLen = fftPrefs.getBytesLength("luxNCx");
+    if (ncxLen == sizeof(fftLuxNightCurveLux)) {
+      fftPrefs.getBytes("luxNCx", fftLuxNightCurveLux, ncxLen);
+    }
+    size_t ncyLen = fftPrefs.getBytesLength("luxNCy");
+    if (ncyLen == sizeof(fftLuxNightCurvePct)) {
+      fftPrefs.getBytes("luxNCy", fftLuxNightCurvePct, ncyLen);
+    }
   }
   sanitizeFftLuxCurve(fftLuxCurveLux, fftLuxCurvePct, fftLuxCurveCnt);
+  sanitizeFftLuxCurve(fftLuxNightCurveLux, fftLuxNightCurvePct, fftLuxNightCurveCnt);
   fftApplyPowerLimits();
   fftPrefs.end();
   Serial.printf("[NVS] Loaded FFT (boot #%lu): theme=%d, br=%u, spd=%u%%, pwr=%u\n",
@@ -340,9 +348,13 @@ void saveFftStateToNVS() {
   fftPrefs.putBool("luxEn", fftLuxAutoEn);
   fftPrefs.putUShort("luxKF", fftLuxK10);
   sanitizeFftLuxCurve(fftLuxCurveLux, fftLuxCurvePct, fftLuxCurveCnt);
+  sanitizeFftLuxCurve(fftLuxNightCurveLux, fftLuxNightCurvePct, fftLuxNightCurveCnt);
   fftPrefs.putUChar("luxCn", fftLuxCurveCnt);
   fftPrefs.putBytes("luxCx", fftLuxCurveLux, sizeof(fftLuxCurveLux));
   fftPrefs.putBytes("luxCy", fftLuxCurvePct, sizeof(fftLuxCurvePct));
+  fftPrefs.putUChar("luxNCn", fftLuxNightCurveCnt);
+  fftPrefs.putBytes("luxNCx", fftLuxNightCurveLux, sizeof(fftLuxNightCurveLux));
+  fftPrefs.putBytes("luxNCy", fftLuxNightCurvePct, sizeof(fftLuxNightCurvePct));
   fftPrefs.end();
   Serial.printf("[NVS] Saved FFT: theme=%d, br=%u, spd=%u%%, pwr=%u\n",
                 standbyTheme, currentLogicBrightness, currentSpeedPercent, currentPowerMode);

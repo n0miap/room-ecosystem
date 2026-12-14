@@ -113,6 +113,9 @@ struct EspNowConfigPacket {
   uint8_t  fftCurveCount;                   // Số điểm thực tế (2..8, mặc định 5)
   uint16_t fftCurveLuxExt[LUX_CURVE_EXT_POINTS];
   uint8_t  fftCurvePctExt[LUX_CURVE_EXT_POINTS];
+  uint8_t  fftNightCurveCount;                      // Số điểm đường cong FFT đêm (2..8, mặc định 5)
+  uint16_t fftNightCurveLux[LUX_CURVE_MAX_POINTS];  // 8 mốc Lux đường cong FFT đêm (0..5000)
+  uint8_t  fftNightCurvePct[LUX_CURVE_MAX_POINTS];  // 8 mốc % CIE L* đường cong FFT đêm (0..100)
 };
 
 // 4. Gói Sức khỏe & Giám sát Nguồn từ ESP32-S3 FFT -> Bedlight (32 bytes)

@@ -163,6 +163,9 @@ inline uint16_t fftLuxK10 = 0;
 inline uint8_t  fftLuxCurveCnt = LUX_CURVE_POINTS;
 inline uint16_t fftLuxCurveLux[LUX_CURVE_MAX_POINTS] = {0, 5, 30, 150, 600, 0, 0, 0};
 inline uint8_t  fftLuxCurvePct[LUX_CURVE_MAX_POINTS] = {12, 28, 55, 82, 100, 0, 0, 0};
+inline uint8_t  fftLuxNightCurveCnt = LUX_CURVE_POINTS;
+inline uint16_t fftLuxNightCurveLux[LUX_CURVE_MAX_POINTS] = {0, 5, 30, 150, 600, 0, 0, 0};
+inline uint8_t  fftLuxNightCurvePct[LUX_CURVE_MAX_POINTS] = {10, 20, 34, 50, 65, 0, 0, 0};
 inline float    fftLocalViewLux = 0.0f;
 inline bool     fftLocalLuxInit = false;
 
