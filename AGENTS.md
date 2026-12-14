@@ -35,5 +35,5 @@
 | `src/AudioFFT.cpp` | ~405 | `getHannWindowLut`/`HsvToRgb565`..`processAudioFFT` (`L3-L221`), `renderVisualizerFrame` (`L222-L405`) |
 | `src/Effects.cpp` | ~677 | `drawBitmask8x8`/`drawF1Car`..`renderFireEffect` (`L5-L156`), `renderRainEffect`/`renderOceanWavesEffect`..`renderBirthdayCakeEffect` (`L157-L378`), `drawMini3x5Char`/`mini3x5CharWidth`..`renderMeteorSnowEffect` (`L379-L562`), `renderBedroomEnvEffect`..`renderStandbyThemeManager` (`L563-L677`) |
 | `src/GestureControl.cpp` | ~671 | `probeAndInitGesture`..`gestureTask` (`L8-L671`) |
-| `src/RoomSensors.cpp` | ~427 | `sensirionCrc8`/`bcd2dec`..`scd40SelfTest` (`L3-L172`), `readScd40`/`scd40ForcedRecalibrate`..`writeDs3231Epoch` (`L173-L345`), `vemlWriteReg16`/`vemlReadReg16`..`readVeml7700Lux` (`L346-L427`) |
+| `src/RoomSensors.cpp` | ~430 | `sensirionCrc8`/`bcd2dec`..`scd40SelfTest` (`L3-L172`), `readScd40`/`scd40ForcedRecalibrate`..`writeDs3231Epoch` (`L173-L345`), `vemlWriteReg16`/`vemlReadReg16`..`readVeml7700Lux` (`L346-L430`) |
 <!-- AUTO-TOC:END -->

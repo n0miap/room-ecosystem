@@ -364,10 +364,12 @@ bool vemlReadReg16(uint8_t reg, uint16_t& outVal) {
 
 bool vemlApplyConfig(uint8_t gIdx, uint8_t itIdx) {
   uint16_t conf = VEML_GAINS[gIdx].bits | VEML_ITS[itIdx].bits;
+  // Bat ALS_SD (bit 0) truoc khi doi Gain/IT de reset bo tich phan, tranh lech frame ke tiep
+  (void)vemlWriteReg16(0x00, (uint16_t)(conf | 0x0001U));
   if (!vemlWriteReg16(0x00, conf)) return false;
   sVemlGainIdx = gIdx;
   sVemlItIdx = itIdx;
-  sVemlSettleUntilMs = millis() + (unsigned long)VEML_ITS[itIdx].ms + 30UL;
+  sVemlSettleUntilMs = millis() + (unsigned long)VEML_ITS[itIdx].ms + 100UL;
   return true;
 }
 } // namespace
@@ -406,7 +408,8 @@ bool readVeml7700Lux(float& outLux) {
     if (nextG < 3) nextG++;
     else if (nextIt < 4) nextIt++;
   } else if (rawAls > 10000U) {
-    if (nextG > 0) nextG--;
+    if (nextIt > 2) nextIt = 2; // Ha nhanh IT 400/200ms -> 100ms khi sang tang dot ngot
+    else if (nextG > 0) nextG--;
     else if (nextIt > 0) nextIt--;
   }
 
