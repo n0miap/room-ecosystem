@@ -103,7 +103,7 @@ struct WeatherInfo {
 inline uint8_t getUpcomingRainAlertPct(const WeatherInfo& w) {
   if (!w.valid) return 0;
   int maxProb = constrain(w.rainProb, 0, 100);
-  int hCheck = (w.hourlyCount < 2) ? (int)w.hourlyCount : 2;
+  int hCheck = (w.hourlyCount < 3) ? (int)w.hourlyCount : 3;
   for (int i = 0; i < hCheck; i++) {
     if ((int)w.hourly[i].rainProb > maxProb) maxProb = w.hourly[i].rainProb;
   }

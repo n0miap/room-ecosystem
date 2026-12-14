@@ -133,7 +133,10 @@ bool fetchMetNorwayForCoords(const String& latCopy, const String& lonCopy, Weath
         tempW.rainProb = metRainProbFromData(precip0, sym0);
 
         uint8_t hCnt = 0;
-        for (size_t idx = 0; idx < ts.size() && hCnt < 6; idx += 3) {
+        static const size_t kHourlyIdx[6] = {0, 1, 3, 6, 9, 12};
+        for (int k = 0; k < 6; k++) {
+          size_t idx = kHourlyIdx[k];
+          if (idx >= ts.size()) break;
           JsonObject entry = ts[idx];
           const char* iso = entry["time"] | "";
           int ly = 0, lm = 0, ld = 0, lH = 0;
@@ -277,7 +280,9 @@ bool fetchWeatherForCoords(const String& latCopy, const String& lonCopy, Weather
         JsonArray hRains = doc["hourly"]["precipitation_probability"].as<JsonArray>();
         JsonArray hCodes = doc["hourly"]["weather_code"].as<JsonArray>();
         uint8_t hCnt = 0;
-        for (int idx = 0; idx < 16 && hCnt < 6; idx += 3) {
+        static const int kHourlyIdx[6] = {0, 1, 3, 6, 9, 12};
+        for (int k = 0; k < 6; k++) {
+          int idx = kHourlyIdx[k];
           if (idx < (int)hTimes.size() && idx < (int)hTemps.size() &&
               idx < (int)hRains.size() && idx < (int)hCodes.size()) {
             const char* ts = hTimes[idx] | "";

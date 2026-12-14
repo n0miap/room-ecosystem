@@ -12,65 +12,57 @@ void drawDashboard(
     bool fanOn,
     const WeatherInfo& w,
     const char* modeName, bool isManual, bool autoEnabled,
-    const SystemSettings& cfg, bool fftAutoEn, bool isSleeping) 
+    const SystemSettings& cfg, bool fftAutoEn, bool isSleeping)
 {
-  const uint16_t topBg  = lcd.color565(12, 16, 24);
-  const uint16_t cardBg = lcd.color565(18, 22, 28);
-  const uint16_t border = lcd.color565(60, 70, 85);
-  const uint16_t divCol = lcd.color565(35, 45, 55);
+  const uint16_t topBg  = UiCol::TOP;
+  const uint16_t cardBg = UiCol::CARD;
+  const uint16_t border = UiCol::BORDER;
+  const uint16_t divCol = UiCol::DIVIDER;
 
   bool firstDraw = !uiCache.initialized;
   lcd.startWrite();
 
   if (firstDraw) {
-    lcd.fillScreen(TFT_BLACK);
-    lcd.fillRect(0, 0, 320, 30, topBg);
-    lcd.drawFastHLine(0, 30, 320, lcd.color565(40, 50, 70));
+    lcd.fillScreen(UiCol::BG);
+    lcd.fillRect(0, 0, 320, 28, topBg);
+    lcd.drawFastHLine(0, 28, 320, divCol);
 
-    // Nút [ RST ] màu đỏ ở góc phải cùng (X = 284..316, Y = 3..27)
-    drawRstButton(0);
+    // Chấm chỉ trang vuốt: Thời tiết | Chính | FFT (X = 222, 232, 242)
+    lcd.fillCircle(222, 14, 2, UiCol::TEXT_MUTE);
+    lcd.fillCircle(232, 14, 3, UiCol::CYAN_AC);
+    lcd.fillCircle(242, 14, 2, UiCol::TEXT_MUTE);
 
-    // Nút [ CÀI ĐẶT ] (X = 230..280, Y = 3..27)
-    uint16_t cfgBtnCol = lcd.color565(35, 85, 140);
-    lcd.fillRoundRect(230, 3, 50, 24, 4, cfgBtnCol);
-    lcd.drawRoundRect(230, 3, 50, 24, 4, TFT_CYAN);
+    // Nút [ CÀI ĐẶT ] duy nhất ở góc phải Top Bar (X = 252..315, Y = 3..24)
+    lcd.fillRoundRect(252, 3, 63, 22, 5, UiCol::TILE_OFF);
+    lcd.drawRoundRect(252, 3, 63, 22, 5, uiRgb(45, 110, 145));
     useVnFont();
-    lcd.setTextColor(TFT_WHITE, cfgBtnCol);
-    lcd.drawCenterString("CÀI ĐẶT", 255, 8);
+    lcd.setTextColor(UiCol::TEXT_PRI, UiCol::TILE_OFF);
+    lcd.drawCenterString("CÀI ĐẶT", 283, 7);
 
-    // Nút [ PHÍM ] (X = 180..226, Y = 3..27) mở Tab 4 Chỉnh sửa nút
-    uint16_t btnEdCol = lcd.color565(25, 115, 130);
-    lcd.fillRoundRect(180, 3, 46, 24, 4, btnEdCol);
-    lcd.drawRoundRect(180, 3, 46, 24, 4, TFT_CYAN);
-    lcd.setTextColor(TFT_WHITE, btnEdCol);
-    lcd.drawCenterString("PHÍM", 203, 8);
-
-    // Khung Card Trái (Thiết bị)
-    lcd.fillRoundRect(6, 34, 168, 132, 6, cardBg);
-    lcd.drawRoundRect(6, 34, 168, 132, 6, border);
+    // Khung Card Trái (Đèn & Quạt & Radar, X=6..170, Y=33..166)
+    lcd.fillRoundRect(6, 33, 164, 133, 8, cardBg);
+    lcd.drawRoundRect(6, 33, 164, 133, 8, border);
     useVnFont();
-    lcd.setTextColor(TFT_CYAN, cardBg);
-    lcd.drawString("THIẾT BỊ (VUỐT TRÁI: FFT)", 12, 37);
-    lcd.drawFastHLine(12, 51, 156, divCol);
-    lcd.drawFastHLine(12, 100, 156, divCol);
+    lcd.setTextColor(UiCol::TEXT_SEC, cardBg);
+    lcd.drawString("ĐÈN & QUẠT", 12, 37);
+    lcd.drawFastHLine(12, 51, 152, divCol);
+    lcd.drawFastHLine(12, 108, 152, divCol);
 
-    // Khung Card Phải (Thời tiết & Khung giờ)
-    lcd.fillRoundRect(180, 34, 134, 132, 6, cardBg);
-    lcd.drawRoundRect(180, 34, 134, 132, 6, border);
-    lcd.setTextColor(lcd.color565(255, 170, 50), cardBg);
-    lcd.drawString("THỜI TIẾT", 186, 37);
-    lcd.drawFastHLine(186, 51, 122, divCol);
+    // Khung Card Phải (Phòng ngủ & Thời tiết, X=176..314, Y=33..166)
+    lcd.fillRoundRect(176, 33, 138, 133, 8, cardBg);
+    lcd.drawRoundRect(176, 33, 138, 133, 8, border);
+    lcd.drawFastHLine(182, 51, 126, divCol);
   }
 
   // 1. TOP BAR: WiFi, Đồng hồ, Trạng thái Radar
   bool anyCrash = isCrashResetCode(bedResetReason) || (fftHealthOnline && isCrashResetCode(lastFftHealth.resetReason));
   if (firstDraw || wifiOk != uiCache.wifiOk || anyCrash != uiCache.anyCrash) {
-    lcd.fillRect(2, 5, 25, 20, topBg);
-    uint16_t wfCol = anyCrash ? TFT_ORANGE : (wifiOk ? TFT_GREEN : TFT_RED);
-    lcd.fillCircle(7, 14, 3, wfCol);
+    lcd.fillRect(2, 4, 34, 20, topBg);
+    uint16_t wfCol = anyCrash ? UiCol::WARN_AC : (wifiOk ? UiCol::EMER_AC : UiCol::ROSE_AC);
+    lcd.fillCircle(8, 14, 3, wfCol);
     useVnFont();
     lcd.setTextColor(wfCol, topBg);
-    lcd.drawString("WF", 13, 8);
+    lcd.drawString("WF", 14, 7);
     uiCache.wifiOk = wifiOk;
     uiCache.anyCrash = anyCrash;
   }
@@ -80,10 +72,10 @@ void drawDashboard(
     if (hour >= 0) snprintf(timeStr, sizeof(timeStr), "%02d:%02d:%02d", hour, min, sec);
     else snprintf(timeStr, sizeof(timeStr), "--:--:--");
 
-    lcd.fillRect(28, 4, 100, 22, topBg);
+    lcd.fillRect(36, 3, 104, 22, topBg);
     useMonoFont(2);
-    lcd.setTextColor(TFT_WHITE, topBg);
-    lcd.drawCenterString(timeStr, 78, 7);
+    lcd.setTextColor(UiCol::TEXT_PRI, topBg);
+    lcd.drawCenterString(timeStr, 88, 6);
     uiCache.hour = hour;
     uiCache.min = min;
     uiCache.sec = sec;
@@ -91,87 +83,88 @@ void drawDashboard(
 
   uint16_t roundedDist = (radarDistCm / 5) * 5;
   if (firstDraw || radarPresent != uiCache.radarPresent || roundedDist != uiCache.radarDistCm || isSleeping != uiCache.isSleeping) {
-    lcd.fillRect(130, 5, 48, 20, topBg);
-    useVnFont();
+    uint16_t pBg = UiCol::INSET, pBrd = UiCol::BORDER, pTxt = UiCol::TEXT_MUTE, pDot = UiCol::TEXT_MUTE;
     char rBuf[16];
     if (isSleeping) {
-      uint16_t slpCol = lcd.color565(170, 130, 255);
-      lcd.fillCircle(134, 14, 3, slpCol);
-      lcd.setTextColor(slpCol, topBg);
-      lcd.drawString("NGỦ", 140, 8);
+      pBg = UiCol::VIOLET_BG; pBrd = UiCol::VIOLET_AC; pTxt = UiCol::TEXT_PRI; pDot = UiCol::VIOLET_AC;
+      snprintf(rBuf, sizeof(rBuf), "NGỦ");
     } else if (radarPresent) {
-      lcd.fillCircle(134, 14, 3, TFT_GREEN);
-      lcd.setTextColor(TFT_GREEN, topBg);
-      if (radarDistCm == 0) {
-        snprintf(rBuf, sizeof(rBuf), "<75cm");
-      } else {
-        snprintf(rBuf, sizeof(rBuf), "%ucm", radarDistCm);
-      }
-      lcd.drawString(rBuf, 140, 8);
+      pBg = UiCol::EMER_BG; pBrd = UiCol::EMER_AC; pTxt = UiCol::TEXT_PRI; pDot = UiCol::EMER_AC;
+      if (radarDistCm == 0) snprintf(rBuf, sizeof(rBuf), "<75cm");
+      else snprintf(rBuf, sizeof(rBuf), "%ucm", radarDistCm);
     } else {
-      lcd.fillCircle(134, 14, 3, TFT_DARKGRAY);
-      lcd.setTextColor(TFT_LIGHTGRAY, topBg);
-      if (radarDistCm > 0 && radarDistCm < 999) {
-        snprintf(rBuf, sizeof(rBuf), "%u", radarDistCm);
-      } else {
-        snprintf(rBuf, sizeof(rBuf), "TRỐNG");
-      }
-      lcd.drawString(rBuf, 140, 8);
+      if (radarDistCm > 0 && radarDistCm < 999) snprintf(rBuf, sizeof(rBuf), "%u", radarDistCm);
+      else snprintf(rBuf, sizeof(rBuf), "TRỐNG");
     }
+    lcd.fillRoundRect(142, 4, 70, 20, 5, pBg);
+    lcd.drawRoundRect(142, 4, 70, 20, 5, pBrd);
+    lcd.fillCircle(150, 14, 3, pDot);
+    useVnFont();
+    lcd.setTextColor(pTxt, pBg);
+    lcd.drawString(rBuf, 156, 7);
     uiCache.radarPresent = radarPresent;
     uiCache.radarDistCm = roundedDist;
     uiCache.isSleeping = isSleeping;
   }
 
-  // 2. CARD THIẾT BỊ + THANH SLIDER ĐỘ SÁNG
+  // 2. CARD TRÁI: SLIDER ĐỘ SÁNG + QUẠT + AUTO + TRẠNG THÁI
   bool isLampOn = (targetBr > 0 || currentBr > 0);
   if (firstDraw || currentBr != uiCache.currentBr || isLampOn != uiCache.isLampOn) {
     int percent = map(currentBr, 0, MAX_BRIGHTNESS, 0, 100);
-    lcd.fillRect(12, 53, 156, 14, cardBg);
+    lcd.fillRect(88, 36, 78, 14, cardBg);
     useVnFont();
-
-    char lampStr[40];
+    char pctStr[16];
     if (isLampOn) {
-      snprintf(lampStr, sizeof(lampStr), "ĐÈN: BẬT (%d%%)", percent);
-      lcd.setTextColor(lcd.color565(255, 215, 0), cardBg);
+      snprintf(pctStr, sizeof(pctStr), "%d%%", percent);
+      lcd.setTextColor(UiCol::AMBER_AC, cardBg);
     } else {
-      snprintf(lampStr, sizeof(lampStr), "ĐÈN: ĐANG TẮT (CHẠM)");
-      lcd.setTextColor(TFT_DARKGRAY, cardBg);
+      snprintf(pctStr, sizeof(pctStr), "TẮT");
+      lcd.setTextColor(UiCol::TEXT_MUTE, cardBg);
     }
-    lcd.drawString(lampStr, 12, 53);
+    lcd.drawRightString(pctStr, 164, 37);
 
-    int barX = 12, barY = 68, barW = 156, barH = 12;
-    lcd.drawRoundRect(barX, barY, barW, barH, 3, TFT_LIGHTGRAY);
-    int fillW = map(currentBr, 0, MAX_BRIGHTNESS, 0, barW - 4);
+    const int barX = 12, barY = 56, barW = 152, barH = 18;
+    lcd.fillRoundRect(barX, barY, barW, barH, 5, UiCol::INSET);
+    lcd.drawRoundRect(barX, barY, barW, barH, 5, UiCol::BORDER);
+    int innerW = barW - 4;
+    int fillW = map(currentBr, 0, MAX_BRIGHTNESS, 0, innerW);
     if (fillW > 0) {
-      uint16_t fillCol = (currentBr <= cfg.nightModeBr) ? lcd.color565(255, 140, 0) : lcd.color565(255, 220, 50);
-      lcd.fillRect(barX + 2, barY + 2, fillW, barH - 4, fillCol);
+      uint16_t fillCol = (currentBr <= cfg.nightModeBr) ? UiCol::NIGHT_BAR : UiCol::AMBER_BAR;
+      lcd.fillRoundRect(barX + 2, barY + 2, fillW, barH - 4, 3, fillCol);
+      if (fillW >= 6) {
+        lcd.fillRoundRect(barX + 2 + fillW - 4, barY + 2, 4, barH - 4, 2, UiCol::TEXT_PRI);
+      }
     }
-    if (fillW < barW - 4) {
-      lcd.fillRect(barX + 2 + fillW, barY + 2, (barW - 4) - fillW, barH - 4, lcd.color565(10, 10, 15));
-    }
-
     uiCache.currentBr = currentBr;
   }
 
+  // Hai nút tương tác nhanh trên Card Trái: [QUẠT] & [AUTO]
   if (firstDraw || fanOn != uiCache.fanOn) {
-    lcd.fillRect(12, 83, 156, 15, cardBg);
+    uint16_t fBg  = fanOn ? UiCol::SKY_BG : UiCol::TILE_OFF;
+    uint16_t fBrd = fanOn ? UiCol::SKY_AC : UiCol::BORDER;
+    uint16_t fTxt = fanOn ? UiCol::TEXT_PRI : UiCol::TEXT_MUTE;
+    lcd.fillRoundRect(12, 80, 72, 23, 5, fBg);
+    lcd.drawRoundRect(12, 80, 72, 23, 5, fBrd);
+    lcd.fillCircle(20, 91, 3, fanOn ? UiCol::SKY_AC : UiCol::TEXT_MUTE);
     useVnFont();
-    if (fanOn) {
-      lcd.setTextColor(lcd.color565(0, 220, 255), cardBg);
-      lcd.drawString("QUẠT: ĐANG BẬT", 12, 83);
-      lcd.fillCircle(160, 90, 4, lcd.color565(0, 220, 255));
-    } else {
-      lcd.setTextColor(TFT_DARKGRAY, cardBg);
-      lcd.drawString("QUẠT: ĐANG TẮT", 12, 83);
-      lcd.fillCircle(160, 90, 4, TFT_DARKGRAY);
-    }
+    lcd.setTextColor(fTxt, fBg);
+    lcd.drawString(fanOn ? "QUẠT BẬT" : "QUẠT TẮT", 26, 84);
+  }
+
+  if (firstDraw || autoEnabled != uiCache.autoModeEnabled) {
+    uint16_t aBg  = autoEnabled ? UiCol::EMER_BG : UiCol::ROSE_BG;
+    uint16_t aBrd = autoEnabled ? UiCol::EMER_AC : UiCol::ROSE_AC;
+    lcd.fillRoundRect(88, 80, 76, 23, 5, aBg);
+    lcd.drawRoundRect(88, 80, 76, 23, 5, aBrd);
+    useVnFont();
+    lcd.setTextColor(UiCol::TEXT_PRI, aBg);
+    lcd.drawCenterString(autoEnabled ? "AUTO: BẬT" : "AUTO: TẮT", 126, 84);
   }
 
   bool curMusicActive = fftNodeOnline && lastFftTelemetry.isVisualizerActive && (lastFftTelemetry.infoLine1[0] != '\0');
   char curTrack[48] = "";
   if (curMusicActive) {
-    snprintf(curTrack, sizeof(curTrack), "Nhạc: %.20s", lastFftTelemetry.infoLine1);
+    snprintf(curTrack, sizeof(curTrack), "Nhạc: %.18s", lastFftTelemetry.infoLine1);
   }
 
   bool modeChanged = firstDraw || (isManual != uiCache.isManual) ||
@@ -181,55 +174,46 @@ void drawDashboard(
                      (curMusicActive != uiCache.musicActive) ||
                      (curMusicActive && strncmp(curTrack, uiCache.trackName, sizeof(uiCache.trackName)) != 0);
   if (modeChanged) {
-    lcd.fillRect(10, 102, 160, 62, cardBg);
-
-    // Nút bấm Bật/Tắt Tự động riêng cho Đèn ngủ & Quạt
-    uint16_t autoBg  = autoEnabled ? lcd.color565(22, 120, 52) : lcd.color565(135, 38, 38);
-    uint16_t autoBrd = autoEnabled ? TFT_GREEN : TFT_ORANGE;
-    lcd.fillRoundRect(12, 102, 156, 19, 4, autoBg);
-    lcd.drawRoundRect(12, 102, 156, 19, 4, autoBrd);
+    lcd.fillRect(10, 111, 156, 51, cardBg);
     useVnFont();
-    lcd.setTextColor(TFT_WHITE, autoBg);
-    lcd.drawCenterString(autoEnabled ? "TỰ ĐỘNG ĐÈN: BẬT" : "TỰ ĐỘNG ĐÈN: TẮT", 90, 104);
 
     if (!autoEnabled) {
-      lcd.setTextColor(TFT_ORANGE, cardBg);
-      lcd.drawString("Thủ công (Đã tắt tự động)", 12, 123);
+      lcd.setTextColor(UiCol::WARN_AC, cardBg);
+      lcd.drawString("Thủ công (Tắt Auto)", 12, 113);
     } else {
-      lcd.setTextColor(lcd.color565(160, 180, 210), cardBg);
-      lcd.drawString(modeName, 12, 123);
+      lcd.setTextColor(UiCol::TEXT_PRI, cardBg);
+      lcd.drawString(modeName, 12, 113);
     }
 
     char subInfo[56];
     if (countdownSec >= 0) {
-      lcd.setTextColor(lcd.color565(255, 110, 80), cardBg);
-      snprintf(subInfo, sizeof(subInfo), "Vắng mặt -> Tắt sau: %ds", countdownSec);
+      lcd.setTextColor(UiCol::ROSE_AC, cardBg);
+      snprintf(subInfo, sizeof(subInfo), "Vắng -> Tắt sau: %ds", countdownSec);
     } else {
-      lcd.setTextColor(lcd.color565(120, 140, 160), cardBg);
-      snprintf(subInfo, sizeof(subInfo), "Radar <=%ucm | Trễ %us", cfg.radarMaxDistCm, cfg.radarOffDelaySec);
+      lcd.setTextColor(UiCol::TEXT_SEC, cardBg);
+      snprintf(subInfo, sizeof(subInfo), "Radar <=%ucm · %us", cfg.radarMaxDistCm, cfg.radarOffDelaySec);
     }
-    lcd.drawString(subInfo, 12, 137);
+    lcd.drawString(subInfo, 12, 129);
 
     if (curMusicActive) {
-      lcd.setTextColor(lcd.color565(0, 245, 180), cardBg);
-      lcd.drawString(curTrack, 12, 151);
+      lcd.setTextColor(UiCol::CYAN_AC, cardBg);
+      lcd.drawString(curTrack, 12, 145);
     } else {
       char curfewStr[44];
       snprintf(curfewStr, sizeof(curfewStr), "Ngủ %02d:%02d - Dậy %02d:%02d",
                cfg.curfewHour, cfg.curfewMin, cfg.wakeHour, cfg.wakeMin);
-      lcd.setTextColor(lcd.color565(100, 115, 135), cardBg);
-      lcd.drawString(curfewStr, 12, 151);
+      lcd.setTextColor(UiCol::TEXT_MUTE, cardBg);
+      lcd.drawString(curfewStr, 12, 145);
     }
 
     uiCache.isManual = isManual;
-    uiCache.autoModeEnabled = autoEnabled;
     uiCache.modeName = modeName;
     uiCache.countdownSec = countdownSec;
     uiCache.musicActive = curMusicActive;
     snprintf(uiCache.trackName, sizeof(uiCache.trackName), "%s", curTrack);
   }
 
-  // 3. CARD PHẢI: PHÒNG NGỦ (SHT45 + SCD40 + VEML7700) KẾT HỢP THỜI TIẾT REAL-TIME
+  // 3. CARD PHẢI: PHÒNG NGỦ (SHT45 + SCD40 + VEML7700) + THỜI TIẾT (CHẠM MỞ TAB 5)
   int curPeriod = getDayPeriod(hour);
   uint8_t rainAlert = getUpcomingRainAlertPct(w);
   bool roomValid = fftEnvOnline &&
@@ -240,26 +224,28 @@ void drawDashboard(
   int32_t curLuxInt = roomLuxValid ? (int32_t)lroundf(max(0.0f, roomAmbientLux)) : -1;
 
   if (firstDraw || roomValid != uiCache.roomValid) {
-    lcd.fillRect(184, 35, 126, 15, cardBg);
+    lcd.fillRect(180, 35, 130, 15, cardBg);
     useVnFont();
-    lcd.setTextColor(roomValid ? TFT_CYAN : lcd.color565(255, 170, 50), cardBg);
-    lcd.drawString(roomValid ? "PHÒNG NGỦ" : "THỜI TIẾT", 186, 37);
+    lcd.setTextColor(roomValid ? UiCol::CYAN_AC : UiCol::AMBER_AC, cardBg);
+    lcd.drawString(roomValid ? "PHÒNG NGỦ" : "THỜI TIẾT", 182, 37);
+    lcd.setTextColor(UiCol::TEXT_MUTE, cardBg);
+    lcd.drawRightString(">", 308, 37);
   }
 
   if (roomValid) {
     bool cardReset = firstDraw || !uiCache.roomValid;
     if (cardReset) {
-      lcd.fillRect(184, 53, 126, 84, cardBg);
+      lcd.fillRect(178, 53, 134, 110, cardBg);
+      lcd.drawFastHLine(182, 102, 126, divCol);
     }
 
-    if (cardReset || curPeriod != uiCache.dayPeriod) {
-      drawDayPeriodIcon(280, 54, hour, cardBg);
-    }
-    if (cardReset || w.valid != uiCache.weatherValid || (w.valid && w.weatherCode != uiCache.weatherCode)) {
+    if (cardReset || w.valid != uiCache.weatherValid ||
+        (w.valid && w.weatherCode != uiCache.weatherCode) ||
+        (!w.valid && curPeriod != uiCache.dayPeriod)) {
       if (w.valid) {
-        drawWeatherConditionIcon(280, 84, w.weatherCode, cardBg);
+        drawWeatherConditionIcon(280, 54, w.weatherCode, cardBg);
       } else {
-        lcd.fillRect(280, 84, 28, 28, cardBg);
+        drawDayPeriodIcon(280, 54, hour, cardBg);
       }
     }
 
@@ -267,52 +253,51 @@ void drawDashboard(
     bool hasTempPrev = (uiCache.roomTempX10 != -32768);
     bool tempPresenceChanged = cardReset || (hasTempNow != hasTempPrev);
     if (tempPresenceChanged || (hasTempNow && lastFftEnv.roomTempX10 != uiCache.roomTempX10)) {
-      lcd.fillRect(184, 54, 94, tempPresenceChanged ? 38 : 22, cardBg);
+      lcd.fillRect(180, 54, 98, 28, cardBg);
       if (hasTempNow) {
         char tempBuf[16];
         snprintf(tempBuf, sizeof(tempBuf), "%.1fC", lastFftEnv.roomTempX10 / 10.0f);
         useMonoFont(2);
-        lcd.setTextColor(lcd.color565(255, 215, 60), cardBg);
-        lcd.drawString(tempBuf, 186, 56);
+        lcd.setTextColor(UiCol::AMBER_AC, cardBg);
+        lcd.drawString(tempBuf, 182, 59);
       } else {
         useVnFont();
-        lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
-        lcd.drawString("Đang đọc SHT45...", 186, 58);
+        lcd.setTextColor(UiCol::TEXT_SEC, cardBg);
+        lcd.drawString("Đọc SHT45...", 182, 60);
       }
     }
 
-    if ((hasTempNow || curLuxInt >= 0) &&
-        (tempPresenceChanged || (hasTempNow && curRoomHumInt != uiCache.roomHumInt) || curLuxInt != uiCache.roomLuxInt)) {
-      lcd.fillRect(184, 77, 94, 15, cardBg);
+    if (cardReset || tempPresenceChanged || (hasTempNow && curRoomHumInt != uiCache.roomHumInt) || curLuxInt != uiCache.roomLuxInt) {
+      lcd.fillRect(180, 84, 130, 16, cardBg);
       useVnFont();
-      char humBuf[32];
+      char humBuf[36];
       if (curRoomHumInt >= 0 && curLuxInt >= 0) {
-        if (curLuxInt >= 1000) snprintf(humBuf, sizeof(humBuf), "Ẩm:%d%% %.1fkLx", curRoomHumInt, curLuxInt / 1000.0f);
-        else snprintf(humBuf, sizeof(humBuf), "Ẩm:%d%% %ldLx", curRoomHumInt, (long)curLuxInt);
+        if (curLuxInt >= 1000) snprintf(humBuf, sizeof(humBuf), "Ẩm %d%% · %.1fkLx", curRoomHumInt, curLuxInt / 1000.0f);
+        else snprintf(humBuf, sizeof(humBuf), "Ẩm %d%% · %ld Lx", curRoomHumInt, (long)curLuxInt);
       } else if (curRoomHumInt >= 0) {
-        snprintf(humBuf, sizeof(humBuf), "Ẩm: %d%%", curRoomHumInt);
+        snprintf(humBuf, sizeof(humBuf), "Độ ẩm: %d%%", curRoomHumInt);
       } else if (curLuxInt >= 0) {
-        if (curLuxInt >= 1000) snprintf(humBuf, sizeof(humBuf), "Sáng: %.1fkLx", curLuxInt / 1000.0f);
-        else snprintf(humBuf, sizeof(humBuf), "Sáng: %ld Lx", (long)curLuxInt);
+        if (curLuxInt >= 1000) snprintf(humBuf, sizeof(humBuf), "Ánh sáng: %.1fkLx", curLuxInt / 1000.0f);
+        else snprintf(humBuf, sizeof(humBuf), "Ánh sáng: %ld Lx", (long)curLuxInt);
       } else {
-        snprintf(humBuf, sizeof(humBuf), "Ẩm: --%%");
+        snprintf(humBuf, sizeof(humBuf), "Ẩm: --%% · -- Lx");
       }
-      lcd.setTextColor(lcd.color565(80, 200, 255), cardBg);
-      lcd.drawString(humBuf, 186, 78);
+      lcd.setTextColor(UiCol::SKY_AC, cardBg);
+      lcd.drawString(humBuf, 182, 85);
     }
 
     if (cardReset || w.valid != uiCache.weatherValid || w.lastUpdate != uiCache.weatherLastUpdate) {
-      lcd.fillRect(184, 93, 94, 16, cardBg);
+      lcd.fillRect(180, 106, 130, 17, cardBg);
       useVnFont();
-      char outBuf[32];
+      char outBuf[36];
       if (w.valid) {
-        snprintf(outBuf, sizeof(outBuf), "Ngoài:%.0fC M:%d%%", w.temp, (int)w.rainProb);
-        lcd.setTextColor(lcd.color565(165, 185, 205), cardBg);
+        snprintf(outBuf, sizeof(outBuf), "Ngoài: %.0f°C · M:%d%%", w.temp, (int)w.rainProb);
+        lcd.setTextColor(UiCol::TEXT_SEC, cardBg);
       } else {
-        snprintf(outBuf, sizeof(outBuf), "Ngoài: --");
-        lcd.setTextColor(TFT_DARKGRAY, cardBg);
+        snprintf(outBuf, sizeof(outBuf), "Ngoài: đang tải...");
+        lcd.setTextColor(UiCol::TEXT_MUTE, cardBg);
       }
-      lcd.drawString(outBuf, 186, 94);
+      lcd.drawString(outBuf, 182, 108);
     }
 
     bool needPillRedraw = cardReset || (rainAlert != uiCache.rainAlertPct) ||
@@ -320,36 +305,33 @@ void drawDashboard(
     if (needPillRedraw) {
       useVnFont();
       if (rainAlert >= 70) {
-        uint16_t alertBg = lcd.color565(12, 72, 145);
-        lcd.fillRoundRect(185, 112, 124, 21, 4, alertBg);
-        lcd.drawRoundRect(185, 112, 124, 21, 4, TFT_CYAN);
+        lcd.fillRoundRect(182, 128, 126, 30, 6, UiCol::SKY_BG);
+        lcd.drawRoundRect(182, 128, 126, 30, 6, UiCol::SKY_AC);
         char alertBuf[28];
         snprintf(alertBuf, sizeof(alertBuf), "SẮP MƯA %u%%!", rainAlert);
-        lcd.setTextColor(TFT_WHITE, alertBg);
-        lcd.drawCenterString(alertBuf, 247, 115);
+        lcd.setTextColor(UiCol::TEXT_PRI, UiCol::SKY_BG);
+        lcd.drawCenterString(alertBuf, 245, 136);
       } else {
-        uint16_t co2Bg = lcd.color565(18, 65, 38);
-        uint16_t co2Brd = TFT_GREEN;
+        uint16_t co2Bg  = UiCol::EMER_BG;
+        uint16_t co2Brd = UiCol::EMER_AC;
+        uint16_t co2Txt = UiCol::TEXT_PRI;
         char co2Buf[28];
         if (lastFftEnv.co2Ppm == 0) {
-          co2Bg = lcd.color565(30, 38, 52);
-          co2Brd = lcd.color565(90, 110, 135);
+          co2Bg = UiCol::INSET; co2Brd = UiCol::BORDER; co2Txt = UiCol::TEXT_SEC;
           snprintf(co2Buf, sizeof(co2Buf), "CO2: đang đo...");
         } else if (lastFftEnv.co2Ppm >= 1200) {
-          co2Bg = lcd.color565(140, 22, 22);
-          co2Brd = TFT_RED;
+          co2Bg = UiCol::ROSE_BG; co2Brd = UiCol::ROSE_AC;
           snprintf(co2Buf, sizeof(co2Buf), "CO2: %u ppm!", (unsigned int)lastFftEnv.co2Ppm);
         } else if (lastFftEnv.co2Ppm >= 800) {
-          co2Bg = lcd.color565(130, 78, 8);
-          co2Brd = TFT_YELLOW;
+          co2Bg = UiCol::WARN_BG; co2Brd = UiCol::WARN_AC;
           snprintf(co2Buf, sizeof(co2Buf), "CO2: %u ppm", (unsigned int)lastFftEnv.co2Ppm);
         } else {
           snprintf(co2Buf, sizeof(co2Buf), "CO2: %u ppm", (unsigned int)lastFftEnv.co2Ppm);
         }
-        lcd.fillRoundRect(185, 112, 124, 21, 4, co2Bg);
-        lcd.drawRoundRect(185, 112, 124, 21, 4, co2Brd);
-        lcd.setTextColor(TFT_WHITE, co2Bg);
-        lcd.drawCenterString(co2Buf, 247, 115);
+        lcd.fillRoundRect(182, 128, 126, 30, 6, co2Bg);
+        lcd.drawRoundRect(182, 128, 126, 30, 6, co2Brd);
+        lcd.setTextColor(co2Txt, co2Bg);
+        lcd.drawCenterString(co2Buf, 245, 136);
       }
     }
 
@@ -370,76 +352,68 @@ void drawDashboard(
              rainAlert != uiCache.rainAlertPct ||
              curPeriod != uiCache.dayPeriod)
   {
-    lcd.fillRect(184, 53, 126, 84, cardBg);
-    drawDayPeriodIcon(280, 54, hour, cardBg);
-
+    lcd.fillRect(178, 53, 134, 110, cardBg);
     if (w.valid) {
-      drawWeatherConditionIcon(280, 84, w.weatherCode, cardBg);
+      drawWeatherConditionIcon(280, 54, w.weatherCode, cardBg);
 
       char tempBuf[16];
       snprintf(tempBuf, sizeof(tempBuf), "%.1fC", w.temp);
       useMonoFont(2);
-      lcd.setTextColor(lcd.color565(255, 215, 60), cardBg);
-      lcd.drawString(tempBuf, 186, 58);
+      lcd.setTextColor(UiCol::AMBER_AC, cardBg);
+      lcd.drawString(tempBuf, 182, 59);
 
       useVnFont();
       char humBuf[28];
       snprintf(humBuf, sizeof(humBuf), "Độ ẩm: %d%%", w.humidity);
-      lcd.setTextColor(lcd.color565(80, 200, 255), cardBg);
-      lcd.drawString(humBuf, 186, 81);
+      lcd.setTextColor(UiCol::SKY_AC, cardBg);
+      lcd.drawString(humBuf, 182, 85);
 
+      lcd.drawFastHLine(182, 102, 126, divCol);
       char rainBuf[32];
       if (w.rainMm > 0.0f) {
         snprintf(rainBuf, sizeof(rainBuf), "Mưa: %.1f mm", w.rainMm);
-        lcd.setTextColor(lcd.color565(255, 100, 100), cardBg);
+        lcd.setTextColor(UiCol::ROSE_AC, cardBg);
       } else if (w.rainProb > 0) {
-        snprintf(rainBuf, sizeof(rainBuf), "X/s Mưa: %d%%", w.rainProb);
-        lcd.setTextColor(lcd.color565(100, 180, 255), cardBg);
+        snprintf(rainBuf, sizeof(rainBuf), "Xác suất mưa: %d%%", w.rainProb);
+        lcd.setTextColor(UiCol::SKY_AC, cardBg);
       } else {
-        snprintf(rainBuf, sizeof(rainBuf), "Mưa: 0%% (Không)");
-        lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
+        snprintf(rainBuf, sizeof(rainBuf), "Mưa: 0%% (Khô ráo)");
+        lcd.setTextColor(UiCol::TEXT_SEC, cardBg);
       }
-      lcd.drawString(rainBuf, 186, 97);
+      lcd.drawString(rainBuf, 182, 108);
 
       if (rainAlert >= 70) {
-        uint16_t alertBg = lcd.color565(12, 72, 145);
-        lcd.fillRoundRect(185, 112, 124, 21, 4, alertBg);
-        lcd.drawRoundRect(185, 112, 124, 21, 4, TFT_CYAN);
+        lcd.fillRoundRect(182, 128, 126, 30, 6, UiCol::SKY_BG);
+        lcd.drawRoundRect(182, 128, 126, 30, 6, UiCol::SKY_AC);
         char alertBuf[28];
         snprintf(alertBuf, sizeof(alertBuf), "SẮP MƯA %u%%!", rainAlert);
-        lcd.setTextColor(TFT_WHITE, alertBg);
-        lcd.drawCenterString(alertBuf, 247, 115);
+        lcd.setTextColor(UiCol::TEXT_PRI, UiCol::SKY_BG);
+        lcd.drawCenterString(alertBuf, 245, 136);
       } else {
-        lcd.setTextColor(TFT_GREEN, cardBg);
-        lcd.drawString(getWeatherDesc(w.weatherCode), 186, 113);
+        lcd.fillRoundRect(182, 128, 126, 30, 6, UiCol::INSET);
+        lcd.drawRoundRect(182, 128, 126, 30, 6, UiCol::BORDER);
+        lcd.setTextColor(UiCol::EMER_AC, UiCol::INSET);
+        lcd.drawCenterString(getWeatherDesc(w.weatherCode), 245, 136);
       }
     } else {
+      drawDayPeriodIcon(280, 54, hour, cardBg);
       useVnFont();
-      lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
-      lcd.drawString("Đang tải", 186, 73);
-      lcd.drawString("dữ liệu...", 186, 90);
+      lcd.setTextColor(UiCol::TEXT_SEC, cardBg);
+      lcd.drawString("Đang tải dữ liệu", 182, 62);
+      lcd.setTextColor(UiCol::TEXT_MUTE, cardBg);
+      lcd.drawString("thời tiết...", 182, 79);
     }
     uiCache.roomValid = false;
     uiCache.roomTempX10 = -32768;
     uiCache.roomHumX10 = 0xFFFF;
     uiCache.roomHumInt = -1;
+    uiCache.roomLuxInt = -1;
     uiCache.roomCo2 = 0;
     uiCache.weatherValid = w.valid;
     uiCache.weatherCode = w.weatherCode;
     uiCache.weatherLastUpdate = w.lastUpdate;
     uiCache.rainAlertPct = rainAlert;
     uiCache.dayPeriod = curPeriod;
-  }
-
-  if (firstDraw || sdCardMounted != uiCache.sdMounted) {
-    uint16_t sdBtnCol = sdCardMounted ? lcd.color565(165, 85, 20) : lcd.color565(25, 120, 95);
-    uint16_t sdBtnBrd = sdCardMounted ? TFT_ORANGE : TFT_CYAN;
-    lcd.fillRoundRect(186, 138, 122, 22, 4, sdBtnCol);
-    lcd.drawRoundRect(186, 138, 122, 22, 4, sdBtnBrd);
-    useVnFont();
-    lcd.setTextColor(TFT_WHITE, sdBtnCol);
-    lcd.drawCenterString(sdCardMounted ? "THÁO THẺ SD" : "ĐỌC LẠI THẺ SD", 247, 142);
-    uiCache.sdMounted = sdCardMounted;
   }
 
   // 4. VẼ 5 NÚT BẤM NHANH Ở HÀNG ĐÁY (ĐỘNG THEO NVS DASHBOARD SLOTS)
@@ -463,6 +437,7 @@ void drawDashboard(
     uiCache.isLampOn = isLampOn;
     uiCache.fanOn = fanOn;
     uiCache.isFftOn = isFftOn;
+    uiCache.autoModeEnabled = autoEnabled;
     uiCache.fftAutoEnabled = curFftAuto;
     uiCache.isNightMode = curNightLamp;
   }
@@ -473,151 +448,186 @@ void drawDashboard(
 
 
 void drawSettingsTab(const SystemSettings& cfg, uint16_t liveRadarDistCm, bool radarPresent, bool fftAutoEn, bool fanOn, const char* fanReason) {
-  const uint16_t topBg  = lcd.color565(18, 26, 42);
-  const uint16_t rowBg  = lcd.color565(20, 24, 32);
-  const uint16_t selBg  = lcd.color565(35, 65, 105);
+  const uint16_t topBg  = UiCol::TOP;
+  const uint16_t rowBg  = UiCol::CARD;
+  const uint16_t selBg  = UiCol::SEL_BG;
+  (void)fanReason;
 
   lcd.startWrite();
   if (settingsDirtyRedraw) {
-    lcd.fillScreen(TFT_BLACK);
+    lcd.fillScreen(UiCol::BG);
 
-    lcd.fillRect(0, 0, 320, 30, topBg);
-    lcd.drawFastHLine(0, 30, 320, TFT_CYAN);
+    lcd.fillRect(0, 0, 320, 28, topBg);
+    lcd.drawFastHLine(0, 28, 320, UiCol::DIVIDER);
 
-    // 3 Sub-tabs ở Top Bar: [ 1. ĐÈN ] [ 2. FFT ] [ 3. TỰ ĐỘNG ]
-    uint16_t tab0Bg = (settingsSubTab == 0) ? lcd.color565(25, 120, 160) : lcd.color565(35, 45, 55);
-    lcd.fillRoundRect(4, 3, 66, 24, 4, tab0Bg);
-    lcd.drawRoundRect(4, 3, 66, 24, 4, (settingsSubTab == 0) ? TFT_YELLOW : TFT_WHITE);
+    // 4 Sub-tabs ở Top Bar: [ĐÈN] [FFT] [T.ĐỘNG] [HỆ THỐNG]
+    struct SubTabMeta { int x; int w; const char* txt; };
+    const SubTabMeta tabs[4] = {
+      {4,   44, "ĐÈN"},
+      {51,  42, "FFT"},
+      {96,  60, "T.ĐỘNG"},
+      {159, 72, "HỆ THỐNG"}
+    };
     useVnFont();
-    lcd.setTextColor(TFT_WHITE, tab0Bg);
-    lcd.drawCenterString("1. ĐÈN", 37, 8);
+    for (int t = 0; t < 4; t++) {
+      bool act = (settingsSubTab == t);
+      uint16_t bg  = act ? selBg : UiCol::TILE_OFF;
+      uint16_t brd = act ? UiCol::SKY_AC : UiCol::BORDER;
+      lcd.fillRoundRect(tabs[t].x, 3, tabs[t].w, 22, 5, bg);
+      lcd.drawRoundRect(tabs[t].x, 3, tabs[t].w, 22, 5, brd);
+      lcd.setTextColor(act ? UiCol::TEXT_PRI : UiCol::TEXT_SEC, bg);
+      lcd.drawCenterString(tabs[t].txt, tabs[t].x + tabs[t].w / 2, 7);
+    }
 
-    uint16_t tab1Bg = (settingsSubTab == 1) ? lcd.color565(25, 120, 160) : lcd.color565(35, 45, 55);
-    lcd.fillRoundRect(73, 3, 60, 24, 4, tab1Bg);
-    lcd.drawRoundRect(73, 3, 60, 24, 4, (settingsSubTab == 1) ? TFT_YELLOW : TFT_WHITE);
-    lcd.setTextColor(TFT_WHITE, tab1Bg);
-    lcd.drawCenterString("2. FFT", 103, 8);
+    if (settingsSubTab == 3) {
+      // Sub-tab 3: HỆ THỐNG (IR, Giám sát, SD card, Reset Bedlight / LED FFT, IP)
+      bool anyCrash = isCrashResetCode(bedResetReason) || (fftHealthOnline && isCrashResetCode(lastFftHealth.resetReason));
 
-    uint16_t tab2Bg = (settingsSubTab == 2) ? lcd.color565(25, 120, 160) : lcd.color565(35, 45, 55);
-    lcd.fillRoundRect(136, 3, 78, 24, 4, tab2Bg);
-    lcd.drawRoundRect(136, 3, 78, 24, 4, (settingsSubTab == 2) ? TFT_YELLOW : TFT_WHITE);
-    lcd.setTextColor(TFT_WHITE, tab2Bg);
-    lcd.drawCenterString("3. TỰ ĐỘNG", 175, 8);
+      // Nút [ HỌC PHÍM IR ] (X=6..156, Y=36..96)
+      lcd.fillRoundRect(6, 36, 150, 60, 7, UiCol::CARD);
+      lcd.drawRoundRect(6, 36, 150, 60, 7, UiCol::CYAN_AC);
+      lcd.setTextColor(UiCol::TEXT_PRI, UiCol::CARD);
+      lcd.drawCenterString("HỌC PHÍM IR", 81, 47);
+      lcd.setTextColor(UiCol::TEXT_SEC, UiCol::CARD);
+      lcd.drawCenterString("30 phím Remote", 81, 67);
 
-    const char* labels[5];
-    char values[5][44];
-    if (settingsSubTab == 0) {
-      labels[0] = "1. K/cách Radar BẬT:";
-      labels[1] = "2. Thời gian chờ Tắt:";
-      labels[2] = "3. Độ sáng Ngủ đêm:";
-      labels[3] = "4. Tối / Đêm:";
-      labels[4] = "5. Tắt / Dậy:";
-      int nightPercent = map(cfg.nightModeBr, 0, 255, 0, 100);
-      snprintf(values[0], sizeof(values[0]), "<= %u cm", cfg.radarMaxDistCm);
-      snprintf(values[1], sizeof(values[1]), "%u giây", cfg.radarOffDelaySec);
-      snprintf(values[2], sizeof(values[2]), "%d%% (PWM %u)", nightPercent, cfg.nightModeBr);
-      snprintf(values[3], sizeof(values[3]), "%02d:%02d | %02d:%02d", cfg.eveningHour, cfg.eveningMin, cfg.nightHour, cfg.nightMin);
-      snprintf(values[4], sizeof(values[4]), "%02d:%02d | %02d:%02d", cfg.curfewHour, cfg.curfewMin, cfg.wakeHour, cfg.wakeMin);
-    } else if (settingsSubTab == 1) {
-      labels[0] = "1. FFT Chiều (thực):";
-      labels[1] = "2. FFT Đêm (thực):";
-      labels[2] = "3. FFT Tốc độ:";
-      labels[3] = "4. FFT Auto Sync:";
-      labels[4] = "5. FFT Ngày (thực):";
-      if (cfg.fftEveBr == 0) snprintf(values[0], sizeof(values[0]), "TẮT (0)");
-      else snprintf(values[0], sizeof(values[0]), "%d%% (%u/255)", (int)((cfg.fftEveBr * 100 + 127) / 255), cfg.fftEveBr);
-      if (cfg.fftNightBr == 0) snprintf(values[1], sizeof(values[1]), "TẮT (0)");
-      else snprintf(values[1], sizeof(values[1]), "%d%% (%u/255)", (int)((cfg.fftNightBr * 100 + 127) / 255), cfg.fftNightBr);
-      snprintf(values[2], sizeof(values[2]), "%u%%", fftSpeedPercent);
-      snprintf(values[3], sizeof(values[3]), "%s", fftAutoEn ? "ĐANG BẬT" : "ĐANG TẮT");
-      snprintf(values[4], sizeof(values[4]), "%d%% (%u/255)", (int)((cfg.fftDayBr * 100 + 127) / 255), cfg.fftDayBr);
+      // Nút [ GIÁM SÁT 2 ESP32 ] (X=164..314, Y=36..96)
+      uint16_t hBrd = anyCrash ? UiCol::WARN_AC : UiCol::EMER_AC;
+      lcd.fillRoundRect(164, 36, 150, 60, 7, UiCol::CARD);
+      lcd.drawRoundRect(164, 36, 150, 60, 7, hBrd);
+      lcd.setTextColor(UiCol::TEXT_PRI, UiCol::CARD);
+      lcd.drawCenterString("GIÁM SÁT 2 ESP32", 239, 47);
+      lcd.setTextColor(anyCrash ? UiCol::WARN_AC : UiCol::TEXT_SEC, UiCol::CARD);
+      lcd.drawCenterString("Heap · Wi-Fi · Log", 239, 67);
+
+      // Nút [ THÁO / ĐỌC THẺ SD ] (X=6..314, Y=102..142)
+      uint16_t sdBg  = sdCardMounted ? UiCol::WARN_BG : UiCol::CYAN_BG;
+      uint16_t sdBrd = sdCardMounted ? UiCol::WARN_AC : UiCol::CYAN_AC;
+      lcd.fillRoundRect(6, 102, 308, 40, 7, sdBg);
+      lcd.drawRoundRect(6, 102, 308, 40, 7, sdBrd);
+      lcd.setTextColor(UiCol::TEXT_PRI, sdBg);
+      lcd.drawString(sdCardMounted ? "THÁO THẺ SD" : "ĐỌC LẠI THẺ SD", 18, 114);
+      lcd.setTextColor(sdCardMounted ? UiCol::WARN_AC : UiCol::CYAN_AC, sdBg);
+      lcd.drawRightString(sdCardMounted ? "SD_MMC: ĐANG GẮN" : "SD_MMC: ĐÃ THÁO", 302, 114);
+
+      // Hàng 2 nút Hold-1s: [ RST BEDLIGHT ] & [ RST LED FFT ] (Y=148..194)
+      drawRstButton(0);
+      drawFftRstButton(0);
+
+      // Dải thông tin Wi-Fi IP + Nút [ < CHÍNH ] (Y=200..234)
+      lcd.fillRoundRect(6, 200, 228, 34, 6, UiCol::INSET);
+      lcd.drawRoundRect(6, 200, 228, 34, 6, UiCol::BORDER);
+      char ipLine[48];
+      if (WiFi.status() == WL_CONNECTED) {
+        snprintf(ipLine, sizeof(ipLine), "IP: %s · %ddBm", WiFi.localIP().toString().c_str(), WiFi.RSSI());
+        lcd.setTextColor(UiCol::TEXT_SEC, UiCol::INSET);
+      } else {
+        snprintf(ipLine, sizeof(ipLine), "WiFi: Đang mất kết nối");
+        lcd.setTextColor(UiCol::ROSE_AC, UiCol::INSET);
+      }
+      lcd.drawCenterString(ipLine, 120, 210);
+
+      lcd.fillRoundRect(240, 200, 74, 34, 6, UiCol::TILE_OFF);
+      lcd.drawRoundRect(240, 200, 74, 34, 6, UiCol::BORDER);
+      lcd.setTextColor(UiCol::TEXT_PRI, UiCol::TILE_OFF);
+      lcd.drawCenterString("< CHÍNH", 277, 210);
     } else {
-      labels[0] = "1. Auto Quạt (Nh/CO2):";
-      labels[1] = "2. Ngưỡng Nhiệt BẬT:";
-      labels[2] = "3. Ngưỡng CO2 BẬT:";
-      labels[3] = "4. Chạy lúc Ngủ sâu:";
-      labels[4] = "5. Trạng thái Quạt:";
-      snprintf(values[0], sizeof(values[0]), "%s", cfg.fanClimateAuto ? "ĐANG BẬT" : "CHỈ RADAR");
-      snprintf(values[1], sizeof(values[1]), "%.1fC (tắt %.1f)",
-               cfg.fanTempOnX10 / 10.0f, (cfg.fanTempOnX10 - FAN_TEMP_HYST_X10) / 10.0f);
-      snprintf(values[2], sizeof(values[2]), "%u (tắt %d)",
-               (unsigned int)cfg.fanCo2OnPpm, max(0, (int)cfg.fanCo2OnPpm - FAN_CO2_HYST_PPM));
-      snprintf(values[3], sizeof(values[3]), "%s", cfg.fanAllowDeepSleep ? "CÓ (24/7)" : "KHÔNG");
-      snprintf(values[4], sizeof(values[4]), "%.18s", (fanReason && fanReason[0]) ? fanReason : "--");
-    }
+      const char* labels[5];
+      char values[5][44];
+      if (settingsSubTab == 0) {
+        labels[0] = "1. K/cách Radar BẬT:";
+        labels[1] = "2. Thời gian chờ Tắt:";
+        labels[2] = "3. Độ sáng Ngủ đêm:";
+        labels[3] = "4. Tối / Đêm:";
+        labels[4] = "5. Tắt / Dậy:";
+        int nightPercent = map(cfg.nightModeBr, 0, 255, 0, 100);
+        snprintf(values[0], sizeof(values[0]), "<= %u cm", cfg.radarMaxDistCm);
+        snprintf(values[1], sizeof(values[1]), "%u giây", cfg.radarOffDelaySec);
+        snprintf(values[2], sizeof(values[2]), "%d%% (PWM %u)", nightPercent, cfg.nightModeBr);
+        snprintf(values[3], sizeof(values[3]), "%02d:%02d | %02d:%02d", cfg.eveningHour, cfg.eveningMin, cfg.nightHour, cfg.nightMin);
+        snprintf(values[4], sizeof(values[4]), "%02d:%02d | %02d:%02d", cfg.curfewHour, cfg.curfewMin, cfg.wakeHour, cfg.wakeMin);
+      } else if (settingsSubTab == 1) {
+        labels[0] = "1. FFT Chiều (thực):";
+        labels[1] = "2. FFT Đêm (thực):";
+        labels[2] = "3. FFT Tốc độ:";
+        labels[3] = "4. FFT Auto Sync:";
+        labels[4] = "5. FFT Ngày (thực):";
+        if (cfg.fftEveBr == 0) snprintf(values[0], sizeof(values[0]), "TẮT (0)");
+        else snprintf(values[0], sizeof(values[0]), "%d%% (%u/255)", (int)((cfg.fftEveBr * 100 + 127) / 255), cfg.fftEveBr);
+        if (cfg.fftNightBr == 0) snprintf(values[1], sizeof(values[1]), "TẮT (0)");
+        else snprintf(values[1], sizeof(values[1]), "%d%% (%u/255)", (int)((cfg.fftNightBr * 100 + 127) / 255), cfg.fftNightBr);
+        snprintf(values[2], sizeof(values[2]), "%u%%", fftSpeedPercent);
+        snprintf(values[3], sizeof(values[3]), "%s", fftAutoEn ? "ĐANG BẬT" : "ĐANG TẮT");
+        snprintf(values[4], sizeof(values[4]), "%d%% (%u/255)", (int)((cfg.fftDayBr * 100 + 127) / 255), cfg.fftDayBr);
+      } else {
+        labels[0] = "1. Auto Quạt (Nh/CO2):";
+        labels[1] = "2. Ngưỡng Nhiệt BẬT:";
+        labels[2] = "3. Ngưỡng CO2 BẬT:";
+        labels[3] = "4. Chạy lúc Ngủ sâu:";
+        labels[4] = "5. Auto Lux (VEML):";
+        snprintf(values[0], sizeof(values[0]), "%s", cfg.fanClimateAuto ? "ĐANG BẬT" : "CHỈ RADAR");
+        snprintf(values[1], sizeof(values[1]), "%.1fC (tắt %.1f)",
+                 cfg.fanTempOnX10 / 10.0f, (cfg.fanTempOnX10 - FAN_TEMP_HYST_X10) / 10.0f);
+        snprintf(values[2], sizeof(values[2]), "%u (tắt %d)",
+                 (unsigned int)cfg.fanCo2OnPpm, max(0, (int)cfg.fanCo2OnPpm - FAN_CO2_HYST_PPM));
+        snprintf(values[3], sizeof(values[3]), "%s", cfg.fanAllowDeepSleep ? "CÓ (24/7)" : "KHÔNG");
+        const char* luxLbl = (cfg.luxLampAuto && cfg.luxFftAuto) ? "ĐÈN + FFT"
+                           : (cfg.luxLampAuto ? "CHỈ ĐÈN" : (cfg.luxFftAuto ? "CHỈ FFT" : "TẮT"));
+        snprintf(values[4], sizeof(values[4]), "%s", luxLbl);
+      }
 
-    for (int i = 0; i < 5; i++) {
-      int ry = 35 + i * 27;
-      bool sel = (i == selectedSettingRow);
-      uint16_t bg = sel ? selBg : rowBg;
-      uint16_t brd = sel ? TFT_YELLOW : lcd.color565(50, 60, 75);
+      for (int i = 0; i < 5; i++) {
+        int ry = 34 + i * 27;
+        bool sel = (i == selectedSettingRow);
+        uint16_t bg  = sel ? selBg : rowBg;
+        uint16_t brd = sel ? UiCol::SKY_AC : UiCol::BORDER;
 
-      lcd.fillRoundRect(6, ry, 308, 24, 4, bg);
-      lcd.drawRoundRect(6, ry, 308, 24, 4, brd);
+        lcd.fillRoundRect(6, ry, 308, 24, 5, bg);
+        lcd.drawRoundRect(6, ry, 308, 24, 5, brd);
+        if (sel) {
+          lcd.fillRoundRect(8, ry + 4, 3, 16, 1, UiCol::SKY_AC);
+        }
 
+        useVnFont();
+        lcd.setTextColor(sel ? UiCol::TEXT_PRI : UiCol::TEXT_SEC, bg);
+        lcd.drawString(labels[i], 15, ry + 5);
+
+        lcd.setTextColor(sel ? UiCol::AMBER_AC : UiCol::TEXT_PRI, bg);
+        lcd.drawRightString(values[i], 306, ry + 5);
+      }
+
+      lcd.fillRoundRect(6, 176, 56, 56, 6, UiCol::TILE_OFF);
+      lcd.drawRoundRect(6, 176, 56, 56, 6, UiCol::BORDER);
+      useMonoFont(2);
+      lcd.setTextColor(UiCol::TEXT_PRI, UiCol::TILE_OFF);
+      lcd.drawCenterString("-", 34, 196);
+
+      lcd.fillRoundRect(66, 176, 56, 56, 6, UiCol::TILE_OFF);
+      lcd.drawRoundRect(66, 176, 56, 56, 6, UiCol::BORDER);
+      lcd.drawCenterString("+", 94, 196);
+
+      lcd.fillRoundRect(126, 176, 76, 56, 6, UiCol::EMER_BG);
+      lcd.drawRoundRect(126, 176, 76, 56, 6, UiCol::EMER_AC);
       useVnFont();
-      lcd.setTextColor(sel ? TFT_YELLOW : TFT_LIGHTGRAY, bg);
-      lcd.drawString(labels[i], 14, ry + 5);
+      lcd.setTextColor(UiCol::TEXT_PRI, UiCol::EMER_BG);
+      lcd.drawCenterString("LƯU VÀO", 164, 189);
+      lcd.drawCenterString("FLASH", 164, 206);
 
-      lcd.setTextColor(TFT_WHITE, bg);
-      lcd.drawRightString(values[i], 306, ry + 5);
+      lcd.fillRoundRect(206, 176, 54, 56, 6, UiCol::WARN_BG);
+      lcd.drawRoundRect(206, 176, 54, 56, 6, UiCol::WARN_AC);
+      lcd.setTextColor(UiCol::TEXT_PRI, UiCol::WARN_BG);
+      lcd.drawCenterString("MẶC", 233, 189);
+      lcd.drawCenterString("ĐỊNH", 233, 206);
+
+      lcd.fillRoundRect(264, 176, 50, 56, 6, UiCol::TILE_OFF);
+      lcd.drawRoundRect(264, 176, 50, 56, 6, UiCol::BORDER);
+      lcd.setTextColor(UiCol::TEXT_PRI, UiCol::TILE_OFF);
+      lcd.drawCenterString("QUAY", 289, 189);
+      lcd.drawCenterString("LẠI", 289, 206);
     }
-
-    uint16_t minusCol = lcd.color565(50, 65, 85);
-    lcd.fillRoundRect(6, 176, 56, 56, 6, minusCol);
-    lcd.drawRoundRect(6, 176, 56, 56, 6, TFT_WHITE);
-    useMonoFont(2);
-    lcd.setTextColor(TFT_WHITE, minusCol);
-    lcd.drawCenterString("-", 34, 196);
-
-    lcd.fillRoundRect(66, 176, 56, 56, 6, minusCol);
-    lcd.drawRoundRect(66, 176, 56, 56, 6, TFT_WHITE);
-    lcd.drawCenterString("+", 94, 196);
-
-    uint16_t saveCol = lcd.color565(25, 145, 55);
-    lcd.fillRoundRect(126, 176, 76, 56, 6, saveCol);
-    lcd.drawRoundRect(126, 176, 76, 56, 6, TFT_WHITE);
-    useVnFont();
-    lcd.setTextColor(TFT_WHITE, saveCol);
-    lcd.drawCenterString("LƯU VÀO", 164, 189);
-    lcd.drawCenterString("FLASH", 164, 206);
-
-    uint16_t rstCol = lcd.color565(150, 85, 20);
-    lcd.fillRoundRect(206, 176, 54, 56, 6, rstCol);
-    lcd.drawRoundRect(206, 176, 54, 56, 6, TFT_WHITE);
-    lcd.setTextColor(TFT_WHITE, rstCol);
-    lcd.drawCenterString("MẶC", 233, 189);
-    lcd.drawCenterString("ĐỊNH", 233, 206);
-
-    uint16_t backCol = lcd.color565(170, 40, 40);
-    lcd.fillRoundRect(264, 176, 50, 56, 6, backCol);
-    lcd.drawRoundRect(264, 176, 50, 56, 6, TFT_WHITE);
-    lcd.setTextColor(TFT_WHITE, backCol);
-    lcd.drawCenterString("QUAY", 289, 189);
-    lcd.drawCenterString("LẠI", 289, 206);
 
     settingsDirtyRedraw = false;
     settingsCache.initialized = false;
-  }
-
-  // Zero-flicker live update riêng dòng 5 (Trạng thái Quạt Auto) khi đang ở sub-tab 3. TỰ ĐỘNG
-  static char lastDrawnFanReason[36] = "";
-  const char* curFanReasonStr = (fanReason && fanReason[0]) ? fanReason : "--";
-  if (settingsSubTab == 2 && strncmp(lastDrawnFanReason, curFanReasonStr, sizeof(lastDrawnFanReason)) != 0) {
-    int ry = 35 + 4 * 27;
-    bool sel = (selectedSettingRow == 4);
-    uint16_t bg = sel ? selBg : rowBg;
-    uint16_t brd = sel ? TFT_YELLOW : lcd.color565(50, 60, 75);
-    char valBuf[24];
-    snprintf(valBuf, sizeof(valBuf), "%.18s", curFanReasonStr);
-    lcd.fillRoundRect(6, ry, 308, 24, 4, bg);
-    lcd.drawRoundRect(6, ry, 308, 24, 4, brd);
-    useVnFont();
-    lcd.setTextColor(sel ? TFT_YELLOW : TFT_LIGHTGRAY, bg);
-    lcd.drawString("5. Trạng thái Quạt:", 14, ry + 5);
-    lcd.setTextColor(TFT_WHITE, bg);
-    lcd.drawRightString(valBuf, 306, ry + 5);
-    snprintf(lastDrawnFanReason, sizeof(lastDrawnFanReason), "%s", curFanReasonStr);
   }
 
   bool bannerActive = (saveBannerUntilMs > 0 && (int32_t)(millis() - saveBannerUntilMs) < 0);
@@ -627,6 +637,8 @@ void drawSettingsTab(const SystemSettings& cfg, uint16_t liveRadarDistCm, bool r
     badgeKey = (uint16_t)(10000 + (fftNodeOnline ? 100 : 0) + (lastFftTelemetry.isMatrixOn ? 1 : 0));
   } else if (settingsSubTab == 2) {
     badgeKey = (uint16_t)(20000 + (fftEnvOnline ? 2000 : 0) + (fanOn ? 1000 : 0) + (abs(lastFftEnv.roomTempX10) % 900));
+  } else if (settingsSubTab == 3) {
+    badgeKey = (uint16_t)(30000 + (sdCardMounted ? 1 : 0));
   } else {
     badgeKey = roundedDist;
   }
@@ -634,32 +646,35 @@ void drawSettingsTab(const SystemSettings& cfg, uint16_t liveRadarDistCm, bool r
       bannerActive != settingsCache.bannerActive ||
       radarPresent != settingsCache.present ||
       badgeKey != settingsCache.distCm) {
-    lcd.fillRect(216, 4, 102, 22, topBg);
+    lcd.fillRect(233, 4, 85, 22, topBg);
     useVnFont();
     char liveStr[28];
     if (bannerActive) {
-      lcd.setTextColor(TFT_GREEN, topBg);
-      lcd.drawRightString("ĐÃ LƯU!", 315, 8);
+      lcd.setTextColor(UiCol::EMER_AC, topBg);
+      lcd.drawRightString(settingsSubTab == 3 ? "ĐÃ GỬI!" : "ĐÃ LƯU!", 315, 7);
     } else if (settingsSubTab == 0) {
-      lcd.setTextColor(radarPresent ? TFT_GREEN : TFT_ORANGE, topBg);
+      lcd.setTextColor(radarPresent ? UiCol::EMER_AC : UiCol::WARN_AC, topBg);
       snprintf(liveStr, sizeof(liveStr), "Đo: %u cm", liveRadarDistCm);
-      lcd.drawRightString(liveStr, 315, 8);
+      lcd.drawRightString(liveStr, 315, 7);
     } else if (settingsSubTab == 1) {
       if (!fftNodeOnline) {
-        lcd.setTextColor(TFT_RED, topBg);
-        lcd.drawRightString("FFT: OFF", 315, 8);
+        lcd.setTextColor(UiCol::ROSE_AC, topBg);
+        lcd.drawRightString("FFT: OFF", 315, 7);
       } else {
-        lcd.setTextColor(lastFftTelemetry.isMatrixOn ? TFT_CYAN : TFT_ORANGE, topBg);
-        lcd.drawRightString(lastFftTelemetry.isMatrixOn ? "FFT: ON" : "FFT: OFF", 315, 8);
+        lcd.setTextColor(lastFftTelemetry.isMatrixOn ? UiCol::CYAN_AC : UiCol::WARN_AC, topBg);
+        lcd.drawRightString(lastFftTelemetry.isMatrixOn ? "FFT: ON" : "FFT: OFF", 315, 7);
       }
-    } else {
-      lcd.setTextColor(fanOn ? TFT_GREEN : TFT_CYAN, topBg);
+    } else if (settingsSubTab == 2) {
+      lcd.setTextColor(fanOn ? UiCol::SKY_AC : UiCol::TEXT_SEC, topBg);
       if (fftEnvOnline && lastFftEnv.roomTempX10 != -32768) {
         snprintf(liveStr, sizeof(liveStr), "%.1fC %s", lastFftEnv.roomTempX10 / 10.0f, fanOn ? "Q:ON" : "Q:OFF");
       } else {
-        snprintf(liveStr, sizeof(liveStr), "QUẠT: %s", fanOn ? "ON" : "OFF");
+        snprintf(liveStr, sizeof(liveStr), "QUẠT:%s", fanOn ? "ON" : "OFF");
       }
-      lcd.drawRightString(liveStr, 315, 8);
+      lcd.drawRightString(liveStr, 315, 7);
+    } else {
+      lcd.setTextColor(sdCardMounted ? UiCol::EMER_AC : UiCol::WARN_AC, topBg);
+      lcd.drawRightString(sdCardMounted ? "SD: OK" : "SD: --", 315, 7);
     }
     settingsCache.initialized = true;
     settingsCache.bannerActive = bannerActive;
@@ -671,33 +686,39 @@ void drawSettingsTab(const SystemSettings& cfg, uint16_t liveRadarDistCm, bool r
 
 
 void drawFftControlTab(bool fftAutoEn) {
-  const uint16_t topBg  = lcd.color565(14, 20, 32);
-  const uint16_t cardBg = lcd.color565(18, 22, 28);
-  const uint16_t border = lcd.color565(60, 70, 85);
+  const uint16_t topBg  = UiCol::TOP;
+  const uint16_t cardBg = UiCol::CARD;
+  const uint16_t border = UiCol::BORDER;
 
   unsigned long nowMs = millis();
   bool online = fftNodeOnline && lastFftTelemetryMs > 0 &&
                 (int32_t)(nowMs - lastFftTelemetryMs) < (int32_t)ESPNOW_TELEM_TIMEOUT_MS;
+  bool healthOn = fftHealthOnline && lastFftHealthMs > 0 &&
+                  (int32_t)(nowMs - lastFftHealthMs) < (int32_t)ESPNOW_HEALTH_TIMEOUT_MS;
   bool fullRedraw = fftTabDirtyRedraw || !fftCache.initialized;
 
   char l1[40], l2[40];
   snprintf(l1, sizeof(l1), "%.36s", lastFftTelemetry.infoLine1[0] ? lastFftTelemetry.infoLine1 : "---");
   snprintf(l2, sizeof(l2), "%.36s", lastFftTelemetry.infoLine2[0] ? lastFftTelemetry.infoLine2 : "---");
 
-  bool badgeChanged  = fullRedraw || (online != fftCache.online);
-  bool cardChanged   = fullRedraw || (online != fftCache.online) ||
-                       (lastFftTelemetry.isVisualizerActive != fftCache.isVis) ||
-                       (lastFftTelemetry.activeTheme != fftCache.activeTheme) ||
-                       (lastFftTelemetry.powerMode != fftCache.powerMode) ||
-                       (fftAutoEn != fftCache.fftAuto) ||
-                       (lastFftTelemetry.isMatrixOn != fftCache.isMatrixOn) ||
-                       (strcmp(l1, fftCache.l1) != 0) ||
-                       (strcmp(l2, fftCache.l2) != 0);
-  bool brChanged     = fullRedraw || (fftManualBrightness != fftCache.br);
-  bool spdChanged    = fullRedraw || (fftSpeedPercent != fftCache.spd);
-  bool pwrBtnChanged = fullRedraw || (lastFftTelemetry.isMatrixOn != fftCache.isMatrixOn);
+  bool badgeChanged   = fullRedraw || (online != fftCache.online);
+  bool cardChanged    = fullRedraw || (online != fftCache.online) ||
+                        (healthOn != fftCache.healthOnline) ||
+                        (healthOn && (lastFftHealth.estCurrentMa != fftCache.estMa ||
+                                      lastFftHealth.hwBrightness != fftCache.hwBr ||
+                                      lastFftHealth.powerScalePct != fftCache.scalePct)) ||
+                        (lastFftTelemetry.isVisualizerActive != fftCache.isVis) ||
+                        (lastFftTelemetry.activeTheme != fftCache.activeTheme) ||
+                        (lastFftTelemetry.powerMode != fftCache.powerMode) ||
+                        (fftAutoEn != fftCache.fftAuto) ||
+                        (lastFftTelemetry.isMatrixOn != fftCache.isMatrixOn) ||
+                        (strcmp(l1, fftCache.l1) != 0) ||
+                        (strcmp(l2, fftCache.l2) != 0);
+  bool brChanged      = fullRedraw || (fftManualBrightness != fftCache.br);
+  bool spdChanged     = fullRedraw || (fftSpeedPercent != fftCache.spd);
+  bool pwrBtnChanged  = fullRedraw || (lastFftTelemetry.isMatrixOn != fftCache.isMatrixOn);
   bool autoBtnChanged = fullRedraw || (fftAutoEn != fftCache.fftAuto) || (lastFftTelemetry.powerMode != fftCache.powerMode);
-  bool themesChanged = fullRedraw || (online != fftCache.online) || (lastFftTelemetry.activeTheme != fftCache.activeTheme);
+  bool themesChanged  = fullRedraw || (online != fftCache.online) || (lastFftTelemetry.activeTheme != fftCache.activeTheme);
 
   if (!fullRedraw && !badgeChanged && !cardChanged && !brChanged && !spdChanged &&
       !pwrBtnChanged && !autoBtnChanged && !themesChanged) {
@@ -707,206 +728,220 @@ void drawFftControlTab(bool fftAutoEn) {
   lcd.startWrite();
 
   if (fullRedraw) {
-    lcd.fillScreen(TFT_BLACK);
+    lcd.fillScreen(UiCol::BG);
 
-    // 1. TOP BAR (Y = 0..30)
-    lcd.fillRect(0, 0, 320, 30, topBg);
-    lcd.drawFastHLine(0, 30, 320, TFT_CYAN);
+    // 1. TOP BAR (Y = 0..28)
+    lcd.fillRect(0, 0, 320, 28, topBg);
+    lcd.drawFastHLine(0, 28, 320, UiCol::DIVIDER);
 
-    // Nút [ < CHÍNH ] quay về Dashboard
-    lcd.fillRoundRect(4, 3, 62, 24, 4, lcd.color565(35, 85, 140));
-    lcd.drawRoundRect(4, 3, 62, 24, 4, TFT_CYAN);
+    lcd.fillRoundRect(4, 3, 62, 22, 5, UiCol::TILE_OFF);
+    lcd.drawRoundRect(4, 3, 62, 22, 5, UiCol::BORDER);
     useVnFont();
-    lcd.setTextColor(TFT_WHITE);
-    lcd.drawCenterString("< CHÍNH", 35, 8);
+    lcd.setTextColor(UiCol::TEXT_PRI, UiCol::TILE_OFF);
+    lcd.drawCenterString("< CHÍNH", 35, 7);
 
-    // Tiêu đề
-    lcd.setTextColor(TFT_CYAN);
-    lcd.drawString("BẢNG LED FFT 32x16", 74, 8);
+    lcd.setTextColor(UiCol::CYAN_AC, topBg);
+    lcd.drawString("LED MATRIX FFT", 74, 7);
 
-    // 2. KHUNG CARD LIVE INFO (Y = 32..84)
-    lcd.fillRoundRect(6, 32, 308, 52, 5, cardBg);
-    lcd.drawRoundRect(6, 32, 308, 52, 5, border);
+    // 2. KHUNG CARD LIVE INFO (Y = 32..82)
+    lcd.fillRoundRect(6, 32, 308, 50, 7, cardBg);
+    lcd.drawRoundRect(6, 32, 308, 50, 7, border);
 
-    // 3. KHUNG SLIDERS TĨNH (- / viền / +)
-    lcd.fillRoundRect(6, 100, 28, 18, 3, lcd.color565(50, 60, 75));
-    lcd.drawRoundRect(6, 100, 28, 18, 3, TFT_WHITE);
-    lcd.fillRoundRect(282, 100, 32, 18, 3, lcd.color565(50, 60, 75));
-    lcd.drawRoundRect(282, 100, 32, 18, 3, TFT_WHITE);
-    lcd.drawRoundRect(38, 100, 240, 18, 3, TFT_LIGHTGRAY);
+    // 3. KHUNG SLIDERS TĨNH (- / track / +)
+    lcd.fillRoundRect(6, 100, 28, 18, 4, UiCol::TILE_OFF);
+    lcd.drawRoundRect(6, 100, 28, 18, 4, UiCol::BORDER);
+    lcd.fillRoundRect(282, 100, 32, 18, 4, UiCol::TILE_OFF);
+    lcd.drawRoundRect(282, 100, 32, 18, 4, UiCol::BORDER);
+    lcd.fillRoundRect(38, 100, 240, 18, 4, UiCol::INSET);
+    lcd.drawRoundRect(38, 100, 240, 18, 4, UiCol::BORDER);
 
-    lcd.fillRoundRect(6, 132, 28, 18, 3, lcd.color565(50, 60, 75));
-    lcd.drawRoundRect(6, 132, 28, 18, 3, TFT_WHITE);
-    lcd.fillRoundRect(282, 132, 32, 18, 3, lcd.color565(50, 60, 75));
-    lcd.drawRoundRect(282, 132, 32, 18, 3, TFT_WHITE);
-    lcd.drawRoundRect(38, 132, 240, 18, 3, TFT_LIGHTGRAY);
+    lcd.fillRoundRect(6, 132, 28, 18, 4, UiCol::TILE_OFF);
+    lcd.drawRoundRect(6, 132, 28, 18, 4, UiCol::BORDER);
+    lcd.fillRoundRect(282, 132, 32, 18, 4, UiCol::TILE_OFF);
+    lcd.drawRoundRect(282, 132, 32, 18, 4, UiCol::BORDER);
+    lcd.fillRoundRect(38, 132, 240, 18, 4, UiCol::INSET);
+    lcd.drawRoundRect(38, 132, 240, 18, 4, UiCol::BORDER);
 
     useMonoFont(1);
-    lcd.setTextColor(TFT_WHITE);
+    lcd.setTextColor(UiCol::TEXT_PRI, UiCol::TILE_OFF);
     lcd.drawCenterString("-", 20, 105);
     lcd.drawCenterString("+", 298, 105);
     lcd.drawCenterString("-", 20, 137);
     lcd.drawCenterString("+", 298, 137);
 
-    // 4. 2 NÚT CHUYỂN CHỦ ĐỀ TĨNH (Y = 152..186)
+    // 4. 2 NÚT CHUYỂN CHỦ ĐỀ (Y = 152..185)
     useVnFont();
-    lcd.fillRoundRect(162, 152, 74, 34, 4, lcd.color565(45, 55, 75));
-    lcd.drawRoundRect(162, 152, 74, 34, 4, TFT_WHITE);
+    lcd.fillRoundRect(162, 152, 74, 33, 6, UiCol::TILE_OFF);
+    lcd.drawRoundRect(162, 152, 74, 33, 6, UiCol::BORDER);
+    lcd.setTextColor(UiCol::TEXT_PRI, UiCol::TILE_OFF);
     lcd.drawCenterString("< CHỦ ĐỀ", 199, 162);
 
-    lcd.fillRoundRect(242, 152, 72, 34, 4, lcd.color565(45, 55, 75));
-    lcd.drawRoundRect(242, 152, 72, 34, 4, TFT_WHITE);
+    lcd.fillRoundRect(242, 152, 72, 33, 6, UiCol::TILE_OFF);
+    lcd.drawRoundRect(242, 152, 72, 33, 6, UiCol::BORDER);
     lcd.drawCenterString("CHỦ ĐỀ >", 278, 162);
 
     fftTabDirtyRedraw = false;
   }
 
-  // Cập nhật Badge ESP-NOW
+  // Badge ESP-NOW
   if (badgeChanged) {
-    uint16_t badgeCol = online ? lcd.color565(25, 140, 45) : lcd.color565(180, 95, 20);
-    lcd.fillRoundRect(220, 3, 96, 24, 4, badgeCol);
-    lcd.drawRoundRect(220, 3, 96, 24, 4, TFT_WHITE);
+    uint16_t bBg  = online ? UiCol::EMER_BG : UiCol::WARN_BG;
+    uint16_t bBrd = online ? UiCol::EMER_AC : UiCol::WARN_AC;
+    lcd.fillRoundRect(218, 3, 96, 22, 5, bBg);
+    lcd.drawRoundRect(218, 3, 96, 22, 5, bBrd);
     useVnFont();
-    lcd.setTextColor(TFT_WHITE, badgeCol);
-    lcd.drawCenterString(online ? "ESP-NOW: OK" : "CHỜ KẾT NỐI", 268, 8);
+    lcd.setTextColor(UiCol::TEXT_PRI, bBg);
+    lcd.drawCenterString(online ? "ESP-NOW OK" : "CHỜ KẾT NỐI", 266, 7);
   }
 
-  // Cập nhật Live Info Card
+  // Live Info Card (tên theme 0..7 chuẩn + badge dòng mA · HW)
   if (cardChanged) {
-    lcd.fillRect(10, 34, 300, 48, cardBg);
+    lcd.fillRect(10, 34, 300, 46, cardBg);
     useVnFont();
 
     if (online) {
       if (lastFftTelemetry.isVisualizerActive) {
-        lcd.setTextColor(TFT_CYAN, cardBg);
-        lcd.drawString("ĐANG NHÁY NHẠC UDP", 12, 34);
+        lcd.setTextColor(UiCol::CYAN_AC, cardBg);
+        lcd.drawString("NHÁY NHẠC UDP", 12, 35);
       } else {
         char thmTitle[44];
-        const char* tNames[9] = {
+        const char* tNames[FFT_THEME_COUNT] = {
           "F1 DASHBOARD", "LỬA (FIRE)", "MƯA (RAIN)", "SÓNG (WAVES)",
-          "NYAN CAT", "BÁNH KEM 19", "GIỜ + THỜI TIẾT", "SAO BĂNG / TUYẾT", "PHÒNG NGỦ (ENV)"
+          "NYAN CAT", "BÁNH KEM 19", "SAO BĂNG / TUYẾT", "PHÒNG NGỦ (ENV)"
         };
-        snprintf(thmTitle, sizeof(thmTitle), "CHỦ ĐỀ %d: %s", lastFftTelemetry.activeTheme,
-                 (lastFftTelemetry.activeTheme < 9) ? tNames[lastFftTelemetry.activeTheme] : "---");
-        lcd.setTextColor(lcd.color565(255, 215, 60), cardBg);
-        lcd.drawString(thmTitle, 12, 34);
+        snprintf(thmTitle, sizeof(thmTitle), "T%d: %s", lastFftTelemetry.activeTheme,
+                 (lastFftTelemetry.activeTheme < FFT_THEME_COUNT) ? tNames[lastFftTelemetry.activeTheme] : "---");
+        lcd.setTextColor(UiCol::AMBER_AC, cardBg);
+        lcd.drawString(thmTitle, 12, 35);
       }
 
-      const char* pName = "TỰ ĐỘNG";
-      uint16_t pCol = TFT_GREEN;
+      char rightMeta[36];
+      uint16_t rCol = UiCol::EMER_AC;
       if (lastFftTelemetry.powerMode == PWR_OFF) {
-        pName = "ĐANG TẮT";
-        pCol = TFT_RED;
+        rCol = UiCol::ROSE_AC;
+        if (healthOn) snprintf(rightMeta, sizeof(rightMeta), "%umA · OFF", lastFftHealth.estCurrentMa);
+        else snprintf(rightMeta, sizeof(rightMeta), "ĐANG TẮT");
       } else if (lastFftTelemetry.powerMode == PWR_FORCE_ON) {
-        pName = fftAutoEn ? "TẠM GHI ĐÈ" : "THỦ CÔNG";
-        pCol = TFT_YELLOW;
+        rCol = UiCol::AMBER_AC;
+        if (healthOn) snprintf(rightMeta, sizeof(rightMeta), "%umA · H%u · %s", lastFftHealth.estCurrentMa, lastFftHealth.hwBrightness, fftAutoEn ? "GHI ĐÈ" : "TAY");
+        else snprintf(rightMeta, sizeof(rightMeta), fftAutoEn ? "TẠM GHI ĐÈ" : "THỦ CÔNG");
       } else {
-        pName = lastFftTelemetry.isMatrixOn ? "TỰ ĐỘNG" : "TỰ ĐỘNG (TẮT)";
-        pCol = lastFftTelemetry.isMatrixOn ? TFT_GREEN : TFT_LIGHTGRAY;
+        rCol = lastFftTelemetry.isMatrixOn ? ((healthOn && lastFftHealth.powerScalePct < 90) ? UiCol::AMBER_AC : UiCol::CYAN_AC) : UiCol::TEXT_MUTE;
+        if (healthOn) snprintf(rightMeta, sizeof(rightMeta), "%umA · H%u · %s", lastFftHealth.estCurrentMa, lastFftHealth.hwBrightness, lastFftTelemetry.isMatrixOn ? "AUTO" : "NGHỈ");
+        else snprintf(rightMeta, sizeof(rightMeta), lastFftTelemetry.isMatrixOn ? "TỰ ĐỘNG" : "AUTO (TẮT)");
       }
-      lcd.setTextColor(pCol, cardBg);
-      lcd.drawRightString(pName, 306, 34);
+      lcd.setTextColor(rCol, cardBg);
+      lcd.drawRightString(rightMeta, 306, 35);
 
-      lcd.setTextColor(TFT_WHITE, cardBg);
-      lcd.drawString(l1, 12, 49);
-      lcd.setTextColor(lcd.color565(140, 180, 220), cardBg);
+      lcd.setTextColor(UiCol::TEXT_PRI, cardBg);
+      lcd.drawString(l1, 12, 50);
+      lcd.setTextColor(UiCol::TEXT_SEC, cardBg);
       lcd.drawString(l2, 12, 64);
     } else {
-      lcd.setTextColor(TFT_ORANGE, cardBg);
-      lcd.drawString("Chưa nhận được Telemetry từ Bảng LED 32x16", 12, 40);
-      lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
-      lcd.drawString("Kiểm tra nguồn & WiFi của Node LED Matrix", 12, 56);
+      lcd.setTextColor(UiCol::WARN_AC, cardBg);
+      lcd.drawString("Chưa nhận Telemetry từ LED Matrix 32x16", 12, 41);
+      lcd.setTextColor(UiCol::TEXT_SEC, cardBg);
+      lcd.drawString("Kiểm tra nguồn 5V & WiFi của Node FFT", 12, 57);
     }
   }
 
-  // Cập nhật Slider 1: Độ sáng LED Matrix
+  // Slider 1: Độ sáng LED Matrix
   if (brChanged) {
     int brPct = map(fftManualBrightness, 0, 255, 0, 100);
     char brTitle[52];
     snprintf(brTitle, sizeof(brTitle), "ĐỘ SÁNG LED: %d%% (Mức %u/255)", brPct, fftManualBrightness);
-    lcd.fillRect(6, 85, 308, 14, TFT_BLACK);
+    lcd.fillRect(6, 84, 308, 14, UiCol::BG);
     useVnFont();
-    lcd.setTextColor(lcd.color565(255, 180, 40), TFT_BLACK);
-    lcd.drawString(brTitle, 6, 85);
+    lcd.setTextColor(UiCol::AMBER_AC, UiCol::BG);
+    lcd.drawString(brTitle, 6, 84);
 
+    lcd.fillRect(40, 102, 236, 14, UiCol::INSET);
     int fillBrW = map(fftManualBrightness, 0, 255, 0, 236);
-    if (fillBrW > 0) lcd.fillRect(40, 102, fillBrW, 14, lcd.color565(255, 160, 20));
-    if (fillBrW < 236) lcd.fillRect(40 + fillBrW, 102, 236 - fillBrW, 14, lcd.color565(15, 15, 20));
+    if (fillBrW > 0) {
+      lcd.fillRoundRect(40, 102, fillBrW, 14, 2, UiCol::AMBER_BAR);
+    }
   }
 
-  // Cập nhật Slider 2: Tốc độ hiệu ứng
+  // Slider 2: Tốc độ hiệu ứng
   if (spdChanged) {
     char spdTitle[52];
     snprintf(spdTitle, sizeof(spdTitle), "TỐC ĐỘ HIỆU ỨNG: %d%% (x%.2f)", fftSpeedPercent, fftSpeedPercent / 100.0f);
-    lcd.fillRect(6, 118, 308, 14, TFT_BLACK);
+    lcd.fillRect(6, 117, 308, 14, UiCol::BG);
     useVnFont();
-    lcd.setTextColor(lcd.color565(60, 200, 255), TFT_BLACK);
-    lcd.drawString(spdTitle, 6, 118);
+    lcd.setTextColor(UiCol::SKY_AC, UiCol::BG);
+    lcd.drawString(spdTitle, 6, 117);
 
+    lcd.fillRect(40, 134, 236, 14, UiCol::INSET);
     int fillSpdW = map(constrain((int)fftSpeedPercent, 10, 200), 10, 200, 0, 236);
-    if (fillSpdW > 0) lcd.fillRect(40, 134, fillSpdW, 14, lcd.color565(0, 180, 240));
-    if (fillSpdW < 236) lcd.fillRect(40 + fillSpdW, 134, 236 - fillSpdW, 14, lcd.color565(15, 15, 20));
+    if (fillSpdW > 0) {
+      lcd.fillRoundRect(40, 134, fillSpdW, 14, 2, UiCol::SKY_AC);
+    }
   }
 
-  // Cập nhật Nút BẬT / TẮT nguồn FFT
+  // Nút BẬT / TẮT nguồn FFT
   if (pwrBtnChanged) {
-    uint16_t pwrBtnCol = (lastFftTelemetry.isMatrixOn) ? lcd.color565(180, 45, 45) : lcd.color565(35, 140, 45);
-    lcd.fillRoundRect(6, 152, 72, 34, 4, pwrBtnCol);
-    lcd.drawRoundRect(6, 152, 72, 34, 4, TFT_WHITE);
+    bool on = lastFftTelemetry.isMatrixOn;
+    uint16_t pBg  = on ? UiCol::VIOLET_BG : UiCol::TILE_OFF;
+    uint16_t pBrd = on ? UiCol::VIOLET_AC : UiCol::BORDER;
+    lcd.fillRoundRect(6, 152, 72, 33, 6, pBg);
+    lcd.drawRoundRect(6, 152, 72, 33, 6, pBrd);
+    lcd.fillCircle(14, 160, 3, on ? UiCol::CYAN_AC : UiCol::TEXT_MUTE);
     useVnFont();
-    lcd.setTextColor(TFT_WHITE, pwrBtnCol);
-    lcd.drawCenterString("BẬT / TẮT", 42, 162);
+    lcd.setTextColor(on ? UiCol::TEXT_PRI : UiCol::TEXT_SEC, pBg);
+    lcd.drawCenterString(on ? "BẬT" : "TẮT", 42, 162);
   }
 
-  // Cập nhật Nút TỰ ĐỘNG riêng của FFT (Toggle BẬT / TẮT)
+  // Nút AUTO FFT
   if (autoBtnChanged) {
-    uint16_t autoBtnCol = fftAutoEn ? lcd.color565(22, 130, 60) : lcd.color565(135, 38, 38);
-    uint16_t autoBrd    = fftAutoEn ? TFT_YELLOW : TFT_WHITE;
-    lcd.fillRoundRect(84, 152, 72, 34, 4, autoBtnCol);
-    lcd.drawRoundRect(84, 152, 72, 34, 4, autoBrd);
+    uint16_t aBg  = fftAutoEn ? UiCol::EMER_BG : UiCol::ROSE_BG;
+    uint16_t aBrd = fftAutoEn ? UiCol::EMER_AC : UiCol::ROSE_AC;
+    lcd.fillRoundRect(84, 152, 72, 33, 6, aBg);
+    lcd.drawRoundRect(84, 152, 72, 33, 6, aBrd);
     useVnFont();
-    lcd.setTextColor(TFT_WHITE, autoBtnCol);
-    lcd.drawCenterString("TỰ ĐỘNG", 120, 155);
-    lcd.drawCenterString(fftAutoEn ? "ĐANG BẬT" : "ĐANG TẮT", 120, 170);
+    lcd.setTextColor(UiCol::TEXT_PRI, aBg);
+    lcd.drawCenterString("AUTO FFT", 120, 155);
+    lcd.setTextColor(fftAutoEn ? UiCol::EMER_AC : UiCol::ROSE_AC, aBg);
+    lcd.drawCenterString(fftAutoEn ? "BẬT" : "TẮT", 120, 169);
   }
 
-  // Cập nhật Lưới 8 nút chọn Theme trực tiếp (4 cột x 2 hàng, Y=190..236)
+  // Lưới 8 nút Theme (tối trầm khi tắt, chỉ viền/nền sáng khi đang chọn)
   if (themesChanged) {
-    const char* themeNames[8] = {
+    const char* themeNames[FFT_THEME_COUNT] = {
       "0:F1", "1:LỬA", "2:MƯA", "3:SÓNG",
       "4:NYAN", "5:BÁNH", "6:BĂNG", "7:PHÒNG"
     };
-    const uint16_t themeCols[8] = {
-      lcd.color565(0, 140, 180),
-      lcd.color565(200, 70, 20),
-      lcd.color565(20, 140, 70),
-      lcd.color565(20, 80, 200),
-      lcd.color565(160, 40, 140),
-      lcd.color565(180, 130, 20),
-      lcd.color565(65, 55, 155),
-      lcd.color565(15, 135, 115)
+    const uint16_t themeAccent[FFT_THEME_COUNT] = {
+      UiCol::CYAN_AC, UiCol::WARN_AC, UiCol::EMER_AC, UiCol::SKY_AC,
+      UiCol::VIOLET_AC, UiCol::AMBER_AC, uiRgb(129, 140, 248), uiRgb(45, 212, 191)
+    };
+    const uint16_t themeFill[FFT_THEME_COUNT] = {
+      UiCol::CYAN_BG, UiCol::WARN_BG, UiCol::EMER_BG, UiCol::SKY_BG,
+      UiCol::VIOLET_BG, UiCol::AMBER_BG, uiRgb(35, 34, 74), uiRgb(14, 62, 58)
     };
 
-    for (int t = 0; t < 8; t++) {
+    for (int t = 0; t < FFT_THEME_COUNT; t++) {
       int col = t % 4;
       int row = t / 4;
       int tx = 6 + col * 78;
       int ty = 190 + row * 24;
       bool sel = (online && lastFftTelemetry.activeTheme == t);
-      uint16_t bg = themeCols[t];
-      lcd.fillRoundRect(tx, ty, 74, 21, 4, bg);
-      lcd.drawRoundRect(tx, ty, 74, 21, 4, sel ? TFT_YELLOW : TFT_WHITE);
-      if (sel) {
-        lcd.drawRoundRect(tx + 1, ty + 1, 72, 19, 3, TFT_YELLOW);
-      }
+      uint16_t bg  = sel ? themeFill[t] : UiCol::TILE_OFF;
+      uint16_t brd = sel ? themeAccent[t] : UiCol::BORDER;
+      lcd.fillRoundRect(tx, ty, 74, 21, 5, bg);
+      lcd.drawRoundRect(tx, ty, 74, 21, 5, brd);
+      lcd.fillRoundRect(tx + 2, ty + 4, 3, 13, 1, themeAccent[t]);
       useVnFont();
-      lcd.setTextColor(TFT_WHITE, bg);
-      lcd.drawCenterString(themeNames[t], tx + 37, ty + 4);
+      lcd.setTextColor(sel ? UiCol::TEXT_PRI : UiCol::TEXT_SEC, bg);
+      lcd.drawCenterString(themeNames[t], tx + 39, ty + 4);
     }
   }
 
   fftCache.initialized = true;
   fftCache.online = online;
+  fftCache.healthOnline = healthOn;
+  fftCache.estMa = healthOn ? lastFftHealth.estCurrentMa : 0;
+  fftCache.hwBr = healthOn ? lastFftHealth.hwBrightness : 0;
+  fftCache.scalePct = healthOn ? lastFftHealth.powerScalePct : 100;
   fftCache.isVis = lastFftTelemetry.isVisualizerActive;
   fftCache.activeTheme = lastFftTelemetry.activeTheme;
   fftCache.powerMode = lastFftTelemetry.powerMode;
@@ -924,93 +959,86 @@ void drawFftControlTab(bool fftAutoEn) {
 
 void drawRemoteSetupTab() {
   unsigned long now = millis();
-  const uint16_t topBg  = lcd.color565(18, 24, 34);
-  const uint16_t cardBg = lcd.color565(12, 16, 24);
+  const uint16_t topBg  = UiCol::TOP;
+  const uint16_t cardBg = UiCol::INSET;
 
   if (editorTabDirtyRedraw) {
     lcd.startWrite();
-    lcd.fillScreen(TFT_BLACK);
+    lcd.fillScreen(UiCol::BG);
 
-    // 1. TOP BAR (Y = 0..30)
-    lcd.fillRect(0, 0, 320, 30, topBg);
-    lcd.drawFastHLine(0, 30, 320, TFT_CYAN);
+    // 1. TOP BAR (Y = 0..28)
+    lcd.fillRect(0, 0, 320, 28, topBg);
+    lcd.drawFastHLine(0, 28, 320, UiCol::DIVIDER);
 
-    // Nút [ < ]
-    lcd.fillRoundRect(2, 3, 27, 24, 4, lcd.color565(35, 45, 60));
-    lcd.drawRoundRect(2, 3, 27, 24, 4, TFT_WHITE);
+    lcd.fillRoundRect(2, 3, 27, 22, 4, UiCol::TILE_OFF);
+    lcd.drawRoundRect(2, 3, 27, 22, 4, UiCol::BORDER);
     useVnFont();
-    lcd.setTextColor(TFT_WHITE);
-    lcd.drawCenterString("<", 15, 8);
+    lcd.setTextColor(UiCol::TEXT_PRI, UiCol::TILE_OFF);
+    lcd.drawCenterString("<", 15, 7);
 
-    // Sub-tab 1: [ 1. BEDLIGHT ]
-    uint16_t tab1Bg = (irSubTab == 0) ? lcd.color565(25, 120, 160) : lcd.color565(35, 45, 55);
-    lcd.fillRoundRect(31, 3, 83, 24, 4, tab1Bg);
-    lcd.drawRoundRect(31, 3, 83, 24, 4, (irSubTab == 0) ? TFT_YELLOW : TFT_WHITE);
-    lcd.setTextColor(TFT_WHITE, tab1Bg);
-    lcd.drawCenterString("1. BEDLIGHT", 72, 8);
+    uint16_t tab1Bg = (irSubTab == 0) ? UiCol::SEL_BG : UiCol::TILE_OFF;
+    lcd.fillRoundRect(31, 3, 83, 22, 4, tab1Bg);
+    lcd.drawRoundRect(31, 3, 83, 22, 4, (irSubTab == 0) ? UiCol::SKY_AC : UiCol::BORDER);
+    lcd.setTextColor((irSubTab == 0) ? UiCol::TEXT_PRI : UiCol::TEXT_SEC, tab1Bg);
+    lcd.drawCenterString("1. BEDLIGHT", 72, 7);
 
-    // Sub-tab 2: [ 2. LED FFT ]
-    uint16_t tab2Bg = (irSubTab == 1) ? lcd.color565(25, 120, 160) : lcd.color565(35, 45, 55);
-    lcd.fillRoundRect(116, 3, 75, 24, 4, tab2Bg);
-    lcd.drawRoundRect(116, 3, 75, 24, 4, (irSubTab == 1) ? TFT_YELLOW : TFT_WHITE);
-    lcd.setTextColor(TFT_WHITE, tab2Bg);
-    lcd.drawCenterString("2. LED FFT", 153, 8);
+    uint16_t tab2Bg = (irSubTab == 1) ? UiCol::SEL_BG : UiCol::TILE_OFF;
+    lcd.fillRoundRect(116, 3, 75, 22, 4, tab2Bg);
+    lcd.drawRoundRect(116, 3, 75, 22, 4, (irSubTab == 1) ? UiCol::SKY_AC : UiCol::BORDER);
+    lcd.setTextColor((irSubTab == 1) ? UiCol::TEXT_PRI : UiCol::TEXT_SEC, tab2Bg);
+    lcd.drawCenterString("2. LED FFT", 153, 7);
 
-    // Nút [ XÓA ] (Xóa mã phím đang chọn về 0x00000000)
-    lcd.fillRoundRect(193, 3, 41, 24, 4, lcd.color565(170, 50, 40));
-    lcd.drawRoundRect(193, 3, 41, 24, 4, TFT_ORANGE);
-    lcd.setTextColor(TFT_WHITE);
-    lcd.drawCenterString("XÓA", 213, 8);
+    lcd.fillRoundRect(193, 3, 41, 22, 4, UiCol::WARN_BG);
+    lcd.drawRoundRect(193, 3, 41, 22, 4, UiCol::WARN_AC);
+    lcd.setTextColor(UiCol::TEXT_PRI, UiCol::WARN_BG);
+    lcd.drawCenterString("XÓA", 213, 7);
 
-    // Nút [ RST ] (Khôi phục toàn bộ mặc định ban đầu)
-    lcd.fillRoundRect(236, 3, 41, 24, 4, lcd.color565(130, 30, 30));
-    lcd.drawRoundRect(236, 3, 41, 24, 4, TFT_WHITE);
-    lcd.setTextColor(TFT_WHITE);
-    lcd.drawCenterString("RST", 256, 8);
+    lcd.fillRoundRect(236, 3, 41, 22, 4, UiCol::ROSE_BG);
+    lcd.drawRoundRect(236, 3, 41, 22, 4, UiCol::ROSE_AC);
+    lcd.setTextColor(UiCol::TEXT_PRI, UiCol::ROSE_BG);
+    lcd.drawCenterString("RST", 256, 7);
 
-    // Nút [ LƯU ] (Lưu Flash NVS - Sáng vàng nếu có thay đổi chưa lưu)
-    uint16_t saveBg = irHasUnsavedChanges ? lcd.color565(180, 110, 0) : lcd.color565(25, 140, 50);
-    uint16_t saveBorder = irHasUnsavedChanges ? TFT_YELLOW : TFT_GREEN;
-    lcd.fillRoundRect(279, 3, 40, 24, 4, saveBg);
-    lcd.drawRoundRect(279, 3, 40, 24, 4, saveBorder);
-    lcd.setTextColor(irHasUnsavedChanges ? TFT_YELLOW : TFT_WHITE);
-    lcd.drawCenterString("LƯU", 299, 8);
+    uint16_t saveBg     = irHasUnsavedChanges ? UiCol::AMBER_BG : UiCol::EMER_BG;
+    uint16_t saveBorder = irHasUnsavedChanges ? UiCol::AMBER_AC : UiCol::EMER_AC;
+    lcd.fillRoundRect(279, 3, 40, 22, 4, saveBg);
+    lcd.drawRoundRect(279, 3, 40, 22, 4, saveBorder);
+    lcd.setTextColor(irHasUnsavedChanges ? UiCol::AMBER_AC : UiCol::TEXT_PRI, saveBg);
+    lcd.drawCenterString("LƯU", 299, 7);
 
-    // 2. DÒNG THÔNG BÁO / HƯỚNG DẪN (Y = 32..49)
-    lcd.fillRect(0, 32, 320, 18, cardBg);
-    lcd.drawFastHLine(0, 50, 320, lcd.color565(40, 50, 65));
+    // 2. DÒNG THÔNG BÁO / HƯỚNG DẪN (Y = 30..49)
+    lcd.fillRect(0, 30, 320, 19, cardBg);
+    lcd.drawFastHLine(0, 49, 320, UiCol::DIVIDER);
     useVnFont();
     if (editorSaveBannerUntilMs > 0 && (int32_t)(now - editorSaveBannerUntilMs) < 0) {
-      lcd.setTextColor(TFT_GREEN, cardBg);
-      lcd.drawCenterString(">>> ĐÃ LƯU 30 PHÍM REMOTE VÀO FLASH! <<<", 160, 34);
+      lcd.setTextColor(UiCol::EMER_AC, cardBg);
+      lcd.drawCenterString(">>> ĐÃ LƯU 30 PHÍM REMOTE VÀO FLASH! <<<", 160, 33);
     } else if (lastLearnFeedbackMs > 0 && (uint32_t)(now - lastLearnFeedbackMs) < 2200 && lastLearnedKeyIndex >= 0) {
       char fMsg[96];
       if (lastLearnedCode == 0) {
-        lcd.setTextColor(TFT_ORANGE, cardBg);
+        lcd.setTextColor(UiCol::WARN_AC, cardBg);
         snprintf(fMsg, sizeof(fMsg), "ĐÃ XÓA [%s] VỀ 0x00000000! (Bấm [LƯU])", irKeys[lastLearnedKeyIndex].label);
       } else {
-        lcd.setTextColor(TFT_YELLOW, cardBg);
+        lcd.setTextColor(UiCol::AMBER_AC, cardBg);
         snprintf(fMsg, sizeof(fMsg), "ĐÃ HỌC [%s]: 0x%08X (Bấm [LƯU])", irKeys[lastLearnedKeyIndex].label, (unsigned int)lastLearnedCode);
       }
-      lcd.drawCenterString(fMsg, 160, 34);
+      lcd.drawCenterString(fMsg, 160, 33);
     } else if (irHasUnsavedChanges) {
-      lcd.setTextColor(TFT_YELLOW, cardBg);
-      lcd.drawCenterString("* CÓ THAY ĐỔI CHƯA LƯU! Nhớ bấm [LƯU]", 160, 34);
+      lcd.setTextColor(UiCol::AMBER_AC, cardBg);
+      lcd.drawCenterString("* CÓ THAY ĐỔI CHƯA LƯU! Nhớ bấm [LƯU]", 160, 33);
     } else {
-      lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
+      lcd.setTextColor(UiCol::TEXT_SEC, cardBg);
       if (irSubTab == 0) {
-        lcd.drawCenterString("Chọn ô Bedlight (1..13) -> Bấm Remote / [XÓA]", 160, 34);
+        lcd.drawCenterString("Chọn ô Bedlight (1..13) -> Bấm Remote / [XÓA]", 160, 33);
       } else {
-        lcd.drawCenterString("Chọn ô LED FFT (1..17) -> Bấm Remote / [XÓA]", 160, 34);
+        lcd.drawCenterString("Chọn ô LED FFT (1..17) -> Bấm Remote / [XÓA]", 160, 33);
       }
     }
 
-    // 3. VÙNG HIỂN THỊ CÁC Ô PHÍM (Y = 52..234)
+    // 3. LƯỚI PHÍM (Y = 53..234)
     if (irSubTab == 0) {
-      // --- SUB-TAB 1: 13 PHÍM BEDLIGHT & MÀN HÌNH (3 cột x 5 hàng) ---
       for (int i = 0; i < 13; i++) {
-        int col = i / 5;   // 0, 1, 2
-        int row = i % 5;   // 0..4
+        int col = i / 5;
+        int row = i % 5;
         int bx = 4 + col * 106;
         int by = 53 + row * 36;
         int bw = 100;
@@ -1019,42 +1047,37 @@ void drawRemoteSetupTab() {
         bool isSelected = (i == selectedIrKeyIndex);
         bool isJustLearned = (i == lastLearnedKeyIndex && (now - lastLearnFeedbackMs < 1800));
 
-        uint16_t boxBg = isJustLearned ? lcd.color565(15, 80, 35) :
-                         (isSelected ? lcd.color565(20, 60, 100) : lcd.color565(22, 28, 38));
-        uint16_t boxBorder = isJustLearned ? TFT_GREEN :
-                             (isSelected ? TFT_YELLOW : lcd.color565(55, 65, 80));
+        uint16_t boxBg     = isJustLearned ? UiCol::EMER_BG : (isSelected ? UiCol::SEL_BG : UiCol::CARD);
+        uint16_t boxBorder = isJustLearned ? UiCol::EMER_AC : (isSelected ? UiCol::SKY_AC : UiCol::BORDER);
 
-        lcd.fillRoundRect(bx, by, bw, bh, 4, boxBg);
-        lcd.drawRoundRect(bx, by, bw, bh, 4, boxBorder);
+        lcd.fillRoundRect(bx, by, bw, bh, 5, boxBg);
+        lcd.drawRoundRect(bx, by, bw, bh, 5, boxBorder);
         if (isSelected || isJustLearned) {
-          lcd.drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 3, boxBorder);
+          lcd.fillRoundRect(bx + 2, by + 4, 3, bh - 8, 1, boxBorder);
         }
 
-        // Dòng 1: Tên phím
         useVnFont();
-        lcd.setTextColor(isSelected ? TFT_YELLOW : TFT_WHITE, boxBg);
-        lcd.drawString(irKeys[i].label, bx + 4, by + 2);
+        lcd.setTextColor(isSelected ? UiCol::TEXT_PRI : UiCol::TEXT_SEC, boxBg);
+        lcd.drawString(irKeys[i].label, bx + 7, by + 2);
 
-        // Dòng 2: Mã HEX hoặc trạng thái
         char codeBuf[28];
         if (isSelected) {
           snprintf(codeBuf, sizeof(codeBuf), "[ĐANG HỌC]");
-          lcd.setTextColor(TFT_CYAN, boxBg);
+          lcd.setTextColor(UiCol::CYAN_AC, boxBg);
         } else if (irKeys[i].code != 0) {
           snprintf(codeBuf, sizeof(codeBuf), "0x%08X", (unsigned int)irKeys[i].code);
-          lcd.setTextColor(lcd.color565(175, 195, 215), boxBg);
+          lcd.setTextColor(UiCol::TEXT_MUTE, boxBg);
         } else {
-          snprintf(codeBuf, sizeof(codeBuf), "[Chưa cài đặt]");
-          lcd.setTextColor(TFT_DARKGRAY, boxBg);
+          snprintf(codeBuf, sizeof(codeBuf), "[Chưa cài]");
+          lcd.setTextColor(UiCol::TEXT_MUTE, boxBg);
         }
-        lcd.drawString(codeBuf, bx + 4, by + 16);
+        lcd.drawString(codeBuf, bx + 7, by + 16);
       }
     } else {
-      // --- SUB-TAB 2: 17 PHÍM LED MATRIX FFT (3 cột x 6 hàng) ---
       for (int k = 0; k < (TOTAL_IR_KEYS - 13); k++) {
         int i = 13 + k;
-        int col = k / 6;   // 0, 1, 2
-        int row = k % 6;   // 0..5
+        int col = k / 6;
+        int row = k % 6;
         int bx = 4 + col * 106;
         int by = 53 + row * 30;
         int bw = 100;
@@ -1063,33 +1086,31 @@ void drawRemoteSetupTab() {
         bool isSelected = (i == selectedIrKeyIndex);
         bool isJustLearned = (i == lastLearnedKeyIndex && (now - lastLearnFeedbackMs < 1800));
 
-        uint16_t boxBg = isJustLearned ? lcd.color565(15, 80, 35) :
-                         (isSelected ? lcd.color565(20, 60, 100) : lcd.color565(22, 28, 38));
-        uint16_t boxBorder = isJustLearned ? TFT_GREEN :
-                             (isSelected ? TFT_YELLOW : lcd.color565(55, 65, 80));
+        uint16_t boxBg     = isJustLearned ? UiCol::EMER_BG : (isSelected ? UiCol::SEL_BG : UiCol::CARD);
+        uint16_t boxBorder = isJustLearned ? UiCol::EMER_AC : (isSelected ? UiCol::SKY_AC : UiCol::BORDER);
 
-        lcd.fillRoundRect(bx, by, bw, bh, 4, boxBg);
-        lcd.drawRoundRect(bx, by, bw, bh, 4, boxBorder);
+        lcd.fillRoundRect(bx, by, bw, bh, 5, boxBg);
+        lcd.drawRoundRect(bx, by, bw, bh, 5, boxBorder);
         if (isSelected || isJustLearned) {
-          lcd.drawRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 3, boxBorder);
+          lcd.fillRoundRect(bx + 2, by + 4, 3, bh - 8, 1, boxBorder);
         }
 
         useVnFont();
-        lcd.setTextColor(isSelected ? TFT_YELLOW : TFT_WHITE, boxBg);
-        lcd.drawString(irKeys[i].label, bx + 4, by + 1);
+        lcd.setTextColor(isSelected ? UiCol::TEXT_PRI : UiCol::TEXT_SEC, boxBg);
+        lcd.drawString(irKeys[i].label, bx + 7, by + 1);
 
         char codeBuf[28];
         if (isSelected) {
           snprintf(codeBuf, sizeof(codeBuf), "[ĐANG HỌC]");
-          lcd.setTextColor(TFT_CYAN, boxBg);
+          lcd.setTextColor(UiCol::CYAN_AC, boxBg);
         } else if (irKeys[i].code != 0) {
           snprintf(codeBuf, sizeof(codeBuf), "0x%08X", (unsigned int)irKeys[i].code);
-          lcd.setTextColor(lcd.color565(175, 195, 215), boxBg);
+          lcd.setTextColor(UiCol::TEXT_MUTE, boxBg);
         } else {
           snprintf(codeBuf, sizeof(codeBuf), "--");
-          lcd.setTextColor(TFT_DARKGRAY, boxBg);
+          lcd.setTextColor(UiCol::TEXT_MUTE, boxBg);
         }
-        lcd.drawString(codeBuf, bx + 4, by + 14);
+        lcd.drawString(codeBuf, bx + 7, by + 14);
       }
     }
 
@@ -1167,16 +1188,16 @@ void drawWeatherForecastTab(const WeatherInfo& w, const String& locName, bool is
     return;
   }
 
-  const uint16_t topBg  = lcd.color565(14, 20, 32);
-  const uint16_t cardBg = lcd.color565(18, 22, 28);
-  const uint16_t border = lcd.color565(55, 68, 85);
+  const uint16_t topBg  = UiCol::TOP;
+  const uint16_t cardBg = UiCol::CARD;
+  const uint16_t border = UiCol::BORDER;
 
   lcd.startWrite();
-  lcd.fillScreen(TFT_BLACK);
+  lcd.fillScreen(UiCol::BG);
 
   // 1. TOP BAR (Y = 0..26)
   lcd.fillRect(0, 0, 320, 26, topBg);
-  lcd.drawFastHLine(0, 26, 320, TFT_CYAN);
+  lcd.drawFastHLine(0, 26, 320, UiCol::DIVIDER);
   useVnFont();
 
   auto clampTitleWidth = [&](String s, int maxPx) {
@@ -1193,109 +1214,117 @@ void drawWeatherForecastTab(const WeatherInfo& w, const String& locName, bool is
   };
 
   if (totalLocs > 1) {
-    uint16_t navBg = lcd.color565(30, 48, 72);
+    uint16_t navBg = UiCol::TILE_OFF;
     lcd.fillRoundRect(3, 3, 22, 20, 4, navBg);
-    lcd.drawRoundRect(3, 3, 22, 20, 4, TFT_CYAN);
-    lcd.setTextColor(TFT_WHITE, navBg);
+    lcd.drawRoundRect(3, 3, 22, 20, 4, UiCol::BORDER);
+    lcd.setTextColor(UiCol::TEXT_PRI, navBg);
     lcd.drawCenterString("<", 14, 6);
 
     String prefix = String(viewIdx + 1) + "/" + String(totalLocs) + (isHome ? " NHÀ: " : " ");
     String title = clampTitleWidth(prefix + (locName.length() > 0 ? locName : String("Ở nhà")), 128);
-    lcd.setTextColor(isHome ? TFT_CYAN : TFT_YELLOW, topBg);
+    lcd.setTextColor(isHome ? UiCol::CYAN_AC : UiCol::AMBER_AC, topBg);
     lcd.drawString(title.c_str(), 28, 6);
 
     lcd.fillRoundRect(165, 3, 22, 20, 4, navBg);
-    lcd.drawRoundRect(165, 3, 22, 20, 4, TFT_CYAN);
-    lcd.setTextColor(TFT_WHITE, navBg);
+    lcd.drawRoundRect(165, 3, 22, 20, 4, UiCol::BORDER);
+    lcd.setTextColor(UiCol::TEXT_PRI, navBg);
     lcd.drawCenterString(">", 176, 6);
 
-    uint16_t refBg = weatherRefreshingBadge ? lcd.color565(150, 95, 20) : lcd.color565(35, 55, 75);
+    uint16_t refBg  = weatherRefreshingBadge ? UiCol::WARN_BG : UiCol::TILE_OFF;
+    uint16_t refBrd = weatherRefreshingBadge ? UiCol::WARN_AC : UiCol::BORDER;
     lcd.fillRoundRect(190, 3, 58, 20, 4, refBg);
-    lcd.drawRoundRect(190, 3, 58, 20, 4, weatherRefreshingBadge ? TFT_YELLOW : TFT_LIGHTGRAY);
-    lcd.setTextColor(TFT_WHITE, refBg);
+    lcd.drawRoundRect(190, 3, 58, 20, 4, refBrd);
+    lcd.setTextColor(UiCol::TEXT_PRI, refBg);
     lcd.drawCenterString(weatherRefreshingBadge ? "ĐANG TẢI" : "LÀM MỚI", 219, 6);
   } else {
     String title = clampTitleWidth((locName.length() > 0) ? (String("NHÀ: ") + locName) : String("THỜI TIẾT Ở NHÀ"), 170);
-    lcd.setTextColor(TFT_CYAN, topBg);
+    lcd.setTextColor(UiCol::CYAN_AC, topBg);
     lcd.drawString(title.c_str(), 6, 6);
 
-    // Nút [ LÀM MỚI ] (X = 188..248)
-    uint16_t refBg = weatherRefreshingBadge ? lcd.color565(150, 95, 20) : lcd.color565(35, 55, 75);
+    uint16_t refBg  = weatherRefreshingBadge ? UiCol::WARN_BG : UiCol::TILE_OFF;
+    uint16_t refBrd = weatherRefreshingBadge ? UiCol::WARN_AC : UiCol::BORDER;
     lcd.fillRoundRect(188, 3, 60, 20, 4, refBg);
-    lcd.drawRoundRect(188, 3, 60, 20, 4, weatherRefreshingBadge ? TFT_YELLOW : TFT_LIGHTGRAY);
-    lcd.setTextColor(TFT_WHITE, refBg);
+    lcd.drawRoundRect(188, 3, 60, 20, 4, refBrd);
+    lcd.setTextColor(UiCol::TEXT_PRI, refBg);
     lcd.drawCenterString(weatherRefreshingBadge ? "ĐANG TẢI" : "LÀM MỚI", 218, 6);
   }
 
-  // Nút [ CHÍNH > ] ở bên phải để quay về Dashboard
-  uint16_t backBg = lcd.color565(35, 85, 140);
-  lcd.fillRoundRect(252, 3, 64, 20, 4, backBg);
-  lcd.drawRoundRect(252, 3, 64, 20, 4, TFT_CYAN);
-  lcd.setTextColor(TFT_WHITE, backBg);
+  lcd.fillRoundRect(252, 3, 64, 20, 4, UiCol::TILE_OFF);
+  lcd.drawRoundRect(252, 3, 64, 20, 4, uiRgb(45, 110, 145));
+  lcd.setTextColor(UiCol::TEXT_PRI, UiCol::TILE_OFF);
   lcd.drawCenterString("CHÍNH >", 284, 6);
 
-  // 2. KHUNG 1: DỰ BÁO TRONG NGÀY (Y = 29..103, H = 74)
-  lcd.fillRoundRect(4, 29, 312, 74, 5, cardBg);
-  lcd.drawRoundRect(4, 29, 312, 74, 5, border);
-  lcd.setTextColor(TFT_YELLOW, cardBg);
-  lcd.drawString("TRONG NGÀY (3H)", 10, 30);
+  // 2. KHUNG 1: DỰ BÁO THEO GIỜ (+1G..+12G) (Y = 29..103, H = 74)
+  lcd.fillRoundRect(4, 29, 312, 74, 7, cardBg);
+  lcd.drawRoundRect(4, 29, 312, 74, 7, border);
+  lcd.setTextColor(UiCol::AMBER_AC, cardBg);
+  lcd.drawString("THEO GIỜ (+1G..+12G)", 10, 31);
 
   char curBuf[44];
   if (w.valid) {
-    snprintf(curBuf, sizeof(curBuf), "Hiện tại: %.1f°C | %d%%", w.temp, w.humidity);
-    lcd.setTextColor(TFT_CYAN, cardBg);
+    snprintf(curBuf, sizeof(curBuf), "Hiện tại: %.1f°C · %d%%", w.temp, w.humidity);
+    lcd.setTextColor(UiCol::SKY_AC, cardBg);
   } else {
     snprintf(curBuf, sizeof(curBuf), "Đang cập nhật...");
-    lcd.setTextColor(TFT_ORANGE, cardBg);
+    lcd.setTextColor(UiCol::WARN_AC, cardBg);
   }
-  lcd.drawRightString(curBuf, 310, 30);
-  lcd.drawFastHLine(8, 44, 304, lcd.color565(35, 45, 60));
+  lcd.drawRightString(curBuf, 310, 31);
+  lcd.drawFastHLine(8, 45, 304, UiCol::DIVIDER);
 
   if (w.valid && w.hourlyCount > 0) {
     int cnt = min((int)w.hourlyCount, 6);
     for (int i = 0; i < cnt; i++) {
       const HourlyForecastItem& item = w.hourly[i];
-      int cx = 10 + i * 50 + 25;
+      int colX = 10 + i * 50;
+      int cx = colX + 25;
+      uint16_t colBg = (i == 1) ? UiCol::SEL_BG : cardBg;
+      if (i == 1) {
+        lcd.fillRoundRect(colX + 2, 47, 46, 53, 4, UiCol::SEL_BG);
+        lcd.drawRoundRect(colX + 2, 47, 46, 53, 4, uiRgb(45, 110, 155));
+      }
 
       char hStr[16];
       if (i == 0) {
-        snprintf(hStr, sizeof(hStr), "Bây giờ");
-        lcd.setTextColor(TFT_CYAN, cardBg);
+        snprintf(hStr, sizeof(hStr), "B.giờ");
+        lcd.setTextColor(UiCol::CYAN_AC, colBg);
+      } else if (i == 1) {
+        snprintf(hStr, sizeof(hStr), "+1g %02dh", item.hour);
+        lcd.setTextColor(UiCol::SKY_AC, colBg);
       } else {
         snprintf(hStr, sizeof(hStr), "%02dh", item.hour);
-        lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
+        lcd.setTextColor(UiCol::TEXT_SEC, colBg);
       }
-      lcd.drawCenterString(hStr, cx, 45);
+      lcd.drawCenterString(hStr, cx, 48);
 
-      drawMiniWeatherIcon(cx - 7, 58, item.weatherCode, cardBg, 14);
+      drawMiniWeatherIcon(cx - 7, 60, item.weatherCode, colBg, 14);
 
       char tStr[12];
       snprintf(tStr, sizeof(tStr), "%d°C", (int)item.tempC);
-      lcd.setTextColor(TFT_WHITE, cardBg);
-      lcd.drawCenterString(tStr, cx, 74);
+      lcd.setTextColor(UiCol::TEXT_PRI, colBg);
+      lcd.drawCenterString(tStr, cx, 75);
 
       char rStr[8];
       snprintf(rStr, sizeof(rStr), "%u%%", item.rainProb);
-      lcd.setTextColor(item.rainProb >= 30 ? lcd.color565(85, 200, 255) : TFT_DARKGRAY, cardBg);
+      lcd.setTextColor(item.rainProb >= 30 ? UiCol::SKY_AC : UiCol::TEXT_MUTE, colBg);
       lcd.drawCenterString(rStr, cx, 88);
 
-      if (i < cnt - 1) {
-        lcd.drawFastVLine(10 + (i + 1) * 50, 48, 50, lcd.color565(30, 38, 50));
+      if (i < cnt - 1 && i != 0 && i != 1) {
+        lcd.drawFastVLine(10 + (i + 1) * 50, 49, 50, UiCol::DIVIDER);
       }
     }
   } else {
-    lcd.setTextColor(TFT_DARKGRAY, cardBg);
+    lcd.setTextColor(UiCol::TEXT_MUTE, cardBg);
     lcd.drawCenterString("Chưa có dữ liệu dự báo theo giờ", 160, 66);
   }
 
   // 3. KHUNG 2: DỰ BÁO TRONG TUẦN 7 NGÀY (Y = 107..237, H = 130)
-  lcd.fillRoundRect(4, 107, 312, 130, 5, cardBg);
-  lcd.drawRoundRect(4, 107, 312, 130, 5, border);
-  lcd.setTextColor(TFT_YELLOW, cardBg);
-  lcd.drawString("TRONG TUẦN (7 NGÀY)", 10, 108);
-  lcd.setTextColor(TFT_LIGHTGRAY, cardBg);
-  lcd.drawRightString("MƯA    THẤP - CAO", 310, 108);
-  lcd.drawFastHLine(8, 122, 304, lcd.color565(35, 45, 60));
+  lcd.fillRoundRect(4, 107, 312, 130, 7, cardBg);
+  lcd.drawRoundRect(4, 107, 312, 130, 7, border);
+  lcd.setTextColor(UiCol::AMBER_AC, cardBg);
+  lcd.drawString("TRONG TUẦN (7 NGÀY)", 10, 109);
+  lcd.setTextColor(UiCol::TEXT_MUTE, cardBg);
+  lcd.drawRightString("MƯA    THẤP - CAO", 310, 109);
+  lcd.drawFastHLine(8, 122, 304, UiCol::DIVIDER);
 
   if (w.valid && w.dailyCount > 0) {
     int cnt = min((int)w.dailyCount, 7);
@@ -1314,51 +1343,50 @@ void drawWeatherForecastTab(const WeatherInfo& w, const String& locName, bool is
     for (int d = 0; d < cnt; d++) {
       const DailyForecastItem& item = w.daily[d];
       int ry = 124 + d * 16;
-      uint16_t rowBg = (d % 2 == 0) ? lcd.color565(22, 28, 38) : cardBg;
+      uint16_t rowBg = (d % 2 == 0) ? UiCol::INSET : cardBg;
       lcd.fillRect(7, ry, 306, 15, rowBg);
 
       char dayLabel[18];
       uint16_t dayCol;
       if (d == 0) {
         snprintf(dayLabel, sizeof(dayLabel), "H.Nay %02d/%02d", item.day, item.month);
-        dayCol = TFT_CYAN;
+        dayCol = UiCol::CYAN_AC;
       } else {
         const char* dn = (item.dow < 7) ? dowNames[item.dow] : "--";
         snprintf(dayLabel, sizeof(dayLabel), "%s %02d/%02d", dn, item.day, item.month);
-        dayCol = (item.dow == 0) ? TFT_ORANGE : TFT_WHITE;
+        dayCol = (item.dow == 0) ? UiCol::WARN_AC : UiCol::TEXT_PRI;
       }
       lcd.setTextColor(dayCol, rowBg);
       lcd.drawString(dayLabel, 10, ry + 1);
 
       drawMiniWeatherIcon(86, ry + 1, item.weatherCode, rowBg, 12);
 
-      lcd.setTextColor(TFT_LIGHTGRAY, rowBg);
+      lcd.setTextColor(UiCol::TEXT_SEC, rowBg);
       lcd.drawString(getShortWeatherText(item.weatherCode), 104, ry + 1);
 
       char rStr[8];
       snprintf(rStr, sizeof(rStr), "%u%%", item.rainProb);
-      lcd.setTextColor(item.rainProb >= 40 ? lcd.color565(85, 200, 255) : TFT_DARKGRAY, rowBg);
+      lcd.setTextColor(item.rainProb >= 40 ? UiCol::SKY_AC : UiCol::TEXT_MUTE, rowBg);
       lcd.drawRightString(rStr, 184, ry + 1);
 
       char minStr[8], maxStr[10];
       snprintf(minStr, sizeof(minStr), "%d", (int)item.tempMin);
       snprintf(maxStr, sizeof(maxStr), "%d°C", (int)item.tempMax);
-      lcd.setTextColor(lcd.color565(130, 200, 255), rowBg);
+      lcd.setTextColor(UiCol::SKY_AC, rowBg);
       lcd.drawRightString(minStr, 211, ry + 1);
 
-      // Thanh dải nhiệt độ Min -> Max trong tuần
-      lcd.fillRoundRect(barX, ry + 5, barW, 5, 2, lcd.color565(35, 42, 55));
+      lcd.fillRoundRect(barX, ry + 5, barW, 5, 2, UiCol::TILE_OFF);
       int xStart = barX + ((int)(item.tempMin - weekMin) * barW) / span;
       int xEnd   = barX + ((int)(item.tempMax - weekMin) * barW) / span;
       int segW   = max(4, xEnd - xStart);
       if (xStart + segW > barX + barW) xStart = barX + barW - segW;
-      lcd.fillRoundRect(xStart, ry + 5, segW, 5, 2, lcd.color565(255, 165, 40));
+      lcd.fillRoundRect(xStart, ry + 5, segW, 5, 2, UiCol::AMBER_BAR);
 
-      lcd.setTextColor(lcd.color565(255, 195, 75), rowBg);
+      lcd.setTextColor(UiCol::AMBER_AC, rowBg);
       lcd.drawRightString(maxStr, 310, ry + 1);
     }
   } else {
-    lcd.setTextColor(TFT_DARKGRAY, cardBg);
+    lcd.setTextColor(UiCol::TEXT_MUTE, cardBg);
     lcd.drawCenterString("Đang chờ dữ liệu dự báo tuần...", 160, 166);
   }
 
@@ -1372,9 +1400,9 @@ void drawWeatherForecastTab(const WeatherInfo& w, const String& locName, bool is
 
 
 void drawHealthMonitorTab() {
-  const uint16_t topBg  = lcd.color565(14, 20, 32);
-  const uint16_t cardBg = lcd.color565(18, 22, 28);
-  const uint16_t border = lcd.color565(60, 70, 85);
+  const uint16_t topBg  = UiCol::TOP;
+  const uint16_t cardBg = UiCol::CARD;
+  const uint16_t border = UiCol::BORDER;
 
   static LGFX_Sprite rowSpr(&lcd);
   static bool sprReady = false;
@@ -1434,77 +1462,76 @@ void drawHealthMonitorTab() {
     memset(prevLog, 0, sizeof(prevLog));
     memset(prevLogCol, 0, sizeof(prevLogCol));
 
-    lcd.fillScreen(TFT_BLACK);
-    lcd.fillRect(0, 0, 320, 30, topBg);
-    lcd.drawFastHLine(0, 30, 320, TFT_CYAN);
+    lcd.fillScreen(UiCol::BG);
+    lcd.fillRect(0, 0, 320, 28, topBg);
+    lcd.drawFastHLine(0, 28, 320, UiCol::DIVIDER);
 
-    lcd.fillRoundRect(4, 3, 62, 24, 4, lcd.color565(35, 85, 140));
-    lcd.drawRoundRect(4, 3, 62, 24, 4, TFT_CYAN);
+    lcd.fillRoundRect(4, 3, 62, 22, 5, UiCol::TILE_OFF);
+    lcd.drawRoundRect(4, 3, 62, 22, 5, UiCol::BORDER);
     useVnFont();
-    lcd.setTextColor(TFT_WHITE);
-    lcd.drawCenterString("< CHÍNH", 35, 8);
+    lcd.setTextColor(UiCol::TEXT_PRI, UiCol::TILE_OFF);
+    lcd.drawCenterString("< CHÍNH", 35, 7);
 
-    lcd.setTextColor(TFT_CYAN);
-    lcd.drawCenterString("GIÁM SÁT 2 ESP32", 158, 8);
+    lcd.setTextColor(UiCol::CYAN_AC, topBg);
+    lcd.drawCenterString("GIÁM SÁT 2 ESP32", 158, 7);
 
-    lcd.fillRoundRect(250, 3, 66, 24, 4, lcd.color565(135, 38, 38));
-    lcd.drawRoundRect(250, 3, 66, 24, 4, TFT_ORANGE);
-    lcd.setTextColor(TFT_WHITE);
-    lcd.drawCenterString("XÓA LOG", 283, 8);
+    lcd.fillRoundRect(250, 3, 66, 22, 5, UiCol::ROSE_BG);
+    lcd.drawRoundRect(250, 3, 66, 22, 5, UiCol::ROSE_AC);
+    lcd.setTextColor(UiCol::TEXT_PRI, UiCol::ROSE_BG);
+    lcd.drawCenterString("XÓA LOG", 283, 7);
 
-    lcd.fillRoundRect(4, 34, 154, 96, 5, cardBg);
-    lcd.drawRoundRect(4, 34, 154, 96, 5, border);
-    lcd.fillRoundRect(162, 34, 154, 96, 5, cardBg);
-    lcd.drawRoundRect(162, 34, 154, 96, 5, border);
-    lcd.fillRoundRect(4, 134, 312, 102, 5, cardBg);
-    lcd.drawRoundRect(4, 134, 312, 102, 5, border);
+    lcd.fillRoundRect(4, 34, 154, 96, 7, cardBg);
+    lcd.drawRoundRect(4, 34, 154, 96, 7, border);
+    lcd.fillRoundRect(162, 34, 154, 96, 7, cardBg);
+    lcd.drawRoundRect(162, 34, 154, 96, 7, border);
+    lcd.fillRoundRect(4, 134, 312, 102, 7, cardBg);
+    lcd.drawRoundRect(4, 134, 312, 102, 7, border);
 
-    // Tiêu đề tĩnh chỉ vẽ 1 lần
-    lcd.setTextColor(TFT_CYAN, cardBg);
+    lcd.setTextColor(UiCol::CYAN_AC, cardBg);
     lcd.drawString("1. BEDLIGHT (CHÍNH)", 10, 38);
-    lcd.setTextColor(TFT_YELLOW, cardBg);
+    lcd.setTextColor(UiCol::AMBER_AC, cardBg);
     lcd.drawString("NHẬT KÝ SỰ CỐ / REBOOT (2 ESP32):", 10, 138);
   }
 
-  // --- CARD TRÁI: BEDLIGHT (cập nhật từng dòng không xóa nền) ---
+  // --- CARD TRÁI: BEDLIGHT ---
   char bBuf[44];
   bool bedCrash = isCrashResetCode(bedResetReason);
   snprintf(bBuf, sizeof(bBuf), "Boot #%lu | %s", (unsigned long)bedBootCount, getResetReasonName(bedResetReason));
-  drawRowFast(10, 53, 144, bBuf, bedCrash ? TFT_RED : TFT_GREEN, prevBed[0], sizeof(prevBed[0]), prevBedCol[0]);
+  drawRowFast(10, 53, 144, bBuf, bedCrash ? UiCol::ROSE_AC : UiCol::EMER_AC, prevBed[0], sizeof(prevBed[0]), prevBedCol[0]);
 
   uint32_t bedUp = (uint32_t)(millis() / 1000UL);
   snprintf(bBuf, sizeof(bBuf), "Up: %lug%lup | %.1fC", (unsigned long)(bedUp / 3600), (unsigned long)((bedUp % 3600) / 60), temperatureRead());
-  drawRowFast(10, 68, 144, bBuf, TFT_WHITE, prevBed[1], sizeof(prevBed[1]), prevBedCol[1]);
+  drawRowFast(10, 68, 144, bBuf, UiCol::TEXT_PRI, prevBed[1], sizeof(prevBed[1]), prevBedCol[1]);
 
   snprintf(bBuf, sizeof(bBuf), "RAM: %u/%u KB", (unsigned int)(ESP.getFreeHeap() / 1024U), (unsigned int)(ESP.getMinFreeHeap() / 1024U));
-  drawRowFast(10, 83, 144, bBuf, lcd.color565(175, 200, 225), prevBed[2], sizeof(prevBed[2]), prevBedCol[2]);
+  drawRowFast(10, 83, 144, bBuf, UiCol::TEXT_SEC, prevBed[2], sizeof(prevBed[2]), prevBedCol[2]);
 
   snprintf(bBuf, sizeof(bBuf), "WF:%ddBm | Drop:%u/%u", WiFi.RSSI(), (unsigned)bedWifiDrops.load(), (unsigned)bedFbFails.load());
-  drawRowFast(10, 98, 144, bBuf, lcd.color565(140, 165, 190), prevBed[3], sizeof(prevBed[3]), prevBedCol[3]);
+  drawRowFast(10, 98, 144, bBuf, UiCol::TEXT_MUTE, prevBed[3], sizeof(prevBed[3]), prevBedCol[3]);
 
   snprintf(bBuf, sizeof(bBuf), "ESP-NOW Err: %u | SD:%s", (unsigned)bedEspNowFails.load(), sdCardMounted.load() ? "OK" : "NO");
-  drawRowFast(10, 113, 144, bBuf, sdCardMounted ? TFT_GREEN : TFT_ORANGE, prevBed[4], sizeof(prevBed[4]), prevBedCol[4]);
+  drawRowFast(10, 113, 144, bBuf, sdCardMounted ? UiCol::EMER_AC : UiCol::WARN_AC, prevBed[4], sizeof(prevBed[4]), prevBedCol[4]);
 
   // --- CARD PHẢI: FFT MATRIX ---
   unsigned long nowMs = millis();
   bool fftOn = fftHealthOnline && lastFftHealthMs > 0 &&
                (int32_t)(nowMs - lastFftHealthMs) < (int32_t)ESPNOW_HEALTH_TIMEOUT_MS;
   drawRowFast(168, 38, 144, fftOn ? "2. FFT 32x16 [ONLINE]" : "2. FFT 32x16 [CHỜ]",
-              fftOn ? TFT_GREEN : TFT_ORANGE, prevFftTitle, sizeof(prevFftTitle), prevFftTitleCol);
+              fftOn ? UiCol::EMER_AC : UiCol::WARN_AC, prevFftTitle, sizeof(prevFftTitle), prevFftTitleCol);
 
   if (lastFftHealth.bootCount > 0) {
     bool fftCrash = isCrashResetCode(lastFftHealth.resetReason);
     snprintf(bBuf, sizeof(bBuf), "Boot #%lu | %s", (unsigned long)lastFftHealth.bootCount, getResetReasonName(lastFftHealth.resetReason));
-    drawRowFast(168, 53, 144, bBuf, fftCrash ? TFT_RED : TFT_GREEN, prevFft[0], sizeof(prevFft[0]), prevFftCol[0]);
+    drawRowFast(168, 53, 144, bBuf, fftCrash ? UiCol::ROSE_AC : UiCol::EMER_AC, prevFft[0], sizeof(prevFft[0]), prevFftCol[0]);
 
     snprintf(bBuf, sizeof(bBuf), "Up:%lug%lup | %.1fC", (unsigned long)(lastFftHealth.uptimeSec / 3600), (unsigned long)((lastFftHealth.uptimeSec % 3600) / 60), lastFftHealth.chipTempX10 / 10.0f);
-    drawRowFast(168, 68, 144, bBuf, TFT_WHITE, prevFft[1], sizeof(prevFft[1]), prevFftCol[1]);
+    drawRowFast(168, 68, 144, bBuf, UiCol::TEXT_PRI, prevFft[1], sizeof(prevFft[1]), prevFftCol[1]);
 
     snprintf(bBuf, sizeof(bBuf), "RAM: %u/%u KB", lastFftHealth.freeHeapKb, lastFftHealth.minFreeHeapKb);
-    drawRowFast(168, 83, 144, bBuf, lcd.color565(175, 200, 225), prevFft[2], sizeof(prevFft[2]), prevFftCol[2]);
+    drawRowFast(168, 83, 144, bBuf, UiCol::TEXT_SEC, prevFft[2], sizeof(prevFft[2]), prevFftCol[2]);
 
     snprintf(bBuf, sizeof(bBuf), "LED:%umA (%u%%) %ums", lastFftHealth.estCurrentMa, lastFftHealth.powerScalePct, lastFftHealth.maxFrameMs);
-    drawRowFast(168, 98, 144, bBuf, (lastFftHealth.powerScalePct < 90) ? TFT_YELLOW : TFT_CYAN, prevFft[3], sizeof(prevFft[3]), prevFftCol[3]);
+    drawRowFast(168, 98, 144, bBuf, (lastFftHealth.powerScalePct < 90) ? UiCol::AMBER_AC : UiCol::CYAN_AC, prevFft[3], sizeof(prevFft[3]), prevFftCol[3]);
 
     if (fftEnvOnline && (int32_t)(nowMs - lastFftEnvMs) < (int32_t)ESPNOW_ENV_TIMEOUT_MS) {
       if (roomLuxValid) {
@@ -1522,14 +1549,14 @@ void drawHealthMonitorTab() {
                        (lastFftEnv.sensorFlags & ENV_FLAG_SCD40_OK) &&
                        (lastFftEnv.sensorFlags & ENV_FLAG_RTC_VALID) &&
                        roomLuxValid;
-      drawRowFast(168, 113, 144, bBuf, allSensOk ? TFT_GREEN : TFT_YELLOW, prevFft[4], sizeof(prevFft[4]), prevFftCol[4]);
+      drawRowFast(168, 113, 144, bBuf, allSensOk ? UiCol::EMER_AC : UiCol::AMBER_AC, prevFft[4], sizeof(prevFft[4]), prevFftCol[4]);
     } else {
       snprintf(bBuf, sizeof(bBuf), "Drop WF:%u NOW:%u I2C:%u", lastFftHealth.wifiDrops, lastFftHealth.espNowFails, lastFftHealth.i2cRecoveries);
-      drawRowFast(168, 113, 144, bBuf, lcd.color565(140, 165, 190), prevFft[4], sizeof(prevFft[4]), prevFftCol[4]);
+      drawRowFast(168, 113, 144, bBuf, UiCol::TEXT_MUTE, prevFft[4], sizeof(prevFft[4]), prevFftCol[4]);
     }
   } else {
     drawRowFast(168, 53, 144, "", cardBg, prevFft[0], sizeof(prevFft[0]), prevFftCol[0]);
-    drawRowFast(168, 68, 144, "Chưa nhận gói Health FFT", TFT_DARKGRAY, prevFft[1], sizeof(prevFft[1]), prevFftCol[1]);
+    drawRowFast(168, 68, 144, "Chưa nhận gói Health FFT", UiCol::TEXT_MUTE, prevFft[1], sizeof(prevFft[1]), prevFftCol[1]);
     drawRowFast(168, 83, 144, "", cardBg, prevFft[2], sizeof(prevFft[2]), prevFftCol[2]);
     drawRowFast(168, 98, 144, "", cardBg, prevFft[3], sizeof(prevFft[3]), prevFftCol[3]);
     drawRowFast(168, 113, 144, "", cardBg, prevFft[4], sizeof(prevFft[4]), prevFftCol[4]);
@@ -1561,13 +1588,13 @@ void drawHealthMonitorTab() {
       int ly = 154 + i * 16;
       if (nShow == 0) {
         if (i == 0) {
-          drawRowFast(10, ly, 300, "Chưa có sự cố nào được ghi nhận.", TFT_DARKGRAY, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
+          drawRowFast(10, ly, 300, "Chưa có sự cố nào được ghi nhận.", UiCol::TEXT_MUTE, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
         } else {
           drawRowFast(10, ly, 300, "", cardBg, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
         }
       } else if (i < nShow) {
-        uint16_t col = (strcmp(snap[i].lvl, "CRIT") == 0) ? TFT_RED
-                     : ((strcmp(snap[i].lvl, "WARN") == 0) ? TFT_YELLOW : lcd.color565(175, 200, 220));
+        uint16_t col = (strcmp(snap[i].lvl, "CRIT") == 0) ? UiCol::ROSE_AC
+                     : ((strcmp(snap[i].lvl, "WARN") == 0) ? UiCol::WARN_AC : UiCol::TEXT_SEC);
         char line[72];
         snprintf(line, sizeof(line), "%s [%s] %.36s", snap[i].ts, snap[i].dev, snap[i].msg);
         drawRowFast(10, ly, 300, line, col, prevLog[i], sizeof(prevLog[i]), prevLogCol[i]);
@@ -1585,61 +1612,77 @@ void drawHealthMonitorTab() {
 
 TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam) {
   if (currentTab == 0) {
-    // Top Bar (Y <= 32)
-    if (y <= 32) {
-      if (x <= 176) return ACT_OPEN_HEALTH_TAB;
-      if (x >= 180 && x <= 226) return ACT_OPEN_BUTTON_EDITOR;
-      if (x >= 230 && x <= 280) return ACT_OPEN_SETTINGS;
-      if (x >= 284 && x <= 318) return ACT_HARD_RESET;
+    // Top Bar (Y <= 30)
+    if (y <= 30) {
+      if (x <= 248) return ACT_OPEN_HEALTH_TAB;
+      return ACT_OPEN_SETTINGS;
     }
-    // Chạm vào thẻ Thời tiết bên phải để mở nhanh Tab 5
-    if (x >= 180 && x <= 316 && y >= 36 && y <= 130) {
+    // Chạm Card Phải để mở Tab 5 Thời tiết (Y = 33..166)
+    if (x >= 176 && x <= 316 && y >= 33 && y <= 166) {
       return ACT_OPEN_WEATHER_TAB;
     }
-    // Thanh kéo độ sáng đèn trên Tab 0
-    if (y >= 52 && y <= 84 && x >= 10 && x <= 172) {
+    // Thanh kéo độ sáng đèn trên Card Trái (Y = 52..78)
+    if (y >= 52 && y <= 78 && x >= 8 && x <= 172) {
       if (outParam) {
-        int br = map(constrain((int)x, 14, 166), 14, 166, 0, MAX_BRIGHTNESS);
+        int br = map(constrain((int)x, 12, 164), 12, 164, 0, MAX_BRIGHTNESS);
         *outParam = br;
       }
       return ACT_SLIDER_BRIGHTNESS;
     }
-    // Nút bật/tắt Tự động (Đèn ngủ + LED FFT) trên Card Trái
-    if (x >= 8 && x <= 174 && y >= 100 && y <= 125) {
-      return ACT_TOGGLE_AUTO_MODE;
+    // Nút Quạt & Nút Auto trên Card Trái (Y = 79..106)
+    if (y >= 79 && y <= 106) {
+      if (x >= 10 && x <= 85)  return ACT_BTN_FAN;
+      if (x >= 86 && x <= 168) return ACT_TOGGLE_AUTO_MODE;
     }
-    // Nút Eject / Đọc SD
-    if (x >= 184 && x <= 310 && y >= 136 && y <= 164) {
-      return ACT_TOGGLE_SD_EJECT;
-    }
-    // 5 Ô Nút Bấm nhanh ở đáy (Y >= 170 && Y <= 238)
+    // 5 Ô Nút Bấm nhanh ở đáy (Y = 170..238)
     if (y >= 170 && y <= 238) {
-      if (x >= 4   && x <= 78)  { if (outParam) *outParam = 0; return ACT_EXECUTE_DASH_SLOT; }
-      if (x >= 80  && x <= 154) { if (outParam) *outParam = 1; return ACT_EXECUTE_DASH_SLOT; }
-      if (x >= 156 && x <= 230) { if (outParam) *outParam = 2; return ACT_EXECUTE_DASH_SLOT; }
-      if (x >= 232 && x <= 274) { if (outParam) *outParam = 3; return ACT_EXECUTE_DASH_SLOT; }
-      if (x >= 276 && x <= 318) { if (outParam) *outParam = 4; return ACT_EXECUTE_DASH_SLOT; }
-    }
-  } else if (currentTab == 1) {
-    // TAB 1: CÀI ĐẶT (3 SUB-TAB: ĐÈN, FFT, TỰ ĐỘNG)
-    if (y <= 32) {
-      if (x >= 2 && x <= 71) return ACT_CFG_SUBTAB_BEDLIGHT;
-      if (x >= 72 && x <= 134) return ACT_CFG_SUBTAB_FFT;
-      if (x >= 135 && x <= 215) return ACT_CFG_SUBTAB_AUTO;
-    }
-    if (y >= 34 && y <= 170) {
-      int row = (y - 35) / 27;
-      if (row >= 0 && row < 5) {
-        if (outParam) *outParam = row;
-        return ACT_CFG_SELECT_ROW;
+      for (int s = 0; s < 5; s++) {
+        int bx = 0, bw = 0;
+        getDashboardSlotRect(s, bx, bw);
+        if ((int)x >= (bx - 2) && (int)x <= (bx + bw + 2)) {
+          if (outParam) *outParam = s;
+          return ACT_EXECUTE_DASH_SLOT;
+        }
       }
     }
-    if (y >= 172 && y <= 238) {
-      if (x >= 4   && x <= 63)  return ACT_CFG_MINUS;
-      if (x >= 65  && x <= 123) return ACT_CFG_PLUS;
-      if (x >= 125 && x <= 203) return ACT_CFG_SAVE;
-      if (x >= 205 && x <= 261) return ACT_CFG_DEFAULTS;
-      if (x >= 263 && x <= 318) return ACT_CFG_BACK;
+  } else if (currentTab == 1) {
+    // TAB 1: CÀI ĐẶT (4 SUB-TAB: ĐÈN, FFT, T.ĐỘNG, HỆ THỐNG)
+    if (y <= 30) {
+      if (x >= 2   && x <= 49)  return ACT_CFG_SUBTAB_BEDLIGHT;
+      if (x >= 50  && x <= 94)  return ACT_CFG_SUBTAB_FFT;
+      if (x >= 95  && x <= 157) return ACT_CFG_SUBTAB_AUTO;
+      if (x >= 158 && x <= 233) return ACT_CFG_SUBTAB_SYSTEM;
+    }
+    if (settingsSubTab == 3) {
+      if (y >= 34 && y <= 98) {
+        if (x >= 4 && x <= 158)   return ACT_OPEN_BUTTON_EDITOR;
+        if (x >= 162 && x <= 316) return ACT_OPEN_HEALTH_TAB;
+      }
+      if (y >= 100 && y <= 144 && x >= 4 && x <= 316) {
+        return ACT_TOGGLE_SD_EJECT;
+      }
+      if (y >= 146 && y <= 196) {
+        if (x >= 4 && x <= 158)   return ACT_HARD_RESET;
+        if (x >= 162 && x <= 316) return ACT_FFT_REBOOT;
+      }
+      if (y >= 198 && y <= 238 && x >= 236) {
+        return ACT_CFG_BACK;
+      }
+    } else {
+      if (y >= 34 && y <= 168) {
+        int row = (y - 34) / 27;
+        if (row >= 0 && row < 5) {
+          if (outParam) *outParam = row;
+          return ACT_CFG_SELECT_ROW;
+        }
+      }
+      if (y >= 172 && y <= 238) {
+        if (x >= 4   && x <= 63)  return ACT_CFG_MINUS;
+        if (x >= 65  && x <= 123) return ACT_CFG_PLUS;
+        if (x >= 125 && x <= 203) return ACT_CFG_SAVE;
+        if (x >= 205 && x <= 261) return ACT_CFG_DEFAULTS;
+        if (x >= 263 && x <= 318) return ACT_CFG_BACK;
+      }
     }
   } else if (currentTab == 2) {
     // TAB 2: GIF SCREENSAVER
@@ -1650,7 +1693,7 @@ TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam) {
     return ACT_GIF_NEXT;
   } else if (currentTab == 3) {
     // TAB 3: ĐIỀU KHIỂN LED MATRIX FFT
-    if (y <= 32) {
+    if (y <= 30) {
       if (x <= 70) return ACT_FFT_BACK;
     }
     // Slider 1: Độ sáng LED (Y = 94..120)
@@ -1703,7 +1746,6 @@ TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam) {
     // Lưới các ô phím (Y = 52..234)
     if (y >= 52 && y <= 234) {
       if (irSubTab == 0) {
-        // Sub-tab 0: 13 phím Bedlight & Màn hình (3 cột x 5 hàng)
         int row = (y - 53) / 36;
         if (row >= 0 && row < 5) {
           int col = (x - 4) / 106;
@@ -1716,7 +1758,6 @@ TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam) {
           }
         }
       } else {
-        // Sub-tab 1: 17 phím LED Matrix FFT (3 cột x 6 hàng)
         int row = (y - 53) / 30;
         if (row >= 0 && row < 6) {
           int col = (x - 4) / 106;
@@ -1742,7 +1783,7 @@ TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam) {
     }
   } else if (currentTab == 6) {
     // TAB 6: GIÁM SÁT 2 ESP32 & LOG SỰ CỐ
-    if (y <= 32) {
+    if (y <= 30) {
       if (x <= 70) return ACT_HEALTH_BACK;
       if (x >= 246) return ACT_HEALTH_CLEAR;
     }
@@ -1752,6 +1793,8 @@ TouchAction checkTouchAction(uint16_t x, uint16_t y, int* outParam) {
 
 
 void adjustSettingRow(int row, int dir) {
+  if (settingsSubTab == 3) return;
+
   if (settingsSubTab == 1) {
     switch (row) {
       case 0:
@@ -1796,8 +1839,14 @@ void adjustSettingRow(int row, int dir) {
         settings.fanAllowDeepSleep = !settings.fanAllowDeepSleep;
         lastClimateFanChangeMs = 0;
         break;
-      case 4:
+      case 4: {
+        int st = (settings.luxLampAuto ? 1 : 0) | (settings.luxFftAuto ? 2 : 0);
+        int nxt = (st + (dir > 0 ? 1 : 3)) % 4;
+        settings.luxLampAuto = (nxt & 1) != 0;
+        settings.luxFftAuto  = (nxt & 2) != 0;
+        sendFftCommand(CMD_SYNC_HEARTBEAT);
         break;
+      }
     }
     settingsDirtyRedraw = true;
     return;

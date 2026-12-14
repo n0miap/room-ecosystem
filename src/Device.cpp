@@ -401,7 +401,9 @@ void sendFftCommand(uint8_t cmdType, int8_t param) {
     if (bedEspNowConsecFails < 255) bedEspNowConsecFails++;
     readdFftEspNowPeer();
   }
-  sendFftConfigSyncPacket(cmdType != CMD_SYNC_HEARTBEAT);
+  if (cmdType != CMD_REBOOT_FFT) {
+    sendFftConfigSyncPacket(cmdType != CMD_SYNC_HEARTBEAT);
+  }
 }
 
 

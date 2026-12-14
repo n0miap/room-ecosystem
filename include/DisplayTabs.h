@@ -76,7 +76,9 @@ enum TouchAction {
   ACT_TOGGLE_AUTO_MODE   = 21, // Nút bật/tắt Tự động Đèn ngủ + LED FFT trên màn hình chính
   ACT_CFG_SUBTAB_BEDLIGHT = 22, // Sub-tab Cài đặt Đèn & Radar
   ACT_CFG_SUBTAB_FFT      = 23, // Sub-tab Cài đặt LED FFT
-  ACT_CFG_SUBTAB_AUTO     = 24, // Sub-tab Tự động Quạt (SHT45 + SCD40)
+  ACT_CFG_SUBTAB_AUTO     = 24, // Sub-tab Tự động Quạt & Lux
+  ACT_CFG_SUBTAB_SYSTEM   = 25, // Sub-tab Hệ thống (IR, Health, SD, Reset)
+  ACT_FFT_REBOOT          = 26, // Reset node ESP32-S3 LED FFT qua ESP-NOW
 
   // Tab 3: FFT Control
   ACT_FFT_BACK           = 30,

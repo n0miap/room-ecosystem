@@ -9,6 +9,41 @@
 #include <cstring>
 #include "Config.h"
 
+constexpr uint16_t uiRgb(uint8_t r, uint8_t g, uint8_t b) {
+  return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+
+namespace UiCol {
+  constexpr uint16_t BG        = uiRgb(9, 13, 22);
+  constexpr uint16_t TOP       = uiRgb(14, 20, 32);
+  constexpr uint16_t CARD      = uiRgb(17, 24, 38);
+  constexpr uint16_t INSET     = uiRgb(11, 17, 28);
+  constexpr uint16_t TILE_OFF  = uiRgb(24, 33, 49);
+  constexpr uint16_t BORDER    = uiRgb(38, 51, 74);
+  constexpr uint16_t DIVIDER   = uiRgb(28, 39, 58);
+  constexpr uint16_t TEXT_PRI  = uiRgb(241, 245, 249);
+  constexpr uint16_t TEXT_SEC  = uiRgb(148, 163, 184);
+  constexpr uint16_t TEXT_MUTE = uiRgb(96, 114, 140);
+  // Semantic fills & borders (only illuminate when active/ON)
+  constexpr uint16_t AMBER_BG  = uiRgb(62, 40, 10);
+  constexpr uint16_t AMBER_AC  = uiRgb(251, 191, 36);
+  constexpr uint16_t AMBER_BAR = uiRgb(245, 158, 11);
+  constexpr uint16_t NIGHT_BAR = uiRgb(217, 119, 6);
+  constexpr uint16_t SKY_BG    = uiRgb(12, 52, 82);
+  constexpr uint16_t SKY_AC    = uiRgb(56, 189, 248);
+  constexpr uint16_t CYAN_BG   = uiRgb(12, 58, 76);
+  constexpr uint16_t CYAN_AC   = uiRgb(34, 211, 238);
+  constexpr uint16_t VIOLET_BG = uiRgb(46, 26, 78);
+  constexpr uint16_t VIOLET_AC = uiRgb(168, 85, 247);
+  constexpr uint16_t EMER_BG   = uiRgb(14, 60, 38);
+  constexpr uint16_t EMER_AC   = uiRgb(52, 211, 153);
+  constexpr uint16_t ROSE_BG   = uiRgb(74, 20, 28);
+  constexpr uint16_t ROSE_AC   = uiRgb(248, 113, 113);
+  constexpr uint16_t WARN_BG   = uiRgb(74, 38, 12);
+  constexpr uint16_t WARN_AC   = uiRgb(251, 146, 60);
+  constexpr uint16_t SEL_BG    = uiRgb(22, 54, 88);
+}
+
 // =============================================================================
 // --- 1. CẤU HÌNH LOVYANGFX CHO MÀN HÌNH 2.8" ILI9341V (LCDWiki ES3C28P) ---
 // =============================================================================
@@ -150,8 +185,8 @@ struct DashboardCache {
 };
 
 inline DashboardCache uiCache;
-inline int currentTab = 0;          // 0: Dashboard, 1: Cài đặt NVS, 2: GIF Screensaver, 3: FFT Control, 4: Cài đặt Phím Remote, 5: Dự báo Thời tiết
-inline int settingsSubTab = 0;      // 0: 1. ĐÈN, 1: 2. FFT, 2: 3. TỰ ĐỘNG
+inline int currentTab = 0;          // 0: Dashboard, 1: Cài đặt NVS & Hệ thống, 2: GIF Screensaver, 3: FFT Control, 4: Cài đặt Phím Remote, 5: Dự báo Thời tiết, 6: Giám sát 2 ESP32
+inline int settingsSubTab = 0;      // 0: ĐÈN, 1: FFT, 2: TỰ ĐỘNG, 3: HỆ THỐNG
 inline int selectedSettingRow = 0;  // Dòng đang chọn trên Tab Cài đặt (0..4)
 inline bool settingsDirtyRedraw = true;
 inline bool fftTabDirtyRedraw = true;
@@ -196,6 +231,7 @@ inline SettingsLiveCache settingsCache;
 struct FftTabCache {
   bool initialized = false;
   bool online = false;
+  bool healthOnline = false;
   bool isVis = false;
   uint8_t activeTheme = 255;
   uint8_t powerMode = 255;
@@ -203,6 +239,9 @@ struct FftTabCache {
   bool fftAuto = false;
   uint8_t br = 255;
   uint8_t spd = 255;
+  uint16_t estMa = 0;
+  uint8_t hwBr = 0;
+  uint8_t scalePct = 100;
   char l1[40] = "";
   char l2[40] = "";
 };
@@ -211,6 +250,10 @@ inline FftTabCache fftCache;
 void resetDashboardCache();
 
 void drawRstButton(uint8_t holdPct = 0);
+
+void drawFftRstButton(uint8_t holdPct = 0);
+
+void getDashboardSlotRect(int slot, int& bx, int& bw);
 
 // Vẽ 1 trong 5 ô nút bấm nhanh ở hàng đáy của Dashboard
 void drawDashboardSlot(int slot, uint8_t actId, bool isLampOn, bool isFanOn, bool isFftOn, bool autoEnabled = true, bool fftAutoEn = true, bool isNightLamp = false);

@@ -184,6 +184,9 @@ bool applyScreenCmd(const String& c, int val) {
     }
     weatherTabDirtyRedraw = true;
     lastUIDrawTime = 0;
+  } else if (c == "fft_reboot") {
+    appendHealthEvent("FFT", "INFO", "Lenh reboot FFT tu Web/Firebase");
+    sendFftCommand(CMD_REBOOT_FFT);
   } else if (c == "reboot") {
     return true;
   }

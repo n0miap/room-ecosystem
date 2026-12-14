@@ -26,6 +26,8 @@ unsigned long lastTouchProcessed = 0;
 unsigned long lastIrProcessed = 0;
 unsigned long rstHoldStartMs = 0;
 uint8_t lastRstHoldPct = 0;
+unsigned long fftRstHoldStartMs = 0;
+uint8_t lastFftRstHoldPct = 0;
 bool otaInitialized = false;
 
 #define TOUCH_RELEASE_DEBOUNCE_MS    100UL
@@ -635,10 +637,10 @@ static void handleTouchInput(unsigned long now) {
 
     // Kiểm tra có phải đang kéo thanh Slider trên Tab 0 hoặc Tab 3 hay không
     bool startedInSlider = (currentTab == 0 &&
-                            swipeStartY >= 50 && swipeStartY <= 86 &&
-                            swipeStartX >= 8  && swipeStartX <= 176) ||
+                            swipeStartY >= 50 && swipeStartY <= 78 &&
+                            swipeStartX >= 8  && swipeStartX <= 174) ||
                            (currentTab == 3 &&
-                            swipeStartY >= 90 && swipeStartY <= 152 &&
+                            swipeStartY >= 94 && swipeStartY <= 152 &&
                             swipeStartX >= 36 && swipeStartX <= 284);
 
     int dx = (int)touchX - (int)swipeStartX;
@@ -655,6 +657,7 @@ static void handleTouchInput(unsigned long now) {
       swipeCooldownUntilMs = now + 260;
       lastTouchProcessed = now;
       rstHoldStartMs = 0;
+      fftRstHoldStartMs = 0;
 
       if (currentTab == 0) {
         if (dx > 0) {
@@ -719,9 +722,15 @@ static void handleTouchInput(unsigned long now) {
           pendingWeatherTap = false;
         }
       } else if (act == ACT_HARD_RESET && (!touchActionConsumed || rstHoldStartMs != 0)) {
+        if (fftRstHoldStartMs != 0) {
+          fftRstHoldStartMs = 0;
+          lastFftRstHoldPct = 0;
+          if (currentTab == 1 && settingsSubTab == 3) drawFftRstButton(0);
+        }
         if (rstHoldStartMs == 0) {
           rstHoldStartMs = now;
           lastRstHoldPct = 0;
+          touchActionConsumed = true;
         }
         unsigned long heldMs = now - rstHoldStartMs;
         uint8_t pct = (uint8_t)min(100UL, (heldMs * 100UL) / 1000UL);
@@ -744,11 +753,47 @@ static void handleTouchInput(unsigned long now) {
           delay(350);
           ESP.restart();
         }
+      } else if (act == ACT_FFT_REBOOT && (!touchActionConsumed || fftRstHoldStartMs != 0)) {
+        if (rstHoldStartMs != 0) {
+          rstHoldStartMs = 0;
+          lastRstHoldPct = 0;
+          if (currentTab == 1 && settingsSubTab == 3) drawRstButton(0);
+        }
+        if (fftRstHoldStartMs == 0) {
+          fftRstHoldStartMs = now;
+          lastFftRstHoldPct = 0;
+          touchActionConsumed = true;
+        }
+        unsigned long heldMs = now - fftRstHoldStartMs;
+        uint8_t pct = (uint8_t)min(100UL, (heldMs * 100UL) / 1000UL);
+
+        if (pct >= lastFftRstHoldPct + 10 || pct == 100) {
+          lastFftRstHoldPct = pct;
+          drawFftRstButton(pct);
+        }
+
+        if (heldMs >= 1000) {
+          Serial.println("[SYSTEM] Reboot LED Matrix FFT qua ESP-NOW (da giu du 1 giay)!");
+          appendHealthEvent("FFT", "INFO", "Lenh reboot FFT tu LCD");
+          sendFftCommand(CMD_REBOOT_FFT);
+          saveBannerUntilMs = now + 2500;
+          fftRstHoldStartMs = 0;
+          lastFftRstHoldPct = 0;
+          touchActionConsumed = true;
+          lastTouchProcessed = now;
+          settingsCache.initialized = false;
+          if (currentTab == 1 && settingsSubTab == 3) drawFftRstButton(0);
+        }
       } else {
         if (rstHoldStartMs != 0) {
           rstHoldStartMs = 0;
           lastRstHoldPct = 0;
-          if (currentTab == 0) drawRstButton(0);
+          if (currentTab == 1 && settingsSubTab == 3) drawRstButton(0);
+        }
+        if (fftRstHoldStartMs != 0) {
+          fftRstHoldStartMs = 0;
+          lastFftRstHoldPct = 0;
+          if (currentTab == 1 && settingsSubTab == 3) drawFftRstButton(0);
         }
 
         if (act == ACT_SLIDER_BRIGHTNESS && startedInSlider) {
@@ -827,6 +872,10 @@ static void handleTouchInput(unsigned long now) {
               }
               break;
 
+            case ACT_BTN_FAN:
+              executeAction(ACT_ID_FAN_TOGGLE);
+              break;
+
             case ACT_TOGGLE_AUTO_MODE:
               toggleAutoMode();
               break;
@@ -845,6 +894,12 @@ static void handleTouchInput(unsigned long now) {
 
             case ACT_CFG_SUBTAB_AUTO:
               settingsSubTab = 2;
+              selectedSettingRow = 0;
+              settingsDirtyRedraw = true;
+              break;
+
+            case ACT_CFG_SUBTAB_SYSTEM:
+              settingsSubTab = 3;
               selectedSettingRow = 0;
               settingsDirtyRedraw = true;
               break;
@@ -872,7 +927,10 @@ static void handleTouchInput(unsigned long now) {
 
             case ACT_CFG_DEFAULTS:
               if (settingsSubTab == 1) resetFftSettingsToDefault();
-              else if (settingsSubTab == 2) resetClimateSettingsToDefault();
+              else if (settingsSubTab == 2) {
+                resetClimateSettingsToDefault();
+                resetLuxSettingsToDefault(false);
+              }
               else resetSettingsToDefault();
               settingsDirtyRedraw = true;
               break;
@@ -1121,7 +1179,12 @@ static void handleTouchInput(unsigned long now) {
     if (rstHoldStartMs != 0) {
       rstHoldStartMs = 0;
       lastRstHoldPct = 0;
-      if (currentTab == 0) drawRstButton(0);
+      if (currentTab == 1 && settingsSubTab == 3) drawRstButton(0);
+    }
+    if (fftRstHoldStartMs != 0) {
+      fftRstHoldStartMs = 0;
+      lastFftRstHoldPct = 0;
+      if (currentTab == 1 && settingsSubTab == 3) drawFftRstButton(0);
     }
   }
 }

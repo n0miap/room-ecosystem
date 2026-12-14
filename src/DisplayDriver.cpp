@@ -346,79 +346,172 @@ void resetDashboardCache() {
 }
 
 
-void drawRstButton(uint8_t holdPct) {
-  uint16_t baseCol = lcd.color565(185, 35, 35);
-  uint16_t fillCol = lcd.color565(255, 130, 0);
-  lcd.fillRoundRect(284, 3, 32, 24, 4, baseCol);
+static bool isStepActionId(uint8_t id) {
+  return (id == ACT_ID_LAMP_MINUS || id == ACT_ID_LAMP_PLUS ||
+          id == ACT_ID_FFT_BR_DOWN || id == ACT_ID_FFT_BR_UP ||
+          id == ACT_ID_FFT_SPD_DOWN || id == ACT_ID_FFT_SPD_UP);
+}
 
+
+void getDashboardSlotRect(int slot, int& bx, int& bw) {
+  if (isStepActionId(dashboardSlots[3]) && isStepActionId(dashboardSlots[4])) {
+    if (slot == 0)      { bx = 6;   bw = 70; }
+    else if (slot == 1) { bx = 81;  bw = 70; }
+    else if (slot == 2) { bx = 156; bw = 70; }
+    else if (slot == 3) { bx = 231; bw = 38; }
+    else                { bx = 274; bw = 38; }
+  } else {
+    bx = 6 + slot * 62;
+    bw = 58;
+  }
+}
+
+
+void drawRstButton(uint8_t holdPct) {
+  const int bx = 6, by = 148, bw = 150, bh = 46;
+  uint16_t baseCol = UiCol::ROSE_BG;
+  uint16_t fillCol = UiCol::WARN_AC;
+  uint16_t brdCol  = (holdPct > 0) ? UiCol::AMBER_AC : UiCol::ROSE_AC;
+
+  lcd.fillRoundRect(bx, by, bw, bh, 6, baseCol);
   if (holdPct > 0) {
-    int fillW = map(constrain(holdPct, 0, 100), 0, 100, 0, 30);
+    int fillW = map(constrain(holdPct, 0, 100), 0, 100, 0, bw - 4);
     if (fillW > 0) {
-      lcd.fillRect(285, 4, fillW, 22, fillCol);
+      lcd.fillRect(bx + 2, by + 2, fillW, bh - 4, fillCol);
     }
   }
-
-  lcd.drawRoundRect(284, 3, 32, 24, 4, (holdPct > 0) ? TFT_YELLOW : TFT_WHITE);
+  lcd.drawRoundRect(bx, by, bw, bh, 6, brdCol);
   useVnFont();
-  lcd.setTextColor(TFT_WHITE);
-  lcd.drawCenterString("RST", 300, 8);
+  lcd.setTextColor(UiCol::TEXT_PRI);
+  lcd.drawCenterString("RST BEDLIGHT", bx + bw / 2, by + 7);
+  lcd.setTextColor(holdPct > 0 ? UiCol::TEXT_PRI : UiCol::TEXT_SEC);
+  lcd.drawCenterString(holdPct > 0 ? "Đang giữ..." : "Giữ 1s để Reset", bx + bw / 2, by + 24);
+}
+
+
+void drawFftRstButton(uint8_t holdPct) {
+  const int bx = 164, by = 148, bw = 150, bh = 46;
+  uint16_t baseCol = UiCol::WARN_BG;
+  uint16_t fillCol = UiCol::AMBER_BAR;
+  uint16_t brdCol  = (holdPct > 0) ? UiCol::AMBER_AC : UiCol::WARN_AC;
+
+  lcd.fillRoundRect(bx, by, bw, bh, 6, baseCol);
+  if (holdPct > 0) {
+    int fillW = map(constrain(holdPct, 0, 100), 0, 100, 0, bw - 4);
+    if (fillW > 0) {
+      lcd.fillRect(bx + 2, by + 2, fillW, bh - 4, fillCol);
+    }
+  }
+  lcd.drawRoundRect(bx, by, bw, bh, 6, brdCol);
+  useVnFont();
+  lcd.setTextColor(UiCol::TEXT_PRI);
+  lcd.drawCenterString("RST LED FFT", bx + bw / 2, by + 7);
+  lcd.setTextColor(holdPct > 0 ? UiCol::TEXT_PRI : UiCol::TEXT_SEC);
+  lcd.drawCenterString(holdPct > 0 ? "Đang giữ..." : "Giữ 1s (ESP-NOW)", bx + bw / 2, by + 24);
 }
 
 
 void drawDashboardSlot(int slot, uint8_t actId, bool isLampOn, bool isFanOn, bool isFftOn, bool autoEnabled, bool fftAutoEn, bool isNightLamp) {
   int bx = 0, bw = 0;
-  int by = 174, bh = 58;
-  if (slot == 0)      { bx = 6;   bw = 70; }
-  else if (slot == 1) { bx = 82;  bw = 70; }
-  else if (slot == 2) { bx = 158; bw = 70; }
-  else if (slot == 3) { bx = 234; bw = 38; }
-  else if (slot == 4) { bx = 278; bw = 36; }
+  int by = 172, bh = 62;
+  getDashboardSlotRect(slot, bx, bw);
 
   ActionDesc desc = getActionDesc(actId);
-  uint16_t bgCol = desc.color;
+  uint16_t bgCol  = UiCol::TILE_OFF;
+  uint16_t brdCol = UiCol::BORDER;
+  uint16_t l1Col  = UiCol::TEXT_PRI;
+  uint16_t l2Col  = UiCol::TEXT_MUTE;
+  uint16_t dotCol = 0;
   const char* line1 = desc.l1;
   const char* line2 = desc.l2;
 
   if (actId == ACT_ID_LAMP_TOGGLE) {
-    bgCol = isLampOn ? lcd.color565(200, 45, 45) : lcd.color565(35, 140, 45);
     line1 = "ĐÈN";
-    line2 = isLampOn ? "TẮT" : "BẬT";
+    if (isLampOn) {
+      bgCol = UiCol::AMBER_BG; brdCol = UiCol::AMBER_AC;
+      l1Col = UiCol::TEXT_PRI; l2Col  = UiCol::AMBER_AC;
+      dotCol = UiCol::AMBER_AC; line2 = "ĐANG BẬT";
+    } else {
+      line2 = "ĐANG TẮT";
+    }
   } else if (actId == ACT_ID_FAN_TOGGLE) {
-    bgCol = isFanOn ? lcd.color565(20, 110, 180) : lcd.color565(55, 65, 75);
     line1 = "QUẠT";
-    line2 = isFanOn ? "TẮT" : "BẬT";
+    if (isFanOn) {
+      bgCol = UiCol::SKY_BG; brdCol = UiCol::SKY_AC;
+      l1Col = UiCol::TEXT_PRI; l2Col = UiCol::SKY_AC;
+      dotCol = UiCol::SKY_AC; line2 = "ĐANG BẬT";
+    } else {
+      line2 = "ĐANG TẮT";
+    }
   } else if (actId == ACT_ID_FFT_POWER) {
-    bgCol = isFftOn ? lcd.color565(180, 45, 140) : lcd.color565(45, 55, 65);
-    line1 = "FFT";
-    line2 = isFftOn ? "TẮT" : "BẬT";
+    line1 = "LED FFT";
+    if (isFftOn) {
+      bgCol = UiCol::VIOLET_BG; brdCol = UiCol::VIOLET_AC;
+      l1Col = UiCol::TEXT_PRI; l2Col = UiCol::CYAN_AC;
+      dotCol = UiCol::CYAN_AC; line2 = "ĐANG BẬT";
+    } else {
+      line2 = "ĐANG TẮT";
+    }
   } else if (actId == ACT_ID_AUTO_TOGGLE) {
-    bgCol = autoEnabled ? lcd.color565(22, 120, 52) : lcd.color565(135, 38, 38);
-    line1 = "TỰ ĐỘNG";
-    line2 = autoEnabled ? "ĐÈN: BẬT" : "ĐÈN: TẮT";
+    line1 = "AUTO ĐÈN";
+    if (autoEnabled) {
+      bgCol = UiCol::EMER_BG; brdCol = UiCol::EMER_AC;
+      l1Col = UiCol::TEXT_PRI; l2Col = UiCol::EMER_AC;
+      dotCol = UiCol::EMER_AC; line2 = "BẬT";
+    } else {
+      bgCol = UiCol::ROSE_BG; brdCol = UiCol::ROSE_AC;
+      l1Col = UiCol::TEXT_PRI; l2Col = UiCol::ROSE_AC;
+      line2 = "TẮT";
+    }
   } else if (actId == ACT_ID_FFT_AUTO) {
-    bgCol = fftAutoEn ? lcd.color565(22, 120, 52) : lcd.color565(135, 38, 38);
-    line1 = "TỰ ĐỘNG";
-    line2 = fftAutoEn ? "FFT: BẬT" : "FFT: TẮT";
+    line1 = "AUTO FFT";
+    if (fftAutoEn) {
+      bgCol = UiCol::EMER_BG; brdCol = UiCol::EMER_AC;
+      l1Col = UiCol::TEXT_PRI; l2Col = UiCol::EMER_AC;
+      dotCol = UiCol::EMER_AC; line2 = "BẬT";
+    } else {
+      bgCol = UiCol::ROSE_BG; brdCol = UiCol::ROSE_AC;
+      l1Col = UiCol::TEXT_PRI; l2Col = UiCol::ROSE_AC;
+      line2 = "TẮT";
+    }
   } else if (actId == ACT_ID_NIGHT_MODE) {
-    bgCol = isNightLamp ? lcd.color565(45, 55, 130) : (isLampOn ? lcd.color565(180, 110, 20) : desc.color);
-    line1 = isNightLamp ? "NGỦ ĐÊM" : "ĐÈN MAX";
-    line2 = isNightLamp ? "ĐANG BẬT" : (isLampOn ? "ĐANG SÁNG" : "NGỦ/MAX");
+    if (isNightLamp) {
+      bgCol = UiCol::VIOLET_BG; brdCol = UiCol::VIOLET_AC;
+      l1Col = UiCol::TEXT_PRI; l2Col = UiCol::VIOLET_AC;
+      dotCol = UiCol::VIOLET_AC;
+      line1 = "NGỦ ĐÊM"; line2 = "ĐANG BẬT";
+    } else if (isLampOn) {
+      bgCol = UiCol::AMBER_BG; brdCol = UiCol::AMBER_AC;
+      l1Col = UiCol::TEXT_PRI; l2Col = UiCol::AMBER_AC;
+      dotCol = UiCol::AMBER_AC;
+      line1 = "ĐÈN MAX"; line2 = "ĐANG SÁNG";
+    } else {
+      line1 = "NGỦ/MAX"; line2 = "CHẠM";
+    }
+  } else if (actId == ACT_ID_OFF_ALL) {
+    bgCol = UiCol::ROSE_BG; brdCol = UiCol::ROSE_AC;
+    l1Col = UiCol::TEXT_PRI; l2Col = UiCol::ROSE_AC;
+    line1 = "TẮT HẾT"; line2 = "TẤT CẢ";
   }
 
-  lcd.fillRoundRect(bx, by, bw, bh, 6, bgCol);
-  lcd.drawRoundRect(bx, by, bw, bh, 6, TFT_WHITE);
+  lcd.fillRoundRect(bx, by, bw, bh, 7, bgCol);
+  lcd.drawRoundRect(bx, by, bw, bh, 7, brdCol);
+  if (dotCol != 0) {
+    lcd.fillCircle(bx + bw - 8, by + 8, 3, dotCol);
+  }
   int cx = bx + bw / 2;
 
   if (bw < 45 && (line1[0] == '-' || line1[0] == '+')) {
     useMonoFont(2);
-    lcd.setTextColor(TFT_WHITE, bgCol);
-    lcd.drawCenterString(line1, cx, by + 18);
+    lcd.setTextColor(UiCol::TEXT_PRI, bgCol);
+    lcd.drawCenterString(line1, cx, by + 21);
     useVnFont();
   } else {
     useVnFont();
-    lcd.setTextColor(TFT_WHITE, bgCol);
-    lcd.drawCenterString(line1, cx, by + 10);
-    lcd.drawCenterString(line2, cx, by + 29);
+    lcd.setTextColor(l1Col, bgCol);
+    lcd.drawCenterString(line1, cx, by + 13);
+    lcd.setTextColor(l2Col, bgCol);
+    lcd.drawCenterString(line2, cx, by + 33);
   }
 }
 
