@@ -122,6 +122,10 @@ void setTargetBrightness(int target, bool isManual, bool wakeLcd, bool slowLuxFa
   lampFadeSlow = slowLuxFade && (target > 0) && (currentBrightness > 0);
   targetBrightness = target;
   targetPwmDuty = logicalToGammaDuty(target);
+  if (!lampFadeSlow && targetPwmDuty != currentPwmDuty) {
+    unsigned long until = millis() + 2200UL;
+    luxBlankUntilMs = until ? until : 1UL;
+  }
 
   if (wakeLcd) wakeScreen();
 
@@ -193,12 +197,17 @@ void updateLightFade() {
     if (fabsf(step) < minStep) step = copysignf(minStep, diff);
 
     if (fabsf(step) >= fabsf(diff) || fabsf(diff - step) <= 0.15f) {
+      bool wasSlowFade = lampFadeSlow;
       currentPerceptualBr = targetF;
       currentPwmDuty = targetPwmDuty;
       ledcWrite(PWM_CHANNEL, currentPwmDuty);
       currentBrightness = targetBrightness;
       fadeActive = false;
       lampFadeSlow = false;
+      if (!wasSlowFade) {
+        unsigned long until = now + 2200UL;
+        luxBlankUntilMs = until ? until : 1UL;
+      }
       updateRgbIndicator();
     } else {
       currentPerceptualBr += step;
@@ -213,9 +222,9 @@ void updateLightFade() {
   static int lastBlankDuty = -1;
   if (lampFadeSlow) {
     lastBlankDuty = currentPwmDuty;
-  } else if (abs(currentPwmDuty - lastBlankDuty) > 12) {
+  } else if (abs(currentPwmDuty - lastBlankDuty) > 6 || (currentPwmDuty == 0) != (lastBlankDuty == 0)) {
     lastBlankDuty = currentPwmDuty;
-    unsigned long until = millis() + 1400UL;
+    unsigned long until = millis() + 2200UL;
     luxBlankUntilMs = until ? until : 1UL;
   }
 }

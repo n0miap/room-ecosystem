@@ -305,11 +305,32 @@ void cmdApplySettingsPatch(JsonVariantConst doc) {
     if (!doc["luxBrightTh"].isNull())    settings.luxBrightTh       = (uint16_t)constrain(cmdJsonInt(doc["luxBrightTh"], DEFAULT_LUX_BRIGHT_TH), 10, 2000);
     if (settings.luxBrightTh < settings.luxDarkTh + 10) settings.luxBrightTh = settings.luxDarkTh + 10;
     if (!doc["luxSleepBrightVeto"].isNull()) settings.luxSleepBrightVeto = (uint16_t)constrain(cmdJsonInt(doc["luxSleepBrightVeto"], DEFAULT_LUX_SLEEP_BRIGHT_VETO), 20, 2000);
-    if (!doc["luxLampK10"].isNull())     settings.luxLampK10        = (uint16_t)constrain(cmdJsonInt(doc["luxLampK10"], DEFAULT_LUX_LAMP_K10), 0, 60000);
-    else if (!doc["luxLampK"].isNull()) {
+    uint16_t prevLampK10 = settings.luxLampK10;
+    bool lampKPatched = false;
+    if (!doc["luxLampK10"].isNull()) {
+      settings.luxLampK10 = (uint16_t)constrain(cmdJsonInt(doc["luxLampK10"], DEFAULT_LUX_LAMP_K10), 0, 60000);
+      lampKPatched = true;
+    } else if (!doc["luxLampK"].isNull()) {
       float kv = doc["luxLampK"].is<const char*>() ? atof(doc["luxLampK"].as<const char*>()) : doc["luxLampK"].as<float>();
       settings.luxLampK10 = (uint16_t)constrain((int)lroundf(max(0.0f, kv) * 10.0f), 0, 60000);
+      lampKPatched = true;
     }
+    if (lampKPatched) {
+      if (settings.luxLampK10 == 0) {
+        settings.luxLampK25_10 = 0;
+        settings.luxLampK50_10 = 0;
+        settings.luxLampK75_10 = 0;
+      } else if (prevLampK10 > 0 && settings.luxLampK10 != prevLampK10 &&
+                 (settings.luxLampK25_10 > 0 || settings.luxLampK50_10 > 0 || settings.luxLampK75_10 > 0)) {
+        float sc = (float)settings.luxLampK10 / (float)prevLampK10;
+        settings.luxLampK25_10 = (uint16_t)constrain((int)lroundf((float)settings.luxLampK25_10 * sc), 0, 60000);
+        settings.luxLampK50_10 = (uint16_t)constrain((int)lroundf((float)settings.luxLampK50_10 * sc), 0, 60000);
+        settings.luxLampK75_10 = (uint16_t)constrain((int)lroundf((float)settings.luxLampK75_10 * sc), 0, 60000);
+      }
+    }
+    if (!doc["luxLampK25_10"].isNull()) settings.luxLampK25_10 = (uint16_t)constrain(cmdJsonInt(doc["luxLampK25_10"], 0), 0, 60000);
+    if (!doc["luxLampK50_10"].isNull()) settings.luxLampK50_10 = (uint16_t)constrain(cmdJsonInt(doc["luxLampK50_10"], 0), 0, 60000);
+    if (!doc["luxLampK75_10"].isNull()) settings.luxLampK75_10 = (uint16_t)constrain(cmdJsonInt(doc["luxLampK75_10"], 0), 0, 60000);
     if (!doc["luxFftK10"].isNull())      settings.luxFftK10         = (uint16_t)constrain(cmdJsonInt(doc["luxFftK10"], DEFAULT_LUX_FFT_K10), 0, 60000);
     else if (!doc["luxFftK"].isNull()) {
       float kv = doc["luxFftK"].is<const char*>() ? atof(doc["luxFftK"].as<const char*>()) : doc["luxFftK"].as<float>();

@@ -50,6 +50,9 @@ struct SystemSettings {
   uint16_t luxBrightTh       = DEFAULT_LUX_BRIGHT_TH;
   uint16_t luxSleepBrightVeto = DEFAULT_LUX_SLEEP_BRIGHT_VETO;
   uint16_t luxLampK10        = DEFAULT_LUX_LAMP_K10;
+  uint16_t luxLampK25_10     = 0;
+  uint16_t luxLampK50_10     = 0;
+  uint16_t luxLampK75_10     = 0;
   uint16_t luxFftK10         = DEFAULT_LUX_FFT_K10;
   uint8_t  luxLampCurveCnt = LUX_CURVE_POINTS;
   uint8_t  luxFftCurveCnt  = LUX_CURVE_POINTS;

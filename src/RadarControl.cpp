@@ -712,14 +712,17 @@ void updateRainAlertRgbPulse(int curMinOfDay, const WeatherInfo& w) {
 
 namespace {
 struct LuxCalSession {
-  uint8_t step = 0; // 1=dark, 2=lamp, 3=fft
+  uint8_t step = 0; // 1=dark, 2=25%, 3=50%, 4=75%, 5=100%, 6=fft
   unsigned long startMs = 0;
   unsigned long stepStartMs = 0;
   unsigned long lastSeenSampleMs = 0;
   float sumLux = 0.0f;
   uint8_t sampleCnt = 0;
   float baseLux = 0.0f;
-  float lampLux = 0.0f;
+  float lamp25Lux = 0.0f;
+  float lamp50Lux = 0.0f;
+  float lamp75Lux = 0.0f;
+  float lamp100Lux = 0.0f;
   float fftLux = 0.0f;
   uint32_t maSum = 0;
   uint8_t maCnt = 0;
@@ -759,6 +762,44 @@ void restorePreCalibrationState() {
   }
   luxCalInternalDriving = false;
 }
+
+float evalLampSelfLux(int duty10) {
+  int d = constrain(duty10, 0, PWM_MAX_DUTY);
+  if (d <= 0 || settings.luxLampK10 == 0) return 0.0f;
+  float k100 = (float)settings.luxLampK10 * 0.1f;
+  if (settings.luxLampK25_10 == 0 && settings.luxLampK50_10 == 0 && settings.luxLampK75_10 == 0) {
+    return k100 * ((float)d / (float)PWM_MAX_DUTY);
+  }
+  int xd[5] = {
+    0,
+    logicalToGammaDuty(64),
+    logicalToGammaDuty(128),
+    logicalToGammaDuty(192),
+    PWM_MAX_DUTY
+  };
+  float yk[5] = {
+    0.0f,
+    (float)settings.luxLampK25_10 * 0.1f,
+    (float)settings.luxLampK50_10 * 0.1f,
+    (float)settings.luxLampK75_10 * 0.1f,
+    k100
+  };
+  for (int i = 1; i < 5; i++) {
+    if (xd[i] <= xd[i - 1]) xd[i] = xd[i - 1] + 1;
+    if (yk[i] < yk[i - 1]) yk[i] = yk[i - 1];
+  }
+  for (int i = 0; i < 4; i++) {
+    if (d <= xd[i + 1]) {
+      float span = (float)(xd[i + 1] - xd[i]);
+      float t = (span > 0.0f) ? ((float)(d - xd[i]) / span) : 0.0f;
+      return yk[i] + t * (yk[i + 1] - yk[i]);
+    }
+  }
+  return yk[4];
+}
+
+int sLastEnvDuty = -1;
+unsigned long sLastEnvDutyMs = 0;
 } // namespace
 
 void updateRoomLuxFromEnvPacket(unsigned long now) {
@@ -771,12 +812,20 @@ void updateRoomLuxFromEnvPacket(unsigned long now) {
   roomRawLux = (float)lastFftEnv.roomLuxX10 / 10.0f;
   lastVemlSampleMs = now ? now : 1UL;
 
-  float lampLinFrac = constrain((float)currentPwmDuty / (float)PWM_MAX_DUTY, 0.0f, 1.0f);
+  int effDuty = currentPwmDuty;
+  if (lampFadeSlow && sLastEnvDuty >= 0 && (now - sLastEnvDutyMs) <= 1800UL) {
+    effDuty = (sLastEnvDuty > currentPwmDuty)
+              ? ((sLastEnvDuty * 2 + currentPwmDuty) / 3)
+              : ((sLastEnvDuty + currentPwmDuty) / 2);
+  }
+  sLastEnvDuty = currentPwmDuty;
+  sLastEnvDutyMs = now;
+
   int ledOnlyMa = (fftHealthOnline && lastFftTelemetry.isMatrixOn && lastFftHealth.estCurrentMa > 100)
                   ? ((int)lastFftHealth.estCurrentMa - 100)
                   : 0;
   float fftMaFrac = (float)ledOnlyMa / 1000.0f;
-  float lampSelfLux = ((float)settings.luxLampK10 * 0.1f) * lampLinFrac;
+  float lampSelfLux = evalLampSelfLux(effDuty);
   float fftSelfLux  = ((float)settings.luxFftK10 * 0.1f) * fftMaFrac;
   float estAmb    = max(0.0f, roomRawLux - lampSelfLux - fftSelfLux);
   float estFftLux = max(0.0f, roomRawLux - fftSelfLux);
@@ -786,12 +835,13 @@ void updateRoomLuxFromEnvPacket(unsigned long now) {
     roomFftViewLux = estFftLux;
     roomLuxValid = true;
   } else {
-    float aFft = (estFftLux > roomFftViewLux) ? 0.28f : 0.11f;
+    float aFft = (estFftLux > roomFftViewLux) ? 0.28f : ((estFftLux <= 0.3f) ? 0.38f : 0.22f);
     roomFftViewLux = roomFftViewLux * (1.0f - aFft) + estFftLux * aFft;
 
     if ((int32_t)(now - luxBlankUntilMs) >= 0 && (lampFadeSlow || abs(targetPwmDuty - currentPwmDuty) <= 10)) {
-      float aAmb = (estAmb > roomAmbientLux) ? 0.25f : 0.10f;
+      float aAmb = (estAmb > roomAmbientLux) ? 0.25f : ((roomRawLux <= 0.4f && estAmb <= 0.2f) ? 0.42f : 0.22f);
       roomAmbientLux = roomAmbientLux * (1.0f - aAmb) + estAmb * aAmb;
+      if (roomAmbientLux < 0.05f) roomAmbientLux = 0.0f;
     }
   }
 }
@@ -825,13 +875,16 @@ bool startLuxCalibration() {
   sLuxCal.sumLux = 0.0f;
   sLuxCal.sampleCnt = 0;
   sLuxCal.baseLux = 0.0f;
-  sLuxCal.lampLux = 0.0f;
+  sLuxCal.lamp25Lux = 0.0f;
+  sLuxCal.lamp50Lux = 0.0f;
+  sLuxCal.lamp75Lux = 0.0f;
+  sLuxCal.lamp100Lux = 0.0f;
   sLuxCal.fftLux = 0.0f;
   sLuxCal.maSum = 0;
   sLuxCal.maCnt = 0;
 
   luxCalState = 1;
-  strlcpy(luxCalMsg, "B1/3: Tat den & FFT do nen toi...", sizeof(luxCalMsg));
+  strlcpy(luxCalMsg, "B1/6: Tat den & FFT do nen toi...", sizeof(luxCalMsg));
 
   luxCalInternalDriving = true;
   setTargetBrightness(0, false, false);
@@ -842,7 +895,7 @@ bool startLuxCalibration() {
 
   webStatusDirty = true;
   fbStatusDirty.store(true);
-  appendHealthEvent("BED", "INFO", "Bat dau Tu hieu chuan VEML7700 (~10s)");
+  appendHealthEvent("BED", "INFO", "Bat dau Tu hieu chuan VEML7700 (6 buoc ~20s)");
   return true;
 }
 
@@ -863,13 +916,13 @@ void processLuxCalibration() {
     abortLuxCalibration("Mat tin hieu VEML7700 khi hieu chuan");
     return;
   }
-  if (now - sLuxCal.startMs >= 22000UL) {
-    abortLuxCalibration("Het thoi gian cho VEML7700 (22s)");
+  if (now - sLuxCal.startMs >= 38000UL) {
+    abortLuxCalibration("Het thoi gian cho VEML7700 (38s)");
     return;
   }
 
   unsigned long stepElapsed = now - sLuxCal.stepStartMs;
-  unsigned long settleMs = (sLuxCal.step == 3) ? 3200UL : 2800UL;
+  unsigned long settleMs = (sLuxCal.step == 1) ? 2600UL : ((sLuxCal.step == 6) ? 3200UL : 2200UL);
   if (stepElapsed < settleMs) {
     sLuxCal.lastSeenSampleMs = lastVemlSampleMs;
     return;
@@ -879,7 +932,7 @@ void processLuxCalibration() {
     sLuxCal.lastSeenSampleMs = lastVemlSampleMs;
     sLuxCal.sumLux += roomRawLux;
     sLuxCal.sampleCnt++;
-    if (sLuxCal.step == 3 && fftHealthOnline && lastFftTelemetry.isMatrixOn && lastFftHealth.estCurrentMa > 100) {
+    if (sLuxCal.step == 6 && fftHealthOnline && lastFftTelemetry.isMatrixOn && lastFftHealth.estCurrentMa > 100) {
       sLuxCal.maSum += (uint32_t)(lastFftHealth.estCurrentMa - 100);
       sLuxCal.maCnt++;
     }
@@ -893,21 +946,57 @@ void processLuxCalibration() {
     sLuxCal.stepStartMs = now;
     sLuxCal.sumLux = 0.0f;
     sLuxCal.sampleCnt = 0;
-    strlcpy(luxCalMsg, "B2/3: Bat Den 100% do he so tu chieu...", sizeof(luxCalMsg));
+    strlcpy(luxCalMsg, "B2/6: Do den 25%...", sizeof(luxCalMsg));
+    luxCalInternalDriving = true;
+    setTargetBrightness(64, false, false);
+    luxCalInternalDriving = false;
+    webStatusDirty = true;
+    fbStatusDirty.store(true);
+  } else if (sLuxCal.step == 2) {
+    sLuxCal.lamp25Lux = avgLux;
+    sLuxCal.step = 3;
+    sLuxCal.stepStartMs = now;
+    sLuxCal.sumLux = 0.0f;
+    sLuxCal.sampleCnt = 0;
+    strlcpy(luxCalMsg, "B3/6: Do den 50%...", sizeof(luxCalMsg));
+    luxCalInternalDriving = true;
+    setTargetBrightness(128, false, false);
+    luxCalInternalDriving = false;
+    webStatusDirty = true;
+    fbStatusDirty.store(true);
+  } else if (sLuxCal.step == 3) {
+    sLuxCal.lamp50Lux = avgLux;
+    sLuxCal.step = 4;
+    sLuxCal.stepStartMs = now;
+    sLuxCal.sumLux = 0.0f;
+    sLuxCal.sampleCnt = 0;
+    strlcpy(luxCalMsg, "B4/6: Do den 75%...", sizeof(luxCalMsg));
+    luxCalInternalDriving = true;
+    setTargetBrightness(192, false, false);
+    luxCalInternalDriving = false;
+    webStatusDirty = true;
+    fbStatusDirty.store(true);
+  } else if (sLuxCal.step == 4) {
+    sLuxCal.lamp75Lux = avgLux;
+    sLuxCal.step = 5;
+    sLuxCal.stepStartMs = now;
+    sLuxCal.sumLux = 0.0f;
+    sLuxCal.sampleCnt = 0;
+    strlcpy(luxCalMsg, "B5/6: Do den 100%...", sizeof(luxCalMsg));
     luxCalInternalDriving = true;
     setTargetBrightness(MAX_BRIGHTNESS, false, false);
     luxCalInternalDriving = false;
     webStatusDirty = true;
     fbStatusDirty.store(true);
-  } else if (sLuxCal.step == 2) {
-    sLuxCal.lampLux = avgLux;
-    sLuxCal.step = 3;
+  } else if (sLuxCal.step == 5) {
+    sLuxCal.lamp100Lux = avgLux;
+    sLuxCal.step = 6;
     sLuxCal.stepStartMs = now;
     sLuxCal.sumLux = 0.0f;
     sLuxCal.sampleCnt = 0;
     sLuxCal.maSum = 0;
     sLuxCal.maCnt = 0;
-    strlcpy(luxCalMsg, "B3/3: Bat FFT Max do he so FFT...", sizeof(luxCalMsg));
+    strlcpy(luxCalMsg, "B6/6: Bat FFT Max do he so FFT...", sizeof(luxCalMsg));
     luxCalInternalDriving = true;
     setTargetBrightness(0, false, false);
     fftPowerMode = PWR_FORCE_ON;
@@ -917,9 +1006,12 @@ void processLuxCalibration() {
     luxCalInternalDriving = false;
     webStatusDirty = true;
     fbStatusDirty.store(true);
-  } else if (sLuxCal.step == 3) {
+  } else if (sLuxCal.step == 6) {
     sLuxCal.fftLux = avgLux;
-    float kLamp = max(0.0f, sLuxCal.lampLux - sLuxCal.baseLux);
+    float k25  = max(0.0f, sLuxCal.lamp25Lux  - sLuxCal.baseLux);
+    float k50  = max(k25,  sLuxCal.lamp50Lux  - sLuxCal.baseLux);
+    float k75  = max(k50,  sLuxCal.lamp75Lux  - sLuxCal.baseLux);
+    float k100 = max(k75,  sLuxCal.lamp100Lux - sLuxCal.baseLux);
     int calLedMa = (sLuxCal.maCnt > 0)
                    ? (int)((sLuxCal.maSum + (sLuxCal.maCnt / 2U)) / sLuxCal.maCnt)
                    : ((fftHealthOnline && lastFftTelemetry.isMatrixOn && lastFftHealth.estCurrentMa > 100)
@@ -927,8 +1019,11 @@ void processLuxCalibration() {
                       : 0);
     float kFft = (calLedMa >= 30) ? max(0.0f, (sLuxCal.fftLux - sLuxCal.baseLux) * 1000.0f / (float)calLedMa) : 0.0f;
 
-    settings.luxLampK10 = (uint16_t)constrain((int)lroundf(kLamp * 10.0f), 0, 60000);
-    settings.luxFftK10  = (uint16_t)constrain((int)lroundf(kFft * 10.0f), 0, 60000);
+    settings.luxLampK25_10 = (uint16_t)constrain((int)lroundf(k25  * 10.0f), 0, 60000);
+    settings.luxLampK50_10 = (uint16_t)constrain((int)lroundf(k50  * 10.0f), 0, 60000);
+    settings.luxLampK75_10 = (uint16_t)constrain((int)lroundf(k75  * 10.0f), 0, 60000);
+    settings.luxLampK10    = (uint16_t)constrain((int)lroundf(k100 * 10.0f), 0, 60000);
+    settings.luxFftK10     = (uint16_t)constrain((int)lroundf(kFft * 10.0f), 0, 60000);
     saveSettingsToNVS();
     sendFftConfigSyncPacket(true);
     restorePreCalibrationState();
@@ -936,10 +1031,10 @@ void processLuxCalibration() {
     // Dat lai ambientLux ve gia tri thuc sau hieu chuan
     roomAmbientLux = sLuxCal.baseLux;
     roomFftViewLux = sLuxCal.baseLux;
-    luxBlankUntilMs = now + 1800UL;
+    luxBlankUntilMs = now + 2400UL;
     luxCalState = 2;
     sLuxCal.step = 0;
-    snprintf(luxCalMsg, sizeof(luxCalMsg), "OK: kDen=%.1f, kFFT=%.1f (nen %.1fLx)", kLamp, kFft, sLuxCal.baseLux);
+    snprintf(luxCalMsg, sizeof(luxCalMsg), "OK: kDen=%.1f (4 moc), kFFT=%.1f (nen %.1fLx)", k100, kFft, sLuxCal.baseLux);
     appendHealthEvent("BED", "INFO", luxCalMsg);
     settingsDirtyRedraw = true;
     resetDashboardCache();

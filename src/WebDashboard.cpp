@@ -316,6 +316,9 @@ String buildStatusJson() {
   st["luxBrightTh"] = settings.luxBrightTh;
   st["luxSleepBrightVeto"] = settings.luxSleepBrightVeto;
   st["luxLampK10"] = settings.luxLampK10;
+  st["luxLampK25_10"] = settings.luxLampK25_10;
+  st["luxLampK50_10"] = settings.luxLampK50_10;
+  st["luxLampK75_10"] = settings.luxLampK75_10;
   st["luxFftK10"] = settings.luxFftK10;
   char cBuf[96];
   formatLuxCurveStr(cBuf, sizeof(cBuf), settings.luxLampCurveLux, settings.luxLampCurvePct, settings.luxLampCurveCnt);

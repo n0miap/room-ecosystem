@@ -99,6 +99,9 @@ void loadSettingsFromNVS() {
   if (settings.luxBrightTh < settings.luxDarkTh + 10) settings.luxBrightTh = settings.luxDarkTh + 10;
   settings.luxSleepBrightVeto = (uint16_t)constrain((int)prefs.getUShort("luxSlpBr", DEFAULT_LUX_SLEEP_BRIGHT_VETO), 20, 2000);
   settings.luxLampK10        = (uint16_t)constrain((int)prefs.getUShort("luxKLmp", DEFAULT_LUX_LAMP_K10), 0, 60000);
+  settings.luxLampK25_10     = (uint16_t)constrain((int)prefs.getUShort("luxKL25", 0), 0, 60000);
+  settings.luxLampK50_10     = (uint16_t)constrain((int)prefs.getUShort("luxKL50", 0), 0, 60000);
+  settings.luxLampK75_10     = (uint16_t)constrain((int)prefs.getUShort("luxKL75", 0), 0, 60000);
   settings.luxFftK10         = (uint16_t)constrain((int)prefs.getUShort("luxKFft", DEFAULT_LUX_FFT_K10), 0, 60000);
   settings.luxLampCurveCnt      = (uint8_t)constrain((int)prefs.getUChar("luxLCn", LUX_CURVE_POINTS), 2, LUX_CURVE_MAX_POINTS);
   settings.luxFftCurveCnt       = (uint8_t)constrain((int)prefs.getUChar("luxFCn", LUX_CURVE_POINTS), 2, LUX_CURVE_MAX_POINTS);
@@ -256,6 +259,9 @@ void saveSettingsToNVS() {
   prefs.putUShort("luxBrt", settings.luxBrightTh);
   prefs.putUShort("luxSlpBr", settings.luxSleepBrightVeto);
   prefs.putUShort("luxKLmp", settings.luxLampK10);
+  prefs.putUShort("luxKL25", settings.luxLampK25_10);
+  prefs.putUShort("luxKL50", settings.luxLampK50_10);
+  prefs.putUShort("luxKL75", settings.luxLampK75_10);
   prefs.putUShort("luxKFft", settings.luxFftK10);
   sanitizeLuxCurve(settings.luxLampCurveLux, settings.luxLampCurvePct, settings.luxLampCurveCnt);
   sanitizeLuxCurve(settings.luxFftCurveLux, settings.luxFftCurvePct, settings.luxFftCurveCnt);
@@ -402,8 +408,11 @@ void resetLuxSettingsToDefault(bool resetCal) {
   memcpy(settings.luxFftNightCurvePct,  defFny, sizeof(defFny));
   settings.luxLearnMode = DEFAULT_LUX_LEARN_MODE;
   if (resetCal) {
-    settings.luxLampK10 = DEFAULT_LUX_LAMP_K10;
-    settings.luxFftK10  = DEFAULT_LUX_FFT_K10;
+    settings.luxLampK10    = DEFAULT_LUX_LAMP_K10;
+    settings.luxLampK25_10 = 0;
+    settings.luxLampK50_10 = 0;
+    settings.luxLampK75_10 = 0;
+    settings.luxFftK10     = DEFAULT_LUX_FFT_K10;
   }
 }
 
