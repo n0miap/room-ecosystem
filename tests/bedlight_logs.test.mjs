@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url';
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bedlightSrc = fs.readFileSync(path.join(rootDir, 'js', 'bedlight.js'), 'utf8');
 const logsSrc = fs.readFileSync(path.join(rootDir, 'js', 'bedlight_logs.js'), 'utf8');
+const weatherSrc = fs.readFileSync(path.join(rootDir, 'js', 'bedlight_weather.js'), 'utf8');
 
-function createBedlightLogsSandbox({ sleepCsv = '', sessionsCsv = '' } = {}) {
+function createBedlightLogsSandbox({ sleepCsv = '', sessionsCsv = '', includeWeather = false } = {}) {
   let drawCalls = 0;
   const store = new Map();
   const sandbox = {
@@ -51,6 +52,9 @@ function createBedlightLogsSandbox({ sleepCsv = '', sessionsCsv = '' } = {}) {
   const vmCtx = vm.createContext(sandbox);
   vm.runInContext(bedlightSrc, vmCtx, { filename: 'js/bedlight.js' });
   vm.runInContext(logsSrc, vmCtx, { filename: 'js/bedlight_logs.js' });
+  if (includeWeather) {
+    vm.runInContext(weatherSrc, vmCtx, { filename: 'js/bedlight_weather.js' });
+  }
 
   // Override transport functions to serve deterministic CSV payloads without network
   vmCtx.getBedlightTransportMode = () => 'direct';
@@ -141,4 +145,113 @@ test('blCalcAutoRange and blRowStepMin respect bounds and timestamps', () => {
   ];
   assert.equal(ctx.blRowStepMin(rows, 1), 2);
   assert.equal(ctx.blRowStepMin(rows, 2), 1);
+});
+
+test('blFetchOpenMeteoWeather parses 15-min next1h and +1h hourly slots, and blCalcRainAlertPct checks next1h', async () => {
+  const ctx = createBedlightLogsSandbox({ includeWeather: true });
+  ctx.blFetchWithTimeout = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      current: { temperature_2m: 31.2, relative_humidity_2m: 72, apparent_temperature: 34.5, rain: 0, weather_code: 1, wind_speed_10m: 11.4 },
+      minutely_15: {
+        time: ['2026-12-14T16:00', '2026-12-14T16:15', '2026-12-14T16:30', '2026-12-14T16:45', '2026-12-14T17:00'],
+        temperature_2m: [31.2, 31.0, 30.8, 30.4, 29.9],
+        precipitation: [0, 0.2, 0.9, 1.4, 0.4],
+        precipitation_probability: [20, 35, 80, 85, 50],
+        weather_code: [1, 2, 61, 63, 51],
+      },
+      hourly: {
+        time: Array.from({ length: 16 }, (_, i) => `2026-12-14T${String((16 + i) % 24).padStart(2, '0')}:00`),
+        temperature_2m: Array.from({ length: 16 }, (_, i) => 31 - i * 0.4),
+        precipitation_probability: [20, 55, 30, 25, 15, 10, 10, 5, 5, 10, 15, 20, 25, 10, 5, 5],
+        weather_code: Array.from({ length: 16 }, () => 2),
+      },
+      daily: {
+        time: ['2026-12-14', '2026-12-15'],
+        temperature_2m_min: [24, 25],
+        temperature_2m_max: [33, 34],
+        precipitation_probability_max: [80, 40],
+        weather_code: [61, 2],
+      },
+    }),
+  });
+
+  const w = await ctx.blFetchOpenMeteoWeather(10.77, 106.7);
+  assert.equal(w.valid, true);
+  assert.equal(w.next1h.length, 4);
+  assert.equal(w.next1h[0].offsetMin, 15);
+  assert.equal(w.next1h[3].offsetMin, 60);
+  assert.equal(w.next1h[1].rain, 80);
+  assert.equal(w.next1h[1].rainMm, 0.9);
+  assert.equal(w.next1h[2].rain, 85);
+  assert.deepEqual([...w.hourly.map((x) => x.offsetH)], [0, 1, 3, 6, 9, 12]);
+  assert.equal(w.hourly[1].rain, 55);
+  assert.equal(ctx.blCalcRainAlertPct(w), 85);
+});
+
+test('blFetchMetNorwayWeather fallback populates +1h hourly and next1h fallback cleanly', async () => {
+  const ctx = createBedlightLogsSandbox({ includeWeather: true });
+  const base = Date.UTC(2026, 11, 14, 9, 0, 0);
+  const timeseries = Array.from({ length: 14 }, (_, i) => ({
+    time: new Date(base + i * 3600000).toISOString(),
+    data: {
+      instant: { details: { air_temperature: 30 - i * 0.2, relative_humidity: 70, wind_speed: 2.5 } },
+      next_1_hours: { summary: { symbol_code: i === 1 ? 'rain' : 'fair_day' }, details: { precipitation_amount: i === 1 ? 1.2 : 0 } },
+    },
+  }));
+  ctx.blFetchWithTimeout = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ properties: { timeseries } }),
+  });
+
+  const w = await ctx.blFetchMetNorwayWeather(10.77, 106.7);
+  assert.equal(w.valid, true);
+  assert.equal(w.next1h.length, 1);
+  assert.equal(w.next1h[0].isHourlyFallback, true);
+  assert.deepEqual([...w.hourly.map((x) => x.offsetH)], [0, 1, 3, 6, 9, 12]);
+  assert.equal(w.hourly[1].rain, 75);
+});
+
+test('Bedlight 4-tab navigation, settings sub-sections, log sub-views, and blApplyStatus handle null DOM safely', () => {
+  const ctx = createBedlightLogsSandbox({ includeWeather: true });
+  ctx.blDomBuilt = true;
+  ctx.blLoadLogs = () => {};
+  ctx.blLoadHomeWeather = () => {};
+  ctx.blLoadPhoneWeather = () => {};
+  ctx.blStartPhoneWeatherAuto = () => {};
+  ctx.blStopPhoneWeatherAuto = () => {};
+  ctx.blLoadFavorites = async () => {};
+  ctx.blRefreshAllFavorites = () => {};
+  ctx.blLoadIrList = () => {};
+  ctx.blLoadGifs = () => {};
+  ctx.blLoadOtaTargets = () => {};
+  ctx.blLoadHealth = () => {};
+
+  for (let i = 0; i < 4; i++) ctx.blShowTab(i);
+  ctx.blShowSettingsSection('system');
+  ctx.blShowSettingsSection('ir');
+  ctx.blShowLogView('sleep');
+  ctx.blShowLogView('env');
+  ctx.blApplyStatus({
+    lamp: 128,
+    fan: true,
+    radar: true,
+    dist: 120,
+    cd: -1,
+    sleepRemSec: 600,
+    fftOnline: true,
+    fftOn: true,
+    fftHealthOk: true,
+    fftEstMa: 420,
+    fftHwBr: 45,
+    fftMode: 2,
+    fftTheme: 1,
+    fftBr: 180,
+    fftSpd: 100,
+    fftTrack: 'Test Track',
+    room: { valid: true, hasTemp: true, temp: 26.5, hum: 60, co2: 750, shtOk: true, scdOk: true, rtcValid: true, pajOk: true, vemlOk: true, lux: 12.3, rawLux: 14.0 },
+  }, true);
+  assert.ok(true);
 });

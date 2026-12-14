@@ -14,10 +14,26 @@ function blWeatherCodeText(c) {
   return 'Giông';
 }
 
+function blWeatherIconMeta(c) {
+  const code = Number(c || 0);
+  if (code === 0) return { icon: 'sun', color: 'text-amber-300' };
+  if (code <= 3) return { icon: 'cloud-sun', color: 'text-amber-200' };
+  if (code <= 48) return { icon: 'cloud-fog', color: 'text-slate-300' };
+  if (code <= 57) return { icon: 'cloud-drizzle', color: 'text-sky-300' };
+  if (code <= 67) return { icon: 'cloud-rain', color: 'text-sky-400' };
+  if (code <= 77) return { icon: 'snowflake', color: 'text-cyan-200' };
+  if (code <= 82) return { icon: 'cloud-rain', color: 'text-blue-400' };
+  return { icon: 'cloud-lightning', color: 'text-yellow-300' };
+}
+
 function blCalcRainAlertPct(w) {
   if (!w || !w.valid) return 0;
   let maxP = Math.max(0, Math.min(100, Number(w.rainProb || 0)));
-  (w.hourly || []).slice(0, 2).forEach((h) => {
+  (w.next1h || []).forEach((q) => {
+    const p = Math.max(0, Math.min(100, Number(q.rain || 0)));
+    if (p > maxP) maxP = p;
+  });
+  (w.hourly || []).slice(0, 3).forEach((h) => {
     const p = Math.max(0, Math.min(100, Number(h.rain || 0)));
     if (p > maxP) maxP = p;
   });
@@ -84,7 +100,9 @@ async function blFetchMetNorwayWeather(lat, lon) {
   const pr0 = Number(n1?.details?.precipitation_amount ?? n6?.details?.precipitation_amount ?? 0);
 
   const hourly = [];
-  for (let idx = 0; idx < ts.length && hourly.length < 6; idx += 3) {
+  const pickIdx = [0, 1, 3, 6, 9, 12];
+  pickIdx.forEach((idx) => {
+    if (idx >= ts.length) return;
     const e = ts[idx];
     const dt = new Date(e.time);
     const e1 = e?.data?.next_1_hours;
@@ -93,9 +111,28 @@ async function blFetchMetNorwayWeather(lat, lon) {
     const pr = Number(e1?.details?.precipitation_amount ?? e6?.details?.precipitation_amount ?? 0);
     hourly.push({
       hour: dt.getHours(),
+      offsetH: idx,
       temp: Math.round(Number(e?.data?.instant?.details?.air_temperature ?? 0)),
       rain: blMetRainProb(pr, sym),
       code: blMetSymbolToWmo(sym)
+    });
+  });
+
+  const next1h = [];
+  if (ts.length >= 2) {
+    const e1 = ts[1];
+    const dt1 = new Date(e1.time);
+    const s1 = e1?.data?.next_1_hours || f0?.data?.next_1_hours;
+    const sym1 = s1?.summary?.symbol_code || sym0;
+    const pr1 = Number(s1?.details?.precipitation_amount ?? pr0 ?? 0);
+    next1h.push({
+      offsetMin: 60,
+      time: `${String(dt1.getHours()).padStart(2, '0')}:00`,
+      temp: Math.round(Number(e1?.data?.instant?.details?.air_temperature ?? i0.air_temperature ?? 0)),
+      rain: blMetRainProb(pr1, sym1),
+      rainMm: pr1,
+      code: blMetSymbolToWmo(sym1),
+      isHourlyFallback: true
     });
   }
 
@@ -155,15 +192,18 @@ async function blFetchMetNorwayWeather(lat, lon) {
     weatherCode: blMetSymbolToWmo(sym0),
     lat: String(lat),
     lon: String(lon),
+    next1h,
     hourly,
     daily
   };
 }
 
+let blHomeNext1hCache = null;
+
 async function blFetchOpenMeteoWeather(lat, lon) {
   if (Date.now() >= blOpenMeteoBlockedUntilMs) {
     try {
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,rain,weather_code,wind_speed_10m&hourly=temperature_2m,precipitation_probability,weather_code&forecast_hours=16&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&timezone=auto`;
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,rain,weather_code,wind_speed_10m&minutely_15=temperature_2m,precipitation,precipitation_probability,weather_code&forecast_minutely_15=5&hourly=temperature_2m,precipitation_probability,weather_code&forecast_hours=16&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&timezone=auto`;
       const res = await blFetchWithTimeout(url, { cache: 'no-store' }, 8000);
       if (res.status === 429) {
         const ra = parseInt(res.headers.get('Retry-After') || '1800', 10);
@@ -173,20 +213,41 @@ async function blFetchOpenMeteoWeather(lat, lon) {
       if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
       const j = await res.json();
       const h = j.hourly || {};
+      const m15 = j.minutely_15 || {};
       const d = j.daily || {};
       const c = j.current || {};
 
+      const next1h = [];
+      const mTimes = Array.isArray(m15.time) ? m15.time : [];
+      if (mTimes.length) {
+        const mIdxs = mTimes.length >= 5 ? [1, 2, 3, 4] : mTimes.map((_, k) => k).slice(0, 4);
+        mIdxs.forEach((idx, k) => {
+          const ts = mTimes[idx];
+          if (!ts) return;
+          next1h.push({
+            offsetMin: (k + 1) * 15,
+            time: String(ts).slice(11, 16) || `+${(k + 1) * 15}p`,
+            temp: Math.round(Number(m15.temperature_2m?.[idx] ?? c.temperature_2m ?? 0)),
+            rain: Math.max(0, Math.min(100, Math.round(Number(m15.precipitation_probability?.[idx] ?? 0)))),
+            rainMm: Number(m15.precipitation?.[idx] ?? 0),
+            code: Number(m15.weather_code?.[idx] ?? c.weather_code ?? 0)
+          });
+        });
+      }
+
       const hourly = [];
-      for (let idx = 0; idx < 16 && hourly.length < 6; idx += 3) {
+      const pickIdx = [0, 1, 3, 6, 9, 12];
+      pickIdx.forEach((idx) => {
         if (h.time && h.time[idx]) {
           hourly.push({
             hour: parseInt(String(h.time[idx]).slice(11, 13), 10) || 0,
+            offsetH: idx,
             temp: Math.round(Number(h.temperature_2m?.[idx] ?? 0)),
             rain: Math.max(0, Math.min(100, Math.round(Number(h.precipitation_probability?.[idx] ?? 0)))),
             code: Number(h.weather_code?.[idx] ?? 0)
           });
         }
-      }
+      });
 
       const daily = (d.time || []).slice(0, 7).map((ds, i) => {
         const parts = String(ds).split('-').map(Number);
@@ -213,6 +274,7 @@ async function blFetchOpenMeteoWeather(lat, lon) {
         weatherCode: Number(c.weather_code ?? 0),
         lat: String(lat),
         lon: String(lon),
+        next1h,
         hourly,
         daily
       };
@@ -278,9 +340,17 @@ function blGetPhonePosition(highAccuracyOnly = false) {
   });
 }
 
+function blToggleHomeCoordDrawer(forceOpen) {
+  const dr = blEl('blHomeCoordDrawer');
+  if (!dr) return;
+  const open = (forceOpen !== undefined) ? Boolean(forceOpen) : dr.classList.contains('hidden');
+  dr.classList.toggle('hidden', !open);
+}
+
 function blRenderWeatherBranch(prefix, w, opts = {}) {
   const rainEl = blEl(`bl${prefix}RainBanner`);
   const curEl = blEl(`bl${prefix}WxCurrent`);
+  const n1hEl = blEl(`bl${prefix}WxNext1h`);
   const hEl = blEl(`bl${prefix}WxHourly`);
   const dEl = blEl(`bl${prefix}WxDaily`);
   if (!hEl || !dEl) return;
@@ -288,6 +358,7 @@ function blRenderWeatherBranch(prefix, w, opts = {}) {
   if (!w || !w.valid) {
     if (rainEl) rainEl.classList.add('hidden');
     if (curEl) curEl.innerHTML = '';
+    if (n1hEl) n1hEl.classList.add('hidden');
     hEl.innerHTML = `<div class="col-span-full text-slate-400">${blEscHtml(opts.emptyText || 'Đang tải dữ liệu thời tiết...')}</div>`;
     dEl.innerHTML = '';
     return;
@@ -297,32 +368,88 @@ function blRenderWeatherBranch(prefix, w, opts = {}) {
     const rp = blCalcRainAlertPct(w);
     rainEl.dataset.wxSource = '1';
     if (rp >= 70) {
-      rainEl.textContent = `${opts.rainPrefix || 'Cảnh báo mưa sắp tới'} (3h tới): xác suất ${rp}% — nhớ mang áo mưa / đóng cửa sổ!`;
+      rainEl.textContent = `${opts.rainPrefix || 'Cảnh báo mưa sắp tới'} (1–3h tới): xác suất ${rp}% — nhớ mang áo mưa / đóng cửa sổ!`;
       rainEl.classList.remove('hidden');
     } else {
       rainEl.classList.add('hidden');
     }
   }
 
+  const ico = blWeatherIconMeta(w.weatherCode);
+  if (prefix === 'Phone' && blEl('blPhoneSummaryPill')) {
+    blEl('blPhoneSummaryPill').textContent = `${Number(w.temp || 0).toFixed(1)}°C · ${blWeatherCodeText(w.weatherCode)} · Ẩm ${w.hum ?? '--'}%`;
+  }
+
   if (curEl) {
-    const extraLbl = (w.feelsLike !== null && w.feelsLike !== undefined)
-      ? `<div class="bg-slate-950/70 border border-slate-800 rounded-lg p-2">Cảm giác: <b class="text-white">${Number(w.feelsLike).toFixed(1)}°C</b>${w.windKmh !== null ? ` · Gió ${Math.round(w.windKmh)}km/h` : ''}</div>`
-      : `<div class="bg-slate-950/70 border border-slate-800 rounded-lg p-2">Mưa hiện tại: <b class="text-sky-300">${Number(w.rainMm || 0).toFixed(1)} mm</b> (${w.rainProb ?? 0}%)</div>`;
+    const metaItems = [`Độ ẩm ${w.hum ?? '--'}%`];
+    if (w.feelsLike !== null && w.feelsLike !== undefined) metaItems.push(`Cảm giác ${Number(w.feelsLike).toFixed(1)}°C`);
+    if (w.windKmh !== null && w.windKmh !== undefined) metaItems.push(`Gió ${Math.round(w.windKmh)} km/h`);
+    if (Number(w.rainMm || 0) > 0 || w.rainProb) metaItems.push(`Mưa ${Number(w.rainMm || 0).toFixed(1)} mm (${w.rainProb ?? 0}%)`);
     curEl.innerHTML = `
-      <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-2">Nhiệt độ: <b class="text-amber-300">${Number(w.temp || 0).toFixed(1)}°C</b></div>
-      <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-2">Trạng thái: <b class="text-cyan-300">${blEscHtml(blWeatherCodeText(w.weatherCode))}</b></div>
-      <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-2">Độ ẩm: <b class="text-white">${w.hum ?? '--'}%</b></div>
-      ${extraLbl}
+      <div class="bl-inset px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-11 h-11 rounded-2xl bg-slate-900/90 border border-slate-800 flex items-center justify-center shrink-0">
+            <i data-lucide="${ico.icon}" class="w-6 h-6 ${ico.color}"></i>
+          </div>
+          <div>
+            <div class="flex items-baseline gap-2">
+              <b class="text-3xl font-bold text-white tabular-nums">${Number(w.temp || 0).toFixed(1)}°</b>
+              <span class="text-xs font-semibold ${ico.color}">${blEscHtml(blWeatherCodeText(w.weatherCode))}</span>
+            </div>
+            <div class="text-[11px] text-slate-400 mt-0.5">${blEscHtml(metaItems.join(' · '))}</div>
+          </div>
+        </div>
+      </div>
     `;
   }
 
-  hEl.innerHTML = (w.hourly || []).map((h, i) =>
-    `<div class="bg-slate-950/70 border border-slate-800 rounded-lg py-1.5 px-1">
-      <div class="${i ? 'text-slate-400' : 'text-cyan-400 font-semibold'}">${i ? String(Number(h.hour || 0)).padStart(2, '0') + 'h' : 'Bây giờ'}</div>
-      <b class="text-sm text-white">${Number(h.temp || 0)}°C</b>
-      <div class="text-[11px] ${Number(h.rain || 0) >= 30 ? 'text-sky-400' : 'text-slate-500'}">${Number(h.rain || 0)}% mưa</div>
-    </div>`
-  ).join('');
+  if (n1hEl) {
+    const qList = Array.isArray(w.next1h) ? w.next1h : [];
+    if (qList.length) {
+      const isFb = qList.length === 1 && qList[0].isHourlyFallback;
+      n1hEl.className = 'bl-inset p-2.5 flex flex-col gap-1.5';
+      n1hEl.innerHTML = `
+        <div class="flex items-center justify-between text-[11px]">
+          <span class="font-semibold text-cyan-300 flex items-center gap-1">
+            <i data-lucide="clock-3" class="w-3 h-3"></i> ${isFb ? '1 giờ tới (+1g dự phòng MET)' : '1 giờ tới (mỗi 15 phút)'}
+          </span>
+          <span class="text-[10px] text-slate-400">${isFb ? 'Theo giờ' : '+15p → +60p'}</span>
+        </div>
+        <div class="grid ${isFb ? 'grid-cols-1' : 'grid-cols-2 sm:grid-cols-4'} gap-1.5 text-xs">
+          ${qList.map(q => {
+            const qi = blWeatherIconMeta(q.code);
+            const mmTxt = Number(q.rainMm || 0) > 0 ? ` · ${Number(q.rainMm).toFixed(1)}mm` : '';
+            return `<div class="bg-slate-950/75 border border-slate-800/90 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-1.5">
+              <div>
+                <div class="text-[10px] text-slate-400 font-mono">+${q.offsetMin}p (${blEscHtml(q.time)})</div>
+                <b class="text-white tabular-nums">${Number(q.temp || 0)}°C</b>
+              </div>
+              <div class="text-right">
+                <i data-lucide="${qi.icon}" class="w-3.5 h-3.5 ${qi.color} ml-auto"></i>
+                <div class="text-[10px] ${Number(q.rain || 0) >= 30 ? 'text-sky-400' : 'text-slate-500'}">${Number(q.rain || 0)}%${mmTxt}</div>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+      `;
+    } else {
+      n1hEl.className = 'hidden';
+      n1hEl.innerHTML = '';
+    }
+  }
+
+  hEl.innerHTML = (w.hourly || []).map((h, i) => {
+    const hi = blWeatherIconMeta(h.code);
+    const lbl = i === 0
+      ? 'Bây giờ'
+      : (h.offsetH === 1 ? `+1g (${String(Number(h.hour || 0)).padStart(2, '0')}h)` : String(Number(h.hour || 0)).padStart(2, '0') + 'h');
+    return `<div class="bl-inset py-2 px-1 flex flex-col items-center gap-0.5 ${h.offsetH === 1 ? 'border-cyan-500/35' : ''}">
+      <div class="${i === 0 ? 'text-cyan-400 font-semibold' : (h.offsetH === 1 ? 'text-cyan-300 font-medium' : 'text-slate-400')} text-[11px]">${lbl}</div>
+      <i data-lucide="${hi.icon}" class="w-3.5 h-3.5 ${hi.color} my-0.5"></i>
+      <b class="text-sm text-white tabular-nums">${Number(h.temp || 0)}°</b>
+      <div class="text-[10px] ${Number(h.rain || 0) >= 30 ? 'text-sky-400' : 'text-slate-500'}">${Number(h.rain || 0)}% mưa</div>
+    </div>`;
+  }).join('');
 
   const dows = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
   const ds = w.daily || [];
@@ -339,17 +466,19 @@ function blRenderWeatherBranch(prefix, w, opts = {}) {
     const wid = Math.max(8, Math.round(((xMax - xMin) * 100) / sp));
     const nm = i === 0 ? `H.Nay ${Number(x.day)}/${Number(x.month)}` : `${dows[x.dow] || '--'} ${Number(x.day)}/${Number(x.month)}`;
     const col = i === 0 ? 'text-cyan-400' : (x.dow === 0 ? 'text-amber-400' : 'text-white');
-    return `<div class="grid grid-cols-[80px_58px_36px_28px_1fr_38px] items-center gap-1.5 bg-slate-950/70 border border-slate-800/80 rounded-lg px-2 py-1">
+    return `<div class="grid grid-cols-[76px_54px_34px_26px_1fr_36px] items-center gap-1.5 bl-inset px-2 py-1">
       <b class="${col}">${blEscHtml(nm)}</b>
-      <span class="text-slate-400">${blEscHtml(blWeatherCodeText(x.code))}</span>
+      <span class="text-slate-400 truncate">${blEscHtml(blWeatherCodeText(x.code))}</span>
       <span class="${xRain >= 40 ? 'text-sky-400' : 'text-slate-500'}">${xRain}%</span>
-      <span class="text-sky-300 text-right">${xMin}°</span>
+      <span class="text-sky-300 text-right tabular-nums">${xMin}°</span>
       <div class="h-1.5 bg-slate-800 rounded-full relative overflow-hidden">
         <div class="absolute top-0 bottom-0 bg-gradient-to-r from-sky-400 to-amber-400 rounded-full" style="left:${l}%;width:${Math.min(100 - l, wid)}%"></div>
       </div>
-      <b class="text-amber-300 text-right">${xMax}°C</b>
+      <b class="text-amber-300 text-right tabular-nums">${xMax}°C</b>
     </div>`;
   }).join('');
+
+  if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
 }
 
 async function blLoadHomeWeather(force) {
@@ -366,6 +495,7 @@ async function blLoadHomeWeather(force) {
 
     let w = null;
     let sourceLabel = 'Đồng bộ ESP32 (LCD)';
+    let fromEsp = false;
     try {
       const r = (mode === 'firebase')
         ? await blFetchWithTimeout(blGetFirebaseBase() + '/weather.json', { cache: 'no-store' }, 6000)
@@ -374,6 +504,7 @@ async function blLoadHomeWeather(force) {
         const espW = await r.json();
         if (espW && espW.valid) {
           w = espW;
+          fromEsp = true;
           if (Date.now() >= blHomeLocOverrideUntilMs && espW.lat && espW.lon) {
             blHomeLoc = {
               lat: String(espW.lat),
@@ -386,9 +517,27 @@ async function blLoadHomeWeather(force) {
       }
     } catch (e) {}
 
+    const locKey = `${blHomeLoc.lat},${blHomeLoc.lon}`;
     if (!w || !w.valid) {
       w = await blFetchOpenMeteoWeather(blHomeLoc.lat, blHomeLoc.lon);
+      blHomeNext1hCache = { key: locKey, data: w, fetchedAt: Date.now() };
       sourceLabel = 'Open-Meteo trực tiếp (ESP32 ngoại tuyến)';
+    } else if (fromEsp) {
+      try {
+        let extra = (blHomeNext1hCache && blHomeNext1hCache.key === locKey && !force && (Date.now() - blHomeNext1hCache.fetchedAt < 300000))
+          ? blHomeNext1hCache.data
+          : null;
+        if (!extra) {
+          extra = await blFetchOpenMeteoWeather(blHomeLoc.lat, blHomeLoc.lon);
+          blHomeNext1hCache = { key: locKey, data: extra, fetchedAt: Date.now() };
+        }
+        if (extra && extra.valid) {
+          if (Array.isArray(extra.next1h) && extra.next1h.length) w.next1h = extra.next1h;
+          if (Array.isArray(extra.hourly) && extra.hourly.length) w.hourly = extra.hourly;
+          if (extra.feelsLike !== null && extra.feelsLike !== undefined) w.feelsLike = extra.feelsLike;
+          if (extra.windKmh !== null && extra.windKmh !== undefined) w.windKmh = extra.windKmh;
+        }
+      } catch (e) {}
     }
 
     blHomeWxLastAt = Date.now();
@@ -462,14 +611,14 @@ async function blLoadPhoneWeather(manual = false) {
     }
   } finally {
     blPhoneWxBusy = false;
-    if (btn) btn.textContent = 'Làm mới';
+    if (btn) btn.textContent = 'Định vị';
   }
 }
 
 function blStartPhoneWeatherAuto() {
   blStopPhoneWeatherAuto();
   blPhoneWxTimer = setInterval(() => {
-    if (!document.hidden && blCurrentApp === 'bedlight' && blSubTab === 6) {
+    if (!document.hidden && blCurrentApp === 'bedlight' && blSubTab === 2) {
       blLoadPhoneWeather(false);
     }
   }, BL_PHONE_WX_INTERVAL_MS);
@@ -876,45 +1025,60 @@ function blRenderFavGrid() {
     }
 
     const wxHtml = w
-      ? `${rainAlert >= 70 ? `<div class="px-2.5 py-1.5 rounded-lg bg-sky-900/60 border border-sky-400/50 text-sky-100 text-[11px] font-medium">Cảnh báo mưa 3h tới: ${rainAlert}%</div>` : ''}
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
-          <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">Nhiệt độ: <b class="text-amber-300">${Number(w.temp || 0).toFixed(1)}°C</b></div>
-          <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">Trạng thái: <b class="text-cyan-300">${blEscHtml(blWeatherCodeText(w.weatherCode))}</b></div>
-          <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">Độ ẩm: <b class="text-white">${w.hum ?? '--'}%</b></div>
-          <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">Cảm giác: <b class="text-white">${w.feelsLike !== null ? Number(w.feelsLike).toFixed(1) + '°C' : '--'}</b>${w.windKmh !== null ? ` · ${Math.round(w.windKmh)}km/h` : ''}</div>
-        </div>
-        <div class="grid grid-cols-3 sm:grid-cols-6 gap-1 text-center text-[11px]">
-          ${(w.hourly || []).map((h, i) => `<div class="bg-slate-900/80 border border-slate-800 rounded-lg py-1 px-1">
-            <div class="${i ? 'text-slate-400' : 'text-cyan-400 font-semibold'}">${i ? String(Number(h.hour || 0)).padStart(2, '0') + 'h' : 'Bây giờ'}</div>
-            <b class="text-white">${Number(h.temp || 0)}°C</b>
-            <div class="text-[10px] ${Number(h.rain || 0) >= 30 ? 'text-sky-400' : 'text-slate-500'}">${Number(h.rain || 0)}%</div>
-          </div>`).join('')}
-        </div>
-        <button type="button" data-id="${blEscHtml(it.id)}" onclick="blToggleFavDaily(this.dataset.id)" class="self-start text-[11px] text-cyan-300 hover:text-cyan-200 underline underline-offset-2">
-          ${expanded ? 'Ẩn dự báo 7 ngày' : 'Xem dự báo 7 ngày'}
-        </button>
-        ${dailyHtml}`
+      ? (() => {
+          const ico = blWeatherIconMeta(w.weatherCode);
+          const h1Item = (w.hourly || []).find(h => h.offsetH === 1) || (w.hourly || [])[1];
+          const n1Chip = h1Item
+            ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-200 font-mono">+1g: ${Number(h1Item.temp || 0)}° · ${Number(h1Item.rain || 0)}%</span>`
+            : '';
+          return `${rainAlert >= 70 ? `<div class="px-2.5 py-1.5 rounded-lg bg-sky-900/60 border border-sky-400/50 text-sky-100 text-[11px] font-medium">Cảnh báo mưa 1–3h tới: ${rainAlert}%</div>` : ''}
+          <div class="bl-inset px-3 py-2 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+              <i data-lucide="${ico.icon}" class="w-5 h-5 ${ico.color} shrink-0"></i>
+              <div>
+                <div class="flex items-baseline gap-1.5">
+                  <b class="text-xl font-bold text-white tabular-nums">${Number(w.temp || 0).toFixed(1)}°</b>
+                  <span class="text-xs font-medium ${ico.color}">${blEscHtml(blWeatherCodeText(w.weatherCode))}</span>
+                </div>
+                <div class="text-[10px] text-slate-400">Ẩm ${w.hum ?? '--'}%${w.feelsLike !== null ? ` · Cảm giác ${Number(w.feelsLike).toFixed(1)}°` : ''}${w.windKmh !== null ? ` · Gió ${Math.round(w.windKmh)}km/h` : ''}</div>
+              </div>
+            </div>
+            ${n1Chip}
+          </div>
+          <div class="grid grid-cols-3 sm:grid-cols-6 gap-1 text-center text-[11px]">
+            ${(w.hourly || []).map((h, i) => `<div class="bl-inset py-1 px-1 ${h.offsetH === 1 ? 'border-cyan-500/35' : ''}">
+              <div class="${i === 0 ? 'text-cyan-400 font-semibold' : (h.offsetH === 1 ? 'text-cyan-300' : 'text-slate-400')} text-[10px]">${i === 0 ? 'Bây giờ' : (h.offsetH === 1 ? `+1g (${String(Number(h.hour || 0)).padStart(2, '0')}h)` : String(Number(h.hour || 0)).padStart(2, '0') + 'h')}</div>
+              <b class="text-white tabular-nums">${Number(h.temp || 0)}°C</b>
+              <div class="text-[10px] ${Number(h.rain || 0) >= 30 ? 'text-sky-400' : 'text-slate-500'}">${Number(h.rain || 0)}%</div>
+            </div>`).join('')}
+          </div>
+          <button type="button" data-id="${blEscHtml(it.id)}" onclick="blToggleFavDaily(this.dataset.id)" class="self-start text-[11px] text-cyan-300 hover:text-cyan-200 underline underline-offset-2">
+            ${expanded ? 'Ẩn dự báo 7 ngày' : 'Xem dự báo 7 ngày'}
+          </button>
+          ${dailyHtml}`;
+        })()
       : `<div class="text-[11px] text-slate-400 py-2">Đang tải dữ liệu thời tiết Open-Meteo...</div>`;
 
     const isLcdActive = (blLcdWxViewIdx === idx + 1);
-    return `<div class="bg-slate-950/75 border ${isLcdActive ? 'border-emerald-500/60' : 'border-slate-800'} rounded-xl p-3 flex flex-col gap-2">
+    return `<div class="bl-inset ${isLcdActive ? 'border-emerald-500/60' : ''} p-3 flex flex-col gap-2">
       <div class="flex items-start justify-between gap-2 pb-1.5 border-b border-slate-800/80">
         <div class="min-w-0">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">ƯA THÍCH #${idx + 1}</span>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">#${idx + 1}</span>
             ${isLcdActive ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">Đang hiện LCD</span>` : ''}
             <span class="text-sm font-bold text-white truncate">${blEscHtml(it.name)}</span>
           </div>
-          <div class="text-[10px] text-slate-400 font-mono mt-0.5">${blEscHtml(metaParts.join(' · '))}</div>
+          <div class="text-[10px] text-slate-400 font-mono mt-0.5 truncate">${blEscHtml(metaParts.join(' · '))}</div>
         </div>
-        <div class="flex flex-wrap gap-1 shrink-0 text-[11px]">
-          <button type="button" data-id="${blEscHtml(it.id)}" onclick="blLoadFavoriteWeather(this.dataset.id, true)" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">Làm mới</button>
-          <button type="button" onclick="blShowLocationOnLcd(${idx + 1})" class="px-2 py-1 rounded bg-cyan-800/80 hover:bg-cyan-700 border border-cyan-500/60 text-cyan-100 font-medium">LCD</button>
-          <button type="button" data-id="${blEscHtml(it.id)}" onclick="blRenameFavorite(this.dataset.id)" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">Đổi tên</button>
-          <button type="button" data-id="${blEscHtml(it.id)}" onclick="blDeleteFavorite(this.dataset.id)" class="px-2 py-1 rounded bg-rose-900/70 hover:bg-rose-800 border border-rose-600/60 text-rose-200">Xóa</button>
+        <div class="flex items-center gap-1 shrink-0 text-[11px]">
+          <button type="button" onclick="blShowLocationOnLcd(${idx + 1})" class="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-200 font-semibold">LCD</button>
+          <button type="button" data-id="${blEscHtml(it.id)}" onclick="blLoadFavoriteWeather(this.dataset.id, true)" title="Làm mới thời tiết" aria-label="Làm mới" class="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-slate-300"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i></button>
+          <button type="button" data-id="${blEscHtml(it.id)}" onclick="blRenameFavorite(this.dataset.id)" title="Đổi tên vị trí" aria-label="Đổi tên" class="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-slate-300"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
+          <button type="button" data-id="${blEscHtml(it.id)}" onclick="blDeleteFavorite(this.dataset.id)" title="Xóa vị trí" aria-label="Xóa" class="p-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-700/60 text-rose-300"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
         </div>
       </div>
       ${wxHtml}
     </div>`;
   }).join('');
+  if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
 }

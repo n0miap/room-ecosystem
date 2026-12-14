@@ -4,6 +4,51 @@
 
 let blLogSpanSummary = null;
 
+function blShowLogView(view) {
+  const next = view === 'sleep' ? 'sleep' : 'env';
+  if (typeof blLogSubView !== 'undefined') blLogSubView = next;
+  const vEnv = blEl('blLogView_env');
+  const vSlp = blEl('blLogView_sleep');
+  const bEnv = blEl('blLogSubBtn_env');
+  const bSlp = blEl('blLogSubBtn_sleep');
+  if (vEnv) vEnv.classList.toggle('hidden', next !== 'env');
+  if (vSlp) vSlp.classList.toggle('hidden', next !== 'sleep');
+  const actCls = 'px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-cyan-500/20 text-cyan-200 border border-cyan-400/40';
+  const idleCls = 'px-3 py-1.5 rounded-lg text-xs font-semibold transition text-slate-400 hover:text-white border border-transparent';
+  if (bEnv) {
+    bEnv.setAttribute('aria-selected', next === 'env' ? 'true' : 'false');
+    bEnv.className = next === 'env' ? actCls : idleCls;
+  }
+  if (bSlp) {
+    bSlp.setAttribute('aria-selected', next === 'sleep' ? 'true' : 'false');
+    bSlp.className = next === 'sleep' ? actCls : idleCls;
+  }
+  if (next === 'sleep') {
+    blRenderSleepAndUsageAnalysis(blCachedLogs, blCachedSessions);
+  }
+}
+
+function blToggleSleepSettings(forceOpen) {
+  const dr = blEl('blSleepSettingsDrawer');
+  if (!dr) return;
+  const open = (forceOpen !== undefined) ? Boolean(forceOpen) : dr.classList.contains('hidden');
+  dr.classList.toggle('hidden', !open);
+}
+
+function blSetLogSpan(val) {
+  const strVal = String(val);
+  const sel = blEl('blLogSpan');
+  if (sel) sel.value = strVal;
+  const pills = blEl('blLogSpanPills');
+  if (pills && pills.querySelectorAll) {
+    pills.querySelectorAll('.bl-span-pill').forEach((btn) => {
+      const act = String(btn.dataset.span) === strVal;
+      btn.className = `bl-span-pill px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${act ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200' : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:text-white'}`;
+    });
+  }
+  blDrawLogs();
+}
+
 async function blLoadLogs() {
   try {
     const mode = getBedlightTransportMode();
@@ -708,32 +753,32 @@ function blRenderLogKpiCards() {
     : (s ? `CSV: ${s.fanPct}% · Tổng ${(s.fanMin / 60).toFixed(1)} giờ` : 'Chờ log 1p...');
 
   statsEl.innerHTML = `
-    <div class="bg-slate-950/75 border border-slate-800 rounded-xl p-2">
+    <div class="bl-inset p-2.5">
       <div class="flex items-center justify-between text-[10px] text-slate-400"><span>Nhiệt phòng (SHT45)</span>${liveTag}</div>
-      <b class="text-sm text-amber-300">${tBig}</b>
+      <b class="text-sm text-amber-300 tabular-nums">${tBig}</b>
       <div class="text-[10px] text-slate-400">${tSub}</div>
     </div>
-    <div class="bg-slate-950/75 border border-slate-800 rounded-xl p-2">
+    <div class="bl-inset p-2.5">
       <div class="flex items-center justify-between text-[10px] text-slate-400"><span>Độ ẩm phòng</span>${liveTag}</div>
-      <b class="text-sm text-sky-300">${hBig}</b>
+      <b class="text-sm text-sky-300 tabular-nums">${hBig}</b>
       <div class="text-[10px] text-slate-400">${hSub}</div>
     </div>
-    <div class="bg-slate-950/75 border border-slate-800 rounded-xl p-2">
+    <div class="bl-inset p-2.5">
       <div class="flex items-center justify-between text-[10px] text-slate-400"><span>CO₂ (SCD40)</span>${liveTag}</div>
-      <b class="text-sm ${co2BigCls}">${co2Big}</b>
+      <b class="text-sm ${co2BigCls} tabular-nums">${co2Big}</b>
       <div class="text-[10px] text-slate-400">${co2Sub}</div>
     </div>
-    <div class="bg-slate-950/75 border border-slate-800 rounded-xl p-2">
+    <div class="bl-inset p-2.5">
       <div class="flex items-center justify-between text-[10px] text-slate-400"><span>Radar hiện diện</span>${liveTag}</div>
       <b class="text-sm ${rCls}">${rBig}</b>
       <div class="text-[10px] text-slate-400">${rSub}</div>
     </div>
-    <div class="bg-slate-950/75 border border-slate-800 rounded-xl p-2">
+    <div class="bl-inset p-2.5">
       <div class="flex items-center justify-between text-[10px] text-slate-400"><span>Đèn chính</span>${liveTag}</div>
-      <b class="text-sm text-amber-200">${lBig}</b>
+      <b class="text-sm text-amber-200 tabular-nums">${lBig}</b>
       <div class="text-[10px] text-slate-400">${lSub}</div>
     </div>
-    <div class="bg-slate-950/75 border border-slate-800 rounded-xl p-2">
+    <div class="bl-inset p-2.5">
       <div class="flex items-center justify-between text-[10px] text-slate-400"><span>Quạt Senko</span>${liveTag}</div>
       <b class="text-sm text-cyan-300">${fBig}</b>
       <div class="text-[10px] text-slate-400">${fSub}</div>
@@ -750,7 +795,8 @@ function blRefreshLogLiveViews(d) {
 }
 
 function blDrawLogs() {
-  const rawVal = blEl('blLogSpan').value;
+  const spanEl = blEl('blLogSpan');
+  const rawVal = spanEl ? spanEl.value : '1440';
   const span = rawVal === '0' ? 0 : (parseInt(rawVal, 10) || 1440);
   const rows = blFilterRowsBySpan(blCachedLogs, span);
   blLogActiveRows = rows;
@@ -1120,32 +1166,32 @@ function blRenderSleepAndUsageAnalysis(allRows, savedSessions) {
 
   host.innerHTML = `
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-      <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+      <div class="bl-inset p-3">
         <div class="text-slate-400 text-[11px]">Ngủ TB / đêm (${sessionList.length} phiên)</div>
-        <b class="text-sm text-emerald-300">${avgSleepMin > 0 ? fmtDur(avgSleepMin) : '--'}</b>
+        <b class="text-base text-emerald-300">${avgSleepMin > 0 ? fmtDur(avgSleepMin) : '--'}</b>
       </div>
-      <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+      <div class="bl-inset p-3">
         <div class="text-slate-400 text-[11px]">Phiên gần nhất (24/7)</div>
         <b class="text-sm text-white">${latest ? `${blEscHtml(latest.startTS.slice(5, 16))} (${fmtDur(latest.durMin)})` : '--'}</b>
       </div>
-      <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+      <div class="bl-inset p-3">
         <div class="text-slate-400 text-[11px]">Đỉnh CO₂ lúc ngủ</div>
-        <b class="text-sm ${peakCo2Session && peakCo2Session.maxCo2 >= 1200 ? 'text-rose-400' : 'text-purple-300'}">${peakCo2Session ? `${peakCo2Session.maxCo2} ppm (${blEscHtml(peakCo2Session.startTS.slice(5, 10))})` : '--'}</b>
+        <b class="text-base ${peakCo2Session && peakCo2Session.maxCo2 >= 1200 ? 'text-rose-400' : 'text-purple-300'}">${peakCo2Session ? `${peakCo2Session.maxCo2} ppm (${blEscHtml(peakCo2Session.startTS.slice(5, 10))})` : '--'}</b>
       </div>
-      <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+      <div class="bl-inset p-3">
         <div class="text-slate-400 text-[11px]">Tổng Đèn / Quạt (${dayKeys.length}n)</div>
-        <b class="text-sm text-cyan-300">${(weekLampMin / 60).toFixed(1)}g / ${(weekFanMin / 60).toFixed(1)}g</b>
+        <b class="text-base text-cyan-300">${(weekLampMin / 60).toFixed(1)}g / ${(weekFanMin / 60).toFixed(1)}g</b>
       </div>
     </div>
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
-      <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+      <div class="bl-inset p-3">
         <div class="flex flex-wrap items-center justify-between gap-1.5 mb-2">
           <span class="font-semibold text-indigo-300">Xu hướng Giấc ngủ (14 ngày)</span>
           <span class="text-[10px] text-slate-400"><span class="text-indigo-400">■</span> Đêm · <span class="text-amber-400">■</span> Trưa · <span class="text-cyan-400">■</span> Ngắn · <span class="text-emerald-400">┈</span> 8g · <span class="text-rose-400">●</span> CO₂&ge;1200</span>
         </div>
         <canvas id="blSleepTrendChart" width="480" height="190" class="w-full h-44 bg-slate-950 border border-slate-800/80 rounded-lg block"></canvas>
       </div>
-      <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+      <div class="bl-inset p-3">
         <div class="flex flex-wrap items-center justify-between gap-1.5 mb-2">
           <span class="font-semibold text-purple-300">Phân bố 24 khung giờ (0h–23h)</span>
           <div class="flex flex-wrap gap-1">${hBtn('temp', 'Nhiệt °C')}${hBtn('co2', 'CO₂')}${hBtn('occ', 'Có người %')}${hBtn('dev', 'Quạt & Đèn')}</div>
@@ -1154,7 +1200,7 @@ function blRenderSleepAndUsageAnalysis(allRows, savedSessions) {
       </div>
     </div>
     <div class="grid grid-cols-1 lg:grid-cols-5 gap-3 text-xs">
-      <div class="lg:col-span-3 bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+      <div class="lg:col-span-3 bl-inset p-3">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
           <span class="font-semibold text-emerald-400">Lịch sử Giấc ngủ (Đêm + Trưa + Ngắn)</span>
           <div class="flex flex-wrap gap-1">${fBtn('ALL', 'Tất cả')}${fBtn('NIGHT', 'Ngủ đêm')}${fBtn('NAP', 'Ngủ trưa')}${fBtn('SHORT', 'Ngủ ngắn')}</div>
@@ -1166,7 +1212,7 @@ function blRenderSleepAndUsageAnalysis(allRows, savedSessions) {
           </table>
         </div>
       </div>
-      <div class="lg:col-span-2 bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+      <div class="lg:col-span-2 bl-inset p-3">
         <div class="flex items-center justify-between mb-2">
           <span class="font-semibold text-cyan-400">Thời gian bật Đèn / Quạt (7 ngày)</span>
           <span class="text-[10px] text-slate-400"><span class="text-amber-400">■</span> Đèn &nbsp;<span class="text-cyan-400">■</span> Quạt</span>

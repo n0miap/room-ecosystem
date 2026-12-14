@@ -28,7 +28,7 @@ async function blSaveSettings(reset) {
       blCfgInit = false;
       if (!reset) {
         blLastThresholds.maxDist = Number(blEl('blCMaxDist').value) || 250;
-        if (blSubTab === 4 && blCachedLogs.length) blDrawLogs();
+        if (blSubTab === 1 && blCachedLogs.length) blDrawLogs();
       }
     }
     blEl('blCfgSaveMsg').textContent = ok ? 'Đã lưu cấu hình vào Flash NVS!' : 'Lỗi lưu cấu hình!';
@@ -95,7 +95,7 @@ async function blSaveClimateSettings(reset) {
       if (!reset) {
         blLastThresholds.fanTempOn = Number(blEl('blCFanTempOn').value) || 28.5;
         blLastThresholds.fanCo2On = Number(blEl('blCFanCo2On').value) || 1000;
-        if (blSubTab === 4 && blCachedLogs.length) blDrawLogs();
+        if (blSubTab === 1 && blCachedLogs.length) blDrawLogs();
       }
     }
     blEl('blFanCliSaveMsg').textContent = ok ? 'Đã lưu cài đặt Auto Quạt vào Flash NVS!' : 'Lỗi lưu Auto Quạt!';
@@ -201,7 +201,7 @@ async function blSaveSleepSettings(reset) {
       if (!reset) {
         blLastThresholds.sleepMinDist = body.sleepMinDist;
         blLastThresholds.sleepMaxDist = body.sleepMaxDist;
-        if (blSubTab === 4 && blCachedLogs.length) blDrawLogs();
+        if (blSubTab === 1 && blCachedLogs.length) blDrawLogs();
       }
     }
     blEl('blSleepCfgSaveMsg').textContent = ok ? 'Đã lưu cài đặt nhận diện giấc ngủ vào Flash NVS!' : 'Lỗi lưu cài đặt giấc ngủ!';
@@ -301,6 +301,40 @@ async function blSaveLoc() {
   }
 }
 
+function blNormSearch(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
+function blRenderIrList() {
+  const listEl = blEl('blIrList');
+  const d = blCachedIrData;
+  if (!listEl || !d) return;
+  const q = blNormSearch(blEl('blIrFilterIn')?.value || '');
+  const keys = (d.keys || []).filter((k) => {
+    if (!q) return true;
+    return blNormSearch(k.label).includes(q) || blNormSearch(k.codeHex).includes(q);
+  });
+  if (!keys.length) {
+    listEl.innerHTML = `<div class="col-span-full bl-inset p-4 text-center text-xs text-slate-400">Không tìm thấy phím IR nào khớp "${blEscHtml(blEl('blIrFilterIn')?.value || '')}".</div>`;
+    return;
+  }
+  listEl.innerHTML = keys.map(k => {
+    const idx = Number(k.index);
+    const isLearning = d.learnIdx === idx;
+    return `<div class="bl-inset ${isLearning ? 'border-amber-500/60' : ''} px-3 py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs">
+      <div class="min-w-0 flex-1">
+        <b class="text-slate-100 truncate block">${blEscHtml(k.label)}</b>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <input id="blIrh${idx}" type="text" value="${blEscHtml(k.codeHex)}" onchange="blIrSet(${idx}, this.value)" class="w-24 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 font-mono text-[11px]">
+        <button type="button" onclick="blIrOp('learn', ${idx})" class="px-2.5 py-1 rounded-lg ${isLearning ? 'bg-amber-600 border-amber-400' : 'bg-cyan-600/25 hover:bg-cyan-600/35 border-cyan-500/40 text-cyan-200'} border text-white font-medium">${isLearning ? 'Hủy' : 'Học'}</button>
+        <button type="button" onclick="blIrOp('test', ${idx})" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200">Thử</button>
+        <button type="button" onclick="blIrOp('clear', ${idx})" class="px-2 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-700/60 text-rose-200">Xóa</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
 async function blLoadIrList() {
   try {
     const mode = getBedlightTransportMode();
@@ -309,29 +343,21 @@ async function blLoadIrList() {
       : await blFetch('ir/list');
     const d = await r.json();
     if (!d) return;
+    blCachedIrData = d;
     const st = blEl('blIrStatusMsg');
-    if (d.learnIdx >= 0) {
-      st.textContent = `>>> ĐANG CHỜ BẤM REMOTE CHO PHÍM #${d.learnIdx + 1} <<<`;
-      st.className = 'text-xs text-amber-400 font-semibold mb-2';
-    } else if (d.unsaved) {
-      st.textContent = '* CÓ THAY ĐỔI CHƯA LƯU FLASH! Nhớ bấm [Lưu 30 phím vào Flash].';
-      st.className = 'text-xs text-amber-400 mb-2';
-    } else {
-      st.textContent = 'Sẵn sàng. Bấm [Học] hoặc sửa mã HEX rồi bấm [Lưu 30 phím vào Flash].';
-      st.className = 'text-xs text-slate-400 mb-2';
+    if (st) {
+      if (d.learnIdx >= 0) {
+        st.textContent = `>>> ĐANG CHỜ BẤM REMOTE CHO PHÍM #${d.learnIdx + 1} <<<`;
+        st.className = 'text-xs text-amber-400 font-semibold';
+      } else if (d.unsaved) {
+        st.textContent = '* CÓ THAY ĐỔI CHƯA LƯU FLASH! Nhớ bấm [Lưu 30 phím vào Flash].';
+        st.className = 'text-xs text-amber-400';
+      } else {
+        st.textContent = 'Sẵn sàng. Bấm [Học] hoặc sửa mã HEX rồi bấm [Lưu 30 phím vào Flash].';
+        st.className = 'text-xs text-slate-400';
+      }
     }
-    blEl('blIrList').innerHTML = (d.keys || []).map(k => {
-      const idx = Number(k.index);
-      return `<div class="grid grid-cols-1 sm:grid-cols-[180px_115px_auto_auto_auto] items-center gap-2 bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs">
-        <b class="text-slate-100 truncate">${blEscHtml(k.label)}</b>
-        <input id="blIrh${idx}" type="text" value="${blEscHtml(k.codeHex)}" onchange="blIrSet(${idx}, this.value)" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-200 font-mono">
-        <div class="flex gap-1.5">
-          <button onclick="blIrOp('learn', ${idx})" class="px-2.5 py-1 rounded ${d.learnIdx === idx ? 'bg-amber-700 border-amber-500' : 'bg-cyan-700 border-cyan-500'} border text-white">${d.learnIdx === idx ? 'Hủy học' : 'Học'}</button>
-          <button onclick="blIrOp('test', ${idx})" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">Thử</button>
-          <button onclick="blIrOp('clear', ${idx})" class="px-2.5 py-1 rounded bg-rose-800 hover:bg-rose-700 border border-rose-500 text-white">Xóa</button>
-        </div>
-      </div>`;
-    }).join('');
+    blRenderIrList();
   } catch (e) {}
 }
 
@@ -502,8 +528,11 @@ function blRenderHealth(d) {
   const pwrPct = fft.online ? Math.max(0, Math.min(100, Number(fft.powerScalePct || 0))) : 0;
   const pwrColor = !fft.online ? 'bg-slate-600' : (pwrPct >= 90 ? 'bg-emerald-500' : (pwrPct >= 65 ? 'bg-amber-400' : 'bg-rose-500'));
 
+  const bedIp = (typeof blLastStatus !== 'undefined' && blLastStatus && blLastStatus.ip) ? blLastStatus.ip : '--';
+  const bedHost = (typeof blLastStatus !== 'undefined' && blLastStatus && blLastStatus.host) ? `${blLastStatus.host}.local` : 'esp32-s3-bedlight.local';
+
   cards.innerHTML = `
-    <div class="bg-slate-950/75 border ${bCrash ? 'border-rose-500/60' : 'border-slate-800'} rounded-xl p-3 flex flex-col gap-2">
+    <div class="bl-inset ${bCrash ? 'border-rose-500/60' : ''} p-3 flex flex-col gap-2">
       <div class="flex items-center justify-between gap-2">
         <div class="font-bold text-cyan-300">1. ESP32-S3 BEDLIGHT</div>
         <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold border ${bCrash ? 'bg-rose-500/20 border-rose-500/50 text-rose-300' : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'}">
@@ -511,16 +540,17 @@ function blRenderHealth(d) {
         </span>
       </div>
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[11px]">
-        <div class="bg-slate-900 border border-slate-800 rounded p-1.5">Uptime: <b class="text-white">${blFmtUptime(bed.uptimeSec || 0)}</b></div>
-        <div class="bg-slate-900 border border-slate-800 rounded p-1.5">Heap: <b class="text-white">${Number(bed.freeHeapKb || 0)}/${Number(bed.minFreeHeapKb || 0)} KB</b></div>
-        <div class="bg-slate-900 border border-slate-800 rounded p-1.5">Nhiệt: <b class="text-white">${Number(bed.chipTemp || 0).toFixed(1)}°C</b></div>
-        <div class="bg-slate-900 border border-slate-800 rounded p-1.5">Wi-Fi: <b class="text-white">${Number(bed.rssi || 0)} dBm</b></div>
-        <div class="bg-slate-900 border border-slate-800 rounded p-1.5">Rớt Wi-Fi / FB: <b class="${(bed.wifiDrops || bed.fbFails) ? 'text-amber-300' : 'text-white'}">${Number(bed.wifiDrops || 0)} / ${Number(bed.fbFails || 0)}</b></div>
-        <div class="bg-slate-900 border border-slate-800 rounded p-1.5">Lỗi ESP-NOW / SD: <b class="text-white">${Number(bed.espNowFails || 0)} · ${bed.sdMounted ? 'SD OK' : 'NO SD'}</b></div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">Uptime: <b class="text-white">${blFmtUptime(bed.uptimeSec || 0)}</b></div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">Heap: <b class="text-white">${Number(bed.freeHeapKb || 0)}/${Number(bed.minFreeHeapKb || 0)} KB</b></div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">Nhiệt: <b class="text-white">${Number(bed.chipTemp || 0).toFixed(1)}°C</b></div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">Wi-Fi: <b class="text-white">${Number(bed.rssi || 0)} dBm</b></div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">Rớt Wi-Fi / FB: <b class="${(bed.wifiDrops || bed.fbFails) ? 'text-amber-300' : 'text-white'}">${Number(bed.wifiDrops || 0)} / ${Number(bed.fbFails || 0)}</b></div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">ESP-NOW / SD: <b class="text-white">${Number(bed.espNowFails || 0)} · ${bed.sdMounted ? 'SD OK' : 'NO SD'}</b></div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5 col-span-2 sm:col-span-3 font-mono">IP: <b class="text-cyan-300">${blEscHtml(bedIp)}</b> · <span class="text-slate-400">${blEscHtml(bedHost)}</span></div>
       </div>
     </div>
 
-    <div class="bg-slate-950/75 border ${!fft.online ? 'border-amber-500/50' : (fCrash ? 'border-rose-500/60' : 'border-slate-800')} rounded-xl p-3 flex flex-col gap-2">
+    <div class="bl-inset ${!fft.online ? 'border-amber-500/50' : (fCrash ? 'border-rose-500/60' : '')} p-3 flex flex-col gap-2">
       <div class="flex items-center justify-between gap-2">
         <div class="font-bold text-amber-300">2. ESP32-S3 LED MATRIX FFT</div>
         <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold border ${!fft.online ? 'bg-amber-500/20 border-amber-500/50 text-amber-300' : (fCrash ? 'bg-rose-500/20 border-rose-500/50 text-rose-300' : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300')}">
@@ -528,15 +558,15 @@ function blRenderHealth(d) {
         </span>
       </div>
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[11px]">
-        <div class="bg-slate-900 border border-slate-800 rounded p-1.5">Uptime: <b class="text-white">${blFmtUptime(fft.uptimeSec || 0)}</b></div>
-        <div class="bg-slate-900 border border-slate-800 rounded p-1.5">Heap: <b class="text-white">${Number(fft.freeHeapKb || 0)}/${Number(fft.minFreeHeapKb || 0)} KB</b></div>
-        <div class="bg-slate-900 border border-slate-800 rounded p-1.5">Nhiệt: <b class="text-white">${Number(fft.chipTemp || 0).toFixed(1)}°C</b></div>
-        <div class="bg-slate-900 border border-slate-800 rounded p-1.5">Rớt Wi-Fi / NOW: <b class="${(fft.wifiDrops || fft.espNowFails) ? 'text-amber-300' : 'text-white'}">${Number(fft.wifiDrops || 0)} / ${Number(fft.espNowFails || 0)}</b></div>
-        <div class="bg-slate-900 border border-slate-800 rounded p-1.5">PAJ7620 / I2C Rec: <b class="text-white">${fft.pajOk ? 'OK' : 'ERR'} · ${Number(fft.i2cRecoveries || 0)}</b></div>
-        <div class="bg-slate-900 border border-slate-800 rounded p-1.5">Max Frame / Br: <b class="text-white">${Number(fft.maxFrameMs || 0)}ms · ${Number(fft.hwBrightness || 0)}</b></div>
-        <div class="bg-slate-900 border border-slate-800 rounded p-1.5 col-span-2 sm:col-span-3">Cảm biến I2C: <b class="text-cyan-300">SHT45:${fft.shtOk ? 'OK' : '--'} · SCD40:${fft.scdOk ? 'OK' : '--'} · DS3231:${fft.rtcValid ? 'OK' : (fft.rtcOk ? '0' : '--')} · VEML7700:${fft.vemlOk ? Number(fft.roomLux || 0).toFixed(1) + 'Lx' : '--'}</b></div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">Uptime: <b class="text-white">${blFmtUptime(fft.uptimeSec || 0)}</b></div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">Heap: <b class="text-white">${Number(fft.freeHeapKb || 0)}/${Number(fft.minFreeHeapKb || 0)} KB</b></div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">Nhiệt: <b class="text-white">${Number(fft.chipTemp || 0).toFixed(1)}°C</b></div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">Rớt Wi-Fi / NOW: <b class="${(fft.wifiDrops || fft.espNowFails) ? 'text-amber-300' : 'text-white'}">${Number(fft.wifiDrops || 0)} / ${Number(fft.espNowFails || 0)}</b></div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">PAJ7620 / I2C Rec: <b class="text-white">${fft.pajOk ? 'OK' : 'ERR'} · ${Number(fft.i2cRecoveries || 0)}</b></div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5">Max Frame / Br: <b class="text-white">${Number(fft.maxFrameMs || 0)}ms · ${Number(fft.hwBrightness || 0)}</b></div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-1.5 col-span-2 sm:col-span-3">Cảm biến I2C: <b class="text-cyan-300">SHT45:${fft.shtOk ? 'OK' : '--'} · SCD40:${fft.scdOk ? 'OK' : '--'} · DS3231:${fft.rtcValid ? 'OK' : (fft.rtcOk ? '0' : '--')} · VEML7700:${fft.vemlOk ? Number(fft.roomLux || 0).toFixed(1) + 'Lx' : '--'}</b></div>
       </div>
-      <div class="bg-slate-900 border border-slate-800 rounded p-2">
+      <div class="bg-slate-900/90 border border-slate-800 rounded-lg p-2">
         <div class="flex items-center justify-between text-[11px] mb-1">
           <span class="text-slate-300">Auto Power Limiter (Ngưỡng ${Number(fft.maxLedMa || 1800)} mA)</span>
           <b class="font-mono ${!fft.online ? 'text-slate-400' : (pwrPct < 85 ? 'text-amber-300' : 'text-emerald-300')}">${fft.online ? `${Number(fft.estCurrentMa || 0)} mA (${pwrPct}%)` : '--'}</b>
@@ -780,10 +810,10 @@ window.addEventListener('DOMContentLoaded', () => {
   if (!window._blVisBound) {
     window._blVisBound = true;
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && blCurrentApp === 'bedlight' && blSubTab === 4) {
+      if (!document.hidden && blCurrentApp === 'bedlight' && blSubTab === 1) {
         blLoadLogs();
       }
-      if (!document.hidden && blCurrentApp === 'bedlight' && blSubTab === 6) {
+      if (!document.hidden && blCurrentApp === 'bedlight' && blSubTab === 2) {
         if (!blPhoneLastCoords || (Date.now() - blPhoneLastCoords.updatedAt >= BL_PHONE_WX_INTERVAL_MS)) {
           blLoadPhoneWeather(false);
         }
