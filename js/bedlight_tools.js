@@ -237,7 +237,7 @@ function blEvalLogLuxCurve(lux, pts) {
 function blGetLuxGraphBounds() {
   const maxPt = Math.max(1000, ...blLuxCurves.lamp.map((p) => p[0]), ...blLuxCurves.fft.map((p) => p[0]));
   const lockedMax = (blLuxCurveDrag && blLuxCurveDrag.maxLux) ? blLuxCurveDrag.maxLux : maxPt;
-  return { padL: 42, padR: 16, padT: 16, padB: 28, W: 600, H: 220, plotW: 542, plotH: 176, maxLux: lockedMax };
+  return { padL: 42, padR: 24, padT: 16, padB: 34, W: 600, H: 220, plotW: 534, plotH: 170, maxLux: lockedMax };
 }
 
 function blLuxToSvgX(lux, b) {
@@ -390,7 +390,18 @@ function blRenderLuxCurveSvg() {
   if (!svg) return;
   blBindLuxCurveSvgEvents(svg);
   const b = blGetLuxGraphBounds();
-  const xTicks = [0, 2, 5, 15, 50, 150, 600, b.maxLux];
+  const rawTicks = [0, 2, 5, 15, 50, 150, 450, b.maxLux];
+  const xTicks = [];
+  let lastTickX = -999;
+  for (let i = 0; i < rawTicks.length; i++) {
+    const lx = rawTicks[i];
+    if (lx > b.maxLux) continue;
+    const x = blLuxToSvgX(lx, b);
+    const isLast = (lx === b.maxLux);
+    if (!isLast && (x - lastTickX < 38 || (blLuxToSvgX(b.maxLux, b) - x < 42))) continue;
+    xTicks.push(lx);
+    lastTickX = x;
+  }
   const yTicks = [0, 25, 50, 75, 100];
 
   const gridLines = [
@@ -401,7 +412,7 @@ function blRenderLuxCurveSvg() {
     ...xTicks.map((lx) => {
       const x = blLuxToSvgX(lx, b).toFixed(1);
       const lbl = lx >= 1000 ? `${lx}+` : String(lx);
-      return `<line x1="${x}" y1="${b.padT}" x2="${x}" y2="${b.H - b.padB}" stroke="#1e293b" stroke-width="1" stroke-dasharray="3 3"/><text x="${x}" y="${b.H - 10}" text-anchor="middle" fill="#64748b" font-size="10">${lbl}</text>`;
+      return `<line x1="${x}" y1="${b.padT}" x2="${x}" y2="${b.H - b.padB}" stroke="#1e293b" stroke-width="1" stroke-dasharray="3 3"/><text x="${x}" y="${b.H - 18}" text-anchor="middle" fill="#64748b" font-size="10">${lbl}</text>`;
     })
   ].join('');
 
@@ -453,7 +464,7 @@ function blRenderLuxCurveSvg() {
     ${sugPaths}
     ${liveDots}
     ${handles}
-    <text x="${b.W - b.padR}" y="${b.H - 10}" text-anchor="end" fill="#94a3b8" font-size="9">Lux (Log)</text>
+    <text x="${b.W - b.padR}" y="${b.H - 3}" text-anchor="end" fill="#94a3b8" font-size="9">Lux (Log)</text>
   `;
 }
 
