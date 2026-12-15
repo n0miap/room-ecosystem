@@ -117,3 +117,95 @@ test('Day and Night Lux curve profiles hydrate, switch, and evaluate independent
   assert.equal(sb.blEvalLogLuxCurve(0, sb.blCurLuxCurves().lamp), 35);
   assert.equal(sb.blEvalLogLuxCurve(600, sb.blCurLuxCurves().fft), 55);
 });
+
+test('Curve quick tools (-5%/+5%, Smooth, Copy, Reset, Pin Manual) mutate safely and record Undo/Redo', () => {
+  const sb = createLuxToolsSandbox();
+  sb.blHydrateLuxCurves(
+    '0:100,5:92,20:68,60:30,120:0',
+    '0:12,5:28,30:55,150:82,600:100',
+    '0:38,5:32,20:20,60:8,120:0',
+    '0:10,5:20,30:34,150:50,600:65'
+  );
+  sb.blSelectLuxCurvePeriod('night', true);
+  sb.blSelectLuxCurveTab('lamp');
+
+  // Shift -5%: preserves 0% at end (120:0 remains 0)
+  sb.blShiftActiveLuxCurve(-5);
+  assert.equal(sb.blCurLuxCurves().lamp[0][1], 33);
+  assert.equal(sb.blCurLuxCurves().lamp[4][1], 0);
+
+  // Smooth interior points
+  sb.blCurLuxCurves().lamp = [[0, 40], [5, 80], [20, 20], [120, 0]];
+  sb.blPushLuxHistory('Test bump');
+  sb.blSmoothActiveLuxCurve();
+  assert.equal(sb.blCurLuxCurves().lamp[1][1], Math.round(40 * 0.25 + 80 * 0.5 + 20 * 0.25));
+
+  // Undo & Redo
+  assert.equal(sb.blLuxUndo(), true);
+  assert.equal(sb.blCurLuxCurves().lamp[1][1], 80);
+  assert.equal(sb.blLuxRedo(), true);
+  assert.equal(sb.blCurLuxCurves().lamp[1][1], 55);
+
+  // Pin manual point: insert new knot & update nearby knot
+  assert.equal(sb.blPinManualLuxPoint(45, 25), true);
+  const pinned = sb.blCurLuxCurves().lamp.find((p) => p[0] === 45);
+  assert.deepEqual(Array.from(pinned), [45, 25]);
+  assert.equal(sb.blPinManualLuxPoint(46, 30), true);
+  assert.equal(sb.blCurLuxCurves().lamp.find((p) => p[0] === 45)[1], 30);
+
+  // Copy Day -> Night & Reset active
+  sb.blCopyLuxCurveFromOtherPeriod();
+  assert.equal(sb.blCurLuxCurves().lamp[0][1], 100);
+  sb.blResetActiveLuxCurve();
+  assert.equal(sb.blCurLuxCurves().lamp[0][1], 38);
+});
+
+test('Custom presets save, overwrite by name/id, apply to active curve, and delete cleanly', () => {
+  const sb = createLuxToolsSandbox();
+  sb.blSelectLuxCurvePeriod('day', true);
+  sb.blSelectLuxCurveTab('lamp');
+  sb.blCurLuxCurves().lamp = [[0, 88], [10, 64], [80, 0]];
+  const saved = sb.blCommitCustomPreset('Doc sach chieu');
+  assert.ok(saved && saved.id);
+  assert.equal(sb.blGetCustomPresetsForCurrent().length, 1);
+
+  sb.blCurLuxCurves().lamp = [[0, 50], [80, 0]];
+  assert.equal(sb.blApplyCustomPreset(saved.id), true);
+  assert.equal(sb.blCurLuxCurves().lamp[0][1], 88);
+
+  // Overwrite by same name
+  sb.blCurLuxCurves().lamp = [[0, 77], [80, 0]];
+  const upd = sb.blCommitCustomPreset('Doc sach chieu');
+  assert.equal(upd.id, saved.id);
+  assert.equal(sb.blGetCustomPresetsForCurrent().length, 1);
+  assert.equal(sb.blGetCustomPresetsForCurrent()[0].pts[0][1], 77);
+
+  // Undo restores before custom preset apply
+  assert.equal(sb.blLuxUndo(), true);
+  assert.equal(sb.blDeleteCustomPreset(saved.id), true);
+  assert.equal(sb.blGetCustomPresetsForCurrent().length, 0);
+});
+
+test('blSanitizeCustomPresets strips unsafe IDs and RTDB empty-array deletion clears local presets', async () => {
+  const sb = createLuxToolsSandbox();
+  const clean = sb.blSanitizeCustomPresets([
+    { id: "bad'quote()", name: 'XSS test', period: 'night', kind: 'fft', pts: [[0, 10], [100, 50]] },
+    { id: 'ok_id-1', name: 'Valid Preset', period: 'day', kind: 'lamp', pts: [[0, 90], [100, 0]] }
+  ]);
+  assert.equal(clean.length, 2);
+  assert.match(clean[0].id, /^[a-zA-Z0-9_-]+$/);
+  assert.equal(clean[1].id, 'ok_id-1');
+
+  sb.blGetFirebaseBase = () => 'https://example.firebaseio.com/ee_lab_v2/bedlight';
+  sb.blFetchWithTimeout = async () => ({
+    ok: true,
+    json: async () => ({ updatedAt: Math.floor(Date.now() / 1000) + 100 }) // RTDB strips items: []
+  });
+  sb.blSelectLuxCurvePeriod('day', true);
+  sb.blSelectLuxCurveTab('lamp');
+  sb.blCommitCustomPreset('To be deleted remotely');
+  assert.equal(sb.blGetCustomPresetsForCurrent().length, 1);
+
+  await sb.blLoadLuxCustomPresets(true);
+  assert.equal(sb.blGetCustomPresetsForCurrent().length, 0);
+});

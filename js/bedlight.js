@@ -241,6 +241,10 @@ function blShowSettingsSection(sec) {
       nav.className = `bl-nav-item shrink-0 whitespace-nowrap flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-left ${act ? 'bl-nav-active' : ''}`;
     }
   });
+  if (next !== 'auto' && typeof blLuxLivePreviewOn !== 'undefined' && blLuxLivePreviewOn && typeof blToggleLuxLivePreview === 'function') {
+    blToggleLuxLivePreview(false);
+  }
+  if (next === 'auto' && typeof blLoadLuxCustomPresets === 'function') blLoadLuxCustomPresets();
   if (next === 'ir' && typeof blLoadIrList === 'function') blLoadIrList();
   if (next === 'sd' && typeof blLoadGifs === 'function') blLoadGifs();
   if (next === 'system') {
@@ -1017,7 +1021,7 @@ function buildBedlightUI() {
                 </div>
 
                 <!-- Interactive Log-Lux Curve Graph -->
-                <div class="bl-inset p-3 flex flex-col gap-2.5">
+                <div id="blLuxCurvePanel" class="bl-inset p-3 flex flex-col gap-2.5">
                   <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div class="flex flex-wrap items-center gap-1.5">
                       <div class="flex items-center gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800 mr-1">
@@ -1027,12 +1031,52 @@ function buildBedlightUI() {
                       <button type="button" id="blCurveTabLamp" onclick="blSelectLuxCurveTab('lamp')" class="px-3 py-1.5 rounded-lg border font-semibold" style="background:rgba(250,204,21,0.16);border-color:rgba(250,204,21,0.55);color:#fde047">Đèn Bedlight (Vàng)</button>
                       <button type="button" id="blCurveTabFft" onclick="blSelectLuxCurveTab('fft')" class="px-3 py-1.5 rounded-lg border font-semibold bg-slate-900 border-slate-700 text-slate-300">LED FFT (Xanh)</button>
                     </div>
-                    <span id="blLuxCurveLiveReadout" class="text-[11px] text-slate-300 tabular-nums">Kéo chấm trên đồ thị (trục Log-Lux) để chỉnh</span>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span id="blLuxBlendBadge" class="hidden text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 tabular-nums"></span>
+                      <span id="blLuxCurveLiveReadout" class="text-[11px] text-slate-300 tabular-nums">Kéo chấm trên đồ thị (trục Log-Lux) để chỉnh</span>
+                    </div>
                   </div>
-                  <div class="w-full bg-slate-950 border border-slate-800/80 rounded-xl p-2">
+                  <div class="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                    <div class="flex flex-wrap items-center gap-1">
+                      <button type="button" id="blLuxUndoBtn" onclick="blLuxUndo()" disabled title="Hoàn tác (Ctrl+Z)" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-semibold" style="opacity:0.45;cursor:not-allowed">↶ Undo</button>
+                      <button type="button" id="blLuxRedoBtn" onclick="blLuxRedo()" disabled title="Làm lại (Ctrl+Y)" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-semibold" style="opacity:0.45;cursor:not-allowed">↷ Redo</button>
+                      <button type="button" id="blLuxHistBtn" onclick="blToggleLuxHistoryDrawer()" title="Xem lịch sử chỉnh sửa Trước/Sau" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200">🕒 Lịch sử</button>
+                      <button type="button" id="blLuxPreviewBtn" onclick="blToggleLuxLivePreview()" title="Bật để kéo chấm tới đâu đèn/FFT thử sáng trực tiếp tới đó" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200">👁 Thử đèn</button>
+                      <button type="button" id="blLuxPinManualBtn" onclick="blPinManualLuxPoint()" title="Ghim mức sáng đang chỉnh tay hiện tại vào đồ thị" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-200">📌 Chấm tay</button>
+                      <button type="button" id="blLuxResumeAutoBtn" onclick="blLuxLearnAction('resume_active')" title="Nhả chế độ chỉnh tay để đèn/FFT bám lại đường cong" class="hidden px-2 py-1 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-500/45 text-cyan-200 font-semibold">↩ Thả tay</button>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1">
+                      <button type="button" onclick="blShiftActiveLuxCurve(-5)" title="Giảm nhanh toàn bộ đường cong 5% (giữ điểm 0%)" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-mono">-5%</button>
+                      <button type="button" onclick="blShiftActiveLuxCurve(5)" title="Tăng nhanh toàn bộ đường cong 5% (giữ điểm 0%)" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-mono">+5%</button>
+                      <button type="button" onclick="blSmoothActiveLuxCurve()" title="Làm mượt các đoạn gấp khúc của đường cong" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200">~ Làm mượt</button>
+                      <button type="button" id="blLuxCopyPerBtn" onclick="blCopyLuxCurveFromOtherPeriod()" title="Sao chép đường cong từ khung giờ kia sang" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200">⇄ Copy Đêm</button>
+                      <button type="button" onclick="blResetActiveLuxCurve()" title="Đưa riêng đường đang chọn về mặc định" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-rose-300">↺ Reset</button>
+                    </div>
+                  </div>
+                  <div id="blLuxSvgWrap" class="relative w-full bg-slate-950 border border-slate-800/80 rounded-xl p-2">
                     <svg id="blLuxCurveSvg" viewBox="0 0 600 220" class="w-full select-none" style="height:210px;touch-action:none;display:block"></svg>
+                    <div id="blLuxSvgTooltip" class="hidden pointer-events-none absolute z-20 px-2 py-1 rounded-lg bg-slate-950/95 border border-slate-700 text-[10px] font-mono text-white shadow-lg"></div>
+                    <div class="text-[10px] text-slate-500 mt-1 px-1">Kéo chấm · Click đúp lên đồ thị để thêm điểm · Chuột phải vào chấm để xóa · Ctrl+Z / Ctrl+Y</div>
+                  </div>
+                  <div id="blLuxHistoryPreviewBar" class="hidden px-3 py-2 rounded-xl border border-violet-500/50 bg-violet-950/40 flex flex-wrap items-center justify-between gap-2 text-xs text-violet-100"></div>
+                  <div id="blLuxHistoryDrawer" class="hidden bg-slate-950/80 border border-slate-800 rounded-xl p-2.5 flex flex-col gap-1.5 text-[11px] max-h-48 overflow-y-auto"></div>
+                  <div id="blLuxUnsavedBar" class="hidden px-3 py-2 rounded-xl border border-amber-500/50 bg-amber-950/40 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100">
+                    <span>⚠ Có thay đổi đường cong chưa lưu xuống mạch ESP32</span>
+                    <div class="flex items-center gap-1.5">
+                      <button type="button" onclick="blSaveLuxSettings(false)" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Lưu ngay</button>
+                      <button type="button" onclick="blCancelLuxUnsaved()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200">Hủy thay đổi</button>
+                    </div>
                   </div>
                   <div id="blLuxPresetBar" class="flex flex-wrap items-center gap-1.5 text-[11px]"></div>
+                  <div id="blLuxPresetEditor" class="hidden bg-slate-950/90 border border-slate-700/80 rounded-xl p-2.5 flex flex-col gap-2 text-xs">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span id="blLuxPresetEditorTitle" class="font-semibold text-emerald-300">Lưu mẫu mới:</span>
+                      <input id="blLuxPresetNameIn" type="text" maxlength="28" placeholder="Tên mẫu (vd: Đêm đọc sách)" class="flex-1 min-w-[160px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-white text-xs">
+                      <button type="button" onclick="blCommitCustomPreset()" class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Lưu mẫu</button>
+                      <button type="button" onclick="blClosePresetEditor()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300">Hủy</button>
+                    </div>
+                    <div id="blLuxPresetOverwriteList" class="hidden flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400"></div>
+                  </div>
                   <div id="blLuxCurveInputs" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:6px" class="text-[11px]"></div>
                   <div class="border-t border-slate-800/80 pt-2.5 flex flex-col gap-2 text-xs">
                     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1043,14 +1087,22 @@ function buildBedlightUI() {
                           <option value="1">Chỉ gợi ý (Hybrid)</option>
                           <option value="2">Tự học &amp; Tự áp dụng</option>
                         </select>
+                        <button type="button" id="blLuxLearnPauseBtn" onclick="blLuxLearnAction('pause_toggle')" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-medium">⏸ Tạm dừng học</button>
                       </div>
                       <span id="blLuxLearnBadge" class="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-slate-300">Đèn: 0 mẫu · FFT: 0 mẫu</span>
                     </div>
+                    <div id="blLuxDwellWrap" class="hidden flex items-center gap-2 text-[11px]">
+                      <div class="flex-1 h-1.5 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
+                        <div id="blLuxDwellBar" class="h-full bg-amber-400 transition-all" style="width:0%"></div>
+                      </div>
+                      <span id="blLuxDwellTxt" class="text-amber-300 font-mono tabular-nums">0/180s</span>
+                    </div>
                     <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <button type="button" id="blLuxLearnApplyBtn" disabled onclick="blLuxLearnAction('apply_all')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-semibold" style="opacity:0.5;cursor:not-allowed">Áp dụng gợi ý</button>
+                      <button type="button" id="blLuxLearnApplyBtn" disabled onclick="blLuxLearnAction('apply_active')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-semibold" style="opacity:0.5;cursor:not-allowed">Áp dụng gợi ý</button>
+                      <button type="button" id="blLuxLearnRejectBtn" disabled onclick="blLuxLearnAction('reject_active')" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-rose-300 font-medium" style="opacity:0.45;cursor:not-allowed">Từ chối gợi ý</button>
                       <button type="button" id="blLuxLearnUndoBtn" onclick="blLuxLearnAction('undo')" class="hidden px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-medium">Hoàn tác gốc</button>
-                      <button type="button" onclick="if(confirm('Xóa toàn bộ mẫu thói quen Lux đã học?'))blLuxLearnAction('reset')" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-400">Xóa mẫu học</button>
-                      <span class="text-slate-400">Đường nét đứt = gợi ý từ chỉnh tay giữ ≥3 phút</span>
+                      <button type="button" onclick="if(confirm('Xóa toàn bộ mẫu thói quen Lux đã học ở khung giờ này?'))blLuxLearnAction('reset')" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-400">Xóa mẫu học</button>
+                      <span id="blLuxLearnHintTxt" class="text-slate-400">Đường nét đứt = gợi ý (không ghi mẫu khi chạy Kịch bản)</span>
                     </div>
                   </div>
                 </div>
@@ -1058,31 +1110,76 @@ function buildBedlightUI() {
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <div class="bl-inset p-2.5">Chặn ngủ &gt;= (Lux)<input id="blCLuxSlpBr" type="number" min="20" max="2000" step="5" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white"></div>
                   <div class="bl-inset p-2.5 flex items-center justify-between gap-2">
-                    <span class="text-[11px] text-slate-400">Hiệu chuẩn ánh sáng tự chiếu từ Đèn &amp; FFT vào VEML7700</span>
-                    <button type="button" onclick="blCalibrateLux()" class="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold" style="white-space:nowrap">Tự hiệu chuẩn (~10s)</button>
+                    <span class="text-[11px] text-slate-400">Hiệu chuẩn ánh sáng tự chiếu 4 mốc (25/50/75/100%) + FFT vào VEML7700</span>
+                    <button type="button" onclick="blCalibrateLux()" class="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold" style="white-space:nowrap">Tự hiệu chuẩn (~20s)</button>
                   </div>
                 </div>
                 <div class="flex flex-wrap items-center gap-2 text-xs">
                   <button type="button" onclick="blSaveLuxSettings(false)" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Lưu Ánh sáng</button>
-                  <button type="button" onclick="if(confirm('Khôi phục đường cong & ngưỡng Ánh sáng về mặc định (vẫn giữ hệ số bù kDen/kFFT)?'))blSaveLuxSettings(true)" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-medium">Mặc định</button>
+                  <button type="button" onclick="if(confirm('Khôi phục đường cong &amp; ngưỡng Ánh sáng về mặc định (vẫn giữ hệ số bù kDen/kFFT)?'))blSaveLuxSettings(true)" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 font-medium">Mặc định</button>
                 </div>
                 <div id="blLuxSaveMsg" class="text-xs text-emerald-400"></div>
               </div>
 
-              <!-- Khu Kỹ thuật Nâng cao (đóng mặc định) -->
+              <!-- Khu Tinh chỉnh Nâng cao & Hiệu chuẩn (đóng mặc định) -->
               <details class="bl-details bl-card">
                 <summary class="bl-summary px-4 py-3 text-xs font-semibold text-slate-300 cursor-pointer select-none">
-                  Tùy chọn nâng cao (Kỹ thuật: SCD40, Ngưỡng Fallback &amp; Hệ số bù kDen / kFFT)
+                  Tinh chỉnh nâng cao &amp; Hiệu chuẩn (Cross-fade, Tốc độ, VEML 4 mốc, SCD40)
                 </summary>
                 <div class="px-4 pb-4 pt-2 border-t border-slate-800/70 flex flex-col gap-3 text-xs">
-                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <div class="bl-inset p-2.5">
+                      <span class="text-slate-300 block">Chuyển giao Ngày ↔ Đêm</span>
+                      <select id="blCLuxCrossfade" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white">
+                        <option value="0">Tắt (Chuyển thẳng)</option>
+                        <option value="15">15 phút êm dịu</option>
+                        <option value="30">30 phút hoàng hôn</option>
+                      </select>
+                    </div>
+                    <div class="bl-inset p-2.5">
+                      <span class="text-slate-300 block">Tốc độ phản hồi Adaptive</span>
+                      <select id="blCLuxRespSpeed" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white">
+                        <option value="0">Nhanh (nhạy tức thì)</option>
+                        <option value="1">Vừa (Mặc định)</option>
+                        <option value="2">Êm dịu (chống nhấp nhô)</option>
+                      </select>
+                    </div>
+                    <div class="bl-inset p-2.5">
+                      <span class="text-slate-300 block">Nguồn Lux cho bảng FFT</span>
+                      <select id="blCLuxFftAmb" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white">
+                        <option value="0">Phòng + Đèn ngủ (Mặc định)</option>
+                        <option value="1">Chỉ ánh sáng nền phòng</option>
+                      </select>
+                    </div>
+                    <div class="bl-inset p-2.5">
+                      <span class="text-slate-300 block">Thời gian giữ tay học</span>
+                      <select id="blCLuxDwellSec" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white">
+                        <option value="30">30 giây</option>
+                        <option value="60">1 phút</option>
+                        <option value="180">3 phút (Mặc định)</option>
+                        <option value="300">5 phút</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                     <div class="bl-inset p-2.5">Ngưỡng Tối dự phòng chưa Calib (Lux)<input id="blCLuxDark" type="number" min="1" max="500" step="1" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono"></div>
                     <div class="bl-inset p-2.5">Ngưỡng Sáng dự phòng (Lux)<input id="blCLuxBright" type="number" min="10" max="2000" step="5" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono"></div>
                     <div class="bl-inset p-2.5">Hệ số bù Đèn 100% (kDen)<input id="blCLuxKLamp" type="number" min="0" max="6000" step="0.1" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono"></div>
                     <div class="bl-inset p-2.5">Hệ số bù FFT / 1A (kFFT)<input id="blCLuxKFft" type="number" min="0" max="6000" step="0.1" class="mt-1 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-white font-mono"></div>
                   </div>
+                  <div class="bl-inset p-2.5 flex flex-col gap-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="text-slate-300 font-medium">Bảng tự chiếu VEML 4 mốc (25% / 50% / 75% / 100%)</span>
+                      <span id="blCLuxCal4Summary" class="text-[11px] font-mono text-cyan-300">--</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2">
+                      <label class="text-slate-400">K25 (Lx)<input id="blCLuxK25" type="number" min="0" max="6000" step="0.1" class="mt-0.5 w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white font-mono"></label>
+                      <label class="text-slate-400">K50 (Lx)<input id="blCLuxK50" type="number" min="0" max="6000" step="0.1" class="mt-0.5 w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white font-mono"></label>
+                      <label class="text-slate-400">K75 (Lx)<input id="blCLuxK75" type="number" min="0" max="6000" step="0.1" class="mt-0.5 w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white font-mono"></label>
+                    </div>
+                  </div>
                   <div class="flex flex-wrap items-center gap-2">
-                    <button type="button" onclick="blSaveLuxSettings(false)" class="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-medium">Lưu hệ số kDen/kFFT</button>
+                    <button type="button" onclick="blSaveLuxSettings(false)" class="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-medium">Lưu Tinh chỉnh &amp; Hệ số</button>
                     <button type="button" onclick="blCalibrateScd40()" class="px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-200 font-medium">Hiệu chuẩn SCD40 (400 ppm)</button>
                     <button type="button" onclick="blReinitScd40()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-amber-500/50 text-amber-300 font-medium">Reset SCD40</button>
                     <button type="button" onclick="blSelfTestScd40()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-medium">Self-Test SCD40</button>
@@ -1577,6 +1674,9 @@ async function blManualReconnect() {
 
 function blShowTab(idx) {
   blSubTab = idx;
+  if (idx !== 3 && typeof blLuxLivePreviewOn !== 'undefined' && blLuxLivePreviewOn && typeof blToggleLuxLivePreview === 'function') {
+    blToggleLuxLivePreview(false);
+  }
   for (let i = 0; i < 4; i++) {
     const pane = blEl('blPane_' + i);
     const btn = blEl('blTabBtn_' + i);
@@ -1669,7 +1769,7 @@ async function blPostForm(path, obj) {
     if (path === 'scene') return blSendFirebaseCmd({ op: 'scene', scene: obj.scene });
     if (path === 'sleeptimer') return blSendFirebaseCmd({ op: 'sleeptimer', min: Number(obj.min || 0) });
     if (path === 'screen') return blSendFirebaseCmd(Object.assign({ op: 'screen' }, blCoerceIntFields(obj, ['val'])));
-    if (path === 'settings') return blSendFirebaseCmd(Object.assign({ op: 'settings' }, blCoerceIntFields(obj, ['reset', 'resetCal', 'maxDist', 'offDelay', 'nightBr', 'fftDayBr', 'fftEveBr', 'fftNightBr', 'fftUnlockLvl', 'fftMaxMa', 'eveHour', 'eveMin', 'nigHour', 'nigMin', 'curHour', 'curMin', 'wakHour', 'wakMin', 'lcdBrAct', 'lcdBrDim', 'lcdDimSec', 'fanCliEn', 'fanTempOnX10', 'fanCo2On', 'fanSlpEn', 'sleepMinDist', 'sleepMaxDist', 'sleepMoveMax', 'sleepMaxLampBr', 'sleepMinDur', 'sleepDayNap', 'luxLampAuto', 'luxFftAuto', 'luxSleepAssist', 'luxDarkTh', 'luxBrightTh', 'luxSleepBrightVeto', 'luxLampK10', 'luxFftK10', 'luxLearnMode'])));
+    if (path === 'settings') return blSendFirebaseCmd(Object.assign({ op: 'settings' }, blCoerceIntFields(obj, ['reset', 'resetCal', 'maxDist', 'offDelay', 'nightBr', 'fftDayBr', 'fftEveBr', 'fftNightBr', 'fftUnlockLvl', 'fftMaxMa', 'eveHour', 'eveMin', 'nigHour', 'nigMin', 'curHour', 'curMin', 'wakHour', 'wakMin', 'lcdBrAct', 'lcdBrDim', 'lcdDimSec', 'fanCliEn', 'fanTempOnX10', 'fanCo2On', 'fanSlpEn', 'sleepMinDist', 'sleepMaxDist', 'sleepMoveMax', 'sleepMaxLampBr', 'sleepMinDur', 'sleepDayNap', 'luxLampAuto', 'luxFftAuto', 'luxSleepAssist', 'luxDarkTh', 'luxBrightTh', 'luxSleepBrightVeto', 'luxLampK10', 'luxLampK25_10', 'luxLampK50_10', 'luxLampK75_10', 'luxFftK10', 'luxLearnMode', 'luxLearnDwellSec', 'luxCrossfadeMin', 'luxRespSpeed', 'luxFftUseAmbLux'])));
     if (path === 'lux/calibrate') return blSendFirebaseCmd({ op: 'lux_calibrate' });
     if (path === 'lux/learn') return blSendFirebaseCmd({ op: 'lux_learn', act: String(obj.act || '') });
     if (path === 'sleep/dismiss') return blSendFirebaseCmd({ op: 'sleep_dismiss' });
@@ -1931,6 +2031,7 @@ function blApplyStatus(d, isOnline = true) {
     if (typeof blUpdateLuxCurveLiveDots === 'function') blUpdateLuxCurveLiveDots(d);
     if (typeof blUpdateLuxLearnOverlay === 'function') blUpdateLuxLearnOverlay(d);
     if (typeof blSyncLuxCurvesIfServerChanged === 'function') blSyncLuxCurvesIfServerChanged(d);
+    if (blSubTab === 3 && blSettingsTab === 'auto' && typeof blLoadLuxCustomPresets === 'function') blLoadLuxCustomPresets();
     if (blEl('blLuxCalBanner')) {
       const banner = blEl('blLuxCalBanner');
       const stCal = Number(rm.luxCalState || 0);
@@ -2139,8 +2240,22 @@ function blApplyStatus(d, isOnline = true) {
       if (blEl('blCLuxBright')) blEl('blCLuxBright').value = d.settings.luxBrightTh ?? 100;
       if (blEl('blCLuxSlpBr')) blEl('blCLuxSlpBr').value = d.settings.luxSleepBrightVeto ?? 80;
       if (blEl('blCLuxKLamp')) blEl('blCLuxKLamp').value = ((Number(d.settings.luxLampK10 || 0)) / 10).toFixed(1);
+      if (blEl('blCLuxK25')) blEl('blCLuxK25').value = ((Number(d.settings.luxLampK25_10 || 0)) / 10).toFixed(1);
+      if (blEl('blCLuxK50')) blEl('blCLuxK50').value = ((Number(d.settings.luxLampK50_10 || 0)) / 10).toFixed(1);
+      if (blEl('blCLuxK75')) blEl('blCLuxK75').value = ((Number(d.settings.luxLampK75_10 || 0)) / 10).toFixed(1);
+      if (blEl('blCLuxCal4Summary')) {
+        const k25 = ((Number(d.settings.luxLampK25_10 || 0)) / 10).toFixed(1);
+        const k50 = ((Number(d.settings.luxLampK50_10 || 0)) / 10).toFixed(1);
+        const k75 = ((Number(d.settings.luxLampK75_10 || 0)) / 10).toFixed(1);
+        const k100 = ((Number(d.settings.luxLampK10 || 0)) / 10).toFixed(1);
+        blEl('blCLuxCal4Summary').textContent = `25%: ${k25} · 50%: ${k50} · 75%: ${k75} · 100%: ${k100} Lx`;
+      }
       if (blEl('blCLuxKFft')) blEl('blCLuxKFft').value = ((Number(d.settings.luxFftK10 || 0)) / 10).toFixed(1);
       if (blEl('blCLuxLearnMode')) blEl('blCLuxLearnMode').value = String(d.settings.luxLearnMode ?? 1);
+      if (blEl('blCLuxCrossfade')) blEl('blCLuxCrossfade').value = String(d.settings.luxCrossfadeMin ?? 0);
+      if (blEl('blCLuxRespSpeed')) blEl('blCLuxRespSpeed').value = String(d.settings.luxRespSpeed ?? 1);
+      if (blEl('blCLuxFftAmb')) blEl('blCLuxFftAmb').value = d.settings.luxFftUseAmbLux ? '1' : '0';
+      if (blEl('blCLuxDwellSec')) blEl('blCLuxDwellSec').value = String(d.settings.luxLearnDwellSec ?? 180);
       if (typeof blHydrateLuxCurves === 'function') {
         blHydrateLuxCurves(d.settings.luxLampCurve, d.settings.luxFftCurve, d.settings.luxLampNightCurve, d.settings.luxFftNightCurve);
       }
