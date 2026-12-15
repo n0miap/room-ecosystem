@@ -133,6 +133,7 @@ void setTargetBrightness(int target, bool isManual, bool wakeLcd, bool slowLuxFa
     if (target > 0) {
       systemActive = true;
       manualOverride = true;
+      manualLampOffLock = false;
       lampHoldEmpty = !radarOccupied;
       manualSleep = false;
       radarAbsentStartMs = 0;
@@ -140,11 +141,11 @@ void setTargetBrightness(int target, bool isManual, bool wakeLcd, bool slowLuxFa
       Serial.printf("[MANUAL] Bat den: %d/255 (PWM10: %d/1023)\n", target, targetPwmDuty);
     } else {
       manualOverride = false;
+      manualLampOffLock = radarOccupied;
       lampHoldEmpty = false;
       if (!fanState) systemActive = false;
       if (radarOccupied) {
-        manualSleep = true;
-        Serial.println("[MANUAL] Tat den khi con nguoi (ManualSleep = TRUE)");
+        Serial.println("[MANUAL] Tat den khi con nguoi (ManualLampOffLock = TRUE)");
       }
     }
   } else {
@@ -293,6 +294,7 @@ void systemTurnOFF(bool isManual, bool wakeLcd) {
 
   if (isManual) {
     manualOverride = false;
+    manualLampOffLock = radarOccupied;
     manualFanOverride = false;
     manualFanOffLock = radarOccupied;
     lampHoldEmpty = false;
@@ -470,6 +472,7 @@ void setAutoModeEnabled(bool enabled) {
 
   if (enabled) {
     manualOverride = false;
+    manualLampOffLock = false;
     manualFanOverride = false;
     manualFanOffLock = false;
     lastClimateFanChangeMs = 0;
@@ -480,8 +483,17 @@ void setAutoModeEnabled(bool enabled) {
     radarCountdownSec = -1;
     int m = getMinuteOfDay();
     bool curDeepSleep = isDeepSleepTime(m);
-    if (radarOccupied && !curDeepSleep && !systemActive) {
-      systemTurnON(false);
+    if (radarOccupied && !curDeepSleep) {
+      if (targetBrightness == 0) {
+        turnOnLightOnly(false);
+      }
+      if (!fanState) {
+        if (settings.fanClimateAuto && hasValidRoomClimateSensors()) {
+          lastClimateFanChangeMs = 0;
+        } else {
+          setFan(true, false);
+        }
+      }
     }
     Serial.println("[AUTO DEN] Da BAT che do tu dong (Den ngu & Quat)");
   } else {
@@ -561,6 +573,7 @@ void setBedTempManual(bool enabled) {
     appendHealthEvent("BED", "INFO", "Bat Thu cong tam (Den/Quat)");
   } else {
     manualOverride = false;
+    manualLampOffLock = false;
     manualFanOverride = false;
     manualFanOffLock = false;
     manualSleep = false;
@@ -572,8 +585,17 @@ void setBedTempManual(bool enabled) {
     if (autoModeEnabled) {
       int m = getMinuteOfDay();
       bool curDeepSleep = isDeepSleepTime(m);
-      if (radarOccupied && !curDeepSleep && !systemActive) {
-        systemTurnON(false);
+      if (radarOccupied && !curDeepSleep) {
+        if (targetBrightness == 0) {
+          turnOnLightOnly(false);
+        }
+        if (!fanState) {
+          if (settings.fanClimateAuto && hasValidRoomClimateSensors()) {
+            lastClimateFanChangeMs = 0;
+          } else {
+            setFan(true, false);
+          }
+        }
       }
     }
     appendHealthEvent("BED", "INFO", "Tat Thu cong tam -> Tro lai Auto");

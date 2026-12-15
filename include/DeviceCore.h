@@ -40,6 +40,7 @@ inline bool fftManualOverride = false;
 inline bool fftHoldEmpty = false;
 inline bool curfewExecuted = false;
 inline bool manualOverride = false;
+inline bool manualLampOffLock = false;      // Người dùng chủ động tắt đèn khi đang có người -> Auto đèn không bật đè (không ảnh hưởng quạt)
 inline bool voiceReady = false;
 inline bool wifiConnected = false;
 inline std::atomic<bool> ntpSynced{false};

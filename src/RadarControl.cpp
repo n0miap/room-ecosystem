@@ -171,7 +171,7 @@ void processRadarPresenceAndCountdown(int curMinOfDay) {
       if (!curDeepSleep) {
         wakeScreen();
         if (autoModeEnabled && !bedTempManual && !manualSleep) {
-          if (targetBrightness == 0 && !manualOverride) {
+          if (targetBrightness == 0 && !manualOverride && !manualLampOffLock) {
             turnOnLightOnly(false);
           }
           if (!fanState && !manualFanOverride && !manualFanOffLock) {
@@ -195,7 +195,7 @@ void processRadarPresenceAndCountdown(int curMinOfDay) {
     bool fanNeedsAutoOff  = autoModeEnabled && !bedTempManual && fanState && !fanHoldEmpty;
     bool bedNeedsOff      = lampNeedsAutoOff || fanNeedsAutoOff;
     bool fftNeedsOff      = fftAutoEnabled && !fftTempManual && (fftAutoActive || fftManualOverride || (fftPowerMode == PWR_FORCE_ON)) && !fftHoldEmpty;
-    bool sleepNeedsReset  = (!bedTempManual && manualSleep) || (!fftTempManual && fftManualSleep);
+    bool sleepNeedsReset  = (!bedTempManual && (manualSleep || manualLampOffLock || manualFanOffLock)) || (!fftTempManual && fftManualSleep);
 
     // Đếm ngược khi có thiết bị tự động đang bật HOẶC cần xóa khóa manualSleep khi rời phòng
     if (bedNeedsOff || fftNeedsOff || sleepNeedsReset) {
@@ -246,11 +246,16 @@ void processRadarPresenceAndCountdown(int curMinOfDay) {
             sendFftCommand(CMD_SYNC_HEARTBEAT);
           }
         }
-        manualSleep = false;
-        fftManualSleep = false;
-        manualFanOffLock = false;
-        fanClimateDriven = false;
-        lastClimateFanChangeMs = 0;
+        if (!bedTempManual) {
+          manualSleep = false;
+          manualLampOffLock = false;
+          manualFanOffLock = false;
+          fanClimateDriven = false;
+          lastClimateFanChangeMs = 0;
+        }
+        if (!fftTempManual) {
+          fftManualSleep = false;
+        }
         radarAbsentStartMs = 0;
         radarCountdownSec = -1;
       } else {
@@ -276,7 +281,7 @@ void processRadarPresenceAndCountdown(int curMinOfDay) {
       radarContinuousAbsentStartMs = now;
     }
 
-    bool needBedReenable = (!autoModeEnabled || bedTempManual || manualOverride || manualFanOverride || manualFanOffLock || manualSleep || lampHoldEmpty || fanHoldEmpty);
+    bool needBedReenable = (!autoModeEnabled || bedTempManual || manualOverride || manualLampOffLock || manualFanOverride || manualFanOffLock || manualSleep || lampHoldEmpty || fanHoldEmpty);
     bool needFftReenable = (!fftAutoEnabled || fftTempManual || fftManualOverride || manualFftLuxFollow || fftManualSleep || fftHoldEmpty || fftPowerMode != PWR_AUTO_SYNC);
     if (needBedReenable || needFftReenable) {
       if (now - radarContinuousAbsentStartMs >= AUTO_REENABLE_AWAY_MS) {
@@ -335,6 +340,7 @@ void processScheduleTransitions(int curMinOfDay) {
       fanHoldEmpty = false;
     }
     if (!bedTempManual) {
+      manualLampOffLock = false;
       manualFanOffLock = false;
       fanClimateDriven = false;
       lastClimateFanChangeMs = 0;
@@ -362,6 +368,7 @@ void processScheduleTransitions(int curMinOfDay) {
   if (prevPeriod == PERIOD_DEEP_SLEEP || (curPeriod == PERIOD_DAY && (prevPeriod == PERIOD_NIGHT || prevPeriod == PERIOD_EVENING))) {
     if (!bedTempManual) {
       manualSleep = false;
+      manualLampOffLock = false;
       manualFanOffLock = false;
       lastClimateFanChangeMs = 0;
     }
@@ -409,12 +416,14 @@ void processScheduleTransitions(int curMinOfDay) {
       sendFftCommand(CMD_SYNC_HEARTBEAT);
     }
   } else if (curPeriod == PERIOD_EVENING) {
-    if (radarOccupied && autoModeEnabled && !bedTempManual && !manualSleep && !manualOverride) {
-      int tgt = (settings.luxLampAuto && roomLuxValid && luxCalState != 1)
-                ? computeAdaptiveLampTarget(curMinOfDay)
-                : MAX_BRIGHTNESS;
-      if (tgt > 0 && targetBrightness < tgt) {
-        setTargetBrightness(tgt, false, false);
+    if (radarOccupied && autoModeEnabled && !bedTempManual && !manualSleep) {
+      if (!manualOverride && !manualLampOffLock) {
+        int tgt = (settings.luxLampAuto && roomLuxValid && luxCalState != 1)
+                  ? computeAdaptiveLampTarget(curMinOfDay)
+                  : MAX_BRIGHTNESS;
+        if (tgt > 0 && targetBrightness < tgt) {
+          setTargetBrightness(tgt, false, false);
+        }
       }
       if (!fanState && !manualFanOverride && !manualFanOffLock) {
         if (settings.fanClimateAuto && hasValidRoomClimateSensors()) {
@@ -431,12 +440,14 @@ void processScheduleTransitions(int curMinOfDay) {
       sendFftCommand(CMD_SYNC_HEARTBEAT);
     }
   } else if (curPeriod == PERIOD_NIGHT) {
-    if (radarOccupied && autoModeEnabled && !bedTempManual && !manualSleep && !manualOverride) {
-      int tgt = (settings.luxLampAuto && roomLuxValid && luxCalState != 1)
-                ? computeAdaptiveLampTarget(curMinOfDay)
-                : settings.nightModeBr;
-      if (targetBrightness != tgt) {
-        setTargetBrightness(tgt, false, false);
+    if (radarOccupied && autoModeEnabled && !bedTempManual && !manualSleep) {
+      if (!manualOverride && !manualLampOffLock) {
+        int tgt = (settings.luxLampAuto && roomLuxValid && luxCalState != 1)
+                  ? computeAdaptiveLampTarget(curMinOfDay)
+                  : settings.nightModeBr;
+        if (targetBrightness != tgt) {
+          setTargetBrightness(tgt, false, false);
+        }
       }
       if (!fanState && !manualFanOverride && !manualFanOffLock) {
         if (settings.fanClimateAuto && hasValidRoomClimateSensors()) {
@@ -729,6 +740,7 @@ struct LuxCalSession {
 
   int prevTargetBr = 0;
   bool prevManualOvr = false;
+  bool prevManualLampOffLock = false;
   bool prevManualSleep = false;
   bool prevAutoEn = true;
   bool prevFftAutoEn = true;
@@ -743,9 +755,11 @@ void restorePreCalibrationState() {
   luxCalInternalDriving = true;
   autoModeEnabled = sLuxCal.prevAutoEn;
   manualOverride = sLuxCal.prevManualOvr;
+  manualLampOffLock = sLuxCal.prevManualLampOffLock;
   manualSleep = sLuxCal.prevManualSleep;
   setTargetBrightness(sLuxCal.prevTargetBr, sLuxCal.prevManualOvr, false);
   manualOverride = sLuxCal.prevManualOvr;
+  manualLampOffLock = sLuxCal.prevManualLampOffLock;
   manualSleep = sLuxCal.prevManualSleep;
 
   fftAutoEnabled = sLuxCal.prevFftAutoEn;
@@ -859,6 +873,7 @@ bool startLuxCalibration() {
   unsigned long now = millis();
   sLuxCal.prevTargetBr = targetBrightness;
   sLuxCal.prevManualOvr = manualOverride;
+  sLuxCal.prevManualLampOffLock = manualLampOffLock;
   sLuxCal.prevManualSleep = manualSleep;
   sLuxCal.prevAutoEn = autoModeEnabled;
   sLuxCal.prevFftAutoEn = fftAutoEnabled;
@@ -1131,7 +1146,7 @@ void processLuxAdaptiveAutomation(int curMinOfDay) {
       setTargetBrightness(desiredBr, false, false, true);
       lastLampAdjMs = now;
     }
-  } else if (radarOccupied && autoModeEnabled && !bedTempManual && !manualOverride && !manualSleep && !curDeepSleep && settings.luxLampAuto) {
+  } else if (radarOccupied && autoModeEnabled && !bedTempManual && !manualOverride && !manualLampOffLock && !manualSleep && !curDeepSleep && settings.luxLampAuto) {
     bool isNight = isNightToWakeWindow(curMinOfDay);
     int periodMaxBr = isNight ? (int)settings.nightModeBr : MAX_BRIGHTNESS;
     periodMaxBr = constrain(periodMaxBr, 1, MAX_BRIGHTNESS);

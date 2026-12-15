@@ -587,7 +587,6 @@ void setFan(bool on, bool isManual, bool wakeLcd) {
     manualFanOffLock = (!on && radarOccupied);
     fanClimateDriven = false;
     fanHoldEmpty = (on && !radarOccupied);
-    if (on) manualSleep = false;
     Serial.printf("[MANUAL] Quat: %s\n", on ? "BAT" : "TAT");
   } else {
     if (!on) {
