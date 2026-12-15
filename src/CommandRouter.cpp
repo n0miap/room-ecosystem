@@ -135,16 +135,24 @@ void applySceneCmd(const String& s) {
     setFan(true, true);
     setFftManualBrightness(220);
     sendFftCommand(CMD_SET_THEME, 0);
+    luxLearnLampSceneLock = true;
+    luxLearnFftSceneLock = true;
   } else if (s == "chill") {
     setTargetBrightness(95, true);
     setFftManualBrightness(140);
     sendFftCommand(CMD_SET_THEME, 3);
+    luxLearnLampSceneLock = true;
+    luxLearnFftSceneLock = true;
   } else if (s == "sleep") {
     setTargetBrightness(settings.nightModeBr, true);
     setFan(true, true);
     setFftAutoEnabled(true);
+    luxLearnLampSceneLock = true;
+    luxLearnFftSceneLock = false;
   } else if (s == "off") {
     systemTurnOFF(true);
+    luxLearnLampSceneLock = false;
+    luxLearnFftSceneLock = false;
   }
   resetDashboardCache();
   webStatusDirty = true;
@@ -392,6 +400,18 @@ void cmdApplySettingsPatch(JsonVariantConst doc) {
     if (learnReset) saveLuxLearnToNVS();
     if (!doc["luxLearnMode"].isNull()) {
       settings.luxLearnMode = (uint8_t)constrain(cmdJsonInt(doc["luxLearnMode"], DEFAULT_LUX_LEARN_MODE), 0, 2);
+    }
+    if (!doc["luxLearnDwellSec"].isNull()) {
+      settings.luxLearnDwellSec = (uint16_t)constrain(cmdJsonInt(doc["luxLearnDwellSec"], DEFAULT_LUX_LEARN_DWELL_SEC), 15, 600);
+    }
+    if (!doc["luxCrossfadeMin"].isNull()) {
+      settings.luxCrossfadeMin = (uint8_t)constrain(cmdJsonInt(doc["luxCrossfadeMin"], DEFAULT_LUX_CROSSFADE_MIN), 0, 60);
+    }
+    if (!doc["luxRespSpeed"].isNull()) {
+      settings.luxRespSpeed = (uint8_t)constrain(cmdJsonInt(doc["luxRespSpeed"], DEFAULT_LUX_RESP_SPEED), 0, 2);
+    }
+    if (!doc["luxFftUseAmbLux"].isNull()) {
+      settings.luxFftUseAmbLux = cmdJsonBool(doc["luxFftUseAmbLux"], DEFAULT_LUX_FFT_USE_AMB_LUX);
     }
   }
 

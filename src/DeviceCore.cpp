@@ -146,6 +146,10 @@ void loadSettingsFromNVS() {
   sanitizeLuxCurve(settings.luxLampNightCurveLux, settings.luxLampNightCurvePct, settings.luxLampNightCurveCnt);
   sanitizeLuxCurve(settings.luxFftNightCurveLux, settings.luxFftNightCurvePct, settings.luxFftNightCurveCnt);
   settings.luxLearnMode     = (uint8_t)constrain((int)prefs.getUChar("luxLrnMd", DEFAULT_LUX_LEARN_MODE), 0, 2);
+  settings.luxLearnDwellSec = (uint16_t)constrain((int)prefs.getUShort("luxLDwl", DEFAULT_LUX_LEARN_DWELL_SEC), 15, 600);
+  settings.luxCrossfadeMin  = (uint8_t)constrain((int)prefs.getUChar("luxXfad", DEFAULT_LUX_CROSSFADE_MIN), 0, 60);
+  settings.luxRespSpeed     = (uint8_t)constrain((int)prefs.getUChar("luxSpd", DEFAULT_LUX_RESP_SPEED), 0, 2);
+  settings.luxFftUseAmbLux  = prefs.getBool("luxFAmb", DEFAULT_LUX_FFT_USE_AMB_LUX);
   autoModeEnabled           = prefs.getBool("autoEn", true);
   fftAutoEnabled            = prefs.getBool("fftAutoEn", true);
   bedSavedWifiChannel       = prefs.getUChar("wfCh", 0);
@@ -280,6 +284,10 @@ void saveSettingsToNVS() {
   prefs.putBytes("luxFNCx", settings.luxFftNightCurveLux, sizeof(settings.luxFftNightCurveLux));
   prefs.putBytes("luxFNCy", settings.luxFftNightCurvePct, sizeof(settings.luxFftNightCurvePct));
   prefs.putUChar("luxLrnMd", settings.luxLearnMode);
+  prefs.putUShort("luxLDwl", settings.luxLearnDwellSec);
+  prefs.putUChar("luxXfad", settings.luxCrossfadeMin);
+  prefs.putUChar("luxSpd", settings.luxRespSpeed);
+  prefs.putBool("luxFAmb", settings.luxFftUseAmbLux);
   prefs.putBytes("btnSlots", dashboardSlots, 5);
   prefs.end();
   Serial.println("[NVS] Da luu cau hinh moi vao Flash!");
@@ -406,7 +414,11 @@ void resetLuxSettingsToDefault(bool resetCal) {
   memcpy(settings.luxLampNightCurvePct, defLny, sizeof(defLny));
   memcpy(settings.luxFftNightCurveLux,  defFnx, sizeof(defFnx));
   memcpy(settings.luxFftNightCurvePct,  defFny, sizeof(defFny));
-  settings.luxLearnMode = DEFAULT_LUX_LEARN_MODE;
+  settings.luxLearnMode     = DEFAULT_LUX_LEARN_MODE;
+  settings.luxLearnDwellSec = DEFAULT_LUX_LEARN_DWELL_SEC;
+  settings.luxCrossfadeMin  = DEFAULT_LUX_CROSSFADE_MIN;
+  settings.luxRespSpeed     = DEFAULT_LUX_RESP_SPEED;
+  settings.luxFftUseAmbLux  = DEFAULT_LUX_FFT_USE_AMB_LUX;
   if (resetCal) {
     settings.luxLampK10    = DEFAULT_LUX_LAMP_K10;
     settings.luxLampK25_10 = 0;

@@ -227,16 +227,18 @@ String buildStatusJson() {
   rm["lux"] = roomLuxValid ? (roundf(roomAmbientLux * 10.0f) / 10.0f) : 0.0f;
   rm["rawLux"] = roomLuxValid ? (roundf(roomRawLux * 10.0f) / 10.0f) : 0.0f;
   rm["fftLux"] = roomLuxValid ? (roundf(roomFftViewLux * 10.0f) / 10.0f) : 0.0f;
-  bool curIsNightCurve = isNightToWakeWindow(getMinuteOfDay());
-  const uint16_t* activeLampLux = curIsNightCurve ? settings.luxLampNightCurveLux : settings.luxLampCurveLux;
-  const uint8_t*  activeLampPct = curIsNightCurve ? settings.luxLampNightCurvePct : settings.luxLampCurvePct;
-  uint8_t         activeLampCnt = curIsNightCurve ? settings.luxLampNightCurveCnt : settings.luxLampCurveCnt;
-  const uint16_t* activeFftLux  = curIsNightCurve ? settings.luxFftNightCurveLux  : settings.luxFftCurveLux;
-  const uint8_t*  activeFftPct  = curIsNightCurve ? settings.luxFftNightCurvePct  : settings.luxFftCurvePct;
-  uint8_t         activeFftCnt  = curIsNightCurve ? settings.luxFftNightCurveCnt  : settings.luxFftCurveCnt;
+  int curMin = getMinuteOfDay();
+  bool curIsNightCurve = isNightToWakeWindow(curMin);
+  float blend = getNightCurveBlend(curMin);
+  luxNightBlend = blend;
+  float dayLampPct = evalLogLuxCurvePct(roomAmbientLux, settings.luxLampCurveLux, settings.luxLampCurvePct, settings.luxLampCurveCnt);
+  float nightLampPct = evalLogLuxCurvePct(roomAmbientLux, settings.luxLampNightCurveLux, settings.luxLampNightCurvePct, settings.luxLampNightCurveCnt);
+  float dayFftPct = evalLogLuxCurvePct(roomFftViewLux, settings.luxFftCurveLux, settings.luxFftCurvePct, settings.luxFftCurveCnt);
+  float nightFftPct = evalLogLuxCurvePct(roomFftViewLux, settings.luxFftNightCurveLux, settings.luxFftNightCurvePct, settings.luxFftNightCurveCnt);
   rm["isNightCurve"] = curIsNightCurve;
-  rm["lampTargetPct"] = roomLuxValid ? (int)roundf(evalLogLuxCurvePct(roomAmbientLux, activeLampLux, activeLampPct, activeLampCnt)) : 0;
-  rm["fftTargetPct"] = roomLuxValid ? (int)roundf(evalLogLuxCurvePct(roomFftViewLux, activeFftLux, activeFftPct, activeFftCnt)) : 0;
+  rm["nightBlend"] = roundf(blend * 100.0f) / 100.0f;
+  rm["lampTargetPct"] = roomLuxValid ? (int)roundf(dayLampPct * (1.0f - blend) + nightLampPct * blend) : 0;
+  rm["fftTargetPct"] = roomLuxValid ? (int)roundf(dayFftPct * (1.0f - blend) + nightFftPct * blend) : 0;
   rm["lampManualLuxFollow"] = manualLampLuxFollow;
   rm["fftManualLuxFollow"] = manualFftLuxFollow;
   {
@@ -330,12 +332,21 @@ String buildStatusJson() {
   formatLuxCurveStr(cBuf, sizeof(cBuf), settings.luxFftNightCurveLux, settings.luxFftNightCurvePct, settings.luxFftNightCurveCnt);
   st["luxFftNightCurve"] = cBuf;
   st["luxLearnMode"] = settings.luxLearnMode;
+  st["luxLearnDwellSec"] = settings.luxLearnDwellSec;
+  st["luxCrossfadeMin"] = settings.luxCrossfadeMin;
+  st["luxRespSpeed"] = settings.luxRespSpeed;
+  st["luxFftUseAmbLux"] = settings.luxFftUseAmbLux;
 
   JsonObject lrn = doc["luxLearn"].to<JsonObject>();
   lrn["mode"] = settings.luxLearnMode;
   lrn["isNight"] = curIsNightCurve;
   lrn["lampDwellSec"] = luxLearnLampDwellSec;
   lrn["fftDwellSec"] = luxLearnFftDwellSec;
+  lrn["paused"] = luxLearnPaused;
+  lrn["sceneLocked"] = (luxLearnLampSceneLock || luxLearnFftSceneLock);
+  lrn["lampSceneLocked"] = luxLearnLampSceneLock;
+  lrn["fftSceneLocked"] = luxLearnFftSceneLock;
+  lrn["dwellTargetSec"] = settings.luxLearnDwellSec;
 
   auto fillLearnPeriod = [&](JsonObject dst, bool periodNight) {
     const LuxLearnPeriodData& lp = periodNight ? luxLearn.night : luxLearn.day;

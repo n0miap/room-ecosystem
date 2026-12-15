@@ -99,6 +99,10 @@ inline bool          luxCalInternalDriving = false;
 inline LuxLearnData  luxLearn = {};
 inline uint16_t      luxLearnLampDwellSec = 0;
 inline uint16_t      luxLearnFftDwellSec  = 0;
+inline bool          luxLearnPaused        = false;
+inline bool          luxLearnLampSceneLock = false;
+inline bool          luxLearnFftSceneLock  = false;
+inline float         luxNightBlend         = 0.0f;
 
 // Cấu hình & trạng thái chung giữa các module
 inline RuntimeNetConfig netCfg = {ssid, pass, WEATHER_LAT, WEATHER_LON, WEATHER_LOC_NAME, false};

@@ -28,6 +28,8 @@ void abortLuxCalibration(const char* reason);
 
 void processLuxCalibration();
 
+float getNightCurveBlend(int curMinOfDay = -2);
+
 int computeAdaptiveLampTarget(int curMinOfDay, bool forManualToggle = false);
 
 uint8_t computeAdaptiveFftHw(int curMinOfDay = -2, bool forManualToggle = false);

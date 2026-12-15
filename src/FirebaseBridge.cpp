@@ -15,6 +15,10 @@
 
 bool fbEnqueueCmd(const char* rawJson) {
   if (!rawJson || rawJson[0] != '{') return false;
+  if (strlen(rawJson) >= sizeof(fbCmdSlots[0])) {
+    appendHealthEvent("BED", "WARN", "Firebase cmd vuot 1024B bi cat");
+    return false;
+  }
   bool pushed = false;
   portENTER_CRITICAL(&fbQueueMux);
   int nextHead = (fbCmdHead + 1) % FB_CMD_QUEUE_SIZE;
@@ -654,10 +658,13 @@ void processPendingFirebaseCommands() {
     applyFavoritesJson(pendingFavJson, true, false, false);
   }
 
-  char rawBuf[640];
+  char rawBuf[1024];
   while (fbDequeueCmd(rawBuf, sizeof(rawBuf))) {
     JsonDocument doc;
-    if (deserializeJson(doc, rawBuf)) continue;
+    if (deserializeJson(doc, rawBuf)) {
+      appendHealthEvent("BED", "WARN", "Firebase cmd JSON loi");
+      continue;
+    }
     const char* op = doc["op"] | "";
     bool needReboot = false;
 

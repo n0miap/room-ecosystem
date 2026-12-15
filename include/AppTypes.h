@@ -82,7 +82,11 @@ struct SystemSettings {
   uint8_t  luxFftNightCurvePct[LUX_CURVE_MAX_POINTS] = {
     DEFAULT_LUX_FFT_N0_Y, DEFAULT_LUX_FFT_N1_Y, DEFAULT_LUX_FFT_N2_Y, DEFAULT_LUX_FFT_N3_Y, DEFAULT_LUX_FFT_N4_Y, 0, 0, 0
   };
-  uint8_t  luxLearnMode = DEFAULT_LUX_LEARN_MODE;
+  uint8_t  luxLearnMode     = DEFAULT_LUX_LEARN_MODE;
+  uint16_t luxLearnDwellSec = DEFAULT_LUX_LEARN_DWELL_SEC;
+  uint8_t  luxCrossfadeMin  = DEFAULT_LUX_CROSSFADE_MIN;
+  uint8_t  luxRespSpeed     = DEFAULT_LUX_RESP_SPEED;
+  bool     luxFftUseAmbLux  = DEFAULT_LUX_FFT_USE_AMB_LUX;
 };
 
 inline void sanitizeLuxCurve(uint16_t luxArr[LUX_CURVE_MAX_POINTS], uint8_t pctArr[LUX_CURVE_MAX_POINTS], uint8_t& count, uint16_t maxLux = 5000) {

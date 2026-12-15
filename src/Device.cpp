@@ -118,6 +118,7 @@ void setTargetBrightness(int target, bool isManual, bool wakeLcd, bool slowLuxFa
   }
   if (isManual || target == 0) {
     manualLampLuxFollow = false;
+    luxLearnLampSceneLock = false;
   }
   lampFadeSlow = slowLuxFade && (target > 0) && (currentBrightness > 0);
   targetBrightness = target;
@@ -191,10 +192,14 @@ void updateLightFade() {
 
     // Fade trực tiếp trong không gian cảm nhận CIE 1931 L*; Lux Auto trượt chậm bất đối xứng kiểu điện thoại
     float diff = targetF - currentPerceptualBr;
-    float tau = lampFadeSlow ? ((diff > 0.0f) ? 2.2f : 4.5f) : 0.16f;
+    float slowTauUp = (settings.luxRespSpeed == 0) ? 1.1f : ((settings.luxRespSpeed == 2) ? 3.8f : 2.2f);
+    float slowTauDn = (settings.luxRespSpeed == 0) ? 2.0f : ((settings.luxRespSpeed == 2) ? 7.5f : 4.5f);
+    float slowMinUp = (settings.luxRespSpeed == 0) ? 5.5f : ((settings.luxRespSpeed == 2) ? 2.2f : 3.5f);
+    float slowMinDn = (settings.luxRespSpeed == 0) ? 3.2f : ((settings.luxRespSpeed == 2) ? 1.2f : 2.0f);
+    float tau = lampFadeSlow ? ((diff > 0.0f) ? slowTauUp : slowTauDn) : 0.16f;
     float alpha = 1.0f - expf(-dtSec / tau);
     float step = diff * alpha;
-    float minStep = (lampFadeSlow ? ((diff > 0.0f) ? 3.5f : 2.0f) : 35.0f) * dtSec;
+    float minStep = (lampFadeSlow ? ((diff > 0.0f) ? slowMinUp : slowMinDn) : 35.0f) * dtSec;
     if (fabsf(step) < minStep) step = copysignf(minStep, diff);
 
     if (fabsf(step) >= fabsf(diff) || fabsf(diff - step) <= 0.15f) {
@@ -647,6 +652,7 @@ void setFftManualPower(bool on) {
   if (!luxCalInternalDriving && luxCalState == 1) {
     abortLuxCalibration("Da huy do chinh FFT tay");
   }
+  luxLearnFftSceneLock = false;
   if (on) {
     fftManualOverride = true;
     fftHoldEmpty = !radarOccupied;
@@ -700,6 +706,7 @@ void setFftManualBrightness(uint8_t br) {
   }
   manualFftLuxFollow = false;
   luxFftAdaptiveActive = false;
+  luxLearnFftSceneLock = false;
   br = (uint8_t)constrain((int)br, 10, 255);
   fftManualOverride = true;
   fftHoldEmpty = !radarOccupied;

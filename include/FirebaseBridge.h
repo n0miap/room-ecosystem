@@ -13,7 +13,7 @@ inline SemaphoreHandle_t fbMutex = nullptr;
 inline portMUX_TYPE fbQueueMux = portMUX_INITIALIZER_UNLOCKED;
 
 #define FB_CMD_QUEUE_SIZE 12
-inline char fbCmdSlots[FB_CMD_QUEUE_SIZE][640];
+inline char fbCmdSlots[FB_CMD_QUEUE_SIZE][1024];
 inline int  fbCmdHead = 0;
 inline int  fbCmdTail = 0;
 
