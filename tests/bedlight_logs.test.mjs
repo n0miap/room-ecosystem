@@ -257,3 +257,137 @@ test('Bedlight 4-tab navigation, settings sub-sections, log sub-views, and blApp
   }, true);
   assert.ok(true);
 });
+
+test('blSplitContiguousSegments and blSmoothSeries respect null breaks and time gaps', () => {
+  const ctx = createBedlightLogsSandbox();
+  const vals = [10, 20, 10, null, 30, 50, 30, 80, 90];
+  const gapAfter = [false, false, false, false, false, false, true, false, false];
+
+  const segs = ctx.blSplitContiguousSegments(vals, gapAfter);
+  assert.deepEqual([...segs.map(s => [...s])], [[0, 1, 2], [4, 5, 6], [7, 8]]);
+
+  const rawCopy = ctx.blSmoothSeries(vals, 0, gapAfter);
+  assert.deepEqual([...rawCopy], vals);
+
+  const smoothed = ctx.blSmoothSeries(vals, 1, gapAfter);
+  assert.equal(smoothed[3], null);
+  assert.ok(smoothed[1] > 10 && smoothed[1] < 20);
+  // Index 6 must NOT bleed into index 7 across gapAfter[6] = true
+  assert.ok(smoothed[6] < 50);
+  assert.ok(smoothed[7] >= 80);
+});
+
+test('blComputeSmoothRadius scales by span and disables cleanly', () => {
+  const ctx = createBedlightLogsSandbox();
+  assert.equal(ctx.blComputeSmoothRadius(1440, 800, false), 0);
+  assert.equal(ctx.blComputeSmoothRadius(90, 800, true), 0);
+  assert.equal(ctx.blComputeSmoothRadius(240, 800, true), 1);
+  assert.equal(ctx.blComputeSmoothRadius(720, 800, true), 2);
+  assert.equal(ctx.blComputeSmoothRadius(1440, 800, true), 3);
+  assert.equal(ctx.blComputeSmoothRadius(4320, 800, true), 5);
+});
+
+test('blBuildLuxLogTicks produces clean increasing log-Lux ticks covering maxLux', () => {
+  const ctx = createBedlightLogsSandbox();
+  for (const mx of [0, 15, 85, 600, 3200]) {
+    const res = ctx.blBuildLuxLogTicks(mx);
+    assert.ok(res.normMax >= Math.max(25, mx * 1.15));
+    assert.ok(Array.isArray(res.ticks) && res.ticks.length >= 4);
+    assert.equal(res.ticks[0], 0);
+    assert.equal(res.ticks[res.ticks.length - 1], res.normMax);
+    for (let i = 1; i < res.ticks.length; i++) {
+      assert.ok(res.ticks[i] > res.ticks[i - 1]);
+    }
+  }
+});
+
+test('blSetLogChartGroup, blToggleLogSmooth, and 5-canvas blRenderChartsOnly run safely', async () => {
+  const fakeElements = {};
+  const stats = { strokeCount: 0, fillCount: 0, chart5LiveArcs: 0 };
+  const mkCtx = (idx) => ({
+    clearRect: () => {},
+    save: () => {},
+    restore: () => {},
+    beginPath: () => {},
+    rect: () => {},
+    clip: () => {},
+    stroke: () => { stats.strokeCount++; },
+    fill: () => { stats.fillCount++; },
+    fillRect: () => {},
+    strokeRect: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    closePath: () => {},
+    arc: (_x, _y, r) => { if (idx === 5 && r > 3) stats.chart5LiveArcs++; },
+    fillText: () => {},
+    measureText: (s) => ({ width: String(s || '').length * 6 }),
+    setLineDash: () => {},
+    setTransform: () => {},
+    createLinearGradient: () => ({ addColorStop: () => {} }),
+  });
+  const mkClassList = () => {
+    const set = new Set();
+    return {
+      toggle: (cls, force) => {
+        if (force === undefined) { if (set.has(cls)) set.delete(cls); else set.add(cls); }
+        else if (force) set.add(cls);
+        else set.delete(cls);
+      },
+      contains: (cls) => set.has(cls),
+    };
+  };
+  for (let i = 1; i <= 5; i++) {
+    fakeElements['blLogChart' + i] = {
+      width: 960, height: 175, dataset: {},
+      getContext: () => mkCtx(i),
+      getBoundingClientRect: () => ({ width: 820, height: 175, left: 0, top: 0 }),
+      addEventListener: () => {},
+    };
+    fakeElements['blChartCard' + i] = { classList: mkClassList() };
+    fakeElements['blLegend' + i] = { innerHTML: '' };
+  }
+  fakeElements.blChartSec_climate = { classList: mkClassList() };
+  fakeElements.blChartSec_light_radar = { classList: mkClassList() };
+  fakeElements.blLogSmoothBtn = { innerHTML: '', className: '' };
+  fakeElements.blLogInfo = { textContent: '' };
+  fakeElements.blLogStats = { innerHTML: '' };
+
+  const sleepCsv = [
+    'ts,outTemp,outHum,rainProb,radarState,distCm,lampBr,fanOn,roomTemp,roomHum,co2Ppm,moveEng,sleepState,RoomLux',
+    '2026-12-16 01:00:00,26.0,78,0,STATIC_SLEEP,120,25,0,28.5,52,1100,6,2,2.5',
+    '2026-12-16 01:01:00,26.0,78,10,STATIC_SLEEP,118,25,1,28.6,53,,5,2,3.0',
+    '2026-12-16 02:10:00,25.5,80,35,MOVING,145,140,1,29.1,56,1250,42,0,48.0',
+    '2026-12-16 02:11:00,25.4,81,0,NONE,0,0,0,28.9,55,790,0,0,12.0',
+  ].join('\n');
+
+  const ctx = createBedlightLogsSandbox({ sleepCsv });
+  // Null-DOM safety
+  ctx.blSetLogChartGroup('climate');
+  ctx.blSetLogChartGroup('light_radar');
+  ctx.blSetLogChartGroup('all');
+  ctx.blToggleLogSmooth();
+
+  // Wire mock DOM and real blDrawLogs
+  ctx.document.getElementById = (id) => fakeElements[id] || null;
+  ctx.blEl = (id) => fakeElements[id] || null;
+  vm.runInContext('blLastStatus = ' + JSON.stringify({
+    lamp: 64, fan: true, radar: true, dist: 120,
+    room: { valid: true, hasTemp: true, temp: 28.9, hum: 55, co2: 810, vemlOk: true, lux: 14.5 },
+  }) + ';', ctx);
+  await ctx.blLoadLogs();
+  // Invoke real legend/view/chart pipeline (sandbox stubs blDrawLogs)
+  vm.runInContext('blLogActiveRows = blCachedLogs; blApplyLogChartViewControls(); blRenderLogLegends(); blBindLogChartEvents(); blRenderChartsOnly();', ctx);
+  assert.ok(stats.strokeCount > 0);
+  assert.ok(stats.fillCount > 0);
+  assert.ok(stats.chart5LiveArcs >= 2);
+  assert.ok(fakeElements.blLegend4.innerHTML.includes('Ánh sáng'));
+  assert.ok(fakeElements.blLegend5.innerHTML.includes('Khoảng cách'));
+
+  // Regression: when live radar says empty (radar: false), Chart 5 must NOT draw a stale presence live dot
+  stats.chart5LiveArcs = 0;
+  vm.runInContext('blLastStatus = ' + JSON.stringify({
+    lamp: 0, fan: false, radar: false, dist: 0,
+    room: { valid: true, hasTemp: true, temp: 28.9, hum: 55, co2: 810, vemlOk: true, lux: 14.5 },
+  }) + '; blRenderChartsOnly();', ctx);
+  assert.equal(stats.chart5LiveArcs, 0);
+});

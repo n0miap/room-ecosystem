@@ -27,6 +27,7 @@ function blShowLogView(view) {
     blRenderSleepAndUsageAnalysis(blCachedLogs, blCachedSessions);
   } else if (typeof blDrawLogs === 'function' && Array.isArray(blCachedLogs) && blCachedLogs.length) {
     blDrawLogs();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => blRenderChartsOnly());
   }
 }
 
@@ -178,6 +179,151 @@ function blCalcAutoRange(vals, minSpan, padFrac, clampMin, clampMax) {
   return [mn, mx];
 }
 
+function blComputeRowGaps(rows) {
+  if (!Array.isArray(rows) || rows.length < 2) return [];
+  const gaps = new Array(rows.length).fill(false);
+  for (let i = 0; i < rows.length - 1; i++) {
+    const dtA = new Date(String((rows[i] && rows[i].ts) || '').replace(' ', 'T'));
+    const dtB = new Date(String((rows[i + 1] && rows[i + 1].ts) || '').replace(' ', 'T'));
+    if (!isNaN(dtA.getTime()) && !isNaN(dtB.getTime())) {
+      if ((dtB - dtA) / 60000 > 15) gaps[i] = true;
+    }
+  }
+  return gaps;
+}
+
+function blSplitContiguousSegments(vals, gapAfter) {
+  if (!Array.isArray(vals) || !vals.length) return [];
+  const segs = [];
+  let cur = [];
+  for (let i = 0; i < vals.length; i++) {
+    const v = vals[i];
+    if (v === null || v === undefined || !isFinite(v)) {
+      if (cur.length) {
+        segs.push(cur);
+        cur = [];
+      }
+      continue;
+    }
+    cur.push(i);
+    if (gapAfter && gapAfter[i]) {
+      segs.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length) segs.push(cur);
+  return segs;
+}
+
+function blComputeSmoothRadius(rowCount, plotWidthPx, enabled) {
+  if (!enabled || !rowCount || rowCount <= 120) return 0;
+  let r = 1;
+  if (rowCount > 1600) r = 5;
+  else if (rowCount > 720) r = 3;
+  else if (rowCount > 240) r = 2;
+  if (plotWidthPx > 0 && rowCount / plotWidthPx < 0.6) {
+    r = Math.min(r, 1);
+  }
+  return r;
+}
+
+function blSmoothSeries(vals, radius, gapAfter) {
+  if (!Array.isArray(vals)) return [];
+  if (!radius || radius <= 0) return vals.slice();
+  const out = new Array(vals.length).fill(null);
+  const segs = blSplitContiguousSegments(vals, gapAfter);
+  segs.forEach(seg => {
+    for (let k = 0; k < seg.length; k++) {
+      let sum = 0, wSum = 0;
+      const lo = Math.max(0, k - radius);
+      const hi = Math.min(seg.length - 1, k + radius);
+      for (let j = lo; j <= hi; j++) {
+        const w = radius + 1 - Math.abs(j - k);
+        sum += vals[seg[j]] * w;
+        wSum += w;
+      }
+      out[seg[k]] = wSum > 0 ? (sum / wSum) : vals[seg[k]];
+    }
+  });
+  return out;
+}
+
+function blBuildLuxLogTicks(maxLux) {
+  const target = Math.max(25, (Number(maxLux) || 0) * 1.15);
+  const caps = [25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
+  let normMax = caps[caps.length - 1];
+  for (let i = 0; i < caps.length; i++) {
+    if (caps[i] >= target) { normMax = caps[i]; break; }
+  }
+  let ticks = [0, 5, 25, 100];
+  if (normMax <= 25) ticks = [0, 2, 5, 12, 25];
+  else if (normMax <= 50) ticks = [0, 5, 15, 30, 50];
+  else if (normMax <= 100) ticks = [0, 5, 20, 50, 100];
+  else if (normMax <= 250) ticks = [0, 10, 40, 120, 250];
+  else if (normMax <= 500) ticks = [0, 10, 50, 180, 500];
+  else if (normMax <= 1000) ticks = [0, 20, 100, 350, 1000];
+  else if (normMax <= 2500) ticks = [0, 30, 150, 600, 2500];
+  else if (normMax <= 5000) ticks = [0, 50, 300, 1200, 5000];
+  else ticks = [0, 100, 600, 2500, 10000];
+  return { normMax, ticks };
+}
+
+function blApplyLogChartViewControls() {
+  const grp = (typeof blLogChartGroup !== 'undefined' && blLogChartGroup) ? blLogChartGroup : 'all';
+  const smoothOn = (typeof blLogSmooth === 'undefined') ? true : !!blLogSmooth;
+  const pills = blEl('blLogGroupPills');
+  if (pills && pills.querySelectorAll) {
+    pills.querySelectorAll('.bl-group-pill').forEach(btn => {
+      const act = btn.dataset.group === grp;
+      btn.className = `bl-group-pill px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${act ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200' : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:text-white'}`;
+    });
+  }
+  const sBtn = blEl('blLogSmoothBtn');
+  if (sBtn) {
+    sBtn.innerHTML = smoothOn ? 'Đường mượt' : 'Dữ liệu thô';
+    sBtn.className = `px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${smoothOn ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200' : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:text-white'}`;
+  }
+  const showCli = grp === 'all' || grp === 'climate';
+  const showLr = grp === 'all' || grp === 'light_radar';
+  [1, 2, 3].forEach(i => {
+    const card = blEl('blChartCard' + i);
+    if (card && card.classList) card.classList.toggle('hidden', !showCli);
+  });
+  [4, 5].forEach(i => {
+    const card = blEl('blChartCard' + i);
+    if (card && card.classList) card.classList.toggle('hidden', !showLr);
+  });
+  const secCli = blEl('blChartSec_climate');
+  if (secCli && secCli.classList) secCli.classList.toggle('hidden', grp !== 'all');
+  const secLr = blEl('blChartSec_light_radar');
+  if (secLr && secLr.classList) secLr.classList.toggle('hidden', grp !== 'all');
+}
+
+function blSetLogChartGroup(group) {
+  const next = (group === 'climate' || group === 'light_radar') ? group : 'all';
+  if (typeof blLogChartGroup !== 'undefined') blLogChartGroup = next;
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem('ee_bl_log_chart_group', next);
+  } catch (e) {}
+  blApplyLogChartViewControls();
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => blRenderChartsOnly());
+  } else {
+    blRenderChartsOnly();
+  }
+}
+
+function blToggleLogSmooth() {
+  if (typeof blLogSmooth !== 'undefined') blLogSmooth = !blLogSmooth;
+  try {
+    if (typeof localStorage !== 'undefined' && typeof blLogSmooth !== 'undefined') {
+      localStorage.setItem('ee_bl_log_smooth', blLogSmooth ? '1' : '0');
+    }
+  } catch (e) {}
+  blApplyLogChartViewControls();
+  blRenderChartsOnly();
+}
+
 function blToggleLogSeries(key) {
   if (!(key in blLogVisible)) return;
   blLogVisible[key] = !blLogVisible[key];
@@ -194,24 +340,31 @@ function blRenderLogLegends() {
   if (l1) {
     l1.innerHTML = mkChip('roomT', 'Nhiệt phòng', '#facc15', false)
       + mkChip('outT', 'Nhiệt ngoài', '#fb923c', true)
-      + mkChip('roomH', 'Ẩm phòng', '#38bdf8', false)
-      + mkChip('outH', 'Ẩm ngoài', '#94a3b8', true)
-      + mkChip('rain', 'Mưa %', '#3b82f6', false)
       + mkChip('thresh', 'Ngưỡng quạt', '#f43f5e', true);
   }
   const l2 = blEl('blLegend2');
   if (l2) {
-    l2.innerHTML = `<span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-purple-300"><span style="display:inline-block;width:9px;height:2px;background:#c084fc;vertical-align:middle;margin-right:4px"></span>CO₂</span>`
-      + mkChip('thresh', 'Ngưỡng CO₂ / 1200', '#f59e0b', true)
-      + `<span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-cyan-300"><span style="display:inline-block;width:9px;height:4px;background:#22d3ee;vertical-align:middle;margin-right:4px"></span>Quạt ON</span>`;
+    l2.innerHTML = mkChip('roomH', 'Ẩm phòng', '#38bdf8', false)
+      + mkChip('outH', 'Ẩm ngoài', '#94a3b8', true)
+      + mkChip('rain', 'Mưa %', '#3b82f6', false);
   }
   const l3 = blEl('blLegend3');
   if (l3) {
-    l3.innerHTML = mkChip('dist', 'Khoảng cách', '#22d3ee', false)
-      + mkChip('lamp', 'Đèn %', '#f59e0b', false)
-      + mkChip('lux', 'Ánh sáng (Lx)', '#fde047', false)
+    l3.innerHTML = `<span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-purple-300"><span style="display:inline-block;width:9px;height:2px;background:#c084fc;vertical-align:middle;margin-right:4px"></span>CO₂</span>`
+      + mkChip('thresh', 'Ngưỡng CO₂ / 1200', '#f59e0b', true)
+      + `<span class="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-cyan-300"><span style="display:inline-block;width:9px;height:4px;background:#22d3ee;vertical-align:middle;margin-right:4px"></span>Quạt ON</span>`;
+  }
+  const l4 = blEl('blLegend4');
+  if (l4) {
+    l4.innerHTML = mkChip('lamp', 'Đèn %', '#f59e0b', false)
+      + mkChip('lux', 'Ánh sáng (Lx)', '#fde047', false);
+  }
+  const l5 = blEl('blLegend5');
+  if (l5) {
+    l5.innerHTML = mkChip('dist', 'Khoảng cách', '#22d3ee', false)
       + mkChip('moveEng', 'MoveEng', '#fb7185', true)
-      + `<span class="px-1.5 py-0.5 rounded bg-purple-500/25 border border-purple-500/50 text-purple-300">Đang ngủ</span>`
+      + mkChip('thresh', 'Ngưỡng Radar', '#22d3ee', true)
+      + `<span class="px-1.5 py-0.5 rounded bg-purple-500/25 border border-purple-500/50 text-purple-300">Ngủ</span>`
       + `<span class="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/40 text-indigo-300">Nằm yên</span>`
       + `<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300">Di chuyển</span>`;
   }
@@ -232,8 +385,8 @@ function blRowStepMin(rows, i) {
 }
 
 function blBindLogChartEvents() {
-  const ids = ['blLogChart1', 'blLogChart2', 'blLogChart3'];
-  const padL = 46, padR = 44;
+  const ids = ['blLogChart1', 'blLogChart2', 'blLogChart3', 'blLogChart4', 'blLogChart5'];
+  const padL = 48, padR = 48;
   let touchHideTimer = null;
   const onMove = (e, c) => {
     if (touchHideTimer) { clearTimeout(touchHideTimer); touchHideTimer = null; }
@@ -244,9 +397,8 @@ function blBindLogChartEvents() {
     const touch = e.touches && e.touches[0] ? e.touches[0] : null;
     const clientX = touch ? touch.clientX : e.clientX;
     const clientY = touch ? touch.clientY : e.clientY;
-    const cx = ((clientX - rect.left) / rect.width) * c.width;
-    const W = c.width - padL - padR;
-    const rel = Math.max(0, Math.min(1, (cx - padL) / Math.max(1, W)));
+    const W = Math.max(1, rect.width - padL - padR);
+    const rel = Math.max(0, Math.min(1, (clientX - rect.left - padL) / W));
     const idx = Math.round(rel * (rows.length - 1));
     if (idx !== blLogHoverIdx) {
       blLogHoverIdx = idx;
@@ -276,6 +428,16 @@ function blBindLogChartEvents() {
       touchHideTimer = setTimeout(onLeave, 1600);
     }, { passive: true });
   });
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && !window._blLogResizeBound) {
+    window._blLogResizeBound = true;
+    let rTimer = null;
+    window.addEventListener('resize', () => {
+      if (rTimer) clearTimeout(rTimer);
+      rTimer = setTimeout(() => {
+        if (Array.isArray(blLogActiveRows) && blLogActiveRows.length >= 2) blRenderChartsOnly();
+      }, 120);
+    });
+  }
 }
 
 function blShowChartTooltip(rw, clientX, clientY) {
@@ -307,45 +469,72 @@ function blShowChartTooltip(rw, clientX, clientY) {
   tip.style.top = Math.round(top) + 'px';
 }
 
+function blSyncCanvasDpr(c, fallbackW, fallbackH) {
+  const rect = (c && typeof c.getBoundingClientRect === 'function') ? c.getBoundingClientRect() : null;
+  const cssW = (rect && rect.width >= 80) ? Math.round(rect.width) : fallbackW;
+  const cssH = (rect && rect.height >= 60) ? Math.round(rect.height) : fallbackH;
+  const rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Number(window.devicePixelRatio) : 1;
+  const dpr = Math.max(1, Math.min(2, isFinite(rawDpr) ? rawDpr : 1));
+  const targetW = Math.round(cssW * dpr);
+  const targetH = Math.round(cssH * dpr);
+  if (c.width !== targetW) c.width = targetW;
+  if (c.height !== targetH) c.height = targetH;
+  const ctx = c.getContext('2d');
+  if (typeof ctx.setTransform === 'function') {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  ctx.clearRect(0, 0, cssW, cssH);
+  return { ctx, cssW, cssH };
+}
+
+function blIsChartCardHidden(cardId) {
+  const card = blEl(cardId);
+  return !!(card && card.classList && typeof card.classList.contains === 'function' && card.classList.contains('hidden'));
+}
+
 function blRenderChartsOnly() {
   const rows = blLogActiveRows;
-  const c1 = blEl('blLogChart1'), c2 = blEl('blLogChart2'), c3 = blEl('blLogChart3');
-  if (!c1 || !c2 || !c3) return;
-  const clearEmpty = (c, msg) => {
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
+  const c1 = blEl('blLogChart1'), c2 = blEl('blLogChart2'), c3 = blEl('blLogChart3'), c4 = blEl('blLogChart4'), c5 = blEl('blLogChart5');
+  if (!c1 || !c2 || !c3 || !c4 || !c5) return;
+  const clearEmpty = (c, fbW, fbH, msg) => {
+    const { ctx, cssW, cssH } = blSyncCanvasDpr(c, fbW, fbH);
     ctx.fillStyle = '#64748b';
     ctx.font = '12px sans-serif';
-    ctx.fillText(msg, 48, Math.round(c.height / 2));
+    ctx.fillText(msg, 48, Math.round(cssH / 2));
+    void cssW;
   };
   if (!rows || rows.length < 2) {
-    clearEmpty(c1, 'Chưa đủ dữ liệu (/logs/sleep.csv)');
-    clearEmpty(c2, 'Chưa đủ dữ liệu CO₂');
-    clearEmpty(c3, 'Chưa đủ dữ liệu Radar & Đèn');
+    if (!blIsChartCardHidden('blChartCard1')) clearEmpty(c1, 960, 175, 'Chưa đủ dữ liệu Nhiệt độ (/logs/sleep.csv)');
+    if (!blIsChartCardHidden('blChartCard2')) clearEmpty(c2, 960, 170, 'Chưa đủ dữ liệu Độ ẩm & Mưa');
+    if (!blIsChartCardHidden('blChartCard3')) clearEmpty(c3, 960, 175, 'Chưa đủ dữ liệu CO₂');
+    if (!blIsChartCardHidden('blChartCard4')) clearEmpty(c4, 960, 175, 'Chưa đủ dữ liệu Ánh sáng & Đèn');
+    if (!blIsChartCardHidden('blChartCard5')) clearEmpty(c5, 960, 180, 'Chưa đủ dữ liệu Radar');
     return;
   }
 
   const thr = blGetLogThresholds();
-  const padL = 46, padR = 44, padT = 14, padB = 24;
+  const padL = 48, padR = 48, padT = 14, padB = 24;
   const n = rows.length;
+  const gapAfter = blComputeRowGaps(rows);
+  const smoothOn = (typeof blLogSmooth === 'undefined') ? true : !!blLogSmooth;
   const xAt = (i, W) => padL + (i * W) / Math.max(1, n - 1);
 
-  const drawFrameGrid = (ctx, c, mnL, mxL, fmtL, colL, mnR, mxR, fmtR, colR) => {
-    const W = c.width - padL - padR, H = c.height - padT - padB;
+  const drawFrameGrid = (ctx, cssW, cssH, plotTop, plotH, mnL, mxL, fmtL, colL, mnR, mxR, fmtR, colR) => {
+    const W = cssW - padL - padR;
     ctx.strokeStyle = '#1e293b';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.rect(padL, padT, W, H);
+    ctx.rect(padL, plotTop, W, plotH);
     ctx.stroke();
 
     ctx.font = '10px monospace';
     for (let s = 0; s <= 4; s++) {
       const ratio = s / 4;
-      const y = padT + H - ratio * H;
+      const y = plotTop + plotH - ratio * plotH;
       if (s > 0 && s < 4) {
         ctx.save();
         ctx.setLineDash([3, 4]);
-        ctx.strokeStyle = 'rgba(148,163,184,0.16)';
+        ctx.strokeStyle = 'rgba(148,163,184,0.14)';
         ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + W, y); ctx.stroke();
         ctx.restore();
       }
@@ -353,92 +542,109 @@ function blRenderChartsOnly() {
         const vL = mnL + ratio * (mxL - mnL);
         ctx.fillStyle = colL || '#94a3b8';
         ctx.textAlign = 'right';
-        ctx.fillText(fmtL(vL), padL - 5, y + 3);
+        ctx.fillText(fmtL(vL), padL - 6, y + 3);
       }
       if (fmtR) {
         const vR = mnR + ratio * (mxR - mnR);
         ctx.fillStyle = colR || '#94a3b8';
         ctx.textAlign = 'left';
-        ctx.fillText(fmtR(vR), padL + W + 5, y + 3);
+        ctx.fillText(fmtR(vR), padL + W + 6, y + 3);
       }
     }
-    const tickCount = Math.min(6, Math.max(2, Math.floor(n / 6)));
+    const tickCount = Math.min(6, Math.max(2, Math.floor(W / 120)));
     ctx.fillStyle = '#64748b';
     ctx.font = '10px sans-serif';
     for (let t = 0; t < tickCount; t++) {
       const idx = Math.round((t * (n - 1)) / Math.max(1, tickCount - 1));
       const x = xAt(idx, W);
       ctx.textAlign = (t === 0) ? 'left' : (t === tickCount - 1 ? 'right' : 'center');
-      ctx.fillText(blFormatShortTs(rows[idx].ts), x, c.height - 6);
+      ctx.fillText(blFormatShortTs(rows[idx].ts), x, cssH - 6);
     }
     ctx.textAlign = 'left';
-    return { W, H };
+    return { W, H: plotH };
   };
 
-  const drawHLine = (ctx, W, H, val, mn, mx, col, label, alignRight) => {
+  const drawHLine = (ctx, W, plotTop, plotH, val, mn, mx, col, label, alignRight, yOffsetPx = 0) => {
     if (val < mn || val > mx) return;
-    const y = padT + H - ((val - mn) / Math.max(1e-6, mx - mn)) * H;
+    const y = plotTop + plotH - ((val - mn) / Math.max(1e-6, mx - mn)) * plotH;
     ctx.save();
     ctx.setLineDash([5, 4]);
     ctx.strokeStyle = col;
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.1;
     ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + W, y); ctx.stroke();
-    ctx.fillStyle = col;
-    ctx.font = 'bold 10px sans-serif';
-    ctx.textAlign = alignRight ? 'right' : 'left';
-    ctx.fillText(label, alignRight ? (padL + W - 4) : (padL + 4), Math.max(padT + 10, y - 3));
-    ctx.restore();
-  };
-
-  const drawSeries = (ctx, W, H, vals, mn, mx, col, dashed, fillCol) => {
-    ctx.save();
-    ctx.strokeStyle = col;
-    ctx.lineWidth = dashed ? 1.5 : 2;
-    if (dashed) ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    let started = false, firstX = 0, lastX = 0;
-    const pts = [];
-    vals.forEach((v, i) => {
-      if (v === null || v === undefined || !isFinite(v)) {
-        started = false;
-        return;
-      }
-      const x = xAt(i, W);
-      const y = padT + H - ((Math.max(mn, Math.min(mx, v)) - mn) / Math.max(1e-6, mx - mn)) * H;
-      if (!started) {
-        ctx.moveTo(x, y);
-        firstX = x;
-      } else {
-        ctx.lineTo(x, y);
-      }
-      lastX = x;
-      pts.push([x, y]);
-      started = true;
-    });
-    ctx.stroke();
-    if (fillCol && pts.length >= 2) {
+    if (label) {
       ctx.setLineDash([]);
-      ctx.lineTo(lastX, padT + H);
-      ctx.lineTo(firstX, padT + H);
-      ctx.closePath();
-      ctx.fillStyle = fillCol;
-      ctx.fill();
+      ctx.font = 'bold 10px sans-serif';
+      const tw = (typeof ctx.measureText === 'function') ? ctx.measureText(label).width : (label.length * 6);
+      const pw = tw + 8, ph = 13;
+      const px = alignRight ? (padL + W - pw - 4) : (padL + 4);
+      const py = Math.max(plotTop + 2, Math.min(plotTop + plotH - ph - 2, y - ph - 2 + yOffsetPx));
+      ctx.fillStyle = 'rgba(2,6,23,0.84)';
+      ctx.fillRect(px, py, pw, ph);
+      ctx.fillStyle = col;
+      ctx.textAlign = 'left';
+      ctx.fillText(label, px + 4, py + 10);
     }
     ctx.restore();
   };
 
-  const drawCrosshair = (ctx, c, W, H, markers) => {
+  const drawSeries = (ctx, W, plotTop, plotH, vals, mn, mx, col, dashed, fillCol, lineW) => {
+    const segs = blSplitContiguousSegments(vals, gapAfter);
+    if (!segs.length) return;
+    ctx.save();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = lineW || (dashed ? 1.4 : 2);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    segs.forEach(seg => {
+      if (seg.length === 1) {
+        const i = seg[0];
+        const x = xAt(i, W);
+        const y = plotTop + plotH - ((Math.max(mn, Math.min(mx, vals[i])) - mn) / Math.max(1e-6, mx - mn)) * plotH;
+        ctx.fillStyle = col;
+        ctx.beginPath(); ctx.arc(x, y, 2, 0, Math.PI * 2); ctx.fill();
+        return;
+      }
+      ctx.beginPath();
+      if (dashed) ctx.setLineDash([4, 3]);
+      else ctx.setLineDash([]);
+      let firstX = 0, lastX = 0;
+      seg.forEach((idx, k) => {
+        const x = xAt(idx, W);
+        const y = plotTop + plotH - ((Math.max(mn, Math.min(mx, vals[idx])) - mn) / Math.max(1e-6, mx - mn)) * plotH;
+        if (k === 0) {
+          ctx.moveTo(x, y);
+          firstX = x;
+        } else {
+          ctx.lineTo(x, y);
+        }
+        lastX = x;
+      });
+      ctx.stroke();
+      if (fillCol) {
+        ctx.setLineDash([]);
+        ctx.lineTo(lastX, plotTop + plotH);
+        ctx.lineTo(firstX, plotTop + plotH);
+        ctx.closePath();
+        ctx.fillStyle = fillCol;
+        ctx.fill();
+      }
+    });
+    ctx.restore();
+  };
+
+  const drawCrosshair = (ctx, W, plotTop, plotH, markers) => {
     if (blLogHoverIdx < 0 || blLogHoverIdx >= n) return;
     const x = xAt(blLogHoverIdx, W);
     ctx.save();
     ctx.strokeStyle = 'rgba(226,232,240,0.65)';
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
-    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x, plotTop); ctx.lineTo(x, plotTop + plotH); ctx.stroke();
     ctx.setLineDash([]);
     markers.forEach(m => {
       if (m.v === null || m.v === undefined || !isFinite(m.v)) return;
-      const y = padT + H - ((Math.max(m.mn, Math.min(m.mx, m.v)) - m.mn) / Math.max(1e-6, m.mx - m.mn)) * H;
+      const y = plotTop + plotH - ((Math.max(m.mn, Math.min(m.mx, m.v)) - m.mn) / Math.max(1e-6, m.mx - m.mn)) * plotH;
       ctx.fillStyle = m.col;
       ctx.beginPath(); ctx.arc(x, y, 3.8, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = '#020617';
@@ -448,21 +654,48 @@ function blRenderChartsOnly() {
     ctx.restore();
   };
 
-  const drawLiveDot = (ctx, W, H, v, mn, mx, col) => {
+  const drawLiveDot = (ctx, W, plotTop, plotH, v, mn, mx, col) => {
     if (v === null || v === undefined || !isFinite(v)) return;
     const x = padL + W;
-    const y = padT + H - ((Math.max(mn, Math.min(mx, v)) - mn) / Math.max(1e-6, mx - mn)) * H;
+    const y = plotTop + plotH - ((Math.max(mn, Math.min(mx, v)) - mn) / Math.max(1e-6, mx - mn)) * plotH;
     ctx.save();
     ctx.globalAlpha = 0.28;
     ctx.fillStyle = col;
-    ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, 6.5, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
     ctx.fillStyle = col;
-    ctx.beginPath(); ctx.arc(x, y, 3.6, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y, 3.4, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.restore();
+  };
+
+  const drawLiveTag = (ctx, W, plotTop, plotH, v, mn, mx, col, text) => {
+    if (v === null || v === undefined || !isFinite(v) || !text) return;
+    const y = plotTop + plotH - ((Math.max(mn, Math.min(mx, v)) - mn) / Math.max(1e-6, mx - mn)) * plotH;
+    ctx.save();
+    ctx.font = 'bold 10px monospace';
+    const tw = (typeof ctx.measureText === 'function') ? ctx.measureText(text).width : (text.length * 6);
+    const pw = Math.min(padR - 4, tw + 7), ph = 14;
+    const px = padL + W + 4;
+    const py = Math.max(plotTop, Math.min(plotTop + plotH - ph, y - ph / 2));
+    ctx.fillStyle = 'rgba(15,23,42,0.92)';
+    ctx.fillRect(px, py, pw, ph);
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px, py, pw, ph);
+    ctx.fillStyle = col;
+    ctx.textAlign = 'left';
+    ctx.fillText(text, px + 3, py + 10);
+    ctx.restore();
+  };
+
+  const lastValid = (vals) => {
+    for (let i = vals.length - 1; i >= 0; i--) {
+      if (vals[i] !== null && vals[i] !== undefined && isFinite(vals[i])) return vals[i];
+    }
+    return null;
   };
 
   const ls = (typeof blLastStatus !== 'undefined' && blLastStatus) ? blLastStatus : null;
@@ -474,74 +707,107 @@ function blRenderChartsOnly() {
   const liveL = (ls && ls.lamp !== undefined) ? Math.round(Math.min(255, Math.max(0, Number(ls.lamp) || 0)) * 100 / 255) : null;
   const liveLux = (lrm.vemlOk && isFinite(Number(lrm.lux))) ? Number(lrm.lux) : null;
 
-  // --- CHART 1: NHIỆT ĐỘ & ĐỘ ẨM (PHÒNG SHT45 VS NGOÀI TRỜI + MƯA) ---
-  {
-    const ctx = c1.getContext('2d');
-    ctx.clearRect(0, 0, c1.width, c1.height);
+  // --- CHART 1: NHIỆT ĐỘ (°C) — PHÒNG SHT45 VS NGOÀI TRỜI ---
+  if (!blIsChartCardHidden('blChartCard1')) {
+    const { ctx, cssW, cssH } = blSyncCanvasDpr(c1, 960, 175);
+    const W = cssW - padL - padR, H = cssH - padT - padB;
+    const rad = blComputeSmoothRadius(n, W, smoothOn);
+    const rTRaw = rows.map(r => r.roomT);
+    const oTRaw = rows.map(r => r.outT);
     const tVals = [];
     if (blLogVisible.roomT) {
-      rows.forEach(r => { if (r.roomT !== null) tVals.push(r.roomT); });
+      rTRaw.forEach(v => { if (v !== null) tVals.push(v); });
       if (liveT !== null) tVals.push(liveT);
     }
-    if (blLogVisible.outT) rows.forEach(r => { if (r.outT !== null) tVals.push(r.outT); });
+    if (blLogVisible.outT) oTRaw.forEach(v => { if (v !== null) tVals.push(v); });
     if (blLogVisible.thresh && tVals.length) tVals.push(thr.fanTempOn, thr.fanTempOn - 1.0);
-    const [tMin, tMax] = blCalcAutoRange(tVals.length ? tVals : [22, 34], 4, 0.12, 10, 46);
+    const [tMin, tMax] = blCalcAutoRange(tVals.length ? tVals : [22, 34], 4, 0.14, 10, 46);
 
+    drawFrameGrid(ctx, cssW, cssH, padT, H, tMin, tMax, v => v.toFixed(1) + '°', '#facc15', null, null, null, null);
+    if (blLogVisible.thresh) {
+      const yOn = padT + H - ((thr.fanTempOn - tMin) / Math.max(1e-6, tMax - tMin)) * H;
+      const yOff = padT + H - (((thr.fanTempOn - 1.0) - tMin) / Math.max(1e-6, tMax - tMin)) * H;
+      const offShift = Math.abs(yOff - yOn) < 16 ? 15 : 0;
+      drawHLine(ctx, W, padT, H, thr.fanTempOn, tMin, tMax, 'rgba(244,63,94,0.85)', `Bật Quạt ${thr.fanTempOn.toFixed(1)}°`, false, 0);
+      drawHLine(ctx, W, padT, H, thr.fanTempOn - 1.0, tMin, tMax, 'rgba(56,189,248,0.65)', `Tắt ${(thr.fanTempOn - 1.0).toFixed(1)}°`, true, offShift);
+    }
+    if (blLogVisible.outT) drawSeries(ctx, W, padT, H, blSmoothSeries(oTRaw, rad, gapAfter), tMin, tMax, '#fb923c', true, null, 1.4);
+    if (blLogVisible.roomT) {
+      const grad = ctx.createLinearGradient(0, padT, 0, padT + H);
+      grad.addColorStop(0, 'rgba(250,204,21,0.18)');
+      grad.addColorStop(1, 'rgba(250,204,21,0.01)');
+      drawSeries(ctx, W, padT, H, blSmoothSeries(rTRaw, rad, gapAfter), tMin, tMax, '#facc15', false, grad, 2);
+      const tagT = liveT !== null ? liveT : lastValid(rTRaw);
+      drawLiveDot(ctx, W, padT, H, tagT, tMin, tMax, '#facc15');
+      if (tagT !== null) drawLiveTag(ctx, W, padT, H, tagT, tMin, tMax, '#facc15', tagT.toFixed(1) + '°');
+    }
+    if (blLogHoverIdx >= 0 && blLogHoverIdx < n) {
+      const hr = rows[blLogHoverIdx];
+      drawCrosshair(ctx, W, padT, H, [
+        blLogVisible.roomT ? { v: hr.roomT, mn: tMin, mx: tMax, col: '#facc15' } : {},
+        blLogVisible.outT ? { v: hr.outT, mn: tMin, mx: tMax, col: '#fb923c' } : {}
+      ]);
+    }
+  }
+
+  // --- CHART 2: ĐỘ ẨM (%) & XÁC SUẤT MƯA ---
+  if (!blIsChartCardHidden('blChartCard2')) {
+    const { ctx, cssW, cssH } = blSyncCanvasDpr(c2, 960, 170);
+    const W = cssW - padL - padR, H = cssH - padT - padB;
+    const rad = blComputeSmoothRadius(n, W, smoothOn);
+    const rHRaw = rows.map(r => r.roomH);
+    const oHRaw = rows.map(r => r.outH);
     const hVals = [];
     if (blLogVisible.roomH) {
-      rows.forEach(r => { if (r.roomH !== null) hVals.push(r.roomH); });
+      rHRaw.forEach(v => { if (v !== null) hVals.push(v); });
       if (liveH !== null) hVals.push(liveH);
     }
-    if (blLogVisible.outH) rows.forEach(r => { if (r.outH !== null) hVals.push(r.outH); });
-    const [hMin, hMax] = blCalcAutoRange(hVals.length ? hVals : [30, 95], 16, 0.1, 0, 100);
+    if (blLogVisible.outH) oHRaw.forEach(v => { if (v !== null) hVals.push(v); });
+    const [hMin, hMax] = blCalcAutoRange(hVals.length ? hVals : [30, 95], 16, 0.12, 0, 100);
 
-    const W = c1.width - padL - padR, H = c1.height - padT - padB;
     if (blLogVisible.rain) {
       ctx.save();
       ctx.beginPath(); ctx.rect(padL, padT, W, H); ctx.clip();
       const bw = Math.max(2, W / n);
       rows.forEach((rw, i) => {
         if (rw.rain > 0) {
-          const rh = (Math.min(100, rw.rain) / 100) * H * 0.45;
-          ctx.fillStyle = rw.rain >= 70 ? 'rgba(59,130,246,0.30)' : 'rgba(59,130,246,0.16)';
+          const rh = (Math.min(100, rw.rain) / 100) * H * 0.35;
+          ctx.fillStyle = rw.rain >= 70 ? 'rgba(59,130,246,0.34)' : 'rgba(59,130,246,0.18)';
           ctx.fillRect(xAt(i, W), padT + H - rh, bw, rh);
         }
       });
       ctx.restore();
     }
-    drawFrameGrid(ctx, c1, tMin, tMax, v => v.toFixed(1) + '°', '#facc15', hMin, hMax, v => Math.round(v) + '%', '#38bdf8');
-    if (blLogVisible.thresh) {
-      drawHLine(ctx, W, H, thr.fanTempOn, tMin, tMax, 'rgba(244,63,94,0.75)', `Bật Quạt ${thr.fanTempOn.toFixed(1)}°`, false);
-      drawHLine(ctx, W, H, thr.fanTempOn - 1.0, tMin, tMax, 'rgba(56,189,248,0.45)', `Tắt ${(thr.fanTempOn - 1.0).toFixed(1)}°`, true);
-    }
-    if (blLogVisible.outH) drawSeries(ctx, W, H, rows.map(r => r.outH), hMin, hMax, '#94a3b8', true);
+    drawFrameGrid(ctx, cssW, cssH, padT, H, hMin, hMax, v => Math.round(v) + '%', '#38bdf8', null, null, null, null);
+    if (blLogVisible.outH) drawSeries(ctx, W, padT, H, blSmoothSeries(oHRaw, rad, gapAfter), hMin, hMax, '#94a3b8', true, null, 1.4);
     if (blLogVisible.roomH) {
-      drawSeries(ctx, W, H, rows.map(r => r.roomH), hMin, hMax, '#38bdf8', false);
-      drawLiveDot(ctx, W, H, liveH, hMin, hMax, '#38bdf8');
+      const grad = ctx.createLinearGradient(0, padT, 0, padT + H);
+      grad.addColorStop(0, 'rgba(56,189,248,0.20)');
+      grad.addColorStop(1, 'rgba(56,189,248,0.01)');
+      drawSeries(ctx, W, padT, H, blSmoothSeries(rHRaw, rad, gapAfter), hMin, hMax, '#38bdf8', false, grad, 2);
+      const tagH = liveH !== null ? liveH : lastValid(rHRaw);
+      drawLiveDot(ctx, W, padT, H, tagH, hMin, hMax, '#38bdf8');
+      if (tagH !== null) drawLiveTag(ctx, W, padT, H, tagH, hMin, hMax, '#38bdf8', Math.round(tagH) + '%');
     }
-    if (blLogVisible.outT) drawSeries(ctx, W, H, rows.map(r => r.outT), tMin, tMax, '#fb923c', true);
-    if (blLogVisible.roomT) {
-      drawSeries(ctx, W, H, rows.map(r => r.roomT), tMin, tMax, '#facc15', false);
-      drawLiveDot(ctx, W, H, liveT, tMin, tMax, '#facc15');
-    }
-
     if (blLogHoverIdx >= 0 && blLogHoverIdx < n) {
       const hr = rows[blLogHoverIdx];
-      drawCrosshair(ctx, c1, W, H, [
-        blLogVisible.roomT ? { v: hr.roomT, mn: tMin, mx: tMax, col: '#facc15' } : {},
-        blLogVisible.outT ? { v: hr.outT, mn: tMin, mx: tMax, col: '#fb923c' } : {},
+      drawCrosshair(ctx, W, padT, H, [
         blLogVisible.roomH ? { v: hr.roomH, mn: hMin, mx: hMax, col: '#38bdf8' } : {},
         blLogVisible.outH ? { v: hr.outH, mn: hMin, mx: hMax, col: '#94a3b8' } : {}
       ]);
     }
   }
 
-  // --- CHART 2: CO2 PHÒNG (SCD40) & QUẠT SENKO ---
-  {
-    const ctx = c2.getContext('2d');
-    ctx.clearRect(0, 0, c2.width, c2.height);
-    const W = c2.width - padL - padR, H = c2.height - padT - padB;
-    const co2Vals = rows.filter(r => r.co2 > 0).map(r => r.co2);
+  // --- CHART 3: CO2 PHÒNG (SCD40) & QUẠT SENKO ---
+  if (!blIsChartCardHidden('blChartCard3')) {
+    const { ctx, cssW, cssH } = blSyncCanvasDpr(c3, 960, 175);
+    const W = cssW - padL - padR;
+    const stripH = 10, stripGap = 6;
+    const H = Math.max(60, cssH - padT - padB - stripH - stripGap);
+    const stripY = padT + H + stripGap;
+    const rad = blComputeSmoothRadius(n, W, smoothOn);
+    const co2Raw = rows.map(r => r.co2 > 0 ? r.co2 : null);
+    const co2Vals = co2Raw.filter(v => v !== null);
     if (liveC !== null) co2Vals.push(liveC);
     const [cMin, cMax] = blCalcAutoRange(
       co2Vals.length ? [...co2Vals, 400, thr.fanCo2On, 1200] : [400, 1400],
@@ -557,32 +823,41 @@ function blRenderChartsOnly() {
       ctx.fillRect(padL, y1, W, Math.max(1, y2 - y1));
     };
     drawBand(350, 800, 'rgba(16,185,129,0.06)');
-    drawBand(800, 1200, 'rgba(245,158,11,0.07)');
-    drawBand(1200, 5000, 'rgba(244,63,94,0.09)');
+    drawBand(800, 1200, 'rgba(245,158,11,0.06)');
+    drawBand(1200, 5000, 'rgba(244,63,94,0.08)');
 
-    // Thanh trạng thái Quạt chạy dọc đáy
+    // Thanh trạng thái Quạt ON riêng phía dưới
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(padL, stripY, W, stripH);
+    ctx.fillStyle = '#22d3ee';
+    ctx.font = '9px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('Quạt', padL - 6, stripY + 8);
+    ctx.textAlign = 'left';
     ctx.save();
-    ctx.beginPath(); ctx.rect(padL, padT, W, H); ctx.clip();
+    ctx.beginPath(); ctx.rect(padL, stripY, W, stripH); ctx.clip();
     const bw = Math.max(2, W / n);
     rows.forEach((rw, i) => {
       if (rw.fan) {
-        ctx.fillStyle = 'rgba(34,211,238,0.85)';
-        ctx.fillRect(xAt(i, W), padT + H - 6, bw, 5);
+        ctx.fillStyle = 'rgba(34,211,238,0.88)';
+        ctx.fillRect(xAt(i, W), stripY + 1, bw, stripH - 2);
       }
     });
     ctx.restore();
 
-    drawFrameGrid(ctx, c2, cMin, cMax, v => String(Math.round(v)), '#c084fc', null, null, null, null);
+    drawFrameGrid(ctx, cssW, cssH, padT, H, cMin, cMax, v => String(Math.round(v)), '#c084fc', null, null, null, null);
     if (blLogVisible.thresh) {
-      drawHLine(ctx, W, H, thr.fanCo2On, cMin, cMax, 'rgba(245,158,11,0.8)', `Bật Quạt ${thr.fanCo2On} ppm`, false);
-      drawHLine(ctx, W, H, 1200, cMin, cMax, 'rgba(244,63,94,0.75)', 'Cảnh báo 1200 ppm', true);
+      drawHLine(ctx, W, padT, H, thr.fanCo2On, cMin, cMax, 'rgba(245,158,11,0.85)', `Bật Quạt ${thr.fanCo2On} ppm`, false, 0);
+      drawHLine(ctx, W, padT, H, 1200, cMin, cMax, 'rgba(244,63,94,0.80)', 'Cảnh báo 1200 ppm', true, 0);
     }
     if (co2Vals.length) {
       const grad = ctx.createLinearGradient(0, padT, 0, padT + H);
       grad.addColorStop(0, 'rgba(192,132,252,0.28)');
       grad.addColorStop(1, 'rgba(192,132,252,0.02)');
-      drawSeries(ctx, W, H, rows.map(r => r.co2 > 0 ? r.co2 : null), cMin, cMax, '#c084fc', false, grad);
-      drawLiveDot(ctx, W, H, liveC, cMin, cMax, '#c084fc');
+      drawSeries(ctx, W, padT, H, blSmoothSeries(co2Raw, rad, gapAfter), cMin, cMax, '#c084fc', false, grad, 2);
+      const tagC = liveC !== null ? liveC : lastValid(co2Raw);
+      drawLiveDot(ctx, W, padT, H, tagC, cMin, cMax, '#c084fc');
+      if (tagC !== null) drawLiveTag(ctx, W, padT, H, tagC, cMin, cMax, '#c084fc', String(Math.round(tagC)));
     } else {
       ctx.fillStyle = '#64748b';
       ctx.font = '11px sans-serif';
@@ -590,79 +865,161 @@ function blRenderChartsOnly() {
     }
     if (blLogHoverIdx >= 0 && blLogHoverIdx < n) {
       const hr = rows[blLogHoverIdx];
-      drawCrosshair(ctx, c2, W, H, [
+      drawCrosshair(ctx, W, padT, H, [
         { v: hr.co2 > 0 ? hr.co2 : null, mn: cMin, mx: cMax, col: '#c084fc' }
       ]);
     }
   }
 
-  // --- CHART 3: RADAR HIỆN DIỆN (NẰM YÊN / DI CHUYỂN / CM) & ĐỘ SÁNG ĐÈN (%) ---
-  {
-    const ctx = c3.getContext('2d');
-    ctx.clearRect(0, 0, c3.width, c3.height);
-    const W = c3.width - padL - padR, H = c3.height - padT - padB;
+  // --- CHART 4: ÁNH SÁNG (LUX) & ĐÈN CHÍNH (%) ---
+  if (!blIsChartCardHidden('blChartCard4')) {
+    const { ctx, cssW, cssH } = blSyncCanvasDpr(c4, 960, 175);
+    const W = cssW - padL - padR, H = cssH - padT - padB;
+    const rad = blComputeSmoothRadius(n, W, smoothOn);
+    let mxLux = liveLux !== null ? liveLux : 0;
+    rows.forEach(r => { if (r.lux !== null && r.lux > mxLux) mxLux = r.lux; });
+    const { normMax, ticks: luxTicks } = blBuildLuxLogTicks(mxLux);
+    const logMax = Math.log1p(normMax);
+    const luxToPct = lx => (lx !== null && lx !== undefined && isFinite(lx)) ? (Math.log1p(Math.max(0, lx)) / logMax) * 100 : null;
+
+    // Vẽ khung + trục trái Đèn % và các đường lưới theo mốc Log-Lux bên phải
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(padL, padT, W, H);
+
+    ctx.font = '10px monospace';
+    for (let s = 0; s <= 4; s++) {
+      const pct = s * 25;
+      const y = padT + H - (pct / 100) * H;
+      if (s > 0 && s < 4) {
+        ctx.save();
+        ctx.setLineDash([3, 4]);
+        ctx.strokeStyle = 'rgba(148,163,184,0.14)';
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + W, y); ctx.stroke();
+        ctx.restore();
+      }
+      if (blLogVisible.lamp) {
+        ctx.fillStyle = '#f59e0b';
+        ctx.textAlign = 'right';
+        ctx.fillText(pct + '%', padL - 6, y + 3);
+      }
+    }
+    if (blLogVisible.lux) {
+      ctx.fillStyle = '#fde047';
+      ctx.textAlign = 'left';
+      luxTicks.forEach(tk => {
+        const pct = luxToPct(tk);
+        const y = padT + H - (pct / 100) * H;
+        ctx.fillText(tk + 'Lx', padL + W + 6, Math.max(padT + 9, Math.min(padT + H, y + 3)));
+      });
+    }
+    const tickCount4 = Math.min(6, Math.max(2, Math.floor(W / 120)));
+    ctx.fillStyle = '#64748b';
+    ctx.font = '10px sans-serif';
+    for (let t = 0; t < tickCount4; t++) {
+      const idx = Math.round((t * (n - 1)) / Math.max(1, tickCount4 - 1));
+      const x = xAt(idx, W);
+      ctx.textAlign = (t === 0) ? 'left' : (t === tickCount4 - 1 ? 'right' : 'center');
+      ctx.fillText(blFormatShortTs(rows[idx].ts), x, cssH - 6);
+    }
+    ctx.textAlign = 'left';
+
+    const lampRaw = rows.map(r => r.lampPct);
+    if (blLogVisible.lamp) {
+      const gradL = ctx.createLinearGradient(0, padT, 0, padT + H);
+      gradL.addColorStop(0, 'rgba(245,158,11,0.22)');
+      gradL.addColorStop(1, 'rgba(245,158,11,0.02)');
+      drawSeries(ctx, W, padT, H, blSmoothSeries(lampRaw, rad, gapAfter), 0, 100, '#f59e0b', false, gradL, 2);
+      drawLiveDot(ctx, W, padT, H, liveL !== null ? liveL : lastValid(lampRaw), 0, 100, '#f59e0b');
+    }
+    const luxPctRaw = rows.map(r => luxToPct(r.lux));
+    const hasLuxLog = luxPctRaw.some(v => v !== null);
+    if (blLogVisible.lux && (hasLuxLog || liveLux !== null)) {
+      drawSeries(ctx, W, padT, H, blSmoothSeries(luxPctRaw, rad, gapAfter), 0, 100, '#fde047', false, null, 1.8);
+      if (liveLux !== null) drawLiveDot(ctx, W, padT, H, luxToPct(liveLux), 0, 100, '#fde047');
+    } else if (!blLogVisible.lamp && !hasLuxLog) {
+      ctx.fillStyle = '#64748b';
+      ctx.font = '11px sans-serif';
+      ctx.fillText('Chưa có mẫu ánh sáng VEML7700 trong khung thời gian này', padL + 12, padT + H / 2);
+    }
+    if (blLogHoverIdx >= 0 && blLogHoverIdx < n) {
+      const hr = rows[blLogHoverIdx];
+      drawCrosshair(ctx, W, padT, H, [
+        blLogVisible.lamp ? { v: hr.lampPct, mn: 0, mx: 100, col: '#f59e0b' } : {},
+        (blLogVisible.lux && hr.lux !== null) ? { v: luxToPct(hr.lux), mn: 0, mx: 100, col: '#fde047' } : {}
+      ]);
+    }
+  }
+
+  // --- CHART 5: RADAR HIỆN DIỆN & GIẤC NGỦ ---
+  if (!blIsChartCardHidden('blChartCard5')) {
+    const { ctx, cssW, cssH } = blSyncCanvasDpr(c5, 960, 180);
+    const W = cssW - padL - padR;
+    const ribbonH = 12, ribbonGap = 5;
+    const plotTop = padT + ribbonH + ribbonGap;
+    const H = Math.max(60, cssH - plotTop - padB);
+    const rad = blComputeSmoothRadius(n, W, smoothOn);
+
+    // Dải timeline trạng thái gọn ở đỉnh (thay cho sọc full chiều cao gây rối)
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(padL, padT, W, ribbonH);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '9px sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('TT', padL - 6, padT + 9);
+    ctx.textAlign = 'left';
     ctx.save();
-    ctx.beginPath(); ctx.rect(padL, padT, W, H); ctx.clip();
+    ctx.beginPath(); ctx.rect(padL, padT, W, ribbonH); ctx.clip();
     const bw = Math.max(2, W / n);
     rows.forEach((rw, i) => {
       const x = xAt(i, W);
       if (rw.sleepState === 2 || rw.sleepState === 3) {
-        ctx.fillStyle = 'rgba(168,85,247,0.28)';
-        ctx.fillRect(x, padT, bw, H);
-      } else if (rw.sleepState === 1) {
-        ctx.fillStyle = 'rgba(99,102,241,0.16)';
-        ctx.fillRect(x, padT, bw, H);
-      } else if (rw.isStatic) {
-        ctx.fillStyle = 'rgba(99,102,241,0.18)';
-        ctx.fillRect(x, padT, bw, H);
+        ctx.fillStyle = 'rgba(168,85,247,0.85)';
+        ctx.fillRect(x, padT + 1, bw, ribbonH - 2);
+      } else if (rw.sleepState === 1 || rw.isStatic) {
+        ctx.fillStyle = 'rgba(99,102,241,0.75)';
+        ctx.fillRect(x, padT + 1, bw, ribbonH - 2);
       } else if (rw.occ) {
-        ctx.fillStyle = 'rgba(34,197,94,0.16)';
-        ctx.fillRect(x, padT, bw, H);
+        ctx.fillStyle = 'rgba(16,185,129,0.75)';
+        ctx.fillRect(x, padT + 1, bw, ribbonH - 2);
       }
     });
     ctx.restore();
 
-    const dVals = rows.filter(r => r.occ && r.rDist > 0).map(r => r.rDist);
+    const distRaw = rows.map(r => (r.occ && r.rDist > 0) ? r.rDist : null);
+    const dVals = distRaw.filter(v => v !== null);
     if (liveD !== null) dVals.push(liveD);
     dVals.push(thr.maxDist);
     if (thr.sleepMaxDist > 0) dVals.push(thr.sleepMaxDist);
     const [dMin, dMax] = blCalcAutoRange(dVals, 100, 0.1, 0, 600);
 
-    drawFrameGrid(ctx, c3, dMin, dMax, v => Math.round(v) + 'cm', '#22d3ee', 0, 100, v => Math.round(v) + '%', '#f59e0b');
+    drawFrameGrid(
+      ctx, cssW, cssH, plotTop, H,
+      dMin, dMax, v => Math.round(v) + 'cm', '#22d3ee',
+      blLogVisible.moveEng ? 0 : null, blLogVisible.moveEng ? 100 : null,
+      blLogVisible.moveEng ? (v => Math.round(v) + '%') : null, '#fb7185'
+    );
     if (blLogVisible.thresh && blLogVisible.dist) {
-      drawHLine(ctx, W, H, thr.maxDist, dMin, dMax, 'rgba(34,211,238,0.5)', `Ngưỡng Radar ${thr.maxDist}cm`, false);
-      if (thr.sleepMaxDist > 0) drawHLine(ctx, W, H, thr.sleepMaxDist, dMin, dMax, 'rgba(168,85,247,0.65)', `Giường <=${thr.sleepMaxDist}cm`, true);
-      if (thr.sleepMinDist > 0) drawHLine(ctx, W, H, thr.sleepMinDist, dMin, dMax, 'rgba(168,85,247,0.45)', `Giường >=${thr.sleepMinDist}cm`, true);
-    }
-    if (blLogVisible.lamp) {
-      drawSeries(ctx, W, H, rows.map(r => r.lampPct), 0, 100, '#f59e0b', false, 'rgba(245,158,11,0.12)');
-      drawLiveDot(ctx, W, H, liveL, 0, 100, '#f59e0b');
+      drawHLine(ctx, W, plotTop, H, thr.maxDist, dMin, dMax, 'rgba(34,211,238,0.65)', `Ngưỡng ${thr.maxDist}cm`, false, 0);
+      if (thr.sleepMaxDist > 0) drawHLine(ctx, W, plotTop, H, thr.sleepMaxDist, dMin, dMax, 'rgba(168,85,247,0.72)', `Giường <=${thr.sleepMaxDist}cm`, true, 0);
+      if (thr.sleepMinDist > 0) drawHLine(ctx, W, plotTop, H, thr.sleepMinDist, dMin, dMax, 'rgba(168,85,247,0.52)', `Giường >=${thr.sleepMinDist}cm`, true, 14);
     }
     if (blLogVisible.moveEng) {
-      drawSeries(ctx, W, H, rows.map(r => r.moveEng), 0, 100, '#fb7185', true);
-    }
-    let luxNormMax = 100;
-    const hasLuxLog = rows.some(r => r.lux !== null);
-    if (blLogVisible.lux && (hasLuxLog || liveLux !== null)) {
-      let mxLux = liveLux !== null ? liveLux : 0;
-      rows.forEach(r => { if (r.lux !== null && r.lux > mxLux) mxLux = r.lux; });
-      luxNormMax = Math.max(100, mxLux);
-      const luxPctVals = rows.map(r => r.lux !== null ? (Math.log1p(Math.max(0, r.lux)) / Math.log1p(luxNormMax)) * 100 : null);
-      drawSeries(ctx, W, H, luxPctVals, 0, 100, '#fde047', false);
-      if (liveLux !== null) {
-        drawLiveDot(ctx, W, H, (Math.log1p(Math.max(0, liveLux)) / Math.log1p(luxNormMax)) * 100, 0, 100, '#fde047');
-      }
+      const moveRaw = rows.map(r => r.moveEng);
+      drawSeries(ctx, W, plotTop, H, blSmoothSeries(moveRaw, rad, gapAfter), 0, 100, '#fb7185', true, null, 1.3);
     }
     if (blLogVisible.dist) {
-      drawSeries(ctx, W, H, rows.map(r => (r.occ && r.rDist > 0) ? r.rDist : null), dMin, dMax, '#22d3ee', false);
-      drawLiveDot(ctx, W, H, liveD, dMin, dMax, '#22d3ee');
+      const gradD = ctx.createLinearGradient(0, plotTop, 0, plotTop + H);
+      gradD.addColorStop(0, 'rgba(34,211,238,0.20)');
+      gradD.addColorStop(1, 'rgba(34,211,238,0.01)');
+      drawSeries(ctx, W, plotTop, H, blSmoothSeries(distRaw, rad, gapAfter), dMin, dMax, '#22d3ee', false, gradD, 1.9);
+      const liveDistDot = ls ? liveD : distRaw[n - 1];
+      drawLiveDot(ctx, W, plotTop, H, liveDistDot, dMin, dMax, '#22d3ee');
     }
     if (blLogHoverIdx >= 0 && blLogHoverIdx < n) {
       const hr = rows[blLogHoverIdx];
-      drawCrosshair(ctx, c3, W, H, [
+      drawCrosshair(ctx, W, plotTop, H, [
         blLogVisible.dist ? { v: (hr.occ && hr.rDist > 0) ? hr.rDist : null, mn: dMin, mx: dMax, col: '#22d3ee' } : {},
-        blLogVisible.lamp ? { v: hr.lampPct, mn: 0, mx: 100, col: '#f59e0b' } : {},
-        (blLogVisible.lux && hr.lux !== null) ? { v: (Math.log1p(Math.max(0, hr.lux)) / Math.log1p(luxNormMax)) * 100, mn: 0, mx: 100, col: '#fde047' } : {},
         blLogVisible.moveEng ? { v: hr.moveEng, mn: 0, mx: 100, col: '#fb7185' } : {}
       ]);
     }
@@ -804,6 +1161,7 @@ function blDrawLogs() {
   blLogActiveRows = rows;
   if (blLogHoverIdx >= rows.length) blLogHoverIdx = -1;
 
+  blApplyLogChartViewControls();
   blRenderLogLegends();
   blBindLogChartEvents();
   blRenderChartsOnly();

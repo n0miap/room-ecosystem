@@ -29,8 +29,21 @@ let blLastIrVer = '';
 let blCachedLogs = [];
 let blCachedSessions = [];
 let blLogActiveRows = [];
-let blLogVisible = { roomT: true, outT: true, roomH: true, outH: false, rain: true, thresh: true, dist: true, lamp: true, moveEng: true, lux: true };
+let blLogVisible = { roomT: true, outT: true, roomH: true, outH: false, rain: true, thresh: true, dist: true, lamp: true, moveEng: false, lux: true };
 let blLogHoverIdx = -1;
+let blLogChartGroup = (() => {
+  try {
+    const g = localStorage.getItem('ee_bl_log_chart_group');
+    if (g === 'all' || g === 'climate' || g === 'light_radar') return g;
+  } catch (e) {}
+  return 'all';
+})();
+let blLogSmooth = (() => {
+  try {
+    return localStorage.getItem('ee_bl_log_smooth') !== '0';
+  } catch (e) {}
+  return true;
+})();
 let blSleepFilter = 'ALL';
 let blHourlyMetric = 'temp';
 let blLastThresholds = { fanTempOn: 28.5, fanCo2On: 1000, maxDist: 250, sleepMinDist: 0, sleepMaxDist: 0 };
@@ -699,28 +712,62 @@ function buildBedlightUI() {
 
           <div id="blLogStats" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs"></div>
 
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div id="blLogGroupPills" class="flex flex-wrap items-center gap-1">
+              <button type="button" data-group="all" onclick="blSetLogChartGroup('all')" class="bl-group-pill px-2.5 py-1 rounded-full text-[11px] font-semibold border transition bg-cyan-500/20 border-cyan-400/60 text-cyan-200">Tất cả (5)</button>
+              <button type="button" data-group="climate" onclick="blSetLogChartGroup('climate')" class="bl-group-pill px-2.5 py-1 rounded-full text-[11px] font-semibold border transition bg-slate-900/80 border-slate-800 text-slate-400 hover:text-white">Khí hậu (3)</button>
+              <button type="button" data-group="light_radar" onclick="blSetLogChartGroup('light_radar')" class="bl-group-pill px-2.5 py-1 rounded-full text-[11px] font-semibold border transition bg-slate-900/80 border-slate-800 text-slate-400 hover:text-white">Ánh sáng &amp; Radar (2)</button>
+            </div>
+            <div class="flex items-center gap-2 text-[11px]">
+              <button type="button" id="blLogSmoothBtn" onclick="blToggleLogSmooth()" title="Làm mượt đường cong khi xem khung dài (rê chuột vẫn hiện số gốc)" class="px-2.5 py-1 rounded-full text-[11px] font-semibold border transition bg-cyan-500/20 border-cyan-400/60 text-cyan-200">Đường mượt</button>
+              <span class="hidden sm:inline text-[10px] text-slate-400">Rê/chạm để soi số gốc</span>
+            </div>
+          </div>
+
           <div id="blChartsWrap" class="relative flex flex-col gap-2.5">
             <div id="blChartTooltip" class="hidden pointer-events-none absolute z-20 min-w-[205px] max-w-[260px] rounded-xl border border-cyan-500/40 bg-slate-950/95 px-2.5 py-2 text-[11px] leading-snug text-slate-200 shadow-xl backdrop-blur"></div>
-            <div class="bl-inset p-3">
+            <div id="blChartSec_climate" class="flex items-center gap-2 px-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <span>Khí hậu phòng</span>
+              <span class="flex-1 border-t border-slate-800/80"></span>
+            </div>
+            <div id="blChartCard1" data-chart-group="climate" class="bl-inset p-3">
               <div class="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
-                <span class="text-[11px] font-semibold text-amber-300">1. Nhiệt độ &amp; Độ ẩm (Phòng SHT45 vs Ngoài trời)</span>
+                <span class="text-[11px] font-semibold text-amber-300">1. Nhiệt độ (°C) — Phòng SHT45 vs Ngoài trời</span>
                 <div id="blLegend1" class="flex flex-wrap items-center gap-1 text-[10px]"></div>
               </div>
-              <canvas id="blLogChart1" width="960" height="210" class="w-full h-[180px] sm:h-[210px] block cursor-crosshair"></canvas>
+              <canvas id="blLogChart1" width="960" height="175" class="w-full h-[155px] sm:h-[175px] block cursor-crosshair"></canvas>
             </div>
-            <div class="bl-inset p-3">
+            <div id="blChartCard2" data-chart-group="climate" class="bl-inset p-3">
               <div class="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
-                <span class="text-[11px] font-semibold text-purple-300">2. CO₂ Phòng (SCD40) &amp; Quạt Senko</span>
+                <span class="text-[11px] font-semibold text-sky-300">2. Độ ẩm (%) &amp; Xác suất Mưa</span>
                 <div id="blLegend2" class="flex flex-wrap items-center gap-1 text-[10px]"></div>
               </div>
-              <canvas id="blLogChart2" width="960" height="175" class="w-full h-[155px] sm:h-[175px] block cursor-crosshair"></canvas>
+              <canvas id="blLogChart2" width="960" height="170" class="w-full h-[150px] sm:h-[170px] block cursor-crosshair"></canvas>
             </div>
-            <div class="bl-inset p-3">
+            <div id="blChartCard3" data-chart-group="climate" class="bl-inset p-3">
               <div class="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
-                <span class="text-[11px] font-semibold text-emerald-300">3. Radar Hiện diện (Nằm yên / Di chuyển / Khoảng cách) &amp; Độ sáng Đèn</span>
+                <span class="text-[11px] font-semibold text-purple-300">3. CO₂ Phòng (SCD40) &amp; Quạt Senko</span>
                 <div id="blLegend3" class="flex flex-wrap items-center gap-1 text-[10px]"></div>
               </div>
-              <canvas id="blLogChart3" width="960" height="170" class="w-full h-[150px] sm:h-[170px] block cursor-crosshair"></canvas>
+              <canvas id="blLogChart3" width="960" height="175" class="w-full h-[155px] sm:h-[175px] block cursor-crosshair"></canvas>
+            </div>
+            <div id="blChartSec_light_radar" class="flex items-center gap-2 px-1 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <span>Ánh sáng &amp; Radar</span>
+              <span class="flex-1 border-t border-slate-800/80"></span>
+            </div>
+            <div id="blChartCard4" data-chart-group="light_radar" class="bl-inset p-3">
+              <div class="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
+                <span class="text-[11px] font-semibold text-yellow-300">4. Ánh sáng (Lux) &amp; Đèn chính (%)</span>
+                <div id="blLegend4" class="flex flex-wrap items-center gap-1 text-[10px]"></div>
+              </div>
+              <canvas id="blLogChart4" width="960" height="175" class="w-full h-[155px] sm:h-[175px] block cursor-crosshair"></canvas>
+            </div>
+            <div id="blChartCard5" data-chart-group="light_radar" class="bl-inset p-3">
+              <div class="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
+                <span class="text-[11px] font-semibold text-emerald-300">5. Radar Hiện diện &amp; Giấc ngủ</span>
+                <div id="blLegend5" class="flex flex-wrap items-center gap-1 text-[10px]"></div>
+              </div>
+              <canvas id="blLogChart5" width="960" height="180" class="w-full h-[155px] sm:h-[175px] block cursor-crosshair"></canvas>
             </div>
           </div>
           <div id="blLogInfo" class="text-xs text-slate-400">Đang chờ dữ liệu...</div>
@@ -1395,6 +1442,7 @@ function buildBedlightUI() {
   if (typeof blRenderFavGrid === 'function') blRenderFavGrid();
   if (typeof blSelectLuxCurvePeriod === 'function') blSelectLuxCurvePeriod('day', false);
   if (typeof blSelectLuxCurveTab === 'function') blSelectLuxCurveTab('lamp');
+  if (typeof blApplyLogChartViewControls === 'function') blApplyLogChartViewControls();
 }
 
 function updateAppSwitcherStyles() {
