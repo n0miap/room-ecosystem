@@ -1,0 +1,3 @@
+# Exclude auto-generated TOC & data fonts so Graphify ranks real code hubs cleanly
+AGENTS.md
+include/VietnameseFont.h
