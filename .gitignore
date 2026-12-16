@@ -22,4 +22,5 @@ check.ps1
 cloudflared.exe
 tunnel_config.json
 node_modules/
+graphify-out/
 

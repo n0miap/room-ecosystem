@@ -1,0 +1,3 @@
+# Exclude auto-generated TOC and vendored libraries so Graphify ranks real app code
+AGENTS.md
+vendor/
