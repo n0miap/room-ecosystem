@@ -10,7 +10,7 @@
 
 ## Cross-Repo Contracts
 - **ESP-NOW (`include/EspNowLink.h`)**: Must match `../bedlight/include/EspNowLink.h` byte-for-byte (`#pragma pack(push,1)`, structs, enums, magics).
-- **Theme IDs (0..7) & `EspNowEnvPacket`**: Consumed by `bedlight` (`include/Device.h`, `include/DisplayTabs.h`, `include/WebDashboard.h`) and `vui vui/js/bedlight*.js`.
+- **Theme IDs (0..7) & `EspNowEnvPacket`**: Consumed by `bedlight` (`include/Device.h`, `include/DisplayTabs.h`, `include/WebDashboard.h`) and `ee-lab-pwa/js/bedlight*.js`.
 
 ## File & Section Map
 <!-- AUTO-TOC:ORDER platformio.ini, include/Secrets.example.h, include/Config.h, include/EspNowLink.h, include/RoomSensors.h, include/AudioFFT.h, include/APIFetch.h, include/GestureControl.h, include/Effects.h, src/main.cpp -->
