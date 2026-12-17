@@ -12,4 +12,5 @@ voices/*/models/
 *.pth
 *.ckpt
 *.onnx
+outputs/
 .DS_Store

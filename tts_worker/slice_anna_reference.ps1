@@ -1,10 +1,13 @@
 param(
   [Parameter(Mandatory = $true)]
   [string]$InputAudio,
-  [string]$OutDir = "$PSScriptRoot\voices\anna_yanami"
+  [string]$OutDir = ""
 )
 
 $ErrorActionPreference = "Stop"
+if (-not $OutDir) {
+  $OutDir = Join-Path $PSScriptRoot "voices\anna_yanami"
+}
 if (-not (Test-Path $InputAudio -PathType Leaf)) {
   throw "Input audio file not found: $InputAudio"
 }
