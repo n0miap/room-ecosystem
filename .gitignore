@@ -1,0 +1,14 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+data/
+voices/*/models/
+*.wav
+*.mp3
+*.pt
+*.pth
+*.ckpt
+*.onnx
+.DS_Store

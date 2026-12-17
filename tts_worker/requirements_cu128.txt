@@ -1,0 +1,6 @@
+# RTX 5050 (Blackwell sm_120) requires PyTorch 2.7+ built for CUDA 12.8 (cu128)
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+soundfile>=0.12.1
+numpy>=1.26.0
