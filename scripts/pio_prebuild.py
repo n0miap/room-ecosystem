@@ -6,7 +6,9 @@ Import("env")
 
 proj_dir = env.subst("$PROJECT_DIR")
 esp_now_here = os.path.join(proj_dir, "include", "EspNowLink.h")
-sibling_fft = os.path.abspath(os.path.join(proj_dir, "..", "esp32s3 fft", "include", "EspNowLink.h"))
+sibling_fft_dash = os.path.abspath(os.path.join(proj_dir, "..", "esp32s3-fft", "include", "EspNowLink.h"))
+sibling_fft_space = os.path.abspath(os.path.join(proj_dir, "..", "esp32s3 fft", "include", "EspNowLink.h"))
+sibling_fft = sibling_fft_dash if os.path.isfile(sibling_fft_dash) else sibling_fft_space
 sibling_bed = os.path.abspath(os.path.join(proj_dir, "..", "bedlight", "include", "EspNowLink.h"))
 
 def sha256_file(path):
