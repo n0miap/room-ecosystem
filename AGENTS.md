@@ -1,4 +1,4 @@
-# EE Lab Inventory & Smart Bedlight PWA (`vui vui`) — Codebase Table of Contents (`AGENTS.md`)
+# EE Lab Inventory & Smart Bedlight PWA (`ee-lab-pwa` / `n0miap/vui-vui`) — Codebase Table of Contents (`AGENTS.md`)
 
 > Consult this map first; read target blocks in 1 shot instead of tiny probes. Lines inside `AUTO-TOC` are auto-synced by `toc-guard`.
 
@@ -41,9 +41,9 @@
 | `js/projects_proteus_sim.js` | ~1778 | `phPrSnapshotNetState`/`phPrNetStatesEqual`..`phProteusSolveCircuit` (`L6-L311`), `phProteusPinCoords`/`phProteusWireColor`..`phProteusCloneGroupData` (`L312-L533`), `phProteusInsertBlock`/`phProteusCopySelected`..`phProteusAddBendPoint` (`L534-L763`), `phProteusProjectPointOnWire`/`phProteusTapWireAtEvent`..`phProteusBypassJunction` (`L764-L987`), `phProteusMergeCollinearJunctions`/`phProteusFindNearestPin`..`phProteusWireClick` (`L988-L1244`), `phProteusDeleteWire`/`phProteusDeleteNetWires`..`phProteusInspectorAction` (`L1245-L1486`), `phProteusFilterLib`/`phProteusSetPresetCat`..`phProteusToolbarAction` (`L1487-L1778`) |
 | `js/projects_proteus_ui.js` | ~1809 | `phProteusCanvasPointerMove`/`phProteusStartPan`..`phProteusWirePointerDown` (`L6-L486`), `phProteusStartDrag`..`phProteusAttachSvgEvents` (`L487-L747`), `phProteusRoundedOrthoPath`/`phProteusWirePoints`..`phProteusRenderSceneInnerHtml` (`L748-L1219`), `phProteusRenderSvgHtml`/`phProteusLibSortRank`..`phProteusRenderInspectorHtml` (`L1220-L1504`), `phProteusRenderUndoRedoHtml`/`phProteusRenderActionBarHtml`..`phRenderProteusSandbox` (`L1505-L1805`), `phProteusMountSandbox` (`L1806-L1809`) |
 | `js/projects_proteus_docs.js` | ~890 | `phProteusInferPinDesc`/`phProteusGetDocForType`..`phProteusRefreshOpenPropModal` (`L584-L767`), `phProteusOpenPropModal` (`L768-L890`) |
-| `js/bedlight.js` | ~2371 | `BL_ACTIONS`/`blIsHostedRemote`..`blSetLampPreset` (`L5-L242`), `blShowSettingsSection`..`buildBedlightUI` (`L243-L1446`), `updateAppSwitcherStyles`/`switchWorkspaceApp`..`startBedlightRealtime` (`L1447-L1681`), `stopBedlightRealtime`/`blManualReconnect`..`blCommitSlide` (`L1682-L1903`), `blUpdateHeaderChip`..`blApplyStatus` (`L1904-L2334`), `blRefreshStatus` (`L2335-L2371`) |
+| `js/bedlight.js` | ~2372 | `BL_ACTIONS`/`blIsHostedRemote`..`blSetLampPreset` (`L5-L242`), `blShowSettingsSection`..`buildBedlightUI` (`L243-L1447`), `updateAppSwitcherStyles`/`switchWorkspaceApp`..`startBedlightRealtime` (`L1448-L1682`), `stopBedlightRealtime`/`blManualReconnect`..`blCommitSlide` (`L1683-L1904`), `blUpdateHeaderChip`..`blApplyStatus` (`L1905-L2335`), `blRefreshStatus` (`L2336-L2372`) |
 | `js/bedlight_weather.js` | ~1084 | `blWeatherCodeText`/`blWeatherIconMeta`..`blFetchMetNorwayWeather` (`L5-L202`), `blFetchOpenMeteoWeather`/`blReverseGeocode`..`blRenderWeatherBranch` (`L203-L483`), `blLoadHomeWeather`/`blRestoreCachedPhoneWeather`..`blSyncHomeToPhoneLocation` (`L484-L710`), `blSaveFavoritesLocal`/`blSetFavLcdMsg`..`blAddFavoriteLocation` (`L711-L914`), `blRenameFavorite`/`blDeleteFavorite`..`blRenderFavGrid` (`L915-L1084`) |
-| `js/bedlight_logs.js` | ~1639 | `blShowLogView`/`blToggleSleepSettings`..`blComputeSmoothRadius` (`L7-L229`), `blSmoothSeries`/`blBuildLuxLogTicks`..`blShowChartTooltip` (`L230-L471`), `blSyncCanvasDpr`..`blRenderChartsOnly` (`L472-L1027`), `blFilterRowsBySpan`/`blRenderLogKpiCards`..`blSetSleepFilter` (`L1028-L1248`), `blSetHourlyMetric`/`blDrawSleepTrendChart`..`blRenderSleepAndUsageAnalysis` (`L1249-L1586`), `blDownloadCsv`/`blDownloadSessionsCsv`..`blClearSleepSessions` (`L1587-L1639`) |
+| `js/bedlight_logs.js` | ~1640 | `blShowLogView`/`blToggleSleepSettings`..`blComputeSmoothRadius` (`L7-L229`), `blSmoothSeries`/`blBuildLuxLogTicks`..`blShowChartTooltip` (`L230-L471`), `blSyncCanvasDpr`..`blRenderChartsOnly` (`L472-L1028`), `blFilterRowsBySpan`/`blRenderLogKpiCards`..`blSetSleepFilter` (`L1029-L1249`), `blSetHourlyMetric`/`blDrawSleepTrendChart`..`blRenderSleepAndUsageAnalysis` (`L1250-L1587`), `blDownloadCsv`/`blDownloadSessionsCsv`..`blClearSleepSessions` (`L1588-L1640`) |
 | `js/bedlight_tools.js` | ~2463 | `blSaveSettings`/`blFftPctUpd`..`blPushLuxHistory` (`L5-L466`), `blApplyHistorySnapshot`/`blLuxUndo`..`blGetActivePreviewPct` (`L467-L907`), `blSendLuxLivePreview`/`blToggleLuxLivePreview`..`blOnLuxPointChange` (`L908-L1143`), `blRenderLuxCurveInputs`/`blBuildCurveSvgPath`..`blRenderLuxCurveSvg` (`L1144-L1437`), `blRefreshLuxLearnPeriodUI`/`blUpdateLuxLearnOverlay`..`blSyncLuxCurvesIfServerChanged` (`L1438-L1659`), `blRefreshLuxReadoutText`/`blUpdateLuxCurveLiveDots`..`blUploadGifs` (`L1660-L2106`), `blDelGif`/`blPlayGif`..`startOwnerBedlightOnUnlock` (`L2107-L2463`) |
 | `cloudflare_worker/worker.js` | ~1919 | `jsonRes`/`decodeHtml`..`handleCacheRoutes` (`L14-L273`), `buildComponentAliases`/`scorePinoutCandidate`..`fetchEasyEdaPins` (`L274-L532`), `escapeXml`/`classifyPinRoleColors`..`searchTiDirectPdf` (`L533-L754`), `searchEspressifPdf`/`searchJlcpcbDatasheets`..`parseTuyetNgaCards` (`L755-L992`), `parseSapoCards`/`buildPartAliases`..`scrapeStructuredShop` (`L993-L1256`), `searchShopProducts`/`extractPriceFromHtmlPage`..`fetchDescription` (`L1257-L1510`), `handlePriceRoutes`/`normalizeGeminiModel`..`handleAiRoutes` (`L1511-L1919`) |
 | `cloudflare_worker/src/index.js` | ~35 | Config/data (35 lines) |
@@ -56,11 +56,11 @@
 | `scripts/build-worker.mjs` | ~51 | `stripEsmModuleSyntax` |
 | `scripts/bump-cache.mjs` | ~64 | Module (64 lines) |
 | `tests/auth_crypto.test.mjs` | ~99 | `createAuthSandbox` (`L12`) |
-| `tests/bedlight_logs.test.mjs` | ~384 | `createBedlightLogsSandbox` (`L13-L384`) |
-| `tests/cross_repo_contract.test.mjs` | ~79 | Module (79 lines) |
+| `tests/bedlight_logs.test.mjs` | ~393 | `createBedlightLogsSandbox` (`L13-L393`) |
+| `tests/cross_repo_contract.test.mjs` | ~85 | Module (85 lines) |
 | `tests/lux_curve.test.mjs` | ~211 | `createLuxToolsSandbox` (`L11`) |
 | `tests/proteus_solver.test.mjs` | ~90 | `createProteusSandbox` (`L12`) |
 | `tests/worker_routes.test.mjs` | ~86 | Module (86 lines) |
 
-> **Graphify (AST)**: 1146 nodes · 2790 edges · 39 communities | Top hubs: `renderProjectsWorkspace()` (35), `blRenderLuxCurveSvg()` (30), `phGetProjectState()` (25), `phGetBlueprint()` (24), `blRenderLuxPresetBar()` (23)
+> **Graphify (AST)**: 1147 nodes · 2791 edges · 39 communities | Top hubs: `renderProjectsWorkspace()` (35), `blRenderLuxCurveSvg()` (30), `phGetProjectState()` (25), `phGetBlueprint()` (24), `blRenderLuxPresetBar()` (23)
 <!-- AUTO-TOC:END -->

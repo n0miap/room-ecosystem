@@ -6,9 +6,15 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const bedProtoPath = path.resolve(rootDir, '..', '..', 'Documents', 'PlatformIO', 'Projects', 'bedlight', 'include', 'EspNowLink.h');
-const fftProtoPath = path.resolve(rootDir, '..', '..', 'Documents', 'PlatformIO', 'Projects', 'esp32s3 fft', 'include', 'EspNowLink.h');
-const bedAppTypesPath = path.resolve(rootDir, '..', '..', 'Documents', 'PlatformIO', 'Projects', 'bedlight', 'include', 'AppTypes.h');
+const resolveSibling = (...parts) => {
+  const unified = path.resolve(rootDir, '..', ...parts);
+  if (fs.existsSync(unified)) return unified;
+  const legacyParts = parts[0] === 'esp32s3-fft' ? ['esp32s3 fft', ...parts.slice(1)] : parts;
+  return path.resolve(rootDir, '..', '..', 'Documents', 'PlatformIO', 'Projects', ...legacyParts);
+};
+const bedProtoPath = resolveSibling('bedlight', 'include', 'EspNowLink.h');
+const fftProtoPath = resolveSibling('esp32s3-fft', 'include', 'EspNowLink.h');
+const bedAppTypesPath = resolveSibling('bedlight', 'include', 'AppTypes.h');
 
 test('Service Worker APP_SHELL, lazy bundles, and cache query versions stay synced', () => {
   const swSrc = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
