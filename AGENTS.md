@@ -61,5 +61,5 @@
 | `src/WeatherClient.cpp` | ~801 | `calcDayOfWeek`/`wxDaysFromCivil`..`fetchMetNorwayForCoords` (`L8-L243`), `fetchWeatherForCoords`/`getFavLocCountSafe`..`saveWeatherCacheOnCore1` (`L244-L430`), `loadWeatherCacheOnCore1`/`fetchFavWeather`..`buildFavoritesJson` (`L431-L615`), `saveFavoritesToNVSAndSD`/`applyFavoritesJson`..`loadFavoritesFromSDIfEmpty` (`L616-L801`) |
 | `src/WebDashboard.cpp` | ~1684 | `constantTimeStrEq`/`isDeviceTokenStringValid`..`buildStatusJson` (`L17-L419`), `buildHealthJson`/`handleWebStatus`..`buildIrListJson` (`L420-L657`), `handleWebIrList`/`handleWebIrAction`..`streamCsvTailResponse` (`L658-L878`), `handleWebLogs`/`handleWebSleepSessions`..`handleWebFavoritesPost` (`L879-L1104`), `handleWebIrExport`/`handleWebIrImport`..`ensureParentDirsOnSD` (`L1105-L1331`), `getMimeType`/`serveStaticFromSD`..`initWebDashboard` (`L1332-L1684`) |
 
-> **Graphify (AST)**: 490 nodes · 1341 edges · 21 communities | Top hubs: `handleTouchInput()` (37), `DashboardCache` (36), `sendFftCommand()` (31), `processPendingFirebaseCommands()` (26), `LuxCalSession` (26)
+> **Graphify (AST)**: 490 nodes · 1341 edges · 21 communities | Top hubs: `handleTouchInput()` (37), `DashboardCache` (36), `sendFftCommand()` (31), `LuxCalSession` (26), `processPendingFirebaseCommands()` (26)
 <!-- AUTO-TOC:END -->
