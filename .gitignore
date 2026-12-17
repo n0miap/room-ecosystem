@@ -13,4 +13,5 @@ voices/*/models/
 *.ckpt
 *.onnx
 outputs/
+tts_worker/applio/
 .DS_Store
