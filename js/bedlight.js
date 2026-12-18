@@ -1449,31 +1449,36 @@ function updateAppSwitcherStyles() {
   const isBed = blCurrentApp === 'bedlight';
   const isProj = blCurrentApp === 'projects';
   const isProt = blCurrentApp === 'proteus';
-  const isInv = !isBed && !isProj && !isProt;
+  const isBrain = blCurrentApp === 'room_brain';
+  const isInv = !isBed && !isProj && !isProt && !isBrain;
   const activeCls = 'bg-emerald-600 text-white border-emerald-400 shadow-md shadow-emerald-950/50';
   const activeProjCls = 'bg-violet-600 text-white border-violet-400 shadow-md shadow-violet-950/50';
   const activeProtCls = 'bg-sky-600 text-white border-sky-400 shadow-md shadow-sky-950/50';
   const activeBedCls = 'bg-cyan-600 text-white border-cyan-400 shadow-md shadow-cyan-950/50';
+  const activeBrainCls = 'bg-rose-600 text-white border-rose-400 shadow-md shadow-rose-950/50';
   const idleCls = 'bg-slate-800/80 text-slate-300 border-slate-700 hover:text-white hover:bg-slate-800';
 
   const invBtn = blEl('appSwitchBtn_inventory');
   const projBtn = blEl('appSwitchBtn_projects');
   const protBtn = blEl('appSwitchBtn_proteus');
   const bedBtn = blEl('appSwitchBtn_bedlight');
+  const brainBtn = blEl('appSwitchBtn_roombrain');
   if (invBtn) invBtn.className = `flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap ${isInv ? activeCls : idleCls}`;
   if (projBtn) projBtn.className = `flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap ${isProj ? activeProjCls : idleCls}`;
   if (protBtn) protBtn.className = `flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap ${isProt ? activeProtCls : idleCls}`;
-  const hideBed = typeof isOwnerAccount === 'function' && !isOwnerAccount();
-  if (bedBtn) bedBtn.className = `${hideBed ? 'hidden ' : ''}flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap ${isBed ? activeBedCls : idleCls}`;
+  const hideOwner = typeof isOwnerAccount === 'function' && !isOwnerAccount();
+  if (bedBtn) bedBtn.className = `${hideOwner ? 'hidden ' : ''}flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap ${isBed ? activeBedCls : idleCls}`;
+  if (brainBtn) brainBtn.className = `${hideOwner ? 'hidden ' : ''}flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap ${isBrain ? activeBrainCls : idleCls}`;
 }
 
 async function switchWorkspaceApp(targetApp) {
-  if (targetApp === 'bedlight' && typeof isOwnerAccount === 'function' && !isOwnerAccount()) {
+  if ((targetApp === 'bedlight' || targetApp === 'room_brain') && typeof isOwnerAccount === 'function' && !isOwnerAccount()) {
     targetApp = 'inventory';
   }
   if (targetApp === 'bedlight') blCurrentApp = 'bedlight';
   else if (targetApp === 'projects') blCurrentApp = 'projects';
   else if (targetApp === 'proteus') blCurrentApp = 'proteus';
+  else if (targetApp === 'room_brain') blCurrentApp = 'room_brain';
   else blCurrentApp = 'inventory';
 
   sessionStorage.setItem('ee_active_workspace_app', blCurrentApp);
@@ -1507,6 +1512,11 @@ async function switchWorkspaceApp(targetApp) {
       typeof eeLazyLoad === 'function') {
     await eeLazyLoad('projects_hub');
   }
+  if (blCurrentApp === 'room_brain' &&
+      (typeof renderRoomBrainWorkspace !== 'function' || renderRoomBrainWorkspace.__isLazyStub) &&
+      typeof eeLazyLoad === 'function') {
+    await eeLazyLoad('room_brain');
+  }
 
   const projView = blEl('projectsAppView');
   if (projView) {
@@ -1529,6 +1539,16 @@ async function switchWorkspaceApp(targetApp) {
       if (typeof phProteusFlushDraftSave === 'function') phProteusFlushDraftSave();
       if (typeof phProteusClosePropModal === 'function') phProteusClosePropModal();
       protView.classList.add('hidden');
+    }
+  }
+
+  const brainView = blEl('roomBrainAppView');
+  if (brainView) {
+    if (blCurrentApp === 'room_brain') {
+      if (typeof renderRoomBrainWorkspace === 'function') renderRoomBrainWorkspace();
+      brainView.classList.remove('hidden');
+    } else {
+      brainView.classList.add('hidden');
     }
   }
 

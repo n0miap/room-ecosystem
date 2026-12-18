@@ -528,6 +528,7 @@ function collectUserSecretsForVault() {
     aiAutoFallback: typeof getAiAutoFallback === 'function' ? getAiAutoFallback() : true,
     bedlightHost: localStorage.getItem('ee_bedlight_host') || '',
     bedlightDeviceToken: getDeviceApiToken(),
+    roomBrainToken: localStorage.getItem('ee_room_brain_token') || '',
     workerAdminSecret: localStorage.getItem('ee_worker_admin_secret') || '',
     pinoutServerUrl: localStorage.getItem('ee_pinout_server_url') || '',
   };
@@ -548,6 +549,9 @@ function applyUserSecretsFromVault(secrets) {
   }
   if (secrets.bedlightDeviceToken && isOwnerAccount()) {
     setDeviceApiToken(secrets.bedlightDeviceToken);
+  }
+  if (secrets.roomBrainToken && isOwnerAccount()) {
+    try { localStorage.setItem('ee_room_brain_token', String(secrets.roomBrainToken).trim()); } catch (_) {}
   }
   if (secrets.workerAdminSecret && isOwnerAccount()) {
     localStorage.setItem('ee_worker_admin_secret', String(secrets.workerAdminSecret).trim());
@@ -582,6 +586,7 @@ function applyDecodedVaultToMemory(vaultData) {
       : {};
     try { localStorage.setItem('ee_project_workspace_state', JSON.stringify(projectWorkspaceState)); } catch (_) {}
     if (typeof phProteusSyncLibraryCacheFromWorkspace === 'function') phProteusSyncLibraryCacheFromWorkspace();
+    if (typeof refreshRoomBrainIfOpen === 'function' && !refreshRoomBrainIfOpen.__isLazyStub) refreshRoomBrainIfOpen();
   }
 
   localStorage.setItem('ee_inventory_parts', JSON.stringify(parts));
@@ -599,6 +604,7 @@ function applyDecodedVaultToMemory(vaultData) {
 function applyAuthRoleUI() {
   const pill = document.getElementById('authUserPill');
   const bedSwitchBtn = document.getElementById('appSwitchBtn_bedlight');
+  const brainSwitchBtn = document.getElementById('appSwitchBtn_roombrain');
   const bedCard = document.getElementById('settingsBedlightCard');
   const sdPanel = document.getElementById('sdBackupPanel');
   const owner = isOwnerAccount();
@@ -617,10 +623,25 @@ function applyAuthRoleUI() {
   if (bedSwitchBtn) {
     bedSwitchBtn.classList.toggle('hidden', !owner);
   }
+  if (brainSwitchBtn) {
+    brainSwitchBtn.classList.toggle('hidden', !owner);
+  }
+  const rbBadge = document.getElementById('rbHeaderBadge');
+  if (rbBadge) {
+    if (owner) {
+      const cachedPct = localStorage.getItem('ee_rb_progress_pct');
+      if (cachedPct !== null && /^\d{1,3}$/.test(cachedPct)) {
+        rbBadge.textContent = `${cachedPct}%`;
+        rbBadge.classList.remove('hidden');
+      }
+    } else {
+      rbBadge.classList.add('hidden');
+    }
+  }
   if (bedCard) bedCard.classList.toggle('hidden', !owner);
   if (sdPanel) sdPanel.classList.toggle('hidden', !owner);
 
-  if (!owner && typeof blCurrentApp !== 'undefined' && blCurrentApp === 'bedlight' && typeof switchWorkspaceApp === 'function') {
+  if (!owner && typeof blCurrentApp !== 'undefined' && (blCurrentApp === 'bedlight' || blCurrentApp === 'room_brain') && typeof switchWorkspaceApp === 'function') {
     switchWorkspaceApp('inventory');
   }
 }
@@ -713,6 +734,7 @@ async function initAuthGate() {
         // Tài khoản đã đổi mật khẩu hoặc không còn hợp lệ
         _clearSessionStorage();
         if (typeof phProteusResetSessionCache === 'function') phProteusResetSessionCache();
+  if (typeof rbResetSessionCache === 'function' && !rbResetSessionCache.__isLazyStub) rbResetSessionCache();
       } else {
         window.eeAuthSession.role = acc.role || saved.role || 'member';
         window.eeAuthSession.displayName = acc.displayName || saved.displayName;
@@ -730,6 +752,7 @@ async function initAuthGate() {
           } catch (cryptoErr) {
             _clearSessionStorage();
             if (typeof phProteusResetSessionCache === 'function') phProteusResetSessionCache();
+  if (typeof rbResetSessionCache === 'function' && !rbResetSessionCache.__isLazyStub) rbResetSessionCache();
             if (overlay) overlay.classList.remove('hidden');
             applyAuthRoleUI();
             switchAuthTab('login');
@@ -1049,7 +1072,7 @@ function handleAuthLogout(skipConfirm = false) {
   categories = [...DEFAULT_CATEGORIES];
   projects = [];
   if (typeof projectWorkspaceState !== 'undefined') projectWorkspaceState = {};
-  ['ee_inventory_parts', 'ee_inventory_boxes', 'ee_inventory_categories', 'ee_inventory_projects', 'ee_project_workspace_state', 'ee_inventory_auto_backup', 'ee_vault_updated_at', 'ee_gemini_api_key', 'ee_openai_api_key', 'ee_gemini_model', 'ee_openai_base_url', 'ee_openai_model', 'ee_bedlight_host', 'ee_bedlight_last_ip', 'ee_bedlight_home_loc', 'ee_bedlight_fav_locs', 'ee_bedlight_phone_wx_cache'].forEach((k) => {
+  ['ee_inventory_parts', 'ee_inventory_boxes', 'ee_inventory_categories', 'ee_inventory_projects', 'ee_project_workspace_state', 'ee_rb_active_subtab', 'ee_rb_progress_pct', 'ee_room_brain_token', 'ee_inventory_auto_backup', 'ee_vault_updated_at', 'ee_gemini_api_key', 'ee_openai_api_key', 'ee_gemini_model', 'ee_openai_base_url', 'ee_openai_model', 'ee_bedlight_host', 'ee_bedlight_last_ip', 'ee_bedlight_home_loc', 'ee_bedlight_fav_locs', 'ee_bedlight_phone_wx_cache'].forEach((k) => {
     try { localStorage.removeItem(k); } catch (_) {}
   });
   if (typeof BL_DEFAULT_HOME_LOC !== 'undefined' && typeof blHomeLoc !== 'undefined') {
@@ -1066,6 +1089,7 @@ function handleAuthLogout(skipConfirm = false) {
   if (typeof blCachedSessions !== 'undefined') blCachedSessions = [];
   if (typeof updateAiSettingsUI === 'function') updateAiSettingsUI();
   if (typeof phProteusResetSessionCache === 'function') phProteusResetSessionCache();
+  if (typeof rbResetSessionCache === 'function' && !rbResetSessionCache.__isLazyStub) rbResetSessionCache();
   if (typeof stopBedlightRealtime === 'function') stopBedlightRealtime(true);
   if (typeof switchWorkspaceApp === 'function') switchWorkspaceApp('inventory');
   if (typeof renderParts === 'function') renderParts();

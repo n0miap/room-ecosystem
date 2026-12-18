@@ -1037,7 +1037,7 @@
       init();
       if (typeof setupPinoutClipboardPaste === 'function') setupPinoutClipboardPaste();
       const savedApp = sessionStorage.getItem('ee_active_workspace_app');
-      if ((savedApp === 'projects' || savedApp === 'proteus') && typeof switchWorkspaceApp === 'function') {
+      if ((savedApp === 'projects' || savedApp === 'proteus' || savedApp === 'room_brain') && typeof switchWorkspaceApp === 'function') {
         switchWorkspaceApp(savedApp);
       }
     }

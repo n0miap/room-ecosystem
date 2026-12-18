@@ -1,4 +1,4 @@
-﻿const CACHE_NAME = 'ee-bedlight-pwa-v55';
+﻿const CACHE_NAME = 'ee-bedlight-pwa-v56';
 const APP_SHELL = [
   './',
   './index.html',
@@ -29,6 +29,7 @@ const APP_SHELL = [
   './js/bedlight_weather.js',
   './js/bedlight_logs.js',
   './js/bedlight_tools.js',
+  './js/room_brain.js',
   './js/app.js'
 ];
 

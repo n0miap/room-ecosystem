@@ -13,8 +13,8 @@
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
   <title>EE Lab Inventory v3.0 - Smart Storage, Bedlight & IC Cross-Ref</title>
-  <link rel="stylesheet" href="css/tailwind.min.css?v=55">
-  <script src="vendor/lucide.min.js?v=55"></script>
+  <link rel="stylesheet" href="css/tailwind.min.css?v=56">
+  <script src="vendor/lucide.min.js?v=56"></script>
 </head>
 <body class="min-h-screen pb-24">
 
@@ -194,6 +194,11 @@
           <span>Bedlight &amp; FFT</span>
           <span id="blHeaderBadge" class="inline-flex items-center text-[10px] px-1 py-0.5 rounded-full bg-slate-800 text-slate-400"><span class="w-1.5 h-1.5 rounded-full bg-slate-500 inline-block"></span></span>
         </button>
+        <button id="appSwitchBtn_roombrain" onclick="switchWorkspaceApp('room_brain')" class="hidden flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap bg-slate-800/80 text-slate-300 border-slate-700 hover:text-white">
+          <i data-lucide="bot" class="w-3.5 h-3.5 text-rose-400"></i>
+          <span>Room Brain &amp; Anna</span>
+          <span id="rbHeaderBadge" class="hidden inline-flex items-center text-[10px] px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 font-mono"></span>
+        </button>
         <button id="authUserPill" onclick="openAccountModal()" class="hidden ml-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-700 bg-slate-800/90 hover:bg-slate-700 text-slate-200 transition whitespace-nowrap shrink-0" title="Quản lý Tài khoản, Đổi mật khẩu &amp; Đăng xuất">
         </button>
       </div>
@@ -314,6 +319,9 @@
 
   <!-- ================= VIEW MINI-PROTEUS CIRCUIT SANDBOX ĐỘC LẬP ================= -->
   <section id="proteusAppView" class="hidden max-w-7xl mx-auto px-4 mt-4 pb-10"></section>
+
+  <!-- ================= VIEW ROOM BRAIN & ANNA WAIFU (CHỦ KHO) ================= -->
+  <section id="roomBrainAppView" class="hidden max-w-6xl mx-auto px-4 mt-4 pb-10"></section>
 
   <!-- ================= MODAL 1: QUẢN LÝ & VẼ SƠ ĐỒ HỘP NHỰA TỰ DO ================= -->
   <div id="boxesModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-4">
@@ -2127,16 +2135,16 @@
 
 
   <!-- Core modules (nạp ngay khi mở trang; các workspace nặng nạp lười qua js/lazy_loader.js) -->
-  <script src="js/ai_cache.js?v=55"></script>
-  <script src="js/data.js?v=55"></script>
-  <script src="js/auth.js?v=55"></script>
-  <script src="js/cloud.js?v=55"></script>
-  <script src="js/ai.js?v=55"></script>
-  <script src="js/pinout.js?v=55"></script>
-  <script src="js/boxes.js?v=55"></script>
-  <script src="js/projects.js?v=55"></script>
-  <script src="js/lazy_loader.js?v=55"></script>
-  <script src="js/app.js?v=55"></script>
+  <script src="js/ai_cache.js?v=56"></script>
+  <script src="js/data.js?v=56"></script>
+  <script src="js/auth.js?v=56"></script>
+  <script src="js/cloud.js?v=56"></script>
+  <script src="js/ai.js?v=56"></script>
+  <script src="js/pinout.js?v=56"></script>
+  <script src="js/boxes.js?v=56"></script>
+  <script src="js/projects.js?v=56"></script>
+  <script src="js/lazy_loader.js?v=56"></script>
+  <script src="js/app.js?v=56"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', () => {

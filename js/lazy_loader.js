@@ -4,7 +4,7 @@
 // =========================================================================
 
 (function () {
-  window.EE_ASSET_VER = '55';
+  window.EE_ASSET_VER = '56';
 
   const BUNDLES = {
     bedlight: [
@@ -31,6 +31,9 @@
     ],
     knowledge_db: [
       'js/knowledge_db.js'
+    ],
+    room_brain: [
+      'js/room_brain.js'
     ]
   };
 
@@ -101,11 +104,13 @@
     window[fnName] = stub;
   }
 
-  // Custom stub cho switchWorkspaceApp: chỉ nạp projects_hub khi mở projects hoặc proteus
+  // Custom stub cho switchWorkspaceApp: nạp đúng bundle theo tab đích
   if (typeof window.switchWorkspaceApp !== 'function' || window.switchWorkspaceApp.__isLazyStub) {
     const switchStub = async function (targetApp) {
       if (targetApp === 'projects' || targetApp === 'proteus') {
         await Promise.all([window.eeLazyLoad('projects_hub'), window.eeLazyLoad('bedlight')]);
+      } else if (targetApp === 'room_brain') {
+        await Promise.all([window.eeLazyLoad('room_brain'), window.eeLazyLoad('bedlight')]);
       } else {
         await window.eeLazyLoad('bedlight');
       }
@@ -193,11 +198,21 @@
     'importKnowledgeCache'
   ].forEach((fn) => defineLazyEntry('knowledge_db', fn));
 
+  // Room Brain & Anna Waifu Workspace
+  [
+    'renderRoomBrainWorkspace',
+    'refreshRoomBrainIfOpen',
+    'rbUpdateHeaderBadge',
+    'rbResetSessionCache'
+  ].forEach((fn) => defineLazyEntry('room_brain', fn));
+
   window.addEventListener('DOMContentLoaded', () => {
     try {
       const savedApp = sessionStorage.getItem('ee_active_workspace_app');
       if (savedApp === 'projects' || savedApp === 'proteus') {
         Promise.all([window.eeLazyLoad('projects_hub'), window.eeLazyLoad('bedlight')]).catch(() => {});
+      } else if (savedApp === 'room_brain') {
+        Promise.all([window.eeLazyLoad('room_brain'), window.eeLazyLoad('bedlight')]).catch(() => {});
       } else if (savedApp === 'bedlight') {
         window.eeLazyLoad('bedlight').catch(() => {});
       }
@@ -208,6 +223,13 @@
             update74AchievementHeaderBadge();
           }
         }).catch(() => {});
+        if (typeof isOwnerAccount === 'function' && isOwnerAccount()) {
+          window.eeLazyLoad('room_brain').then(() => {
+            if (typeof rbUpdateHeaderBadge === 'function' && !rbUpdateHeaderBadge.__isLazyStub) {
+              rbUpdateHeaderBadge();
+            }
+          }).catch(() => {});
+        }
       });
     } catch (e) {}
   });
