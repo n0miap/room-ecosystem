@@ -23,7 +23,7 @@
 | `manifest.json` | ~25 | PWA install manifest & icons |
 | `js/app.js` | ~1051 | Module (1051 lines) |
 | `js/data.js` | ~1648 | Default boxes/parts/categories seed data + lookupComponentKnowledge + 74xx equivalents |
-| `js/auth.js` | ~1246 | `_hasSubtleCrypto`/`_randomBytes`..`_hmacWithPads` (`L18-L195`), `_pbkdf2Sha256Js`/`_xtime`..`computeUserId` (`L196-L371`), `computeAuthVerifier`/`encryptVaultJson`..`applyUserSecretsFromVault` (`L372-L565`), `applyDecodedVaultToMemory`/`applyAuthRoleUI`..`initAuthGate` (`L566-L792`), `handleAuthFormSubmit`..`_handleAuthRegister` (`L793-L1046`), `handleAuthLogout`/`openAccountModal`..`checkLegacyPlaintextCloud` (`L1047-L1229`), `purgeLegacyPlaintextCloud` (`L1230-L1246`) |
+| `js/auth.js` | ~1265 | `_hasSubtleCrypto`/`_randomBytes`..`_hmacWithPads` (`L18-L195`), `_pbkdf2Sha256Js`/`_xtime`..`computeUserId` (`L196-L371`), `computeAuthVerifier`/`encryptVaultJson`..`applyUserSecretsFromVault` (`L372-L569`), `applyDecodedVaultToMemory`/`applyAuthRoleUI`..`initAuthGate` (`L570-L810`), `handleAuthFormSubmit`..`_handleAuthRegister` (`L811-L1064`), `handleAuthLogout`/`openAccountModal`..`checkLegacyPlaintextCloud` (`L1065-L1248`), `purgeLegacyPlaintextCloud` (`L1249-L1265`) |
 | `js/cloud.js` | ~829 | Module (829 lines) |
 | `js/ai_cache.js` | ~10 | Client cache config stub for AI component lookup |
 | `js/ai.js` | ~1262 | `initAiCache`/`fetchCacheFromServer`..`deleteFromAiCache` (`L28-L212`), `clearAiCache`/`exportAiCacheToFile`..`parseAiJsonResponse` (`L213-L403`), `fetchGeminiOverview`..`fetchOpenAiOverview` (`L404-L696`), `fetchAiComponentOverview`/`updateAiSettingsUI`..`clearGeminiConfig` (`L697-L883`), `setQuickGeminiModel`/`toggleGeminiKeyVisibility`..`clearOpenAiConfig` (`L884-L1069`), `setQuickOpenAiModel`/`toggleOpenAiKeyVisibility`..`askAiForDesc` (`L1070-L1262`) |
@@ -52,8 +52,8 @@
 | `cloudflare_worker/src/routes/cache.js` | ~122 | `getFirebaseAiCacheBase`/`getFirebaseAiCache`..`handleCacheRoutes` (`L6-L122`) |
 | `cloudflare_worker/src/routes/pinout.js` | ~688 | `buildComponentAliases`/`scorePinoutCandidate`..`fetchWikimediaPinouts` (`L17-L175`), `findBestJlcpcbComponents`/`fetchEasyEdaPins`..`renderIcPinoutSvg` (`L176-L389`), `fetchEasyEdaPinoutItem`/`searchPinoutImages`..`searchJlcpcbDatasheets` (`L390-L583`), `searchDatasheetPdfs`..`handlePinoutRoutes` (`L584-L688`) |
 | `cloudflare_worker/src/routes/price.js` | ~587 | `getFriendlyShopName`/`parseTuyetNgaCards`..`pickBestVariant` (`L5-L166`), `extractFromProductJson`..`scrapeStructuredShop` (`L167-L311`), `searchShopProducts`..`scrapeProductUrlPrice` (`L312-L526`), `fetchDescription`..`handlePriceRoutes` (`L527-L587`) |
-| `js/lazy_loader.js` | ~228 | Module (228 lines) |
-| `js/room_brain.js` | ~1613 | `rbEsc`/`rbSafeHttpUrl`..`rbComputeBomTotals` (`L295-L537`), `rbBuildMarkdownReport`/`rbShowToast`..`rbRenderChecklistTab` (`L538-L777`), `rbRenderControlTab`..`rbRenderArchTab` (`L778-L1022`), `rbRenderBomBatchHtml`/`rbRenderBomTab`..`renderRoomBrainWorkspace` (`L1023-L1242`), `refreshRoomBrainIfOpen`/`rbSetPhaseFilter`..`rbPingEndpoints` (`L1243-L1468`), `rbSendBrainText`/`rbTestAnnaTts`..`rbDeleteCustomBomItem` (`L1469-L1613`) |
+| `js/lazy_loader.js` | ~236 | Module (236 lines) |
+| `js/room_brain.js` | ~1721 | `rbGetToken`/`rbSetToken`..`rbComputeProgress` (`L302-L560`), `rbComputeBomTotals`/`rbBuildMarkdownReport`..`rbRenderChecklistTab` (`L561-L838`), `rbRenderControlTab`..`rbRenderArchTab` (`L839-L1100`), `rbRenderBomBatchHtml`/`rbRenderBomTab`..`renderRoomBrainWorkspace` (`L1101-L1320`), `refreshRoomBrainIfOpen`/`rbSetPhaseFilter`..`rbPingEndpoints` (`L1321-L1547`), `rbQuickBrainCommand`/`rbSendBrainText`..`rbDeleteCustomBomItem` (`L1548-L1721`) |
 | `scripts/build-worker.mjs` | ~51 | `stripEsmModuleSyntax` |
 | `scripts/bump-cache.mjs` | ~64 | Module (64 lines) |
 | `tests/auth_crypto.test.mjs` | ~99 | `createAuthSandbox` (`L12`) |
@@ -61,8 +61,8 @@
 | `tests/cross_repo_contract.test.mjs` | ~85 | Module (85 lines) |
 | `tests/lux_curve.test.mjs` | ~211 | `createLuxToolsSandbox` (`L11`) |
 | `tests/proteus_solver.test.mjs` | ~90 | `createProteusSandbox` (`L12`) |
-| `tests/room_brain.test.mjs` | ~187 | `createRoomBrainSandbox` (`L10`) |
+| `tests/room_brain.test.mjs` | ~231 | `createRoomBrainSandbox` (`L10`) |
 | `tests/worker_routes.test.mjs` | ~86 | Module (86 lines) |
 
-> **Graphify (AST)**: 1199 nodes · 2939 edges · 40 communities | Top hubs: `renderProjectsWorkspace()` (35), `blRenderLuxCurveSvg()` (30), `renderRoomBrainWorkspace()` (29), `phGetProjectState()` (25), `phGetBlueprint()` (24)
+> **Graphify (AST)**: 1203 nodes · 2951 edges · 40 communities | Top hubs: `renderProjectsWorkspace()` (35), `blRenderLuxCurveSvg()` (30), `renderRoomBrainWorkspace()` (29), `phGetProjectState()` (25), `rbGetState()` (24)
 <!-- AUTO-TOC:END -->

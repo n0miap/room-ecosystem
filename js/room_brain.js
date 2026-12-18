@@ -284,6 +284,8 @@ let rbRuntime = {
   ttsError: '',
   lastChatResp: null,
   lastChatError: '',
+  chatAudioUrl: '',
+  chatAudioAutoplay: false,
   ttsAudioUrl: '',
   ttsAudioInfo: '',
   ttsSpeakError: '',
@@ -296,6 +298,7 @@ let rbRuntime = {
   sendingTts: false
 };
 let _rbSaveTimer = null;
+let _rbChatSeq = 0;
 
 function rbGetToken() {
   if (typeof localStorage === 'undefined') return '';
@@ -312,8 +315,13 @@ function rbSetToken(val) {
 }
 
 function rbResetSessionCache() {
-  if (rbRuntime.ttsAudioUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) {
-    try { URL.revokeObjectURL(rbRuntime.ttsAudioUrl); } catch (_) {}
+  if (typeof URL !== 'undefined' && URL.revokeObjectURL) {
+    if (rbRuntime.ttsAudioUrl) {
+      try { URL.revokeObjectURL(rbRuntime.ttsAudioUrl); } catch (_) {}
+    }
+    if (rbRuntime.chatAudioUrl) {
+      try { URL.revokeObjectURL(rbRuntime.chatAudioUrl); } catch (_) {}
+    }
   }
   rbRuntime = {
     brainStatus: 'idle',
@@ -324,6 +332,8 @@ function rbResetSessionCache() {
     ttsError: '',
     lastChatResp: null,
     lastChatError: '',
+    chatAudioUrl: '',
+    chatAudioAutoplay: false,
     ttsAudioUrl: '',
     ttsAudioInfo: '',
     ttsSpeakError: '',
@@ -896,9 +906,12 @@ function rbRenderControlTab(st) {
           <h4 class="text-xs font-bold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
             <i data-lucide="plug" class="w-4 h-4"></i> Cấu hình kết nối (Lưu mã hóa AES-256 trong Vault)
           </h4>
-          <button type="button" onclick="rbPingEndpoints()" class="px-3 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/35 text-xs font-semibold flex items-center gap-1.5 transition">
-            <i data-lucide="activity" class="w-3.5 h-3.5"></i> Ping /health cả 2 server
-          </button>
+          <div class="flex items-center gap-2 flex-wrap">
+            ${ttsCheck.valid && !ttsCheck.mixedContent ? `<a href="${rbEsc(ttsCheck.normalized)}/tuner" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/35 text-xs font-semibold flex items-center gap-1.5 transition"><i data-lucide="sliders" class="w-3.5 h-3.5"></i> Mở Voice Tuner (/tuner)</a>` : ''}
+            <button type="button" onclick="rbPingEndpoints()" class="px-3 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/35 text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="activity" class="w-3.5 h-3.5"></i> Ping /health cả 2 server
+            </button>
+          </div>
         </div>
 
         <form onsubmit="rbSaveConfig(event)" class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
@@ -936,6 +949,11 @@ function rbRenderControlTab(st) {
           <h4 class="text-xs font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
             <i data-lucide="message-square" class="w-4 h-4"></i> Ra lệnh / Chat thử qua Room Brain (/api/voice/text)
           </h4>
+          <div class="flex flex-wrap gap-1.5">
+            ${['Bật đèn 30%', 'Nhiệt độ phòng?', 'Chế độ chill', 'Chế độ ngủ', 'Anna ơi nhắc ngủ sớm đi']
+              .map((q) => `<button type="button" data-q="${rbEsc(q)}" onclick="rbQuickBrainCommand(this.dataset.q)" class="px-2.5 py-1 rounded-full bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-300 transition">${rbEsc(q)}</button>`)
+              .join('')}
+          </div>
           <form onsubmit="rbSendBrainText(event)" class="flex flex-col gap-2.5">
             <textarea id="rbBrainCommandText" rows="2" required oninput="rbRuntime.chatDraft = this.value" placeholder="VD: Bật đèn ngủ 30% / Nhiệt độ phòng bao nhiêu? / Anna ơi nhắc tớ đi ngủ sớm..."
               class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none">${rbEsc(rbRuntime.chatDraft)}</textarea>
@@ -951,12 +969,17 @@ function rbRenderControlTab(st) {
           </form>
           ${rbRuntime.lastChatError ? `<div class="text-xs text-rose-300 bg-rose-950/30 border border-rose-500/40 rounded-lg p-2.5">${rbEsc(rbRuntime.lastChatError)}</div>` : ''}
           ${rbRuntime.lastChatResp ? `
-            <div class="text-xs bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-col gap-1">
+            <div class="text-xs bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-col gap-1.5">
               <div class="flex items-center justify-between gap-2">
                 <span class="font-semibold text-emerald-300">Route: ${rbEsc(rbRuntime.lastChatResp.route || '')} • Action: ${rbEsc(rbRuntime.lastChatResp.action || '')}</span>
                 ${rbRuntime.lastChatResp.audio_muted ? '<span class="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">Muted by Quiet Hours</span>' : ''}
               </div>
               <p class="text-slate-200">${rbEsc(rbRuntime.lastChatResp.reply_text || '')}</p>
+              ${rbRuntime.chatAudioUrl ? (() => {
+                const autoPlayChat = !!rbRuntime.chatAudioAutoplay;
+                rbRuntime.chatAudioAutoplay = false;
+                return `<audio controls ${autoPlayChat ? 'autoplay' : ''} src="${rbEsc(rbRuntime.chatAudioUrl)}" class="w-full h-9 mt-1"></audio>`;
+              })() : ''}
             </div>
           ` : ''}
         </div>
@@ -1523,8 +1546,16 @@ async function rbPingEndpoints() {
   renderRoomBrainWorkspace();
 }
 
+function rbQuickBrainCommand(text) {
+  rbRuntime.chatDraft = text;
+  const el = document.getElementById('rbBrainCommandText');
+  if (el) el.value = text;
+  return rbSendBrainText();
+}
+
 async function rbSendBrainText(event) {
   if (event && event.preventDefault) event.preventDefault();
+  if (rbRuntime.sendingChat) return;
   const txtEl = document.getElementById('rbBrainCommandText');
   const emEl = document.getElementById('rbBrainEmergency');
   const text = String(txtEl ? txtEl.value : rbRuntime.chatDraft).trim();
@@ -1540,27 +1571,55 @@ async function rbSendBrainText(event) {
     return;
   }
 
+  const reqSeq = ++_rbChatSeq;
   rbRuntime.sendingChat = true;
   rbRuntime.lastChatError = '';
+  if (rbRuntime.chatAudioUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+    try { URL.revokeObjectURL(rbRuntime.chatAudioUrl); } catch (_) {}
+  }
+  rbRuntime.chatAudioUrl = '';
+  rbRuntime.chatAudioAutoplay = false;
   renderRoomBrainWorkspace();
 
   try {
+    const tok = rbGetToken();
     const data = await rbFetchJsonTimeout(
       `${bCheck.normalized}/api/voice/text`,
       {
         method: 'POST',
-        headers: rbAuthHeaders(rbGetToken()),
+        headers: rbAuthHeaders(tok),
         body: JSON.stringify({ text, emergency_override: rbRuntime.chatEmergency })
       },
-      10000
+      25000
     );
+    if (reqSeq !== _rbChatSeq) return;
     rbRuntime.lastChatResp = data;
     rbRuntime.brainStatus = 'online';
+    if (data && data.audio_url && !data.audio_muted) {
+      try {
+        const hdrs = tok ? { Authorization: `Bearer ${tok}` } : {};
+        const aRes = await fetch(`${bCheck.normalized}${data.audio_url}`, { headers: hdrs });
+        if (aRes.ok) {
+          const blob = await aRes.blob();
+          const url = URL.createObjectURL(blob);
+          if (reqSeq !== _rbChatSeq) {
+            try { URL.revokeObjectURL(url); } catch (_) {}
+            return;
+          }
+          rbRuntime.chatAudioUrl = url;
+          rbRuntime.chatAudioAutoplay = true;
+        }
+      } catch (_) {}
+    }
   } catch (err) {
-    rbRuntime.lastChatError = err?.name === 'AbortError' ? 'Quá thời gian chờ Brain (>10s).' : `Lỗi gọi Brain: ${err?.message || 'Offline'}`;
+    if (reqSeq === _rbChatSeq) {
+      rbRuntime.lastChatError = err?.name === 'AbortError' ? 'Quá thời gian chờ Brain (>25s).' : `Lỗi gọi Brain: ${err?.message || 'Offline'}`;
+    }
   } finally {
-    rbRuntime.sendingChat = false;
-    renderRoomBrainWorkspace();
+    if (reqSeq === _rbChatSeq) {
+      rbRuntime.sendingChat = false;
+      renderRoomBrainWorkspace();
+    }
   }
 }
 
