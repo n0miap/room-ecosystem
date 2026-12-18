@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Anna Yanami Voice Tuner (RTX 5050)</title>
+  <style>
+    :root { --bg:#0b1120; --card:#111827; --border:#1f2937; --text:#e2e8f0; --muted:#94a3b8; --accent:#fb7185; --ok:#34d399; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); padding:24px; }
+    .wrap { max-width:940px; margin:0 auto; display:grid; gap:16px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:18px; }
+    h1 { margin:0 0 4px; font-size:20px; }
+    .sub { margin:0; color:var(--muted); font-size:13px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; }
+    label { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+    select, textarea, input[type="text"], input[type="password"] {
+      width:100%; background:#020617; color:var(--text); border:1px solid #334155; border-radius:8px; padding:8px 10px; font-size:13px;
+    }
+    input[type="range"] { width:100%; accent-color:var(--accent); }
+    .val { float:right; color:var(--accent); font-weight:700; font-family:monospace; }
+    .btns { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+    button { border:0; border-radius:9px; padding:10px 16px; font-weight:700; font-size:13px; cursor:pointer; }
+    .btn-gen { background:#e11d48; color:#fff; }
+    .btn-save { background:#059669; color:#fff; }
+    .btn-gen:disabled, .btn-save:disabled { opacity:.5; cursor:not-allowed; }
+    .pills { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+    .pill { background:#1e293b; color:#cbd5e1; border:1px solid #334155; border-radius:999px; padding:5px 11px; font-size:12px; cursor:pointer; }
+    .status { font-size:13px; color:var(--muted); }
+    .score { display:inline-block; padding:3px 10px; border-radius:999px; font-weight:700; font-size:12px; }
+    .score.pass { background:#064e3b; color:#6ee7b7; }
+    .score.fail { background:#7f1d1d; color:#fca5a5; }
+    audio { width:100%; margin-top:10px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Anna Yanami Voice Tuner (Local RTX 5050)</h1>
+      <p class="sub">Kéo thông số và nghe đối chiếu trực tiếp sau khi train xong 400 epoch, rồi bấm Lưu Preset cho Server.</p>
+    </div>
+
+    <div class="card">
+      <label>Câu test nhanh</label>
+      <div class="pills">
+        <button type="button" class="pill" onclick="setSample('Chủ nhân về phòng rồi à, để em bật đèn ấm lên cho thoải mái nhé.', 'butler')">Quản gia về phòng</button>
+        <button type="button" class="pill" onclick="setSample('Hello Ê tô từ Sam Shelter nghe, Anna yêu Nô mi áp lắm á, Ê tô biết hong!', 'playful')">Nhí nhảnh (Sam Shelter)</button>
+        <button type="button" class="pill" onclick="setSample('Khuya rồi đó, mau tắt đèn đi ngủ sớm đi không mai lại than mệt.', 'night')">Nhắc ngủ đêm</button>
+      </div>
+      <textarea id="txt" rows="2">Chủ nhân về phòng rồi à, để em bật đèn ấm lên cho thoải mái nhé.</textarea>
+    </div>
+
+    <div class="card grid">
+      <div>
+        <label>Model RVC</label>
+        <select id="modelName" onchange="onModelChange()"></select>
+      </div>
+      <div>
+        <label>Epoch Checkpoint</label>
+        <select id="epoch"></select>
+      </div>
+      <div>
+        <label>Giọng nền TTS (Base)</label>
+        <select id="baseVoice"></select>
+      </div>
+      <div>
+        <label>Preset EQ hậu kỳ</label>
+        <select id="eqPreset">
+          <option value="warm">warm (giữ trầm ấm nhất)</option>
+          <option value="balanced" selected>balanced (khuyên dùng TV)</option>
+          <option value="clear">clear (tăng sáng 2.6k)</option>
+          <option value="raw">raw (chỉ limiter, không EQ)</option>
+        </select>
+      </div>
+      <div>
+        <label>Phong cách Rubric</label>
+        <select id="profile">
+          <option value="butler">butler</option>
+          <option value="playful">playful</option>
+          <option value="night">night</option>
+        </select>
+      </div>
+      <div>
+        <label>Bearer Token (nếu server đặt ROOM_BRAIN_TOKEN)</label>
+        <input id="token" type="password" placeholder="Để trống nếu local">
+      </div>
+    </div>
+
+    <div class="card grid">
+      <div>
+        <label>Pitch (nửa cung) <span class="val" id="vPitch">0</span></label>
+        <input id="pitch" type="range" min="-4" max="4" step="1" value="0" oninput="syncVals()">
+      </div>
+      <div>
+        <label>Protect (0.15=liền hơi, 0.50=giữ gốc) <span class="val" id="vProtect">0.30</span></label>
+        <input id="protect" type="range" min="0.10" max="0.60" step="0.05" value="0.30" oninput="syncVals()">
+      </div>
+      <div>
+        <label>Index Rate (.index timbre) <span class="val" id="vIndex">0.45</span></label>
+        <input id="indexRate" type="range" min="0.00" max="0.85" step="0.05" value="0.45" oninput="syncVals()">
+      </div>
+      <div>
+        <label>Volume Envelope (0.25=đẫy hơn) <span class="val" id="vEnv">0.35</span></label>
+        <input id="volumeEnv" type="range" min="0.10" max="1.00" step="0.05" value="0.35" oninput="syncVals()">
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="btns">
+        <button id="btnGen" class="btn-gen" type="button" onclick="synthesize()">Tạo &amp; Nghe thử</button>
+        <button id="btnSave" class="btn-save" type="button" onclick="savePreset()">Lưu làm Preset mặc định</button>
+        <span id="status" class="status">Đang tải danh sách model...</span>
+      </div>
+      <div id="playerWrap" style="display:none; margin-top:12px;">
+        <span id="scoreBadge" class="score pass"></span>
+        <span id="metaLine" class="status" style="margin-left:8px;"></span>
+        <audio id="player" controls autoplay></audio>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let MODELS = [];
+    let LAST_URL = null;
+
+    function syncVals() {
+      document.getElementById('vPitch').textContent = Number(document.getElementById('pitch').value);
+      document.getElementById('vProtect').textContent = Number(document.getElementById('protect').value).toFixed(2);
+      document.getElementById('vIndex').textContent = Number(document.getElementById('indexRate').value).toFixed(2);
+      document.getElementById('vEnv').textContent = Number(document.getElementById('volumeEnv').value).toFixed(2);
+    }
+
+    function setSample(t, p) {
+      document.getElementById('txt').value = t;
+      document.getElementById('profile').value = p;
+    }
+
+    function authHeaders() {
+      const h = { 'Content-Type': 'application/json' };
+      const tok = document.getElementById('token').value.trim();
+      if (tok) h.Authorization = 'Bearer ' + tok;
+      return h;
+    }
+
+    function onModelChange(selectedEpoch) {
+      const name = document.getElementById('modelName').value;
+      const m = MODELS.find((x) => x.name === name);
+      const epEl = document.getElementById('epoch');
+      epEl.innerHTML = '';
+      if (!m || !m.epochs || !m.epochs.length) {
+        epEl.innerHTML = '<option value="">(Chưa có checkpoint)</option>';
+        return;
+      }
+      const eps = [...m.epochs].reverse();
+      for (const ep of eps) {
+        const opt = document.createElement('option');
+        opt.value = String(ep);
+        opt.textContent = 'Epoch ' + ep + (m.has_index ? ' (+index)' : ' (no index)');
+        epEl.appendChild(opt);
+      }
+      if (selectedEpoch != null && m.epochs.includes(Number(selectedEpoch))) {
+        epEl.value = String(selectedEpoch);
+      }
+    }
+
+    async function loadOptions() {
+      try {
+        const res = await fetch('/tuner/options');
+        const data = await res.json();
+        MODELS = data.models || [];
+
+        const mEl = document.getElementById('modelName');
+        mEl.innerHTML = MODELS.length
+          ? MODELS.map((m) => `<option value="${m.name}">${m.name} (${m.embedder})</option>`).join('')
+          : '<option value="">Chưa tìm thấy model nào</option>';
+
+        const vEl = document.getElementById('baseVoice');
+        vEl.innerHTML = (data.base_voices || []).map((v) => `<option value="${v.slug}">${v.label}</option>`).join('');
+
+        const p = data.preset || {};
+        if (p.model_name && MODELS.some((x) => x.name === p.model_name)) mEl.value = p.model_name;
+        onModelChange(p.epoch);
+        if (p.base_voice) vEl.value = p.base_voice;
+        if (p.eq_preset) document.getElementById('eqPreset').value = p.eq_preset;
+        if (p.pitch != null) document.getElementById('pitch').value = p.pitch;
+        if (p.protect != null) document.getElementById('protect').value = p.protect;
+        if (p.index_rate != null) document.getElementById('indexRate').value = p.index_rate;
+        if (p.volume_envelope != null) document.getElementById('volumeEnv').value = p.volume_envelope;
+        syncVals();
+        document.getElementById('status').textContent = MODELS.length ? 'Sẵn sàng tune!' : 'Đợi train xuất checkpoint...';
+      } catch (err) {
+        document.getElementById('status').textContent = 'Lỗi tải cấu hình: ' + err.message;
+      }
+    }
+
+    async function synthesize() {
+      const btn = document.getElementById('btnGen');
+      const st = document.getElementById('status');
+      btn.disabled = true;
+      st.textContent = 'Đang chạy VieNeu/Edge + RVC + EQ...';
+      try {
+        const epRaw = document.getElementById('epoch').value;
+        const payload = {
+          text: document.getElementById('txt').value.trim(),
+          preset: document.getElementById('profile').value,
+          language: 'vietnamese',
+          model_name: document.getElementById('modelName').value || null,
+          epoch: epRaw ? Number(epRaw) : null,
+          base_voice: document.getElementById('baseVoice').value,
+          pitch: Number(document.getElementById('pitch').value),
+          protect: Number(document.getElementById('protect').value),
+          index_rate: Number(document.getElementById('indexRate').value),
+          volume_envelope: Number(document.getElementById('volumeEnv').value),
+          eq_preset: document.getElementById('eqPreset').value,
+          skip_cache: true
+        };
+        const res = await fetch('/tts', { method: 'POST', headers: authHeaders(), body: JSON.stringify(payload) });
+        if (!res.ok) {
+          const msg = await res.text();
+          throw new Error(`HTTP ${res.status}: ${msg}`);
+        }
+        const blob = await res.blob();
+        if (LAST_URL) URL.revokeObjectURL(LAST_URL);
+        LAST_URL = URL.createObjectURL(blob);
+        document.getElementById('player').src = LAST_URL;
+        document.getElementById('playerWrap').style.display = 'block';
+
+        const pStatus = res.headers.get('X-Pretest-Status') || 'OK';
+        const pScore = res.headers.get('X-Pretest-Score') || '--';
+        const genSec = res.headers.get('X-TTS-Elapsed-Sec') || '--';
+        const badge = document.getElementById('scoreBadge');
+        badge.textContent = `Pretest ${pStatus} ${pScore}/100`;
+        badge.className = 'score ' + (pStatus === 'PASS' ? 'pass' : 'fail');
+        document.getElementById('metaLine').textContent = `${genSec}s • ${(blob.size / 1024).toFixed(1)} KB`;
+        st.textContent = 'Xong!';
+      } catch (err) {
+        st.textContent = 'Lỗi: ' + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function savePreset() {
+      const btn = document.getElementById('btnSave');
+      const st = document.getElementById('status');
+      btn.disabled = true;
+      try {
+        const epRaw = document.getElementById('epoch').value;
+        const payload = {
+          model_name: document.getElementById('modelName').value || null,
+          epoch: epRaw ? Number(epRaw) : null,
+          base_voice: document.getElementById('baseVoice').value,
+          pitch: Number(document.getElementById('pitch').value),
+          protect: Number(document.getElementById('protect').value),
+          index_rate: Number(document.getElementById('indexRate').value),
+          volume_envelope: Number(document.getElementById('volumeEnv').value),
+          eq_preset: document.getElementById('eqPreset').value
+        };
+        const res = await fetch('/tuner/save-preset', { method: 'POST', headers: authHeaders(), body: JSON.stringify(payload) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        st.textContent = 'Đã lưu Preset mặc định cho Server!';
+      } catch (err) {
+        st.textContent = 'Lỗi lưu Preset: ' + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    loadOptions();
+  </script>
+</body>
+</html>

@@ -12,6 +12,7 @@ if TTS_WORKER_DIR not in sys.path:
 
 from voice_pretest import (  # noqa: E402
     CLARITY_EQ_FILTER,
+    EQ_PRESETS,
     analyze_wav_metrics,
     evaluate_rubric,
     normalize_tts_text,
@@ -84,10 +85,10 @@ class VoicePretestTests(unittest.TestCase):
             wav_path = os.path.join(tmp, "good.wav")
             # Bright harmonics focused into 1k-4k range, low <300Hz energy, F0 ~285Hz
             samples = _synth_voice_like_wave(
-                base_f0=285.0,
-                f0_swing=60.0,
-                harm_weights=(0.08, 0.15, 0.20, 0.35, 0.55, 0.55, 0.45, 0.35, 0.25),
-                sub_hum=0.0,
+                base_f0=268.0,
+                f0_swing=55.0,
+                harm_weights=(0.35, 0.25, 0.25, 0.45, 0.45, 0.35, 0.25, 0.18),
+                sub_hum=0.05,
                 tail_fade_s=0.15,
             )
             _write_test_wav(wav_path, samples)
@@ -129,9 +130,25 @@ class VoicePretestTests(unittest.TestCase):
             self.assertIn("PITCH_TOO_HIGH", res_hi["hard_fails"])
             self.assertIn("TAIL_TRUNCATED", res_hi["hard_fails"])
 
+            # 3) Overly thin/nasal wave (<8.5% under 300 Hz while F0 < 290 Hz)
+            thin_wav = os.path.join(tmp, "thin.wav")
+            samples_thin = _synth_voice_like_wave(
+                base_f0=265.0,
+                f0_swing=55.0,
+                harm_weights=(0.04, 0.15, 0.30, 0.55, 0.50, 0.35),
+                sub_hum=0.0,
+                tail_fade_s=0.15,
+            )
+            _write_test_wav(thin_wav, samples_thin)
+            res_thin = evaluate_rubric(analyze_wav_metrics(thin_wav))
+            self.assertEqual(res_thin["dsp_status"], "FAIL")
+            self.assertIn("TOO_THIN", res_thin["hard_fails"])
+
     def test_clarity_eq_filter_string_has_expected_stages(self):
-        self.assertIn("highpass=f=150", CLARITY_EQ_FILTER)
-        self.assertIn("highshelf=f=6000", CLARITY_EQ_FILTER)
+        self.assertIn("highpass=f=85", CLARITY_EQ_FILTER)
+        self.assertIn("highshelf=f=6500", CLARITY_EQ_FILTER)
+        self.assertIn("warm", EQ_PRESETS)
+        self.assertEqual(EQ_PRESETS["raw"], "")
 
     def test_24bit_pcm_wav_uses_soundfile_fallback_and_unvoiced_fails(self):
         import random

@@ -13,6 +13,7 @@
 <!-- AUTO-TOC:START -->
 | File | Lines | Key Symbols & Line Ranges (Auto-Synced) |
 | :--- | :--- | :--- |
+| `tts_worker/tuner_ui.html` | ~272 | Module (272 lines) |
 
-> **Graphify (AST)**: 192 nodes · 344 edges · 15 communities | Top hubs: `process_episode()` (13), `parse_ass_solo_anna()` (12), `create_app()` (12), `analyze_wav_metrics()` (11), `parse_local_intent()` (10)
+> **Graphify (AST)**: 290 nodes · 648 edges · 18 communities | Top hubs: `create_app()` (24), `analyze_wav_metrics()` (17), `run_benchmark()` (14), `create_tts_app()` (14), `list_available_models()` (13)
 <!-- AUTO-TOC:END -->

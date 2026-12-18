@@ -21,12 +21,28 @@ import wave
 import numpy as np
 
 
-CLARITY_EQ_FILTER = (
-    "highpass=f=150,"
-    "equalizer=f=240:t=q:w=1.2:g=-4,"
-    "equalizer=f=2600:t=q:w=1.0:g=4.5,"
-    "highshelf=f=6000:g=3"
-)
+EQ_PRESETS: dict[str, str] = {
+    "raw": "",
+    "warm": (
+        "highpass=f=75,"
+        "equalizer=f=220:t=q:w=1.1:g=-0.5,"
+        "equalizer=f=2800:t=q:w=1.0:g=1.5,"
+        "highshelf=f=7000:g=1.5"
+    ),
+    "balanced": (
+        "highpass=f=85,"
+        "equalizer=f=230:t=q:w=1.1:g=-1.5,"
+        "equalizer=f=2600:t=q:w=1.0:g=2.5,"
+        "highshelf=f=6500:g=2.0"
+    ),
+    "clear": (
+        "highpass=f=120,"
+        "equalizer=f=240:t=q:w=1.2:g=-3.0,"
+        "equalizer=f=2600:t=q:w=1.0:g=3.5,"
+        "highshelf=f=6000:g=2.5"
+    ),
+}
+CLARITY_EQ_FILTER = EQ_PRESETS["balanced"]
 
 DEFAULT_FOREIGN_PHONETIC_MAP: dict[str, str] = {
     "etou": "Ê tô",
@@ -303,34 +319,41 @@ def evaluate_rubric(metrics: dict[str, Any], profile: str = "playful") -> dict[s
     if tail_cut:
         hard_fails.append("TAIL_TRUNCATED")
         recs.append("Thêm dấu câu cuối câu hoặc pad silence + fade-out cuối 50ms để hết cụt đuôi.")
-    if sub300 > 25.0:
+    if sub300 > 26.0:
         hard_fails.append("TOO_MUDDY")
-        recs.append(f"Năng lượng trầm ù <300Hz quá cao ({sub300:.1f}% > 25%). Chạy clarity EQ (--apply-eq) hoặc tăng index_rate.")
-    elif sub300 > 18.0:
-        warnings.append(f"Hơi dày dải trầm (<300Hz={sub300:.1f}%, mục tiêu <=18%).")
-        recs.append("Khuyên chạy clarity EQ nhẹ để gọt trầm 240Hz.")
+        recs.append(f"Năng lượng trầm ù <300Hz quá cao ({sub300:.1f}% > 26%). Chạy EQ 'balanced' hoặc tăng index_rate.")
+    elif sub300 > 21.0:
+        warnings.append(f"Hơi dày dải trầm (<300Hz={sub300:.1f}%, mục tiêu 11.5–21%).")
+        recs.append("Khuyên chạy EQ 'balanced' để gọn nhẹ dải trầm.")
+    elif 0.0 < f0_med < 290.0 and sub300 < 8.5:
+        hard_fails.append("TOO_THIN")
+        recs.append(
+            f"Giọng bị mỏng dải trầm (<300Hz={sub300:.1f}% < 8.5%), dễ nghe cao giả/the thé. Đổi sang EQ 'warm' hoặc 'raw' và hạ pitch về 0/+1."
+        )
+    elif 0.0 < f0_med < 285.0 and sub300 < 11.5:
+        warnings.append(f"Dải trầm hơi mỏng (<300Hz={sub300:.1f}%, mục tiêu 11.5–21% để giữ độ ấm tiếng Việt).")
 
     if clarity < 12.0:
         hard_fails.append("LACKS_CLARITY")
-        recs.append(f"Dải sáng 1k-4kHz quá thấp ({clarity:.1f}% < 12%). Cần clarity EQ (+4.5dB @2.6kHz) hoặc chọn checkpoint/index tốt hơn.")
-    elif clarity < 22.0:
-        warnings.append(f"Độ sáng 1k-4kHz còn hơi khiêm tốn ({clarity:.1f}%, mục tiêu >=22%).")
+        recs.append(f"Dải sáng 1k-4kHz quá thấp ({clarity:.1f}% < 12%). Dùng EQ 'balanced' hoặc kiểm tra model/index.")
+    elif clarity < 20.0:
+        warnings.append(f"Độ sáng 1k-4kHz còn hơi khiêm tốn ({clarity:.1f}%, mục tiêu >=20%).")
 
     if profile == "night":
-        f0_lo, f0_hi, f0_hard_hi = 245.0, 295.0, 315.0
+        f0_lo, f0_hi, f0_hard_hi, f0_hard_lo = 235.0, 285.0, 305.0, 215.0
     else:
-        f0_lo, f0_hi, f0_hard_hi = 255.0, 315.0, 325.0
+        f0_lo, f0_hi, f0_hard_hi, f0_hard_lo = 240.0, 305.0, 320.0, 220.0
 
     if f0_med > f0_hard_hi:
         hard_fails.append("PITCH_TOO_HIGH")
         recs.append(f"Cao độ trung bình {f0_med:.0f}Hz > {f0_hard_hi:.0f}Hz (dễ chói gắt). Hạ pitch -1 hoặc -2 nửa cung.")
-    elif 0.0 < f0_med < 235.0:
+    elif 0.0 < f0_med < f0_hard_lo:
         hard_fails.append("PITCH_TOO_LOW")
-        recs.append(f"Cao độ trung bình {f0_med:.0f}Hz < 235Hz (trầm quá mức Anna). Tăng pitch +1 nửa cung.")
+        recs.append(f"Cao độ trung bình {f0_med:.0f}Hz < {f0_hard_lo:.0f}Hz (trầm quá mức Anna). Tăng pitch +1 nửa cung.")
 
     if 0.0 < f0_span < 65.0:
         hard_fails.append("MONOTONE")
-        recs.append(f"Ngữ điệu phẳng ({f0_span:.0f}Hz < 65Hz). Đổi giọng nền VieNeu sinh động hơn (Mỹ Duyên / Đoan Trang) hoặc điều chỉnh temperature.")
+        recs.append(f"Ngữ điệu phẳng ({f0_span:.0f}Hz < 65Hz). Đổi giọng nền tự nhiên hơn (Edge-TTS Hoài My / VieNeu Mỹ Duyên) hoặc điều chỉnh.")
 
     # 1. Pronunciation & Pacing DSP Proxy (30 pts; AI listening completes subjective check)
     p1 = 30
@@ -344,10 +367,12 @@ def evaluate_rubric(metrics: dict[str, Any], profile: str = "playful") -> dict[s
 
     # 2. Clarity & Tonal Balance (30 pts)
     p2 = 30
-    if sub300 > 18.0:
-        p2 -= min(18, int(round((sub300 - 18.0) * 1.4)))
-    if clarity < 22.0:
-        p2 -= min(15, int(round((22.0 - clarity) * 1.0)))
+    if sub300 > 21.0:
+        p2 -= min(18, int(round((sub300 - 21.0) * 1.4)))
+    elif 0.0 < f0_med < 285.0 and sub300 < 11.5:
+        p2 -= min(15, int(round((11.5 - sub300) * 1.8)))
+    if clarity < 20.0:
+        p2 -= min(15, int(round((20.0 - clarity) * 1.0)))
     if air < 2.0:
         p2 -= min(5, int(round((2.0 - air) * 2.5)))
     p2 = max(0, p2)
@@ -395,12 +420,21 @@ def evaluate_rubric(metrics: dict[str, Any], profile: str = "playful") -> dict[s
     }
 
 
-def apply_clarity_eq(src_wav: str | Path, dst_wav: str | Path, pad_tail_ms: int = 80) -> Path:
-    """Apply default studio clarity EQ + safe limiter + tail padding via ffmpeg."""
+def apply_clarity_eq(
+    src_wav: str | Path,
+    dst_wav: str | Path,
+    pad_tail_ms: int = 80,
+    eq_preset: str = "balanced",
+) -> Path:
+    """Apply preset studio EQ (or raw headroom limit) + tail padding via ffmpeg."""
+    if eq_preset not in EQ_PRESETS:
+        raise ValueError(f"Unsupported eq_preset: {eq_preset}. Choose from {sorted(EQ_PRESETS)}")
     src = Path(src_wav)
     dst = Path(dst_wav)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    af = f"{CLARITY_EQ_FILTER},alimiter=limit=0.89:attack=2:release=50:level=false,apad=pad_dur={pad_tail_ms}ms"
+    chain = EQ_PRESETS[eq_preset]
+    tail = f"alimiter=limit=0.89:attack=2:release=50:level=false,apad=pad_dur={pad_tail_ms}ms"
+    af = f"{chain},{tail}" if chain else tail
     cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-af", af, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", str(dst)]
     subprocess.run(cmd, check=True)
     return dst
@@ -411,7 +445,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("wavs", nargs="*", help="WAV file paths to analyze against the rubric")
     parser.add_argument("--profile", choices=["playful", "butler", "night"], default="playful")
     parser.add_argument("--normalize", type=str, default=None, help="Normalize text for Vietnamese TTS")
-    parser.add_argument("--apply-eq", type=str, default=None, help="Apply clarity EQ to first WAV and save to target path")
+    parser.add_argument("--apply-eq", type=str, default=None, help="Apply studio EQ to first WAV and save to target path")
+    parser.add_argument("--eq-preset", choices=list(EQ_PRESETS.keys()), default="balanced")
     parser.add_argument("--json", action="store_true", help="Emit structured JSON output")
     args = parser.parse_args(argv)
 
@@ -425,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
     if args.apply_eq and args.wavs:
-        out_path = apply_clarity_eq(args.wavs[0], args.apply_eq)
+        out_path = apply_clarity_eq(args.wavs[0], args.apply_eq, eq_preset=args.eq_preset)
         if not args.json:
             print(f"EQ written -> {out_path}")
         args.wavs = [str(out_path)]

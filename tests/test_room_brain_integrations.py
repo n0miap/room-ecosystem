@@ -1,0 +1,280 @@
+import io
+import json
+import os
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import wave
+
+from fastapi.testclient import TestClient
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TTS_DIR = REPO_ROOT / "tts_worker"
+for p in (str(REPO_ROOT), str(TTS_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from brain.app.config import BrainConfig  # noqa: E402
+from brain.app.device_bridge import BedlightClient, stream_wav_to_fft_udp  # noqa: E402
+from brain.app.intent_router import format_room_sensor_reply, parse_local_intent  # noqa: E402
+from brain.app.llm_anna import ask_gemini_anna  # noqa: E402
+from brain.app.main import create_app  # noqa: E402
+from brain.app.storage import voice_cache_key  # noqa: E402
+import benchmark_anna_v2  # noqa: E402
+import server as tts_server  # noqa: E402
+
+
+def _make_wav_bytes(samples: int = 1024, sr: int = 22050) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(struct.pack(f"<{samples}h", *([2000, -2000] * (samples // 2))))
+    return buf.getvalue()
+
+
+class RoomBrainIntegrationTests(unittest.TestCase):
+    def test_expanded_local_intents_and_sensor_formatting(self):
+        sc = parse_local_intent("Mở chế độ chill đi em")
+        self.assertIsNotNone(sc)
+        self.assertEqual(sc.action, "bedlight.scene")
+        self.assertEqual(sc.params["scene"], "chill")
+
+        fft_br = parse_local_intent("Chỉnh độ sáng ma trận LED 65%")
+        self.assertIsNotNone(fft_br)
+        self.assertEqual(fft_br.action, "bedlight.fft_brightness")
+        self.assertEqual(fft_br.params["pct"], 65)
+
+        q = parse_local_intent("Nhiệt độ phòng và CO2 hiện tại sao rồi?")
+        self.assertIsNotNone(q)
+        self.assertEqual(q.action, "room.sensor_query")
+
+        summary = format_room_sensor_reply({"temp_c": 26.4, "hum": 58, "co2_ppm": 1350, "lux": 42.5})
+        self.assertIn("26.4", summary)
+        self.assertIn("1350 ppm", summary)
+        self.assertIn("mở hé cửa", summary)
+
+    def test_bedlight_client_maps_pct_to_255_form_encoded(self):
+        captured = {}
+
+        class _FakeResp:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b'{"ok":true}'
+
+        def _fake_urlopen(req, timeout=3.0):
+            captured["url"] = req.full_url
+            captured["data"] = req.data.decode("utf-8")
+            captured["token"] = req.get_header("X-device-token")
+            return _FakeResp()
+
+        client = BedlightClient("http://esp32-s3-bedlight.local", token="secret-dev")
+        with patch("brain.app.device_bridge.urllib_request.urlopen", side_effect=_fake_urlopen):
+            res = client.execute_action("bedlight.set_brightness", {"pct": 50})
+        self.assertTrue(res["executed"])
+        self.assertEqual(captured["url"], "http://esp32-s3-bedlight.local/api/control")
+        self.assertEqual(captured["data"], "lamp=128")
+        self.assertEqual(captured["token"], "secret-dev")
+
+    def test_fft_udp_streamer_packs_256_float32_frames_and_tag(self):
+        sent_packets = []
+
+        class _FakeSock:
+            def sendto(self, data, addr):
+                sent_packets.append((data, addr))
+
+            def close(self):
+                pass
+
+        wav_bytes = _make_wav_bytes(samples=600, sr=22050)
+        with patch("brain.app.device_bridge.socket.socket", return_value=_FakeSock()):
+            count = stream_wav_to_fft_udp(wav_bytes, "192.168.100.145", 12345, track_label="Anna", pace_realtime=False)
+        self.assertEqual(count, 2)
+        self.assertEqual(len(sent_packets[0][0]), 256 * 4 + len(b"Anna"))
+        self.assertTrue(sent_packets[0][0].endswith(b"Anna"))
+
+    def test_brain_api_auth_cors_gemini_history_and_audio_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = BrainConfig(
+                bedlight_url="",
+                tts_worker_url="http://127.0.0.1:8090",
+                gemini_api_key="test-key",
+                room_brain_token="tok-123",
+                fft_stream_enabled=False,
+                sqlite_path=os.path.join(tmp, "brain.db"),
+                voice_cache_dir=os.path.join(tmp, "vcache"),
+            )
+            app = create_app(cfg)
+            tc = TestClient(app)
+
+            # Missing auth rejects /api/voice/text when token set
+            unauth = tc.post("/api/voice/text", json={"text": "Bật đèn"})
+            self.assertEqual(unauth.status_code, 401)
+
+            # CORS allows GitHub Pages origin
+            pre = tc.options(
+                "/api/voice/text",
+                headers={
+                    "Origin": "https://n0miap.github.io",
+                    "Access-Control-Request-Method": "POST",
+                },
+            )
+            self.assertEqual(pre.status_code, 200)
+            self.assertEqual(pre.headers.get("access-control-allow-origin"), "https://n0miap.github.io")
+
+            wav_bytes = _make_wav_bytes(samples=256)
+            with patch("brain.app.main.ask_gemini_anna", return_value=("Hôm nay nhớ uống đủ nước nha Ê tô.", "playful")) as mock_llm, \
+                 patch("brain.app.main.request_tts_wav", return_value=(wav_bytes, {"X-Sample-Rate": "22050"})):
+                r1 = tc.post(
+                    "/api/voice/text",
+                    headers={"Authorization": "Bearer tok-123"},
+                    json={"text": "Hôm nay tớ hơi mệt", "hour_override": 14},
+                )
+                self.assertEqual(r1.status_code, 200)
+                body = r1.json()
+                self.assertEqual(body["route"], "llm_fallback")
+                self.assertEqual(body["preset"], "playful")
+                self.assertIsNotNone(body["audio_url"])
+                mock_llm.assert_called_once()
+
+                # Fetch cached WAV through Brain audio endpoint
+                audio_resp = tc.get(body["audio_url"], headers={"Authorization": "Bearer tok-123"})
+                self.assertEqual(audio_resp.status_code, 200)
+                self.assertTrue(audio_resp.content.startswith(b"RIFF"))
+
+                # Reject invalid traversal-like cache ID
+                bad = tc.get("/api/voice/audio/..evil.wav", headers={"Authorization": "Bearer tok-123"})
+                self.assertIn(bad.status_code, (400, 404))
+
+                # Second turn includes saved history in Gemini prompt
+                r2 = tc.post(
+                    "/api/voice/text",
+                    headers={"Authorization": "Bearer tok-123"},
+                    json={"text": "Mấy giờ rồi Anna?", "hour_override": 15},
+                )
+                self.assertEqual(r2.status_code, 200)
+                self.assertGreaterEqual(len(mock_llm.call_args.kwargs["history"]), 2)
+
+    def test_tts_server_stub_tuner_and_preset_save(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            preset_path = Path(tmp) / "preset.json"
+            cache_dir = Path(tmp) / "cache"
+            app = tts_server.create_tts_app(backend="stub", preset_path=preset_path, cache_dir=cache_dir)
+            tc = TestClient(app)
+
+            self.assertEqual(tc.get("/tuner").status_code, 200)
+            opts = tc.get("/tuner/options")
+            self.assertEqual(opts.status_code, 200)
+            slugs = {v["slug"] for v in opts.json()["base_voices"]}
+            self.assertIn("edge_hoaimy", slugs)
+            self.assertIn("myduyen", slugs)
+
+            save_res = tc.post(
+                "/tuner/save-preset",
+                json={
+                    "model_name": "anna_yanami_v2_spinv2",
+                    "epoch": 400,
+                    "base_voice": "edge_hoaimy",
+                    "pitch": 1,
+                    "protect": 0.25,
+                    "index_rate": 0.5,
+                    "volume_envelope": 0.35,
+                    "eq_preset": "warm",
+                },
+            )
+            self.assertEqual(save_res.status_code, 200)
+            saved = json.loads(preset_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["base_voice"], "edge_hoaimy")
+            self.assertEqual(saved["eq_preset"], "warm")
+
+            stub_tts = tc.post("/tts", json={"text": "hello etou từ nomiap", "preset": "playful"})
+            self.assertEqual(stub_tts.status_code, 200)
+            self.assertIn("Ê tô", stub_tts.json()["normalized_text"])
+            health = tc.get("/health").json()
+            self.assertIn("preset_sig", health)
+
+    def test_gemini_uses_header_and_alternating_roles_and_cache_sig_splits_key(self):
+        captured = {}
+
+        class _FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(
+                    {"candidates": [{"content": {"parts": [{"text": "Ngủ đi nè!"}]}}]}
+                ).encode("utf-8")
+
+        def _fake_open(req, timeout=12.0):
+            captured["url"] = req.full_url
+            captured["hdrs"] = {k.lower(): v for k, v in req.header_items()}
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return _FakeResp()
+
+        # Interleaved history starting with model then repeated user turns
+        odd_hist = [
+            {"role": "assistant", "text": "skip leading model"},
+            {"role": "user", "text": "u1"},
+            {"role": "user", "text": "u2"},
+            {"role": "assistant", "text": "m1"},
+        ]
+        with patch("brain.app.llm_anna.urllib_request.urlopen", side_effect=_fake_open):
+            reply, _ = ask_gemini_anna("u_now", odd_hist, {"temp_c": 26}, api_key="gem-secret")
+
+        self.assertEqual(reply, "Ngủ đi nè!")
+        self.assertNotIn("gem-secret", captured["url"])
+        self.assertEqual(captured["hdrs"].get("x-goog-api-key"), "gem-secret")
+        roles = [c["role"] for c in captured["body"]["contents"]]
+        self.assertEqual(roles, ["user", "model", "user"])
+        self.assertEqual(captured["body"]["generationConfig"]["thinkingConfig"]["thinkingBudget"], 0)
+        self.assertNotEqual(voice_cache_key("abc", "butler", "sigA"), voice_cache_key("abc", "butler", "sigB"))
+
+    def test_benchmark_ab_html_builder_and_dry_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            html_path = benchmark_anna_v2.build_ab_html(
+                out_dir,
+                [
+                    {
+                        "dsp_status": "PASS",
+                        "dsp_score": 97,
+                        "model": "anna_yanami_v2_spinv2",
+                        "epoch": 400,
+                        "embedder": "spin-v2",
+                        "base_voice": "edge_hoaimy",
+                        "base_label": "Edge-TTS Hoài My",
+                        "line_slug": "playful",
+                        "pitch": 0,
+                        "protect": 0.3,
+                        "index_rate": 0.45,
+                        "volume_envelope": 0.35,
+                        "eq_preset": "balanced",
+                        "f0_median_hz": 266.0,
+                        "f0_span_hz": 130.0,
+                        "band_sub300_pct": 15.2,
+                        "band_clarity_pct": 27.1,
+                        "rel_wav": "anna_yanami_v2_spinv2_e400/test.wav",
+                    }
+                ],
+            )
+            content = html_path.read_text(encoding="utf-8")
+            self.assertIn("Edge-TTS Hoài My", content)
+            self.assertIn("PASS 97/100", content)
+
+
+if __name__ == "__main__":
+    unittest.main()
