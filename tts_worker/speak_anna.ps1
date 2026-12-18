@@ -5,6 +5,10 @@ param(
     [int]$Pitch = 2,
     [ValidateRange(-50, 50)]
     [int]$Rate = 5,
+    [ValidateRange(0.0, 1.0)]
+    [double]$IndexRate = 0.10,
+    [ValidateRange(0.0, 0.5)]
+    [double]$Protect = 0.45,
     [string]$OutWav = "",
     [switch]$Play
 )
@@ -65,9 +69,9 @@ try {
                 --pth-path $pthFile.FullName `
                 --index-path $indexFile.FullName `
                 --pitch "$Pitch" `
-                --index-rate "0.65" `
+                --index-rate "$IndexRate" `
                 --volume-envelope "0.25" `
-                --protect "0.33" `
+                --protect "$Protect" `
                 --f0-method "rmvpe" `
                 --export-format "WAV" `
                 --embedder-model "contentvec"
