@@ -6,21 +6,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 $OutputEncoding = [System.Text.Encoding]::UTF8
-
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public static class PowerKeepAwakeV2 {
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern uint SetThreadExecutionState(uint esFlags);
-}
-"@
-
-# Prevent Fortran/MKL Ctrl+C dialog crash on console close & prevent Windows sleep.
-$env:FOR_DISABLE_CONSOLE_CTRL_HANDLER = "1"
-[void][PowerKeepAwakeV2]::SetThreadExecutionState(0x80000001)
 
 $ttsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $applioDir = Join-Path $ttsDir "applio"
@@ -32,9 +19,26 @@ $logPath = Join-Path $outDir "rvc_v2_dual.log"
 
 function Write-TrainLog([string]$msg) {
     $line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $msg"
-    Write-Host $line
+    try { Write-Host $line } catch {}
     Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8
 }
+
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class PowerKeepAwakeV2 {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern uint SetThreadExecutionState(uint esFlags);
+}
+"@
+
+$ES_CONTINUOUS = [uint32]::Parse("80000000", [System.Globalization.NumberStyles]::HexNumber)
+$ES_SYSTEM_REQUIRED = [uint32]::Parse("00000001", [System.Globalization.NumberStyles]::HexNumber)
+
+# Prevent Fortran/MKL Ctrl+C dialog crash on console close & prevent Windows sleep.
+$env:FOR_DISABLE_CONSOLE_CTRL_HANDLER = "1"
+$env:PYTHONUNBUFFERED = "1"
+[void][PowerKeepAwakeV2]::SetThreadExecutionState($ES_CONTINUOUS -bor $ES_SYSTEM_REQUIRED)
 
 function Invoke-ApplioStep([string[]]$StepArgs, [string]$Label) {
     $safe = ($Label -replace '[^a-zA-Z0-9_-]+', '_').Trim('_')
@@ -42,7 +46,7 @@ function Invoke-ApplioStep([string[]]$StepArgs, [string]$Label) {
     $stepErr = Join-Path $outDir ("rvc_v2_{0}_err.log" -f $safe)
     Write-TrainLog "START: $Label (out=$stepOut)"
 
-    $quotedArgs = (@("core.py") + $StepArgs | ForEach-Object {
+    $quotedArgs = (@("-u", "core.py") + $StepArgs | ForEach-Object {
         $s = "$_"
         if ($s -match '[\s"]') { '"' + ($s -replace '"', '\"') + '"' } else { $s }
     }) -join " "
@@ -152,7 +156,11 @@ try {
         Write-TrainLog "=== PIPELINE COMPLETE: $modelName ==="
     }
 }
+catch {
+    Write-TrainLog ("FATAL: " + $_.Exception.Message)
+    throw
+}
 finally {
-    [void][PowerKeepAwakeV2]::SetThreadExecutionState(0x80000000)
+    [void][PowerKeepAwakeV2]::SetThreadExecutionState($ES_CONTINUOUS)
     Write-TrainLog "Sleep-lock released."
 }
