@@ -13,5 +13,5 @@
 | File | Lines | Key Symbols & Line Ranges (Auto-Synced) |
 | :--- | :--- | :--- |
 
-> **Graphify (AST)**: 78 nodes · 116 edges · 11 communities | Top hubs: `create_app()` (11), `parse_local_intent()` (9), `brain` (9), `init_db()` (8), `is_quiet_hours_active()` (7)
+> **Graphify (AST)**: 161 nodes · 266 edges · 16 communities | Top hubs: `process_episode()` (12), `create_app()` (12), `parse_ass_solo_anna()` (10), `parse_local_intent()` (10), `init_db()` (9)
 <!-- AUTO-TOC:END -->

@@ -1,5 +1,6 @@
 .env
 .venv/
+.venv*/
 venv/
 __pycache__/
 *.pyc
@@ -14,4 +15,7 @@ voices/*/models/
 *.onnx
 outputs/
 tts_worker/applio/
+tts_worker/datasets/
+tts_worker/dataset_work/
+tts_worker/uvr_models/
 .DS_Store
