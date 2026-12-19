@@ -1,0 +1,16 @@
+{
+  "model_name": "anna_yanami_v2_spinv2",
+  "epoch": 250,
+  "base_voice": "f5_anna_calm",
+  "speed": 1.0,
+  "pitch": 0,
+  "protect": 0.2,
+  "index_rate": 0.3,
+  "volume_envelope": 0.25,
+  "eq_preset": "raw",
+  "temperature": 0.5,
+  "f0_method": "rmvpe",
+  "formant_shifting": false,
+  "formant_qfrency": 1.0,
+  "formant_timbre": 1.0
+}

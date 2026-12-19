@@ -67,17 +67,19 @@
         <label>Preset EQ hậu kỳ</label>
         <select id="eqPreset">
           <option value="warm">warm (giữ trầm ấm nhất)</option>
-          <option value="balanced" selected>balanced (khuyên dùng TV)</option>
+          <option value="balanced">balanced (cân bằng TV)</option>
           <option value="clear">clear (tăng sáng 2.6k)</option>
-          <option value="raw">raw (chỉ limiter, không EQ)</option>
+          <option value="raw" selected>raw (nguyên bản RVC + limiter)</option>
         </select>
       </div>
       <div>
         <label>Phong cách Rubric</label>
         <select id="profile">
-          <option value="butler">butler</option>
-          <option value="playful">playful</option>
-          <option value="night">night</option>
+          <option value="butler">butler (quản gia)</option>
+          <option value="playful">playful (nhí nhảnh)</option>
+          <option value="tease">tease (cà khịa)</option>
+          <option value="night">night (ban đêm)</option>
+          <option value="alert">alert (nhắc rõ ràng)</option>
         </select>
       </div>
       <div>
@@ -88,20 +90,42 @@
 
     <div class="card grid">
       <div>
+        <label>Speed (tốc độ đọc) <span class="val" id="vSpeed">1.00x</span></label>
+        <input id="speed" type="range" min="0.70" max="1.30" step="0.05" value="1.00" oninput="syncVals()">
+      </div>
+      <div>
         <label>Pitch (nửa cung) <span class="val" id="vPitch">0</span></label>
         <input id="pitch" type="range" min="-4" max="4" step="1" value="0" oninput="syncVals()">
       </div>
       <div>
-        <label>Protect (0.15=liền hơi, 0.50=giữ gốc) <span class="val" id="vProtect">0.30</span></label>
-        <input id="protect" type="range" min="0.10" max="0.60" step="0.05" value="0.30" oninput="syncVals()">
+        <label>Protect (thấp 0.15–0.33 = giữ phụ âm TV; 0.50 = tắt) <span class="val" id="vProtect">0.20</span></label>
+        <input id="protect" type="range" min="0.00" max="0.50" step="0.05" value="0.20" oninput="syncVals()">
       </div>
       <div>
-        <label>Index Rate (.index timbre) <span class="val" id="vIndex">0.45</span></label>
-        <input id="indexRate" type="range" min="0.00" max="0.85" step="0.05" value="0.45" oninput="syncVals()">
+        <label>Index Rate (0.00 = tắt .index; 0.15–0.35 = pha màu Anna) <span class="val" id="vIndex">0.30</span></label>
+        <input id="indexRate" type="range" min="0.00" max="0.85" step="0.05" value="0.30" oninput="syncVals()">
       </div>
       <div>
-        <label>Volume Envelope (0.25=đẫy hơn) <span class="val" id="vEnv">0.35</span></label>
-        <input id="volumeEnv" type="range" min="0.10" max="1.00" step="0.05" value="0.35" oninput="syncVals()">
+        <label>Volume Envelope (thấp 0.15–0.35 = giữ hơi thở gốc) <span class="val" id="vEnv">0.25</span></label>
+        <input id="volumeEnv" type="range" min="0.00" max="1.00" step="0.05" value="0.25" oninput="syncVals()">
+      </div>
+      <div>
+        <label>VieNeu Temperature (0.35–0.55 đỡ khàn) <span class="val" id="vTemp">0.50</span></label>
+        <input id="temperature" type="range" min="0.20" max="0.90" step="0.05" value="0.50" oninput="syncVals()">
+      </div>
+      <div>
+        <label>F0 Extractor</label>
+        <select id="f0Method">
+          <option value="rmvpe" selected>rmvpe (chuẩn)</option>
+          <option value="fcpe">fcpe (mượt, nhanh)</option>
+        </select>
+      </div>
+      <div>
+        <label><input id="formantShift" type="checkbox"> Bật Formant Shifting</label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px;">
+          <div><label>Qfrency <span class="val" id="vQf">1.00</span></label><input id="formantQf" type="range" min="0.60" max="1.40" step="0.05" value="1.00" oninput="syncVals()"></div>
+          <div><label>Timbre <span class="val" id="vTb">1.00</span></label><input id="formantTb" type="range" min="0.60" max="1.40" step="0.05" value="1.00" oninput="syncVals()"></div>
+        </div>
       </div>
     </div>
 
@@ -124,10 +148,14 @@
     let LAST_URL = null;
 
     function syncVals() {
+      document.getElementById('vSpeed').textContent = Number(document.getElementById('speed').value).toFixed(2) + 'x';
       document.getElementById('vPitch').textContent = Number(document.getElementById('pitch').value);
       document.getElementById('vProtect').textContent = Number(document.getElementById('protect').value).toFixed(2);
       document.getElementById('vIndex').textContent = Number(document.getElementById('indexRate').value).toFixed(2);
       document.getElementById('vEnv').textContent = Number(document.getElementById('volumeEnv').value).toFixed(2);
+      document.getElementById('vTemp').textContent = Number(document.getElementById('temperature').value).toFixed(2);
+      document.getElementById('vQf').textContent = Number(document.getElementById('formantQf').value).toFixed(2);
+      document.getElementById('vTb').textContent = Number(document.getElementById('formantTb').value).toFixed(2);
     }
 
     function setSample(t, p) {
@@ -178,14 +206,23 @@
         vEl.innerHTML = (data.base_voices || []).map((v) => `<option value="${v.slug}">${v.label}</option>`).join('');
 
         const p = data.preset || {};
-        if (p.model_name && MODELS.some((x) => x.name === p.model_name)) mEl.value = p.model_name;
+        const preferred = MODELS.find((x) => x.name === p.model_name && x.epochs && x.epochs.length);
+        const firstReady = MODELS.find((x) => x.epochs && x.epochs.length);
+        if (preferred) mEl.value = preferred.name;
+        else if (firstReady) mEl.value = firstReady.name;
         onModelChange(p.epoch);
         if (p.base_voice) vEl.value = p.base_voice;
         if (p.eq_preset) document.getElementById('eqPreset').value = p.eq_preset;
+        if (p.speed != null) document.getElementById('speed').value = p.speed;
         if (p.pitch != null) document.getElementById('pitch').value = p.pitch;
         if (p.protect != null) document.getElementById('protect').value = p.protect;
         if (p.index_rate != null) document.getElementById('indexRate').value = p.index_rate;
         if (p.volume_envelope != null) document.getElementById('volumeEnv').value = p.volume_envelope;
+        if (p.temperature != null) document.getElementById('temperature').value = p.temperature;
+        if (p.f0_method) document.getElementById('f0Method').value = p.f0_method;
+        if (p.formant_shifting != null) document.getElementById('formantShift').checked = Boolean(p.formant_shifting);
+        if (p.formant_qfrency != null) document.getElementById('formantQf').value = p.formant_qfrency;
+        if (p.formant_timbre != null) document.getElementById('formantTb').value = p.formant_timbre;
         syncVals();
         document.getElementById('status').textContent = MODELS.length ? 'Sẵn sàng tune!' : 'Đợi train xuất checkpoint...';
       } catch (err) {
@@ -207,11 +244,17 @@
           model_name: document.getElementById('modelName').value || null,
           epoch: epRaw ? Number(epRaw) : null,
           base_voice: document.getElementById('baseVoice').value,
+          speed: Number(document.getElementById('speed').value),
           pitch: Number(document.getElementById('pitch').value),
           protect: Number(document.getElementById('protect').value),
           index_rate: Number(document.getElementById('indexRate').value),
           volume_envelope: Number(document.getElementById('volumeEnv').value),
           eq_preset: document.getElementById('eqPreset').value,
+          temperature: Number(document.getElementById('temperature').value),
+          f0_method: document.getElementById('f0Method').value,
+          formant_shifting: document.getElementById('formantShift').checked,
+          formant_qfrency: Number(document.getElementById('formantQf').value),
+          formant_timbre: Number(document.getElementById('formantTb').value),
           skip_cache: true
         };
         const res = await fetch('/tts', { method: 'POST', headers: authHeaders(), body: JSON.stringify(payload) });
@@ -250,11 +293,17 @@
           model_name: document.getElementById('modelName').value || null,
           epoch: epRaw ? Number(epRaw) : null,
           base_voice: document.getElementById('baseVoice').value,
+          speed: Number(document.getElementById('speed').value),
           pitch: Number(document.getElementById('pitch').value),
           protect: Number(document.getElementById('protect').value),
           index_rate: Number(document.getElementById('indexRate').value),
           volume_envelope: Number(document.getElementById('volumeEnv').value),
-          eq_preset: document.getElementById('eqPreset').value
+          eq_preset: document.getElementById('eqPreset').value,
+          temperature: Number(document.getElementById('temperature').value),
+          f0_method: document.getElementById('f0Method').value,
+          formant_shifting: document.getElementById('formantShift').checked,
+          formant_qfrency: Number(document.getElementById('formantQf').value),
+          formant_timbre: Number(document.getElementById('formantTb').value)
         };
         const res = await fetch('/tuner/save-preset', { method: 'POST', headers: authHeaders(), body: JSON.stringify(payload) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);

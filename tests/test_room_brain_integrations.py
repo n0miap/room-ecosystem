@@ -275,6 +275,37 @@ class RoomBrainIntegrationTests(unittest.TestCase):
             self.assertIn("Edge-TTS Hoài My", content)
             self.assertIn("PASS 97/100", content)
 
+    def test_preset_nulls_fallback_epoch_and_invalid_voice_400(self):
+        import json
+        from tts_worker.server import TtsRequest, VieNeuRvcEngine, create_tts_app, load_preset
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "preset.json"
+            p.write_text(
+                json.dumps({"model_name": "missing_model", "epoch": None, "speed": None, "pitch": 1}),
+                encoding="utf-8",
+            )
+            loaded = load_preset(p)
+            self.assertIsNone(loaded.epoch)
+            self.assertEqual(loaded.speed, 1.0)
+            self.assertEqual(loaded.pitch, 1)
+
+            app = create_tts_app(backend="stub", preset_path=p, cache_dir=Path(tmp) / "cache")
+            client = TestClient(app)
+            r = client.post("/tuner/save-preset", json={"base_voice": "nonexistent_voice"})
+            self.assertEqual(r.status_code, 400)
+
+            eng = VieNeuRvcEngine(cache_dir=Path(tmp) / "cache")
+            loaded.epoch = 250
+            fake_models = [{"name": "fallback_m", "embedder": "spin-v2", "epochs": [100], "has_index": False}]
+            with patch("tts_worker.server.list_available_models", return_value=fake_models), patch(
+                "tts_worker.server.resolve_model_artifacts",
+                return_value=(Path(tmp) / "f.pth", None, "spin-v2", 100),
+            ) as mock_res:
+                params = eng._resolve_params(TtsRequest(text="Xin chào."), loaded)
+                self.assertEqual(mock_res.call_args.kwargs["epoch"], None)
+                self.assertEqual(params["epoch"], 100)
+
 
 if __name__ == "__main__":
     unittest.main()

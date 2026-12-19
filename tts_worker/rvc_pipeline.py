@@ -2,23 +2,47 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import asdict, dataclass
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import subprocess
-from threading import Lock
+from threading import Lock, Thread
 from typing import Any
 
 
 REPO_TTS_DIR = Path(__file__).resolve().parent
 VIENEU_PY = REPO_TTS_DIR / ".venv" / "Scripts" / "python.exe"
+F5_PY = REPO_TTS_DIR / ".venv_f5" / "Scripts" / "python.exe"
 APPLIO_DIR = REPO_TTS_DIR / "applio"
 APPLIO_PY = APPLIO_DIR / ".venv" / "Scripts" / "python.exe"
 APPLIO_LOGS_DIR = APPLIO_DIR / "logs"
+ANNA_DATASET_DIR = REPO_TTS_DIR / "datasets" / "anna_yanami_v2"
 
 RESULT_PREFIX = "__RVC_RESULT__"
+F5_RESULT_PREFIX = "__F5_RESULT__"
+F5_HF_REPO = "hynt/F5-TTS-Vietnamese-ViVoice"
+F5_HF_CKPT = "model_last_6000h.pt"
+F5_HF_VOCAB = "config_6000h.json"
+
+# Pre-transcribed calm Anna Blu-ray refs so F5 skips slow Whisper startup.
+F5_REF_META: dict[str, dict[str, str]] = {
+    "ep12_seg0065.wav": {
+        "ref_text": "初めての海外赴任でふなれなかれにもいろいろ教えてあげて.",
+    },
+    "ep11_seg0033.wav": {
+        "ref_text": "こもりちゃんもぬくみずくんを悪者にするのは辛いんじゃないかな。",
+    },
+    "ep12_seg0023.wav": {
+        "ref_text": "ぬくみずくん大人のデートってそういうことじゃないんだけど.",
+    },
+    "ep12_seg0066.wav": {
+        "ref_text": "最初はただのルームメイトで彼もそんなんじゃないって言ってたんだけどいつの間にか付き合いだし.",
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -31,11 +55,28 @@ class BaseVoiceSpec:
 
 
 BASE_VOICES: dict[str, BaseVoiceSpec] = {
-    "myduyen": BaseVoiceSpec("myduyen", "vieneu", "Mỹ Duyên", 1.0, "VieNeu Mỹ Duyên (1.0x)"),
-    "trucly_slow88": BaseVoiceSpec("trucly_slow88", "vieneu", "Trúc Ly", 0.88, "VieNeu Trúc Ly (0.88x)"),
-    "doantrang": BaseVoiceSpec("doantrang", "vieneu", "Đoan Trang", 1.0, "VieNeu Đoan Trang (1.0x)"),
-    "edge_hoaimy": BaseVoiceSpec("edge_hoaimy", "edge_tts", "vi-VN-HoaiMyNeural", 1.0, "Edge-TTS Hoài My (Online)"),
+    "f5_anna_calm": BaseVoiceSpec("f5_anna_calm", "f5_tts_vi", "ep12_seg0065.wav", 1.0, "F5-TTS-Vi Anna Calm (ep12_65 · khuyên dùng)"),
+    "f5_anna_ep11_33": BaseVoiceSpec("f5_anna_ep11_33", "f5_tts_vi", "ep11_seg0033.wav", 1.0, "F5-TTS-Vi Anna Êm (ep11_33)"),
+    "f5_anna_ep12_23": BaseVoiceSpec("f5_anna_ep12_23", "f5_tts_vi", "ep12_seg0023.wav", 1.0, "F5-TTS-Vi Anna Dịu (ep12_23)"),
+    "f5_anna_ep12_66": BaseVoiceSpec("f5_anna_ep12_66", "f5_tts_vi", "ep12_seg0066.wav", 1.0, "F5-TTS-Vi Anna Tự nhiên (ep12_66)"),
+    "myduyen": BaseVoiceSpec("myduyen", "vieneu", "Mỹ Duyên", 1.0, "VieNeu Mỹ Duyên (Nam · đọc truyện)"),
+    "trucly": BaseVoiceSpec("trucly", "vieneu", "Trúc Ly", 1.0, "VieNeu Trúc Ly (Bắc · tự nhiên)"),
+    "trucly_slow88": BaseVoiceSpec("trucly_slow88", "vieneu", "Trúc Ly", 0.88, "VieNeu Trúc Ly (0.88x chậm)"),
+    "doantrang": BaseVoiceSpec("doantrang", "vieneu", "Đoan Trang", 1.0, "VieNeu Đoan Trang (Bắc · tự nhiên)"),
+    "ngochuyen": BaseVoiceSpec("ngochuyen", "vieneu", "Ngọc Huyền", 1.0, "VieNeu Ngọc Huyền (Bắc · tự nhiên)"),
+    "ngoclinh": BaseVoiceSpec("ngoclinh", "vieneu", "Ngọc Linh", 1.0, "VieNeu Ngọc Linh (Bắc · kể chuyện)"),
+    "quynhanh": BaseVoiceSpec("quynhanh", "vieneu", "Quỳnh Anh", 1.0, "VieNeu Quỳnh Anh (Bắc · đọc truyện)"),
+    "maianh": BaseVoiceSpec("maianh", "vieneu", "Mai Anh", 1.0, "VieNeu Mai Anh (Bắc · tin tức)"),
+    "ngoctran": BaseVoiceSpec("ngoctran", "vieneu", "Ngọc Trân", 1.0, "VieNeu Ngọc Trân (Trung · tự nhiên)"),
+    "thuydung": BaseVoiceSpec("thuydung", "vieneu", "Thùy Dung", 1.0, "VieNeu Thùy Dung (Nam · tin tức)"),
+    "thucdoan": BaseVoiceSpec("thucdoan", "vieneu", "Thục Đoan", 1.0, "VieNeu Thục Đoan (Nam · kể chuyện)"),
+    "kimthanh": BaseVoiceSpec("kimthanh", "vieneu", "Kim Thanh", 1.0, "VieNeu Kim Thanh (Nam · đọc truyện)"),
+    "edge_hoaimy": BaseVoiceSpec("edge_hoaimy", "edge_tts", "vi-VN-HoaiMyNeural", 1.0, "Edge-TTS Hoài My (Online · không ổn định)"),
 }
+
+
+def clamp_atempo(tempo: float) -> float:
+    return max(0.5, min(2.0, float(tempo)))
 
 
 def get_base_voice(slug: str) -> BaseVoiceSpec:
@@ -236,9 +277,9 @@ for raw_line in sys.stdin:
         req = json.loads(line)
         core.run_infer_script(
             pitch=int(req.get("pitch", 0)),
-            index_rate=float(req.get("index_rate", 0.45)),
-            volume_envelope=float(req.get("volume_envelope", 0.35)),
-            protect=float(req.get("protect", 0.30)),
+            index_rate=float(req.get("index_rate", 0.20)),
+            volume_envelope=float(req.get("volume_envelope", 0.25)),
+            protect=float(req.get("protect", 0.25)),
             f0_method=str(req.get("f0_method", "rmvpe")),
             input_path=str(req["input_path"]),
             output_path=str(req["output_path"]),
@@ -251,6 +292,9 @@ for raw_line in sys.stdin:
             export_format="WAV",
             embedder_model=str(req.get("embedder_model", "contentvec")),
             embedder_model_custom=None,
+            formant_shifting=bool(req.get("formant_shifting", False)),
+            formant_qfrency=float(req.get("formant_qfrency", 1.0)),
+            formant_timbre=float(req.get("formant_timbre", 1.0)),
         )
         print("__RVC_RESULT__" + json.dumps({"ok": True, "output_path": req["output_path"]}), flush=True)
     except Exception as exc:
@@ -258,30 +302,82 @@ for raw_line in sys.stdin:
 """
 
 
-class RvcPersistentWorker:
-    """Long-lived Applio subprocess over stdio JSON-lines so PyTorch loads once."""
+_F5_WORKER_SCRIPT = r"""
+import json, os, sys
+import numpy as np
+import soundfile as sf
+import torch, torchaudio
+from huggingface_hub import hf_hub_download
 
-    def __init__(
-        self,
-        applio_py: Path = APPLIO_PY,
-        applio_dir: Path = APPLIO_DIR,
-        force_cpu: bool = False,
-    ) -> None:
-        self.applio_py = applio_py
-        self.applio_dir = applio_dir
-        self.force_cpu = force_cpu
+# Bypass missing Windows torchcodec DLL in torchaudio 2.11+
+def _sf_load(uri, frame_offset=0, num_frames=-1, normalize=True, channels_first=True, format=None, buffer_size=4096, backend=None):
+    data, sr = sf.read(str(uri), dtype="float32", always_2d=True)
+    if frame_offset > 0:
+        data = data[frame_offset:]
+    if num_frames > 0:
+        data = data[:num_frames]
+    arr = np.ascontiguousarray(data.T if channels_first else data)
+    return torch.from_numpy(arr), sr
+
+def _sf_save(uri, src, sample_rate, channels_first=True, **kwargs):
+    arr = src.detach().cpu().numpy()
+    if arr.ndim == 2 and channels_first:
+        arr = arr.T
+    sf.write(str(uri), arr, int(sample_rate))
+
+torchaudio.load = _sf_load
+torchaudio.save = _sf_save
+
+from f5_tts.api import F5TTS
+
+repo = os.environ.get("F5_HF_REPO", "hynt/F5-TTS-Vietnamese-ViVoice")
+ckpt_name = os.environ.get("F5_HF_CKPT", "model_last_6000h.pt")
+vocab_name = os.environ.get("F5_HF_VOCAB", "config_6000h.json")
+device = "cpu" if os.environ.get("CUDA_VISIBLE_DEVICES") == "-1" else ("cuda" if torch.cuda.is_available() else "cpu")
+
+ckpt_path = hf_hub_download(repo_id=repo, filename=ckpt_name)
+vocab_path = hf_hub_download(repo_id=repo, filename=vocab_name)
+tts = F5TTS(model="F5TTS_Base", ckpt_file=ckpt_path, vocab_file=vocab_path, device=device)
+
+for raw_line in sys.stdin:
+    line = raw_line.strip()
+    if not line:
+        continue
+    if line == "__QUIT__":
+        break
+    try:
+        req = json.loads(line)
+        wav, sr, _ = tts.infer(
+            ref_file=str(req["ref_file"]),
+            ref_text=str(req.get("ref_text") or ""),
+            gen_text=str(req["text"]),
+            file_wave=str(req["output_path"]),
+            remove_silence=True,
+            speed=float(req.get("speed", 1.0)),
+        )
+        print("__F5_RESULT__" + json.dumps({"ok": True, "output_path": req["output_path"], "sample_rate": int(sr)}), flush=True)
+    except Exception as exc:
+        print("__F5_RESULT__" + json.dumps({"ok": False, "error": str(exc)}), flush=True)
+"""
+
+
+class _JsonLinesSubprocessWorker:
+    """Base stdio JSON-lines worker with rolling log capture, timeout, and clean shutdown."""
+
+    def __init__(self, result_prefix: str, label: str, timeout_sec: float = 180.0) -> None:
+        self._result_prefix = result_prefix
+        self._label = label
+        self._timeout_sec = timeout_sec
         self._proc: subprocess.Popen[str] | None = None
+        self._stdout_q: queue.Queue[str | None] | None = None
+        self._recent_logs: deque[str] = deque(maxlen=40)
         self._lock = Lock()
 
-    def _ensure_started(self) -> subprocess.Popen[str]:
-        if self._proc is not None and self._proc.poll() is None:
-            return self._proc
-        env = os.environ.copy()
-        if self.force_cpu:
-            env["CUDA_VISIBLE_DEVICES"] = "-1"
-        self._proc = subprocess.Popen(
-            [str(self.applio_py), "-u", "-c", _WORKER_SERVER_SCRIPT],
-            cwd=str(self.applio_dir),
+    def _spawn(self, cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None) -> None:
+        self._recent_logs.clear()
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(cwd) if cwd else None,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -290,38 +386,141 @@ class RvcPersistentWorker:
             errors="replace",
             env=env,
         )
-        return self._proc
+        out_q: queue.Queue[str | None] = queue.Queue()
 
-    def infer(self, payload: dict[str, Any]) -> dict[str, Any]:
+        def _reader() -> None:
+            assert proc.stdout is not None
+            try:
+                for line in proc.stdout:
+                    out_q.put(line)
+            finally:
+                out_q.put(None)
+
+        Thread(target=_reader, daemon=True).start()
+        self._proc = proc
+        self._stdout_q = out_q
+
+    def _teardown_locked(self, graceful: bool = True) -> None:
+        proc = self._proc
+        self._proc = None
+        self._stdout_q = None
+        if proc is None:
+            return
+        try:
+            if graceful and proc.poll() is None and proc.stdin is not None:
+                proc.stdin.write("__QUIT__\n")
+                proc.stdin.flush()
+                proc.wait(timeout=3)
+        except Exception:
+            pass
+        if proc.poll() is None:
+            try:
+                proc.kill()
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+        for stream in (proc.stdin, proc.stdout):
+            if stream is not None:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+
+    def _send_and_wait(self, payload: dict[str, Any], ensure_fn) -> dict[str, Any]:
         with self._lock:
-            proc = self._ensure_started()
-            assert proc.stdin is not None and proc.stdout is not None
+            ensure_fn()
+            proc = self._proc
+            out_q = self._stdout_q
+            assert proc is not None and out_q is not None and proc.stdin is not None
             proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
             proc.stdin.flush()
             while True:
-                line = proc.stdout.readline()
-                if line == "":
+                try:
+                    line = out_q.get(timeout=self._timeout_sec)
+                except queue.Empty as exc:
+                    tail = "\n".join(self._recent_logs)
+                    self._teardown_locked(graceful=False)
+                    raise RuntimeError(f"{self._label} timed out after {self._timeout_sec:.0f}s.\n{tail}") from exc
+                if line is None:
                     rc = proc.poll()
-                    self._proc = None
-                    raise RuntimeError(f"Applio RVC worker exited unexpectedly (code={rc})")
+                    tail = "\n".join(self._recent_logs)
+                    self._teardown_locked(graceful=False)
+                    raise RuntimeError(f"{self._label} exited unexpectedly (code={rc}).\n{tail}")
                 stripped = line.strip()
-                if stripped.startswith(RESULT_PREFIX):
-                    res = json.loads(stripped[len(RESULT_PREFIX) :])
+                if stripped.startswith(self._result_prefix):
+                    res = json.loads(stripped[len(self._result_prefix) :])
                     if not res.get("ok"):
-                        raise RuntimeError(res.get("error") or "Unknown Applio worker error")
+                        raise RuntimeError(res.get("error") or f"Unknown {self._label} error")
                     return res
+                if stripped:
+                    self._recent_logs.append(stripped)
 
     def close(self) -> None:
         with self._lock:
-            if self._proc is not None and self._proc.poll() is None:
-                try:
-                    if self._proc.stdin:
-                        self._proc.stdin.write("__QUIT__\n")
-                        self._proc.stdin.flush()
-                    self._proc.wait(timeout=3)
-                except Exception:
-                    self._proc.kill()
-            self._proc = None
+            self._teardown_locked(graceful=True)
+
+
+class F5TtsPersistentWorker(_JsonLinesSubprocessWorker):
+    """Long-lived F5-TTS-Vietnamese 6000h subprocess in .venv_f5 over stdio JSON-lines."""
+
+    def __init__(self, f5_py: Path = F5_PY, force_cpu: bool = False, timeout_sec: float = 180.0) -> None:
+        super().__init__(F5_RESULT_PREFIX, "F5-TTS worker", timeout_sec=timeout_sec)
+        self.f5_py = f5_py
+        self.force_cpu = force_cpu
+
+    def _ensure_started(self) -> None:
+        if not self.f5_py.is_file():
+            raise FileNotFoundError(f"F5-TTS-Vietnamese venv not found: {self.f5_py}")
+        if self._proc is not None and self._proc.poll() is None:
+            return
+        env = os.environ.copy()
+        env["F5_HF_REPO"] = F5_HF_REPO
+        env["F5_HF_CKPT"] = F5_HF_CKPT
+        env["F5_HF_VOCAB"] = F5_HF_VOCAB
+        if self.force_cpu:
+            env["CUDA_VISIBLE_DEVICES"] = "-1"
+        self._spawn([str(self.f5_py), "-u", "-c", _F5_WORKER_SCRIPT], env=env)
+
+    def infer(self, text: str, ref_filename: str, output_path: Path, speed: float = 1.0) -> dict[str, Any]:
+        ref_path = ANNA_DATASET_DIR / ref_filename
+        if not ref_path.is_file():
+            raise FileNotFoundError(f"F5 reference Anna clip not found: {ref_path}")
+        meta = F5_REF_META.get(ref_filename, {})
+        payload = {
+            "text": text,
+            "ref_file": str(ref_path),
+            "ref_text": meta.get("ref_text", ""),
+            "output_path": str(output_path),
+            "speed": max(0.65, min(1.40, float(speed))),
+        }
+        return self._send_and_wait(payload, self._ensure_started)
+
+
+class RvcPersistentWorker(_JsonLinesSubprocessWorker):
+    """Long-lived Applio subprocess over stdio JSON-lines so PyTorch loads once."""
+
+    def __init__(
+        self,
+        applio_py: Path = APPLIO_PY,
+        applio_dir: Path = APPLIO_DIR,
+        force_cpu: bool = False,
+        timeout_sec: float = 180.0,
+    ) -> None:
+        super().__init__(RESULT_PREFIX, "Applio RVC worker", timeout_sec=timeout_sec)
+        self.applio_py = applio_py
+        self.applio_dir = applio_dir
+        self.force_cpu = force_cpu
+
+    def _ensure_started(self) -> None:
+        if self._proc is not None and self._proc.poll() is None:
+            return
+        env = os.environ.copy()
+        if self.force_cpu:
+            env["CUDA_VISIBLE_DEVICES"] = "-1"
+        self._spawn([str(self.applio_py), "-u", "-c", _WORKER_SERVER_SCRIPT], cwd=self.applio_dir, env=env)
+
+    def infer(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._send_and_wait(payload, self._ensure_started)
 
 
 def run_rvc_batch(

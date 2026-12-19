@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
 import hashlib
 import hmac
@@ -26,6 +27,7 @@ if str(TTS_DIR) not in sys.path:
 
 from rvc_pipeline import (  # noqa: E402
     BASE_VOICES,
+    F5TtsPersistentWorker,
     RvcPersistentWorker,
     get_base_voice,
     list_available_models,
@@ -60,39 +62,57 @@ ALLOWED_ORIGINS = [
 @dataclass
 class VoiceTuningPreset:
     model_name: str = "anna_yanami_v2_spinv2"
-    epoch: Optional[int] = None
-    base_voice: str = "myduyen"
+    epoch: Optional[int] = 250
+    base_voice: str = "f5_anna_calm"
+    speed: float = 1.0
     pitch: int = 0
-    protect: float = 0.30
-    index_rate: float = 0.45
-    volume_envelope: float = 0.35
-    eq_preset: str = "balanced"
+    protect: float = 0.20
+    index_rate: float = 0.30
+    volume_envelope: float = 0.25
+    eq_preset: str = "raw"
+    temperature: float = 0.50
+    f0_method: str = "rmvpe"
+    formant_shifting: bool = False
+    formant_qfrency: float = 1.0
+    formant_timbre: float = 1.0
 
 
 class TtsRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=600)
-    preset: Literal["playful", "butler", "night"] = "butler"
+    preset: Literal["playful", "butler", "night", "tease", "alert"] = "butler"
     language: str = "vietnamese"
     model_name: Optional[str] = None
     epoch: Optional[int] = Field(default=None, ge=0, le=5000)
     base_voice: Optional[str] = None
+    speed: Optional[float] = Field(default=None, ge=0.65, le=1.40)
     pitch: Optional[int] = Field(default=None, ge=-12, le=12)
     protect: Optional[float] = Field(default=None, ge=0.0, le=0.5)
     index_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     volume_envelope: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     eq_preset: Optional[Literal["warm", "balanced", "clear", "raw"]] = None
+    temperature: Optional[float] = Field(default=None, ge=0.20, le=1.00)
+    f0_method: Optional[Literal["rmvpe", "fcpe"]] = None
+    formant_shifting: Optional[bool] = None
+    formant_qfrency: Optional[float] = Field(default=None, ge=0.50, le=1.50)
+    formant_timbre: Optional[float] = Field(default=None, ge=0.50, le=1.50)
     skip_cache: bool = False
 
 
 class PresetSaveRequest(BaseModel):
     model_name: Optional[str] = None
-    epoch: Optional[int] = Field(default=None, ge=0, le=5000)
-    base_voice: str = "myduyen"
+    epoch: Optional[int] = Field(default=250, ge=0, le=5000)
+    base_voice: str = "f5_anna_calm"
+    speed: float = Field(default=1.0, ge=0.65, le=1.40)
     pitch: int = Field(default=0, ge=-12, le=12)
-    protect: float = Field(default=0.30, ge=0.0, le=0.5)
-    index_rate: float = Field(default=0.45, ge=0.0, le=1.0)
-    volume_envelope: float = Field(default=0.35, ge=0.0, le=1.0)
-    eq_preset: Literal["warm", "balanced", "clear", "raw"] = "balanced"
+    protect: float = Field(default=0.20, ge=0.0, le=0.5)
+    index_rate: float = Field(default=0.30, ge=0.0, le=1.0)
+    volume_envelope: float = Field(default=0.25, ge=0.0, le=1.0)
+    eq_preset: Literal["warm", "balanced", "clear", "raw"] = "raw"
+    temperature: float = Field(default=0.50, ge=0.20, le=1.00)
+    f0_method: Literal["rmvpe", "fcpe"] = "rmvpe"
+    formant_shifting: bool = False
+    formant_qfrency: float = Field(default=1.0, ge=0.50, le=1.50)
+    formant_timbre: float = Field(default=1.0, ge=0.50, le=1.50)
 
 
 def verify_optional_bearer(authorization: Optional[str] = Header(default=None)) -> None:
@@ -107,22 +127,43 @@ def verify_optional_bearer(authorization: Optional[str] = Header(default=None)) 
 
 
 def load_preset(path: Path = PRESET_FILE) -> VoiceTuningPreset:
+    defaults = VoiceTuningPreset()
     if path.is_file():
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return defaults
+
+            def _num(key: str, cast, fallback):
+                val = raw.get(key)
+                if val is None:
+                    return fallback
+                try:
+                    return cast(val)
+                except (ValueError, TypeError):
+                    return fallback
+
+            epoch_val = raw["epoch"] if "epoch" in raw else defaults.epoch
+            parsed_epoch = int(epoch_val) if epoch_val is not None else None
             return VoiceTuningPreset(
-                model_name=str(raw.get("model_name") or "anna_yanami_v2_spinv2"),
-                epoch=int(raw["epoch"]) if raw.get("epoch") is not None else None,
-                base_voice=str(raw.get("base_voice") or "myduyen"),
-                pitch=int(raw.get("pitch", 0)),
-                protect=float(raw.get("protect", 0.30)),
-                index_rate=float(raw.get("index_rate", 0.45)),
-                volume_envelope=float(raw.get("volume_envelope", 0.35)),
-                eq_preset=str(raw.get("eq_preset") or "balanced"),
+                model_name=str(raw.get("model_name") or defaults.model_name),
+                epoch=parsed_epoch,
+                base_voice=str(raw.get("base_voice") or defaults.base_voice),
+                speed=_num("speed", float, defaults.speed),
+                pitch=_num("pitch", int, defaults.pitch),
+                protect=_num("protect", float, defaults.protect),
+                index_rate=_num("index_rate", float, defaults.index_rate),
+                volume_envelope=_num("volume_envelope", float, defaults.volume_envelope),
+                eq_preset=str(raw.get("eq_preset") or defaults.eq_preset),
+                temperature=_num("temperature", float, defaults.temperature),
+                f0_method=str(raw.get("f0_method") or defaults.f0_method),
+                formant_shifting=bool(raw["formant_shifting"]) if raw.get("formant_shifting") is not None else defaults.formant_shifting,
+                formant_qfrency=_num("formant_qfrency", float, defaults.formant_qfrency),
+                formant_timbre=_num("formant_timbre", float, defaults.formant_timbre),
             )
         except (OSError, ValueError, TypeError, json.JSONDecodeError):
             pass
-    return VoiceTuningPreset()
+    return defaults
 
 
 def save_preset_file(preset: VoiceTuningPreset, path: Path = PRESET_FILE) -> None:
@@ -144,8 +185,14 @@ class VieNeuRvcEngine:
         self.cache_dir = cache_dir
         self.force_cpu = force_cpu
         self._vieneu = None
+        self._f5_worker: Optional[F5TtsPersistentWorker] = None
         self._rvc_worker: Optional[RvcPersistentWorker] = None
         self._lock = Lock()
+
+    def _get_f5_worker(self) -> F5TtsPersistentWorker:
+        if self._f5_worker is None:
+            self._f5_worker = F5TtsPersistentWorker(force_cpu=self.force_cpu)
+        return self._f5_worker
 
     def _ensure_vieneu(self):
         if self._vieneu is None:
@@ -169,15 +216,19 @@ class VieNeuRvcEngine:
         model_name = req.model_name or preset.model_name
         # Graceful fallback if spinv2 isn't trained yet and user left default unset
         models = list_available_models()
+        epoch = req.epoch if req.epoch is not None else preset.epoch
         if model_name not in {m["name"] for m in models} and models:
             model_name = models[0]["name"]
-        epoch = req.epoch if req.epoch is not None else preset.epoch
+            if req.epoch is None:
+                epoch = None
         pth_path, idx_path, embedder, resolved_epoch = resolve_model_artifacts(model_name, epoch=epoch)
         base_slug = req.base_voice or preset.base_voice
         base_spec = get_base_voice(base_slug)
         eq_preset = req.eq_preset or preset.eq_preset
         if eq_preset not in EQ_PRESETS:
             raise ValueError(f"Unsupported eq_preset: {eq_preset}")
+        req_speed = float(req.speed if req.speed is not None else preset.speed)
+        eff_tempo = max(0.5, min(2.0, float(base_spec.tempo) * req_speed))
         return {
             "preset_profile": req.preset,
             "model_name": model_name,
@@ -188,12 +239,18 @@ class VieNeuRvcEngine:
             "base_voice": base_spec.slug,
             "base_engine": base_spec.engine,
             "base_voice_id": base_spec.voice_id,
-            "base_tempo": base_spec.tempo,
+            "base_tempo": eff_tempo,
+            "speed": round(req_speed, 3),
             "pitch": req.pitch if req.pitch is not None else preset.pitch,
             "protect": req.protect if req.protect is not None else preset.protect,
             "index_rate": (req.index_rate if req.index_rate is not None else preset.index_rate) if idx_path else 0.0,
             "volume_envelope": req.volume_envelope if req.volume_envelope is not None else preset.volume_envelope,
             "eq_preset": eq_preset,
+            "temperature": round(float(req.temperature if req.temperature is not None else preset.temperature), 2),
+            "f0_method": req.f0_method or preset.f0_method,
+            "formant_shifting": bool(req.formant_shifting if req.formant_shifting is not None else preset.formant_shifting),
+            "formant_qfrency": round(float(req.formant_qfrency if req.formant_qfrency is not None else preset.formant_qfrency), 2),
+            "formant_timbre": round(float(req.formant_timbre if req.formant_timbre is not None else preset.formant_timbre), 2),
         }
 
     def synthesize_wav(self, req: TtsRequest, active_preset: VoiceTuningPreset) -> tuple[bytes, dict[str, Any]]:
@@ -236,7 +293,19 @@ class VieNeuRvcEngine:
         try:
             t0 = time.perf_counter()
             with self._lock:
-                if params["base_engine"] == "edge_tts":
+                if params["base_engine"] == "f5_tts_vi":
+                    f5_worker = self._get_f5_worker()
+                    f5_worker.infer(
+                        text=norm_text,
+                        ref_filename=params["base_voice_id"],
+                        output_path=raw_tts,
+                        speed=params["speed"],
+                    )
+                    subprocess.run(
+                        ["ffmpeg", "-y", "-v", "error", "-i", str(raw_tts), "-ar", "40000", "-ac", "1", "-c:a", "pcm_s16le", str(base_40k)],
+                        check=True,
+                    )
+                elif params["base_engine"] == "edge_tts":
                     edge_raw = self.cache_dir / f"_tmp_edge_{tmp_id}.mp3"
                     failed = synth_edge_tts_jobs(
                         [
@@ -254,7 +323,7 @@ class VieNeuRvcEngine:
                         raise HTTPException(status_code=502, detail="Edge-TTS synthesis failed (offline or blocked)")
                 else:
                     tts = self._ensure_vieneu()
-                    wav = tts.infer(text=norm_text, voice=params["base_voice_id"], temperature=0.65)
+                    wav = tts.infer(text=norm_text, voice=params["base_voice_id"], temperature=params["temperature"])
                     tts.save(wav, str(raw_tts))
                     cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(raw_tts)]
                     if abs(float(params["base_tempo"]) - 1.0) > 1e-3:
@@ -269,12 +338,15 @@ class VieNeuRvcEngine:
                         "index_rate": params["index_rate"],
                         "volume_envelope": params["volume_envelope"],
                         "protect": params["protect"],
-                        "f0_method": "rmvpe",
+                        "f0_method": params["f0_method"],
                         "input_path": str(base_40k),
                         "output_path": str(raw_rvc),
                         "pth_path": params["pth_path"],
                         "index_path": params["index_path"],
                         "embedder_model": params["embedder"],
+                        "formant_shifting": params["formant_shifting"],
+                        "formant_qfrency": params["formant_qfrency"],
+                        "formant_timbre": params["formant_timbre"],
                     }
                 )
 
@@ -299,10 +371,25 @@ class VieNeuRvcEngine:
                 p.unlink(missing_ok=True)
 
 
+    def close(self) -> None:
+        if self._f5_worker is not None:
+            self._f5_worker.close()
+        if self._rvc_worker is not None:
+            self._rvc_worker.close()
+
+
 def create_tts_app(backend: Optional[str] = None, preset_path: Path = PRESET_FILE, cache_dir: Path = CACHE_DIR) -> FastAPI:
     active_backend = backend or os.getenv("TTS_BACKEND", TTS_BACKEND)
     engine = VieNeuRvcEngine(cache_dir=cache_dir)
-    app = FastAPI(title="Waifu TTS Worker (RTX 5050)", version="0.3.0")
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            engine.close()
+
+    app = FastAPI(title="Waifu TTS Worker (RTX 5050)", version="0.3.0", lifespan=_lifespan)
 
     app.add_middleware(
         CORSMiddleware,
@@ -368,16 +455,25 @@ def create_tts_app(backend: Optional[str] = None, preset_path: Path = PRESET_FIL
 
     @app.post("/tuner/save-preset", dependencies=[Depends(verify_optional_bearer)])
     def save_tuner_preset(req: PresetSaveRequest):
-        get_base_voice(req.base_voice)
+        try:
+            get_base_voice(req.base_voice)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         new_preset = VoiceTuningPreset(
             model_name=req.model_name or "anna_yanami_v2_spinv2",
             epoch=req.epoch,
             base_voice=req.base_voice,
+            speed=req.speed,
             pitch=req.pitch,
             protect=req.protect,
             index_rate=req.index_rate,
             volume_envelope=req.volume_envelope,
             eq_preset=req.eq_preset,
+            temperature=req.temperature,
+            f0_method=req.f0_method,
+            formant_shifting=req.formant_shifting,
+            formant_qfrency=req.formant_qfrency,
+            formant_timbre=req.formant_timbre,
         )
         save_preset_file(new_preset, preset_path)
         return {"ok": True, "preset": asdict(new_preset)}

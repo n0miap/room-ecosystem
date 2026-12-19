@@ -321,7 +321,7 @@ def evaluate_rubric(metrics: dict[str, Any], profile: str = "playful") -> dict[s
         recs.append("Thêm dấu câu cuối câu hoặc pad silence + fade-out cuối 50ms để hết cụt đuôi.")
     if sub300 > 26.0:
         hard_fails.append("TOO_MUDDY")
-        recs.append(f"Năng lượng trầm ù <300Hz quá cao ({sub300:.1f}% > 26%). Chạy EQ 'balanced' hoặc tăng index_rate.")
+        recs.append(f"Năng lượng trầm ù <300Hz quá cao ({sub300:.1f}% > 26%). Chuyển EQ sang 'balanced'/'clear' (không tăng index_rate vì dễ bẻ âm TV).")
     elif sub300 > 21.0:
         warnings.append(f"Hơi dày dải trầm (<300Hz={sub300:.1f}%, mục tiêu 11.5–21%).")
         recs.append("Khuyên chạy EQ 'balanced' để gọn nhẹ dải trầm.")
