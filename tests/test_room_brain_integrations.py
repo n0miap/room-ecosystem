@@ -21,7 +21,14 @@ for p in (str(REPO_ROOT), str(TTS_DIR)):
 from brain.app.config import BrainConfig, load_env_file  # noqa: E402
 from brain.app.device_bridge import BedlightClient, request_tts_wav, stream_wav_to_fft_udp  # noqa: E402
 from brain.app.intent_router import format_room_sensor_reply, localize_intent_reply, parse_local_intent  # noqa: E402
-from brain.app.llm_anna import ask_gemini_anna, ask_gemini_anna_bilingual, room_query_relevant, validate_llm_action  # noqa: E402
+from brain.app.llm_anna import (  # noqa: E402
+    ask_gemini_anna,
+    ask_gemini_anna_bilingual,
+    normalize_audio_mime,
+    room_query_relevant,
+    transcribe_audio_gemini,
+    validate_llm_action,
+)
 from brain.app.main import create_app, evaluate_alert_hints  # noqa: E402
 from brain.app.storage import add_memory, clear_chat_turns, delete_memory, list_memories, voice_cache_key  # noqa: E402
 import benchmark_anna_v2  # noqa: E402
@@ -555,6 +562,88 @@ class RoomBrainIntegrationTests(unittest.TestCase):
             self.assertIsNone(anna_tray.acquire_single_instance(port=used_port))
         finally:
             s1.close()
+
+    def test_transcribe_endpoint_and_mime_normalization(self):
+        self.assertEqual(normalize_audio_mime("audio/webm;codecs=opus"), "audio/webm")
+        self.assertEqual(normalize_audio_mime("audio/x-wav"), "audio/wav")
+        self.assertEqual(normalize_audio_mime("application/octet-stream"), "audio/webm")
+
+        captured = {}
+
+        class _FakeTrResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(
+                    {
+                        "candidates": [
+                            {
+                                "content": {
+                                    "parts": [
+                                        {
+                                            "text": "Bật đèn ngủ giúp mình",
+                                            "audioTranscription": {"text": "Bật đèn ngủ giúp mình"},
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                ).encode("utf-8")
+
+        def _fake_open(req, timeout=20.0):
+            captured["url"] = req.full_url
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return _FakeTrResp()
+
+        with patch("brain.app.llm_anna.urllib_request.urlopen", side_effect=_fake_open):
+            txt = transcribe_audio_gemini(b"fake-opus", "audio/webm;codecs=opus", api_key="k", model="gemini-3.5-transcribe")
+        self.assertEqual(txt, "Bật đèn ngủ giúp mình")
+        self.assertIn("gemini-3.5-transcribe", captured["url"])
+        inline = captured["body"]["contents"][0]["parts"][1]["inlineData"]
+        self.assertEqual(inline["mimeType"], "audio/webm")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Missing key -> 503
+            tc_nokey = TestClient(
+                create_app(
+                    BrainConfig(
+                        bedlight_url="",
+                        tts_worker_url="",
+                        gemini_api_key="",
+                        room_brain_token="",
+                        fft_stream_enabled=False,
+                        sqlite_path=os.path.join(tmp, "a.db"),
+                        voice_cache_dir=os.path.join(tmp, "va"),
+                    )
+                )
+            )
+            self.assertEqual(tc_nokey.post("/api/voice/transcribe", content=b"abc").status_code, 503)
+
+            # Empty -> 400, >5MB -> 413, valid -> 200
+            tc = TestClient(
+                create_app(
+                    BrainConfig(
+                        bedlight_url="",
+                        tts_worker_url="",
+                        gemini_api_key="test-key",
+                        room_brain_token="",
+                        fft_stream_enabled=False,
+                        sqlite_path=os.path.join(tmp, "b.db"),
+                        voice_cache_dir=os.path.join(tmp, "vb"),
+                    )
+                )
+            )
+            self.assertEqual(tc.post("/api/voice/transcribe", content=b"").status_code, 400)
+            self.assertEqual(tc.post("/api/voice/transcribe", content=b"x" * (5 * 1024 * 1024 + 1)).status_code, 413)
+            with patch("brain.app.main.transcribe_audio_gemini", return_value="Chào Anna"):
+                r = tc.post("/api/voice/transcribe?lang=vi", content=b"RIFF0000", headers={"Content-Type": "audio/wav"})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["text"], "Chào Anna")
 
 
 if __name__ == "__main__":

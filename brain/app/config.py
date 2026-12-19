@@ -53,6 +53,7 @@ class BrainConfig:
     bedlight_token: str = os.getenv("BEDLIGHT_TOKEN", "")
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    gemini_transcribe_model: str = os.getenv("GEMINI_TRANSCRIBE_MODEL", "gemini-3.5-transcribe")
     room_brain_token: str = os.getenv("ROOM_BRAIN_TOKEN", "")
     fft_udp_host: str = os.getenv("FFT_UDP_HOST", "192.168.100.145")
     fft_udp_port: int = _env_int("FFT_UDP_PORT", 12345)

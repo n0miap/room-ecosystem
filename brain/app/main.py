@@ -9,14 +9,15 @@ import time
 from typing import Any, Literal, Optional
 import uuid
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from .config import BrainConfig
 from .device_bridge import BedlightClient, fetch_tts_preset_sig, request_tts_wav, stream_wav_to_fft_udp
 from .intent_router import format_room_sensor_reply, is_quiet_hours_active, localize_intent_reply, parse_local_intent
-from .llm_anna import ask_gemini_anna_bilingual, room_query_relevant
+from .llm_anna import ask_gemini_anna_bilingual, room_query_relevant, transcribe_audio_gemini
 from .storage import (
     add_memory,
     append_chat_turn,
@@ -239,6 +240,30 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
         if not ok:
             raise HTTPException(status_code=404, detail="Memory not found")
         return {"ok": True, "deleted_id": mem_id}
+
+    @app.post("/api/voice/transcribe", dependencies=[Depends(verify_optional_bearer)])
+    async def transcribe_voice(request: Request, lang: str = "vi") -> dict[str, Any]:
+        api_key = (config.gemini_api_key or "").strip()
+        if not api_key:
+            raise HTTPException(status_code=503, detail="GEMINI_API_KEY not configured")
+        audio_bytes = await request.body()
+        if not audio_bytes:
+            raise HTTPException(status_code=400, detail="Empty audio payload")
+        if len(audio_bytes) > 5 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Audio exceeds 5 MB limit")
+        content_type = request.headers.get("content-type", "audio/webm")
+        try:
+            text = await run_in_threadpool(
+                transcribe_audio_gemini,
+                audio_bytes,
+                content_type,
+                api_key,
+                config.gemini_transcribe_model,
+                lang,
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"ok": True, "text": text, "model": config.gemini_transcribe_model}
 
     @app.post("/api/voice/text", dependencies=[Depends(verify_optional_bearer)])
     def handle_voice_text(req: VoiceCommandRequest) -> dict[str, Any]:

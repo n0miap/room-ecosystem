@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from datetime import datetime
 import json
 import math
@@ -517,3 +518,87 @@ def ask_gemini_anna_bilingual(
             "action": None,
             "remember": "",
         }
+
+
+_ALLOWED_AUDIO_MIMES = frozenset(
+    {
+        "audio/wav",
+        "audio/x-wav",
+        "audio/wave",
+        "audio/webm",
+        "audio/ogg",
+        "audio/mp4",
+        "audio/x-m4a",
+        "audio/mpeg",
+        "audio/mp3",
+        "audio/flac",
+        "audio/aac",
+    }
+)
+
+
+def normalize_audio_mime(raw_mime: str) -> str:
+    base = (raw_mime or "").split(";", 1)[0].strip().lower()
+    if base == "audio/x-wav" or base == "audio/wave":
+        return "audio/wav"
+    if base == "audio/x-m4a":
+        return "audio/mp4"
+    if base == "audio/mp3":
+        return "audio/mpeg"
+    return base if base in _ALLOWED_AUDIO_MIMES else "audio/webm"
+
+
+def transcribe_audio_gemini(
+    audio_bytes: bytes,
+    mime_type: str,
+    api_key: str,
+    model: str = "gemini-3.5-transcribe",
+    language: str = "vi",
+    timeout: float = 20.0,
+) -> str:
+    """Transcribe short audio via Gemini Transcribe REST API; returns clean text (or '' on silence)."""
+    key = (api_key or "").strip()
+    if not key:
+        raise ValueError("GEMINI_API_KEY is not configured")
+    if not audio_bytes:
+        return ""
+
+    norm_mime = normalize_audio_mime(mime_type)
+    b64 = base64.b64encode(audio_bytes).decode("ascii")
+    if str(language or "vi").strip().lower().startswith("ja"):
+        prompt = "Transcribe accurately in Japanese or Vietnamese as spoken. Proper nouns may include: Anna, nomiap, bedlight, FFT, CO2."
+    else:
+        prompt = "Transcribe accurately in Vietnamese. Proper nouns may include: Anna, nomiap, bedlight, FFT, CO2."
+
+    body = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": prompt},
+                    {"inlineData": {"mimeType": norm_mime, "data": b64}},
+                ],
+            }
+        ],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 256},
+    }
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    req = urllib_request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": key},
+        method="POST",
+    )
+    try:
+        with urllib_request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except (urllib_error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+        raise RuntimeError(f"Gemini transcribe failed: {exc}") from exc
+
+    candidates = data.get("candidates") or []
+    parts = (((candidates[0] or {}).get("content") or {}).get("parts") or []) if candidates else []
+    for p in parts:
+        tr = p.get("audioTranscription")
+        if isinstance(tr, dict) and tr.get("text"):
+            return str(tr["text"]).strip()
+    return "".join(str(p.get("text") or "") for p in parts).strip()
