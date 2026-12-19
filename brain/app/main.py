@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from .config import BrainConfig
 from .device_bridge import BedlightClient, fetch_tts_preset_sig, request_tts_wav, stream_wav_to_fft_udp
 from .intent_router import format_room_sensor_reply, is_quiet_hours_active, localize_intent_reply, parse_local_intent
-from .llm_anna import ask_gemini_anna_bilingual
+from .llm_anna import ask_gemini_anna_bilingual, room_query_relevant
 from .storage import (
     add_memory,
     append_chat_turn,
@@ -52,6 +52,34 @@ class MemoryCreateRequest(BaseModel):
     fact: str = Field(..., min_length=3, max_length=200)
 
 
+_CO2_ALERT_COOLDOWN_SEC = 1800.0
+_LATE_ALERT_COOLDOWN_SEC = 3600.0
+
+
+def evaluate_alert_hints(
+    room_ctx: dict[str, Any],
+    now_dt: datetime,
+    now_mono: float,
+    alert_last_mono: dict[str, float],
+) -> list[str]:
+    """Return one-shot cooldown-gated alert hints so Anna never nags on every turn."""
+    hints: list[str] = []
+    co2 = room_ctx.get("co2_ppm")
+    if isinstance(co2, (int, float)) and co2 >= 1200:
+        last_co2 = alert_last_mono.get("co2_high")
+        if last_co2 is None or (now_mono - last_co2) >= _CO2_ALERT_COOLDOWN_SEC:
+            hints.append(f"CO2 trong phòng đang hơi cao ({int(co2)} ppm), có thể nhắc nhẹ mở hé cửa/bật quạt 1 lần")
+            alert_last_mono["co2_high"] = now_mono
+
+    mins_of_day = now_dt.hour * 60 + now_dt.minute
+    if 30 <= mins_of_day < 300:  # 00:30 - 04:59
+        last_late = alert_last_mono.get("late_night")
+        if last_late is None or (now_mono - last_late) >= _LATE_ALERT_COOLDOWN_SEC:
+            hints.append(f"Đã khuya rồi ({now_dt.strftime('%H:%M')}), có thể nhắc nhẹ giữ sức 1 lần")
+            alert_last_mono["late_night"] = now_mono
+    return hints
+
+
 def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
     config = cfg or BrainConfig()
     bedlight = BedlightClient(config.bedlight_url, config.bedlight_token)
@@ -65,6 +93,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
         "tts_preset_sig": "",
         "last_tts_sig_poll_mono": 0.0,
         "active_fft_cancel": None,
+        "alert_last_mono": {},
     }
 
     def verify_optional_bearer(authorization: Optional[str] = Header(default=None)) -> None:
@@ -242,6 +271,11 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             history = get_recent_chat_turns(config.sqlite_path, limit=config.history_turns)
             memories = list_memories(config.sqlite_path, limit=config.memory_limit)
             api_key = (config.gemini_api_key or "").strip()
+            now_dt = datetime.now()
+            now_mono = time.monotonic()
+            with state_lock:
+                alert_hints = evaluate_alert_hints(room_ctx, now_dt, now_mono, state["alert_last_mono"])
+            include_telemetry = room_query_relevant(req.text)
             bi = ask_gemini_anna_bilingual(
                 user_text=req.text,
                 history=history,
@@ -252,6 +286,9 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                 history_limit=config.history_turns,
                 memories=memories,
                 persona_path=config.persona_path,
+                now_dt=now_dt,
+                include_room_telemetry=include_telemetry,
+                alert_hints=alert_hints,
             )
             speak_text = bi["speak_text"]
             subtitle_text = bi["subtitle_text"]

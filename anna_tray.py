@@ -1,0 +1,422 @@
+"""Unified Windows System Tray Hub for Anna Room Brain (:8080), TTS Worker (:8090) & Discord Studio.
+
+Runs completely headless (via pythonw.exe) with zero CMD console windows, manages child
+server processes safely, toggles Windows Startup shortcut, and opens all tools from the tray.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import threading
+import time
+from typing import IO, Optional
+import webbrowser
+
+ROOT_DIR = Path(__file__).resolve().parent
+TTS_DIR = ROOT_DIR / "tts_worker"
+VENV_SCRIPTS = TTS_DIR / ".venv" / "Scripts"
+PYTHON_EXE = VENV_SCRIPTS / "python.exe"
+PYTHONW_EXE = VENV_SCRIPTS / "pythonw.exe"
+LOG_DIR = ROOT_DIR / "data" / "logs"
+PERSONA_PATH = ROOT_DIR / "brain" / "anna_persona.md"
+DISCORD_APP = TTS_DIR / "discord_voice_app.py"
+
+BRAIN_PORT = 8080
+TTS_PORT = 8090
+LOCK_PORT = 48089
+MAX_LOG_BYTES = 2 * 1024 * 1024
+PWA_URL = "https://n0miap.github.io/vui-vui/"
+TUNER_URL = f"http://127.0.0.1:{TTS_PORT}/tuner"
+CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+STARTUP_SHORTCUT_NAME = "AnnaRoomBrain.lnk"
+
+
+def get_startup_shortcut_path() -> Path:
+    appdata = os.environ.get("APPDATA", "")
+    return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / STARTUP_SHORTCUT_NAME
+
+
+def is_autostart_enabled(shortcut_path: Optional[Path] = None) -> bool:
+    p = shortcut_path or get_startup_shortcut_path()
+    return p.is_file()
+
+
+def set_autostart_enabled(enable: bool, shortcut_path: Optional[Path] = None) -> bool:
+    """Create or remove the Windows Startup .lnk shortcut cleanly."""
+    p = shortcut_path or get_startup_shortcut_path()
+    if not enable:
+        try:
+            p.unlink(missing_ok=True)
+            return True
+        except OSError:
+            return False
+
+    if os.name != "nt":
+        return False
+    target = str(PYTHONW_EXE if PYTHONW_EXE.is_file() else PYTHON_EXE)
+    script = str(Path(__file__).resolve())
+    workdir = str(ROOT_DIR)
+    p.parent.mkdir(parents=True, exist_ok=True)
+
+    def _ps_quote(s: str) -> str:
+        return "'" + s.replace("'", "''") + "'"
+
+    ps_cmd = (
+        f"$ws = New-Object -ComObject WScript.Shell; "
+        f"$sc = $ws.CreateShortcut({_ps_quote(str(p))}); "
+        f"$sc.TargetPath = {_ps_quote(target)}; "
+        f"$sc.Arguments = {_ps_quote(chr(34) + script + chr(34))}; "
+        f"$sc.WorkingDirectory = {_ps_quote(workdir)}; "
+        f"$sc.WindowStyle = 7; "
+        f"$sc.Description = 'Anna Room Brain Tray Hub'; "
+        f"$sc.Save()"
+    )
+    res = subprocess.run(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+        creationflags=CREATE_NO_WINDOW,
+        capture_output=True,
+        text=True,
+    )
+    return res.returncode == 0 and p.is_file()
+
+
+def is_port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.35) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _rotate_log_if_large(path: Path, max_bytes: int = MAX_LOG_BYTES) -> None:
+    try:
+        if path.is_file() and path.stat().st_size > max_bytes:
+            old = path.with_suffix(path.suffix + ".old")
+            old.unlink(missing_ok=True)
+            path.replace(old)
+    except OSError:
+        pass
+
+
+def build_tray_icon_image(brain_up: bool, tts_up: bool):
+    """Render a crisp 64x64 Anna hub badge with live status dot."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    # Dark slate circle + Anna sky-blue ring
+    draw.ellipse((4, 4, 60, 60), fill=(15, 23, 42, 255), outline=(56, 189, 248, 255), width=4)
+    # Stylized 'A' glyph in rose-pink
+    draw.polygon([(32, 16), (18, 46), (25, 46), (32, 30), (39, 46), (46, 46)], fill=(251, 113, 133, 255))
+    draw.rectangle((25, 36, 39, 41), fill=(251, 113, 133, 255))
+    # Live status dot (bottom-right)
+    if brain_up and tts_up:
+        dot = (52, 211, 153, 255)   # emerald
+    elif brain_up or tts_up:
+        dot = (251, 191, 36, 255)   # amber
+    else:
+        dot = (148, 163, 184, 255)  # slate
+    draw.ellipse((42, 42, 61, 61), fill=(15, 23, 42, 255))
+    draw.ellipse((45, 45, 58, 58), fill=dot)
+    return img
+
+
+class ManagedService:
+    """Thread-safe subprocess supervisor for a single local uvicorn service."""
+
+    def __init__(self, name: str, port: int, cmd: list[str], cwd: Path, log_path: Path) -> None:
+        self.name = name
+        self.port = port
+        self.cmd = cmd
+        self.cwd = cwd
+        self.log_path = log_path
+        self._lock = threading.Lock()
+        self._proc: Optional[subprocess.Popen] = None
+        self._log_fh: Optional[IO[bytes]] = None
+
+    def is_managed_running(self) -> bool:
+        with self._lock:
+            return self._proc is not None and self._proc.poll() is None
+
+    def is_online(self) -> bool:
+        return is_port_open(self.port)
+
+    def start(self) -> bool:
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None:
+                return True
+            if is_port_open(self.port):
+                return True
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            _rotate_log_if_large(self.log_path)
+            self._close_log_locked()
+            fh = open(self.log_path, "ab", buffering=0)
+            fh.write(f"\n=== [{time.strftime('%Y-%m-%d %H:%M:%S')}] Starting {self.name} (:{self.port}) ===\n".encode("utf-8"))
+            try:
+                proc = subprocess.Popen(
+                    self.cmd,
+                    cwd=str(self.cwd),
+                    stdout=fh,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    creationflags=CREATE_NO_WINDOW,
+                )
+            except OSError:
+                fh.close()
+                return False
+            self._proc = proc
+            self._log_fh = fh
+            return True
+
+    def stop(self, timeout_sec: float = 4.0) -> None:
+        with self._lock:
+            proc = self._proc
+            self._proc = None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=timeout_sec)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
+                except OSError:
+                    pass
+            except OSError:
+                pass
+        with self._lock:
+            self._close_log_locked()
+
+    def restart(self) -> bool:
+        self.stop()
+        # Wait briefly for Windows socket release
+        for _ in range(15):
+            if not is_port_open(self.port, timeout=0.15):
+                break
+            time.sleep(0.15)
+        return self.start()
+
+    def _close_log_locked(self) -> None:
+        if self._log_fh is not None:
+            try:
+                self._log_fh.close()
+            except OSError:
+                pass
+            self._log_fh = None
+
+
+class AnnaTrayHub:
+    def __init__(self) -> None:
+        py = str(PYTHON_EXE)
+        self.brain = ManagedService(
+            name="Room Brain",
+            port=BRAIN_PORT,
+            cmd=[py, "-m", "uvicorn", "brain.app.main:app", "--host", "127.0.0.1", "--port", str(BRAIN_PORT)],
+            cwd=ROOT_DIR,
+            log_path=LOG_DIR / "brain.log",
+        )
+        self.tts = ManagedService(
+            name="Anna TTS Worker",
+            port=TTS_PORT,
+            cmd=[py, "-m", "uvicorn", "server:app", "--host", "127.0.0.1", "--port", str(TTS_PORT)],
+            cwd=TTS_DIR,
+            log_path=LOG_DIR / "tts.log",
+        )
+        self._discord_proc: Optional[subprocess.Popen] = None
+        self._discord_lock = threading.Lock()
+        self._stop_ev = threading.Event()
+        self._brain_up = False
+        self._tts_up = False
+        self._icon = None
+
+    def _open_discord_studio(self) -> None:
+        with self._discord_lock:
+            if self._discord_proc is not None and self._discord_proc.poll() is None:
+                return
+            py = str(PYTHONW_EXE if PYTHONW_EXE.is_file() else PYTHON_EXE)
+            try:
+                self._discord_proc = subprocess.Popen(
+                    [py, str(DISCORD_APP)],
+                    cwd=str(ROOT_DIR),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=CREATE_NO_WINDOW,
+                )
+            except OSError:
+                pass
+
+    def _open_path(self, path: Path) -> None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_dir():
+                os.startfile(str(path))
+            elif path.is_file():
+                os.startfile(str(path))
+        except OSError:
+            pass
+
+    def _refresh_status(self) -> None:
+        b_up = self.brain.is_online()
+        t_up = self.tts.is_online()
+        changed = (b_up != self._brain_up) or (t_up != self._tts_up)
+        self._brain_up = b_up
+        self._tts_up = t_up
+        if self._icon is not None and changed:
+            self._icon.icon = build_tray_icon_image(b_up, t_up)
+            self._icon.title = f"Anna Hub | Brain: {'ON' if b_up else 'OFF'} | TTS: {'ON' if t_up else 'OFF'}"
+            try:
+                self._icon.update_menu()
+            except Exception:
+                pass
+
+    def _monitor_loop(self) -> None:
+        while not self._stop_ev.wait(4.0):
+            self._refresh_status()
+
+    def _run_bg(self, fn) -> None:
+        threading.Thread(target=fn, daemon=True).start()
+
+    def _on_restart_brain(self, icon, item) -> None:
+        def _job():
+            self.brain.restart()
+            time.sleep(1.0)
+            self._refresh_status()
+        self._run_bg(_job)
+
+    def _on_restart_tts(self, icon, item) -> None:
+        def _job():
+            self.tts.restart()
+            time.sleep(1.0)
+            self._refresh_status()
+        self._run_bg(_job)
+
+    def _on_restart_all(self, icon, item) -> None:
+        def _job():
+            self.brain.restart()
+            self.tts.restart()
+            time.sleep(1.0)
+            self._refresh_status()
+        self._run_bg(_job)
+
+    def _on_toggle_autostart(self, icon, item) -> None:
+        cur = is_autostart_enabled()
+        set_autostart_enabled(not cur)
+        try:
+            icon.update_menu()
+        except Exception:
+            pass
+
+    def _on_quit(self, icon, item) -> None:
+        self._stop_ev.set()
+        self.brain.stop()
+        self.tts.stop()
+        with self._discord_lock:
+            dp = self._discord_proc
+            self._discord_proc = None
+        if dp is not None and dp.poll() is None:
+            try:
+                dp.terminate()
+            except OSError:
+                pass
+        icon.stop()
+
+    def run(self) -> None:
+        import pystray
+
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        # Start Brain + TTS silently right away
+        self._run_bg(self.tts.start)
+        self._run_bg(self.brain.start)
+        self._brain_up = self.brain.is_online()
+        self._tts_up = self.tts.is_online()
+
+        menu = pystray.Menu(
+            pystray.MenuItem(lambda _: f"Brain (:8080): {'ĐANG CHẠY' if self._brain_up else 'ĐÃ TẮT'}", None, enabled=False),
+            pystray.MenuItem(lambda _: f"TTS (:8090): {'ĐANG CHẠY' if self._tts_up else 'ĐÃ TẮT'}", None, enabled=False),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Mở Discord Voice Studio", lambda i, it: self._run_bg(self._open_discord_studio)),
+            pystray.MenuItem("Mở Voice Tuner (/tuner)", lambda i, it: webbrowser.open(TUNER_URL)),
+            pystray.MenuItem("Mở EE Lab PWA", lambda i, it: webbrowser.open(PWA_URL)),
+            pystray.MenuItem("Sửa anna_persona.md", lambda i, it: self._open_path(PERSONA_PATH)),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Khởi động lại Brain (:8080)", self._on_restart_brain),
+            pystray.MenuItem("Khởi động lại TTS (:8090)", self._on_restart_tts),
+            pystray.MenuItem("Khởi động lại cả 2", self._on_restart_all),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Tự bật cùng Windows", self._on_toggle_autostart, checked=lambda _: is_autostart_enabled()),
+            pystray.MenuItem("Xem log", lambda i, it: self._open_path(LOG_DIR)),
+            pystray.MenuItem("Thoát tất cả", self._on_quit),
+        )
+
+        self._icon = pystray.Icon(
+            "anna_room_brain",
+            build_tray_icon_image(self._brain_up, self._tts_up),
+            f"Anna Hub | Brain: {'ON' if self._brain_up else 'OFF'} | TTS: {'ON' if self._tts_up else 'OFF'}",
+            menu,
+        )
+        threading.Thread(target=self._monitor_loop, daemon=True).start()
+        try:
+            self._icon.run()
+        finally:
+            self._stop_ev.set()
+            self.brain.stop()
+            self.tts.stop()
+
+
+def acquire_single_instance(port: int = LOCK_PORT) -> Optional[socket.socket]:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("127.0.0.1", port))
+        sock.listen(1)
+        return sock
+    except OSError:
+        sock.close()
+        return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Anna Room Brain Windows Tray Hub")
+    parser.add_argument("--smoke-check", action="store_true", help="Verify deps, icon rendering & paths without launching GUI")
+    parser.add_argument("--enable-autostart", action="store_true", help="Install Windows Startup shortcut and exit")
+    parser.add_argument("--disable-autostart", action="store_true", help="Remove Windows Startup shortcut and exit")
+    args = parser.parse_args()
+
+    if args.enable_autostart:
+        ok = set_autostart_enabled(True)
+        print(f"AUTOSTART_ENABLE={'OK' if ok else 'FAIL'} path={get_startup_shortcut_path()}")
+        return 0 if ok else 1
+    if args.disable_autostart:
+        ok = set_autostart_enabled(False)
+        print(f"AUTOSTART_DISABLE={'OK' if ok else 'FAIL'}")
+        return 0 if ok else 1
+    if args.smoke_check:
+        img = build_tray_icon_image(True, True)
+        print(
+            f"TRAY_SMOKE_OK size={img.size} brain_open={is_port_open(BRAIN_PORT)} "
+            f"tts_open={is_port_open(TTS_PORT)} autostart={is_autostart_enabled()} "
+            f"persona_exists={PERSONA_PATH.is_file()} discord_exists={DISCORD_APP.is_file()}"
+        )
+        return 0
+
+    lock_sock = acquire_single_instance()
+    if lock_sock is None:
+        return 0
+    try:
+        hub = AnnaTrayHub()
+        hub.run()
+    finally:
+        try:
+            lock_sock.close()
+        except OSError:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

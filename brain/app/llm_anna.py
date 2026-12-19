@@ -66,26 +66,53 @@ def _format_now_context(now_dt: Optional[datetime] = None) -> str:
     return f"Thời gian hiện tại: {wd}, {dt.strftime('%d/%m/%Y %H:%M')}."
 
 
-def _format_room_context(room_context: dict[str, Any]) -> str:
-    if not room_context:
-        return "Dữ liệu cảm biến phòng (CHỈ dùng khi được hỏi hoặc cần cảnh báo): chưa có telemetry mới."
-    bits = []
-    if room_context.get("sleep_state"):
-        bits.append(f"trạng_thái_ngủ={room_context['sleep_state']}")
-    if room_context.get("temp_c") is not None:
-        bits.append(f"nhiệt_độ={room_context['temp_c']}°C")
-    if room_context.get("hum") is not None:
-        bits.append(f"độ_ẩm={room_context['hum']}%")
-    if room_context.get("co2_ppm") is not None:
-        co2 = room_context["co2_ppm"]
-        tag = " (CAO - hơi bí)" if isinstance(co2, (int, float)) and co2 >= 1200 else ""
-        bits.append(f"CO2={co2}ppm{tag}")
-    if room_context.get("lux") is not None:
-        bits.append(f"ánh_sáng={room_context['lux']}lux")
-    return (
-        "Dữ liệu nền cảm biến phòng (TUYỆT ĐỐI KHÔNG tự đọc ra nếu người dùng không hỏi và không có cảnh báo): "
-        + (", ".join(bits) if bits else "bình thường")
-    )
+_ROOM_QUERY_KEYWORDS = (
+    "nhiệt độ", "mấy độ", "độ ẩm", "co2", "cảm biến", "nóng", "lạnh", "oi", "bí",
+    "ngột", "ngạt", "không khí", "ánh sáng", "sáng quá", "tối quá", "mờ quá",
+    "đèn", "quạt", "lux", "fft", "ma trận", "bedlight", "trong phòng", "phòng",
+    "chế độ", "scene", "hẹn giờ", "đi ngủ", "buồn ngủ", "thư giãn", "chill",
+)
+
+
+def room_query_relevant(user_text: str) -> bool:
+    """Return True only when user's message likely concerns room conditions or devices."""
+    t = (user_text or "").strip().lower()
+    if not t:
+        return False
+    return any(kw in t for kw in _ROOM_QUERY_KEYWORDS)
+
+
+def _format_room_context(
+    room_context: dict[str, Any],
+    include_telemetry: bool = True,
+    alert_hints: Optional[list[str]] = None,
+) -> str:
+    sections: list[str] = []
+    if include_telemetry:
+        if not room_context:
+            sections.append("Dữ liệu cảm biến phòng: chưa có telemetry mới.")
+        else:
+            bits = []
+            if room_context.get("sleep_state"):
+                bits.append(f"trạng_thái_ngủ={room_context['sleep_state']}")
+            if room_context.get("temp_c") is not None:
+                bits.append(f"nhiệt_độ={room_context['temp_c']}°C")
+            if room_context.get("hum") is not None:
+                bits.append(f"độ_ẩm={room_context['hum']}%")
+            if room_context.get("co2_ppm") is not None:
+                bits.append(f"CO2={room_context['co2_ppm']}ppm")
+            if room_context.get("lux") is not None:
+                bits.append(f"ánh_sáng={room_context['lux']}lux")
+            sections.append(
+                "Dữ liệu cảm biến phòng hiện tại (chỉ nhắc nếu liên quan trực tiếp): "
+                + (", ".join(bits) if bits else "bình thường")
+            )
+    if alert_hints:
+        sections.append(
+            "Ghi chú nhắc nhẹ MỘT LẦN DUY NHẤT ở lượt này (các lượt sau sẽ tự tắt): "
+            + " | ".join(alert_hints)
+        )
+    return "\n".join(sections)
 
 
 def _format_memories_context(memories: Optional[list[dict[str, Any]]]) -> str:
@@ -231,6 +258,8 @@ def _build_system_instruction(
     memories: Optional[list[dict[str, Any]]] = None,
     persona_path: Optional[str] = None,
     now_dt: Optional[datetime] = None,
+    include_room_telemetry: bool = True,
+    alert_hints: Optional[list[str]] = None,
 ) -> str:
     persona = load_anna_persona(persona_path)
     base_prompt = persona if persona else (ANNA_SYSTEM_PROMPT_JA if lang == "ja" else ANNA_SYSTEM_PROMPT)
@@ -258,7 +287,10 @@ def _build_system_instruction(
             'remember = null hoặc 1 câu ngắn tiếng Việt đáng nhớ lâu dài về bạn.'
         )
 
-    parts = [base_prompt, _format_now_context(now_dt), _format_room_context(room_context)]
+    parts = [base_prompt, _format_now_context(now_dt)]
+    room_txt = _format_room_context(room_context, include_telemetry=include_room_telemetry, alert_hints=alert_hints)
+    if room_txt:
+        parts.append(room_txt)
     mem_txt = _format_memories_context(memories)
     if mem_txt:
         parts.append(mem_txt)
@@ -325,6 +357,8 @@ def ask_gemini_anna_bilingual(
     memories: Optional[list[dict[str, Any]]] = None,
     persona_path: Optional[str] = None,
     now_dt: Optional[datetime] = None,
+    include_room_telemetry: bool = True,
+    alert_hints: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     """Unified structured Gemini call for VI and JA+Vietsub with persona, memories & optional room action."""
     lang = "ja" if str(language or "vi").strip().lower().startswith("ja") else "vi"
@@ -363,6 +397,8 @@ def ask_gemini_anna_bilingual(
         memories=memories,
         persona_path=persona_path,
         now_dt=now_dt,
+        include_room_telemetry=include_room_telemetry,
+        alert_hints=alert_hints,
     )
     body = {
         "systemInstruction": {"parts": [{"text": sys_txt}]},

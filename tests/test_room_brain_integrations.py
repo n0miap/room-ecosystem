@@ -1,3 +1,4 @@
+from datetime import datetime
 import io
 import json
 import os
@@ -20,8 +21,8 @@ for p in (str(REPO_ROOT), str(TTS_DIR)):
 from brain.app.config import BrainConfig, load_env_file  # noqa: E402
 from brain.app.device_bridge import BedlightClient, request_tts_wav, stream_wav_to_fft_udp  # noqa: E402
 from brain.app.intent_router import format_room_sensor_reply, localize_intent_reply, parse_local_intent  # noqa: E402
-from brain.app.llm_anna import ask_gemini_anna, ask_gemini_anna_bilingual, validate_llm_action  # noqa: E402
-from brain.app.main import create_app  # noqa: E402
+from brain.app.llm_anna import ask_gemini_anna, ask_gemini_anna_bilingual, room_query_relevant, validate_llm_action  # noqa: E402
+from brain.app.main import create_app, evaluate_alert_hints  # noqa: E402
 from brain.app.storage import add_memory, clear_chat_turns, delete_memory, list_memories, voice_cache_key  # noqa: E402
 import benchmark_anna_v2  # noqa: E402
 import server as tts_server  # noqa: E402
@@ -519,6 +520,41 @@ class RoomBrainIntegrationTests(unittest.TestCase):
             self.assertEqual(len(tc2.get("/api/memories").json()["memories"]), 2)
             self.assertEqual(tc2.delete(f"/api/memories/{mid}").status_code, 200)
             self.assertEqual(clear_chat_turns(db_path), 0)
+
+    def test_alert_cooldown_telemetry_gating_and_tray_helpers(self):
+        # 1. Room telemetry omitted on casual chat, included on room queries
+        self.assertFalse(room_query_relevant("hôm nay bạn ăn gì chưa"))
+        self.assertFalse(room_query_relevant("hello anna"))
+        self.assertTrue(room_query_relevant("nóng quá trời"))
+        self.assertTrue(room_query_relevant("CO2 bao nhiêu rồi"))
+
+        # 2. Alert cooldowns: CO2 >= 1200 (1x / 30m), late night 00:30-04:59 (1x / 60m)
+        state_map: dict[str, float] = {}
+        dt_late = datetime(2026, 12, 20, 1, 15)
+        h1 = evaluate_alert_hints({"co2_ppm": 1350}, dt_late, 100.0, state_map)
+        self.assertEqual(len(h1), 2)
+        self.assertEqual(evaluate_alert_hints({"co2_ppm": 1350}, dt_late, 500.0, state_map), [])
+        # After 31 min -> only CO2 fires again
+        h2 = evaluate_alert_hints({"co2_ppm": 1350}, dt_late, 100.0 + 1860.0, state_map)
+        self.assertEqual(len(h2), 1)
+        self.assertIn("CO2", h2[0])
+        # After 61 min -> late night fires again too (CO2 still on cooldown from +1860s -> 1800s elapsed!)
+        h3 = evaluate_alert_hints({"co2_ppm": 1350}, dt_late, 100.0 + 3660.0, state_map)
+        self.assertEqual(len(h3), 2)
+        # 06:00 -> no late-night hint
+        self.assertEqual(evaluate_alert_hints({"co2_ppm": 800}, datetime(2026, 12, 20, 6, 0), 9999.0, {}), [])
+
+        # 3. Tray icon + single instance helper
+        import anna_tray
+        img = anna_tray.build_tray_icon_image(True, False)
+        self.assertEqual(img.size, (64, 64))
+        s1 = anna_tray.acquire_single_instance(port=0)
+        self.assertIsNotNone(s1)
+        try:
+            used_port = s1.getsockname()[1]
+            self.assertIsNone(anna_tray.acquire_single_instance(port=used_port))
+        finally:
+            s1.close()
 
 
 if __name__ == "__main__":

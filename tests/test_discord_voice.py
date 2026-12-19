@@ -1,9 +1,11 @@
 import json
+import os
 from pathlib import Path
 import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from fastapi.testclient import TestClient
@@ -19,6 +21,11 @@ import server as tts_server  # noqa: E402
 
 
 class DiscordVoiceBackendTests(unittest.TestCase):
+    def setUp(self):
+        env_patch = patch.dict(os.environ, {"ROOM_BRAIN_TOKEN": ""}, clear=False)
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+
     def test_stream_chunk_stub_and_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
             app = tts_server.create_tts_app(
