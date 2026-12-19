@@ -31,7 +31,7 @@ DEFAULT_SERVER_URL = "http://127.0.0.1:8090"
 CAPTURE_SR = 48000
 OUTPUT_SR = 48000
 RVC_SR = 16000
-BLOCK_SIZE = 960  # 20ms @ 48kHz
+BLOCK_SIZE = 480  # 10ms @ 48kHz for crisp low-latency passthrough
 
 HOSTAPI_PRIORITY = {
     "windows wasapi": 0,
@@ -57,6 +57,91 @@ def rms_db(pcm: np.ndarray) -> float:
     if rms <= 1e-6:
         return -100.0
     return float(max(-100.0, 20.0 * math.log10(rms)))
+
+
+def compute_live_window_params(delay_ms: int) -> dict[str, Any]:
+    """Scale Live RVC chunk/context/padding/fade cleanly from one delay slider (240..900ms)."""
+    ms = max(240, min(900, int(round(delay_ms))))
+    chunk_sec = round(ms / 1000.0, 3)
+    context_sec = round(max(0.55, min(1.10, 0.35 + 0.95 * chunk_sec)), 2)
+    pad_sec = 0.10 if ms <= 500 else 0.15
+    fade_sec = 0.04 if ms <= 320 else 0.06
+    if ms <= 300:
+        tier_label = "Siêu nhanh"
+    elif ms <= 520:
+        tier_label = "Cân bằng"
+    else:
+        tier_label = "Rõ chữ"
+    est_total_sec = round(chunk_sec + (0.19 if ms <= 520 else 0.25), 2)
+    return {
+        "delay_ms": ms,
+        "chunk_sec": chunk_sec,
+        "context_sec": context_sec,
+        "pad_sec": pad_sec,
+        "fade_sec": fade_sec,
+        "tier_label": tier_label,
+        "est_total_sec": est_total_sec,
+    }
+
+
+def resolve_f0_method(configured: str, mode: str) -> str:
+    """Resolve 'auto' to fast fcpe for Live streaming and accurate rmvpe for PTT/TTS."""
+    val = str(configured or "auto").strip().lower()
+    if val in ("rmvpe", "fcpe"):
+        return val
+    return "fcpe" if mode == "live" else "rmvpe"
+
+
+class AdaptiveInputSensitivity:
+    """Discord-style automatic ambient noise-floor tracker for speech activity detection."""
+
+    def __init__(self, initial_floor_db: float = -52.0, hangover_sec: float = 0.18) -> None:
+        self.noise_floor_db: float = float(initial_floor_db)
+        self.effective_threshold_db: float = max(-55.0, min(-22.0, self.noise_floor_db + 8.0))
+        self._hangover_sec = max(0.02, float(hangover_sec))
+        self._hangover_left = 0.0
+        self._seed_samples: list[float] = []
+
+    def reset(self, floor_db: float = -52.0) -> None:
+        self.noise_floor_db = float(floor_db)
+        self.effective_threshold_db = max(-55.0, min(-22.0, self.noise_floor_db + 8.0))
+        self._hangover_left = 0.0
+        self._seed_samples.clear()
+
+    def update(
+        self,
+        frame_db: float,
+        dt_sec: float,
+        auto_enabled: bool,
+        manual_gate_db: float,
+    ) -> tuple[float, bool]:
+        fdb = float(frame_db)
+        dt = max(0.001, float(dt_sec))
+        if auto_enabled:
+            if len(self._seed_samples) < 10 and fdb > -95.0:
+                self._seed_samples.append(fdb)
+                self.noise_floor_db = float(np.median(self._seed_samples))
+            elif fdb < self.noise_floor_db:
+                self.noise_floor_db += 0.08 * (fdb - self.noise_floor_db)
+            elif fdb < self.noise_floor_db + 5.0:
+                # Quiet ambient drift only — active speech never pulls floor up
+                self.noise_floor_db += 0.008 * (fdb - self.noise_floor_db)
+            self.noise_floor_db = max(-68.0, min(-30.0, self.noise_floor_db))
+            eff_thresh = max(-55.0, min(-22.0, self.noise_floor_db + 8.0))
+        else:
+            eff_thresh = float(manual_gate_db)
+
+        if fdb >= eff_thresh:
+            self._hangover_left = self._hangover_sec
+            is_open = True
+        elif self._hangover_left > 0.0:
+            self._hangover_left = max(0.0, self._hangover_left - dt)
+            is_open = True
+        else:
+            is_open = False
+
+        self.effective_threshold_db = eff_thresh
+        return eff_thresh, is_open
 
 
 class HighPassNoiseGate:
@@ -304,17 +389,13 @@ def select_default_devices(devices: list[dict[str, Any]]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 class VoiceModeState:
-    """Enforces clean Real-Voice Passthrough suppression during PTT/Live/clip playback."""
+    """Two-way switch (Real Voice always flows unless PTT / Live Anna / clip is active)."""
 
     def __init__(self) -> None:
-        self.passthrough_enabled: bool = False
         self.live_enabled: bool = False
         self.ptt_recording: bool = False
         self.clip_playing: bool = False
         self.active_tts_label: str = ""
-
-    def set_passthrough(self, enabled: bool) -> None:
-        self.passthrough_enabled = bool(enabled)
 
     def set_live(self, enabled: bool) -> None:
         self.live_enabled = bool(enabled)
@@ -342,8 +423,7 @@ class VoiceModeState:
     @property
     def should_passthrough(self) -> bool:
         return (
-            self.passthrough_enabled
-            and not self.live_enabled
+            not self.live_enabled
             and not self.ptt_recording
             and not self.clip_playing
         )
@@ -356,9 +436,7 @@ class VoiceModeState:
             return "LIVE ANNA ON", "#a855f7"
         if self.clip_playing:
             return f"ĐANG PHÁT: {self.active_tts_label[:18]}", "#38bdf8"
-        if self.should_passthrough:
-            return "GIỌNG THẬT (ON)", "#22c55e"
-        return "MIC TẮT / SẴN SÀNG", "#64748b"
+        return "GIỌNG THẬT (THÔNG)", "#22c55e"
 
 
 # ---------------------------------------------------------------------------
@@ -376,19 +454,20 @@ class DiscordAppConfig:
     monitor_volume: float = 0.75
     model_name: str = "anna_yanami_v2_cv"
     epoch: int = 250
-    f0_method: str = "rmvpe"
+    f0_method: str = "auto"
     eq_preset: str = "clear"
     pitch: int = 12
     index_rate: float = 0.35
     protect: float = 0.15
     volume_envelope: float = 0.20
+    auto_sensitivity: bool = True
     gate_db: float = -38.0
-    live_chunk_sec: float = 0.60
+    live_delay_ms: int = 400
     auto_gain_limiter: bool = True
     ptt_denoise: bool = True
     hotkey_ptt: str = "f7"
     hotkey_live: str = "f8"
-    hotkey_passthrough: str = "f9"
+    hotkey_monitor: str = "f9"
     hotkey_panic: str = "f10"
     tts_lang: str = "vietnamese"
     tts_speed: float = 1.05
@@ -403,8 +482,14 @@ def load_discord_config(path: Path = CONFIG_PATH) -> DiscordAppConfig:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             return defaults
+        if "live_delay_ms" not in raw and "live_chunk_sec" in raw:
+            try:
+                raw["live_delay_ms"] = max(240, min(900, int(round(float(raw["live_chunk_sec"]) * 1000.0))))
+            except (ValueError, TypeError):
+                pass
         known = {k: raw[k] for k in asdict(defaults).keys() if k in raw}
         cfg = DiscordAppConfig(**known)
+        cfg.live_delay_ms = max(240, min(900, int(cfg.live_delay_ms)))
         if not isinstance(cfg.tts_history, list):
             cfg.tts_history = []
         cfg.tts_history = cfg.tts_history[:25]
@@ -633,6 +718,7 @@ class DiscordVoiceEngine:
 
         self.mode = VoiceModeState()
         self.current_vu_db: float = -100.0
+        self.effective_gate_db: float = float(config.gate_db)
         self.gate_open: bool = False
         self.has_vbcable: bool = False
         self.last_latency_sec: float = 0.0
@@ -641,6 +727,7 @@ class DiscordVoiceEngine:
         self._discord_buf = _Float32RingBuffer()
         self._monitor_buf = _Float32RingBuffer()
         self._gate = HighPassNoiseGate(sample_rate=CAPTURE_SR, gate_db=config.gate_db)
+        self.sensitivity = AdaptiveInputSensitivity()
         self._http = httpx.Client(base_url=config.server_url.rstrip("/"), timeout=45.0)
         self._http_lock = threading.Lock()
         self._cancel_gen: int = 0
@@ -665,10 +752,10 @@ class DiscordVoiceEngine:
         # Live RVC streaming state (16kHz rolling window)
         self._live_accum: list[np.ndarray] = []
         self._live_accum_samples = 0
-        self._live_context = np.zeros(int(1.20 * RVC_SR), dtype=np.float32)
+        self._live_context = np.zeros(int(0.73 * RVC_SR), dtype=np.float32)
         self._live_hangover = 0
         self._live_stream_seq: int = 0
-        self._live_job_slot: Optional[tuple[np.ndarray, float, int, int]] = None
+        self._live_job_slot: Optional[tuple[np.ndarray, float, float, float, int, int]] = None
         self._live_job_event = threading.Event()
         self._live_lock = threading.Lock()
         self._stop_event = threading.Event()
@@ -812,7 +899,7 @@ class DiscordVoiceEngine:
                     in_stream = sd.InputStream(
                         device=mic_id,
                         samplerate=sr,
-                        blocksize=max(256, int(round(sr * 0.02))),
+                        blocksize=max(160, int(round(sr * 0.01))),
                         channels=1,
                         dtype="float32",
                         callback=self._input_callback,
@@ -835,15 +922,22 @@ class DiscordVoiceEngine:
 
     def _input_callback(self, indata, _frames, _time_info, _status) -> None:
         raw = indata[:, 0].copy()
-        gated, level_db, is_open = self._gate.process(raw, gate_db=self.cfg.gate_db)
+        dt_sec = float(raw.shape[0]) / float(max(1, self.capture_sr))
+        _gated, level_db, _hp_open = self._gate.process(raw, gate_db=self.effective_gate_db)
+        eff_db, is_open = self.sensitivity.update(
+            level_db,
+            dt_sec=dt_sec,
+            auto_enabled=bool(self.cfg.auto_sensitivity),
+            manual_gate_db=float(self.cfg.gate_db),
+        )
         self.current_vu_db = level_db
+        self.effective_gate_db = eff_db
         self.gate_open = is_open
 
-        # Real voice passthrough -> Discord ONLY (never monitor to prevent echo)
+        # Real voice passthrough -> Discord ONLY, raw & gate-free so Discord Krisp handles denoising
         if self.mode.should_passthrough and self._discord_stream is not None:
-            out_48 = gated if self.capture_sr == OUTPUT_SR else resample_mono_f32(gated, self.capture_sr, OUTPUT_SR)
-            if self.cfg.auto_gain_limiter and is_open:
-                out_48 = apply_autogain_limiter(out_48, target_rms=0.14, max_gain_db=10.0, ceiling=0.92)
+            out_48 = raw if self.capture_sr == OUTPUT_SR else resample_mono_f32(raw, self.capture_sr, OUTPUT_SR)
+            np.clip(out_48, -1.0, 1.0, out=out_48)
             self._discord_buf.push(out_48)
 
         # PTT recording buffer (16kHz mono)
@@ -855,13 +949,19 @@ class DiscordVoiceEngine:
         # Live streaming chunk accumulator (16kHz mono)
         if self.mode.live_enabled:
             pcm_16 = resample_mono_f32(raw, self.capture_sr, RVC_SR) if self.capture_sr != RVC_SR else raw
-            chunk_target = max(int(0.35 * RVC_SR), int(round(float(self.cfg.live_chunk_sec) * RVC_SR)))
-            # Keep aligned to 160 samples
-            chunk_target = max(1600, (chunk_target // 160) * 160)
+            lp = compute_live_window_params(self.cfg.live_delay_ms)
+            chunk_target = max(1600, (int(round(lp["chunk_sec"] * RVC_SR)) // 160) * 160)
+            ctx_len = max(1600, (int(round(lp["context_sec"] * RVC_SR)) // 160) * 160)
             notify_worker = False
             with self._live_lock:
                 if not self.mode.live_enabled:
                     return
+                if self._live_context.shape[0] != ctx_len:
+                    new_ctx = np.zeros(ctx_len, dtype=np.float32)
+                    copy_n = min(ctx_len, self._live_context.shape[0])
+                    if copy_n > 0:
+                        new_ctx[-copy_n:] = self._live_context[-copy_n:]
+                    self._live_context = new_ctx
                 self._live_accum.append(pcm_16)
                 self._live_accum_samples += int(pcm_16.shape[0])
                 if self._live_accum_samples >= chunk_target:
@@ -871,13 +971,11 @@ class DiscordVoiceEngine:
                     self._live_accum = [leftover] if leftover.size > 0 else []
                     self._live_accum_samples = int(leftover.shape[0])
 
-                    # Roll 1.20s left context + new chunk
-                    ctx_len = int(1.20 * RVC_SR)
                     full_win = np.concatenate([self._live_context, new_chunk])
                     self._live_context = full_win[-ctx_len:].copy()
 
                     chunk_db = rms_db(new_chunk)
-                    if chunk_db >= float(self.cfg.gate_db) - 2.0:
+                    if chunk_db >= float(self.effective_gate_db) - 1.5:
                         self._live_hangover = 1
                         active = True
                     elif self._live_hangover > 0:
@@ -890,14 +988,19 @@ class DiscordVoiceEngine:
                     seq = self._live_stream_seq
                     if active:
                         gen = self._cancel_gen
-                        self._live_job_slot = (full_win.astype(np.float32, copy=True), float(chunk_target) / RVC_SR, gen, seq)
+                        self._live_job_slot = (
+                            full_win.astype(np.float32, copy=True),
+                            float(chunk_target) / RVC_SR,
+                            float(lp["pad_sec"]),
+                            float(lp["fade_sec"]),
+                            gen,
+                            seq,
+                        )
                         notify_worker = True
             if notify_worker:
                 self._live_job_event.set()
 
     def _live_worker_loop(self) -> None:
-        fade_sec = 0.06
-        fade_samples = int(round(fade_sec * OUTPUT_SR))
         prev_tail: Optional[np.ndarray] = None
         last_gen = -1
         last_seq = -1
@@ -909,20 +1012,22 @@ class DiscordVoiceEngine:
                 self._live_job_slot = None
             if job is None:
                 continue
-            win_16k, chunk_sec, gen, seq = job
+            win_16k, chunk_sec, pad_sec, fade_sec, gen, seq = job
             if not self.mode.live_enabled or gen != self._cancel_gen:
                 prev_tail = None
                 continue
+            fade_samples = int(round(fade_sec * OUTPUT_SR))
             keep_sec = min(4.8, chunk_sec + fade_sec)
             params = {
                 "keep_sec": f"{keep_sec:.3f}",
+                "pad_sec": f"{pad_sec:.3f}",
                 "model_name": self.cfg.model_name,
                 "epoch": int(self.cfg.epoch),
                 "pitch": int(self.cfg.pitch),
                 "protect": float(self.cfg.protect),
                 "index_rate": float(self.cfg.index_rate),
                 "volume_envelope": float(self.cfg.volume_envelope),
-                "f0_method": str(self.cfg.f0_method),
+                "f0_method": resolve_f0_method(self.cfg.f0_method, "live"),
             }
             try:
                 t0 = time.perf_counter()
@@ -1003,10 +1108,12 @@ class DiscordVoiceEngine:
     # User Actions (Hotkeys & UI Buttons)
     # ------------------------------------------------------------------
 
-    def toggle_passthrough(self) -> bool:
-        nxt = not self.mode.passthrough_enabled
-        self.mode.set_passthrough(nxt)
-        self._emit_status("Giọng thật (Passthrough) BẬT" if nxt else "Giọng thật (Passthrough) TẮT")
+    def toggle_monitor(self) -> bool:
+        nxt = not bool(self.cfg.monitor_enabled)
+        self.cfg.monitor_enabled = nxt
+        if not nxt:
+            self._monitor_buf.clear()
+        self._emit_status("🎧 Monitor tai nghe BẬT (nghe lại giọng Anna)" if nxt else "🎧 Monitor tai nghe TẮT")
         return nxt
 
     def toggle_live(self) -> bool:
@@ -1020,11 +1127,12 @@ class DiscordVoiceEngine:
             self._live_stream_seq += 1
         self._bump_gen()
         if nxt:
+            lp = compute_live_window_params(self.cfg.live_delay_ms)
             self.mode.set_live(True)
-            self._emit_status(f"Live Anna BẬT (~{self.cfg.live_chunk_sec:.2f}s/chunk, Pitch {self.cfg.pitch:+d})")
+            self._emit_status(f"Live Anna BẬT ({lp['delay_ms']}ms · {lp['tier_label']} · {resolve_f0_method(self.cfg.f0_method, 'live')})")
         else:
             self.mode.set_live(False)
-            self._emit_status("Live Anna TẮT")
+            self._emit_status("Live Anna TẮT → Giọng thật thông thẳng")
         return nxt
 
     def start_ptt(self) -> None:
@@ -1068,7 +1176,7 @@ class DiscordVoiceEngine:
                 "index_rate": float(self.cfg.index_rate),
                 "volume_envelope": float(self.cfg.volume_envelope),
                 "eq_preset": str(self.cfg.eq_preset),
-                "f0_method": str(self.cfg.f0_method),
+                "f0_method": resolve_f0_method(self.cfg.f0_method, "ptt"),
                 "denoise": "true" if self.cfg.ptt_denoise else "false",
             }
             with self._http_lock:
@@ -1246,7 +1354,7 @@ class DiscordVoiceEngine:
                         "index_rate": float(self.cfg.index_rate),
                         "volume_envelope": float(self.cfg.volume_envelope),
                         "eq_preset": str(self.cfg.eq_preset),
-                        "f0_method": str(self.cfg.f0_method),
+                        "f0_method": resolve_f0_method(self.cfg.f0_method, "ptt"),
                         "denoise": "true" if self.cfg.ptt_denoise else "false",
                     }
                     with self._http_lock:

@@ -317,7 +317,11 @@ def _handle_stream_pcm(req: dict):
     if audio_max > 1.0:
         audio = audio / audio_max
 
-    pad_s = 3200  # 20 * 160 = 0.20s @ 16kHz
+    req_pad = int(req.get("pad_samples_16k") or 1600)
+    req_pad = max(800, min(3200, req_pad))
+    pad_s = (req_pad // window) * window
+    if pad_s < window:
+        pad_s = window
     pad_tgt = (pad_s * int(vc_inst.tgt_sr)) // 16000
     audio_pad = np.pad(audio, (pad_s, pad_s), mode="reflect")
     p_len = audio_pad.shape[0] // window

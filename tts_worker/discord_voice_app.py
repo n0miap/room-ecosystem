@@ -23,6 +23,7 @@ from discord_audio_engine import (  # noqa: E402
     DiscordAppConfig,
     DiscordVoiceEngine,
     SoundboardStore,
+    compute_live_window_params,
     load_discord_config,
     save_discord_config,
 )
@@ -273,9 +274,9 @@ class AnnaDiscordStudioApp:
         row1.pack(fill="x")
         self.mode_pill = tk.Label(
             row1,
-            text="MIC TẮT / SẴN SÀNG",
-            bg="#334155",
-            fg="#ffffff",
+            text="GIỌNG THẬT (THÔNG)",
+            bg=GREEN,
+            fg="#052e16",
             font=("Segoe UI", 9, "bold"),
             padx=12,
             pady=5,
@@ -298,8 +299,8 @@ class AnnaDiscordStudioApp:
         self.live_btn = self._btn(row2, f"[{self.cfg.hotkey_live.upper()}] Live Anna: TẮT", self._on_toggle_live, bg=CARD_ALT, fg=FG)
         self.live_btn.pack(side="left", padx=(0, 6))
 
-        self.pass_btn = self._btn(row2, f"[{self.cfg.hotkey_passthrough.upper()}] Giọng thật: TẮT", self._on_toggle_passthrough, bg=CARD_ALT, fg=FG)
-        self.pass_btn.pack(side="left", padx=(0, 6))
+        self.mon_btn = self._btn(row2, f"[{self.cfg.hotkey_monitor.upper()}] Monitor: {'BẬT' if self.cfg.monitor_enabled else 'TẮT'}", self._on_toggle_monitor, bg=CYAN if self.cfg.monitor_enabled else CARD_ALT, fg="#082f49" if self.cfg.monitor_enabled else FG)
+        self.mon_btn.pack(side="left", padx=(0, 6))
 
         self.panic_btn = self._btn(row2, f"[{self.cfg.hotkey_panic.upper()}] Stop", self.engine.panic_stop, bg=RED, fg="#ffffff")
         self.panic_btn.pack(side="left")
@@ -388,8 +389,8 @@ class AnnaDiscordStudioApp:
         for idx, (field_key, label) in enumerate(
             [
                 ("hotkey_ptt", "Giữ nói PTT Anna"),
-                ("hotkey_live", "Bật/Tắt Live Anna"),
-                ("hotkey_passthrough", "Giọng thật ↔ Tắt mic"),
+                ("hotkey_live", "Đổi Giọng thật ↔ Live"),
+                ("hotkey_monitor", "Bật/Tắt Monitor tai nghe"),
                 ("hotkey_panic", "Panic Stop"),
             ]
         ):
@@ -439,10 +440,10 @@ class AnnaDiscordStudioApp:
         mid_sel.pack(fill="x", pady=(6, 6))
         mid_sel.columnconfigure(0, weight=1)
         mid_sel.columnconfigure(1, weight=1)
-        tk.Label(mid_sel, text="F0 Extractor", bg=CARD, fg=MUTED, font=("Segoe UI", 8)).grid(row=0, column=0, sticky="w")
+        tk.Label(mid_sel, text="F0 (auto=Live fcpe · PTT rmvpe)", bg=CARD, fg=MUTED, font=("Segoe UI", 8)).grid(row=0, column=0, sticky="w")
         tk.Label(mid_sel, text="EQ hậu kỳ (PTT)", bg=CARD, fg=MUTED, font=("Segoe UI", 8)).grid(row=0, column=1, sticky="w", padx=(6, 0))
         self.f0_var = tk.StringVar(value=self.cfg.f0_method)
-        f0_cb = ttk.Combobox(mid_sel, textvariable=self.f0_var, values=["rmvpe", "fcpe"], state="readonly")
+        f0_cb = ttk.Combobox(mid_sel, textvariable=self.f0_var, values=["auto", "fcpe", "rmvpe"], state="readonly")
         f0_cb.grid(row=1, column=0, sticky="ew")
         f0_cb.bind("<<ComboboxSelected>>", lambda _e: self._on_tune_change())
         self.eq_var = tk.StringVar(value=self.cfg.eq_preset)
@@ -460,19 +461,50 @@ class AnnaDiscordStudioApp:
         self.protect_var = tk.DoubleVar(value=float(self.cfg.protect))
         self.env_var = tk.DoubleVar(value=float(self.cfg.volume_envelope))
         self.gate_var = tk.DoubleVar(value=float(self.cfg.gate_db))
-        self.chunk_var = tk.DoubleVar(value=float(self.cfg.live_chunk_sec))
+        self.delay_var = tk.IntVar(value=int(self.cfg.live_delay_ms))
 
         self._slider_labels: dict[str, tk.Label] = {}
         self._add_slider(rvc_card, "pitch", "Pitch (nửa cung)", self.pitch_var, -4, 16, lambda v: f"{int(round(float(v))):+d}", is_int=True)
         self._add_slider(rvc_card, "index_rate", "Index Rate (pha màu Anna)", self.index_var, 0.0, 1.0, lambda v: f"{float(v):.2f}")
         self._add_slider(rvc_card, "protect", "Protect (thấp 0.15–0.33 = giữ phụ âm TV)", self.protect_var, 0.0, 0.5, lambda v: f"{float(v):.2f}")
         self._add_slider(rvc_card, "volume_envelope", "Volume Envelope (thấp = giữ hơi gốc)", self.env_var, 0.0, 1.0, lambda v: f"{float(v):.2f}")
-        self._add_slider(rvc_card, "gate_db", "Noise Gate (ngưỡng lọc quạt dBFS)", self.gate_var, -60.0, -15.0, lambda v: f"{float(v):.0f} dB")
-        self._add_slider(rvc_card, "live_chunk_sec", "Live Chunk (giây · thấp = nhanh hơn)", self.chunk_var, 0.40, 1.20, lambda v: f"{float(v):.2f}s")
+
+        # Discord-style Auto Input Sensitivity (Live Anna)
+        sens_row = tk.Frame(rvc_card, bg=CARD)
+        sens_row.pack(fill="x", pady=(6, 0))
+        self.auto_sens_var = tk.BooleanVar(value=bool(self.cfg.auto_sensitivity))
+        ttk.Checkbutton(
+            sens_row,
+            text="Tự động độ nhạy đầu vào (Live, giống Discord)",
+            variable=self.auto_sens_var,
+            command=self._on_auto_sens_toggle,
+        ).pack(side="left")
+        self.sens_status_lbl = tk.Label(sens_row, text="AUTO", bg=CARD, fg=CYAN, font=("Segoe UI", 8, "bold"))
+        self.sens_status_lbl.pack(side="right")
+
+        self.gate_scale = self._add_slider(rvc_card, "gate_db", "Ngưỡng cắt im lặng (chỉnh tay khi tắt Auto)", self.gate_var, -60.0, -15.0, lambda v: f"{float(v):.0f} dB")
+        self._sync_gate_slider_state()
+
+        # Unified Live Delay Slider (240ms -> 900ms) + 3 Quick Buttons
+        self.delay_scale = self._add_slider(
+            rvc_card,
+            "live_delay_ms",
+            "Độ trễ Live Anna (ms)",
+            self.delay_var,
+            240,
+            900,
+            self._format_delay_label,
+            is_int=True,
+        )
+        delay_btns = tk.Frame(rvc_card, bg=CARD)
+        delay_btns.pack(fill="x", pady=(3, 0))
+        self._btn(delay_btns, "⚡ Siêu nhanh 240ms", lambda: self._set_live_delay(240), bg=CARD_ALT, fg=AMBER, font_size=8, pady=3).pack(side="left", fill="x", expand=True, padx=(0, 2))
+        self._btn(delay_btns, "⚖ Cân bằng 400ms", lambda: self._set_live_delay(400), bg=CARD_ALT, fg=GREEN, font_size=8, pady=3).pack(side="left", fill="x", expand=True, padx=2)
+        self._btn(delay_btns, "✨ Rõ chữ 650ms", lambda: self._set_live_delay(650), bg=CARD_ALT, fg=CYAN, font_size=8, pady=3).pack(side="left", fill="x", expand=True, padx=(2, 0))
 
         self._btn(rvc_card, "💾 Lưu cấu hình hiện tại", self._save_config_now, bg=GREEN, fg="#052e16", pady=6).pack(fill="x", pady=(10, 0))
 
-    def _add_slider(self, parent, key: str, title: str, var, lo: float, hi: float, fmt, is_int: bool = False) -> None:
+    def _add_slider(self, parent, key: str, title: str, var, lo: float, hi: float, fmt, is_int: bool = False):
         hdr = tk.Frame(parent, bg=CARD)
         hdr.pack(fill="x", pady=(5, 0))
         tk.Label(hdr, text=title, bg=CARD, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
@@ -488,6 +520,30 @@ class AnnaDiscordStudioApp:
         scale = ttk.Scale(parent, from_=lo, to=hi, variable=var, command=_on_move)
         scale.pack(fill="x")
         scale.bind("<ButtonRelease-1>", lambda _e: self._save_config_now(silent=True))
+        return scale
+
+    def _format_delay_label(self, raw_val) -> str:
+        lp = compute_live_window_params(int(round(float(raw_val))))
+        return f"{lp['delay_ms']}ms · {lp['tier_label']} (~{lp['est_total_sec']:.2f}s)"
+
+    def _set_live_delay(self, ms: int) -> None:
+        lp = compute_live_window_params(ms)
+        self.delay_var.set(lp["delay_ms"])
+        self.cfg.live_delay_ms = lp["delay_ms"]
+        self._slider_labels["live_delay_ms"].config(text=self._format_delay_label(lp["delay_ms"]))
+        self._save_config_now(silent=True)
+        self.status_var.set(f"Đã chỉnh độ trễ Live: {lp['delay_ms']}ms ({lp['tier_label']}, tổng ~{lp['est_total_sec']:.2f}s)")
+
+    def _on_auto_sens_toggle(self) -> None:
+        self.cfg.auto_sensitivity = bool(self.auto_sens_var.get())
+        self._sync_gate_slider_state()
+        self._save_config_now(silent=True)
+
+    def _sync_gate_slider_state(self) -> None:
+        if self.cfg.auto_sensitivity:
+            self.gate_scale.state(["disabled"])
+        else:
+            self.gate_scale.state(["!disabled"])
 
     # ------------------------------------------------------------------
     # Tab 2: Soundboard (0ms)
@@ -820,8 +876,10 @@ class AnnaDiscordStudioApp:
         self.engine.toggle_live()
         self._sync_mode_buttons()
 
-    def _on_toggle_passthrough(self) -> None:
-        self.engine.toggle_passthrough()
+    def _on_toggle_monitor(self) -> None:
+        nxt = self.engine.toggle_monitor()
+        self.mon_en_var.set(nxt)
+        self._save_config_now(silent=True)
         self._sync_mode_buttons()
 
     def _toggle_mini_mode(self) -> None:
@@ -859,16 +917,16 @@ class AnnaDiscordStudioApp:
 
     def _sync_mode_buttons(self) -> None:
         live_on = self.engine.mode.live_enabled
-        pass_on = self.engine.mode.passthrough_enabled
+        mon_on = bool(self.cfg.monitor_enabled)
         self.live_btn.config(
             text=f"[{self.cfg.hotkey_live.upper()}] Live Anna: {'BẬT' if live_on else 'TẮT'}",
             bg=PURPLE if live_on else CARD_ALT,
             fg="#ffffff" if live_on else FG,
         )
-        self.pass_btn.config(
-            text=f"[{self.cfg.hotkey_passthrough.upper()}] Giọng thật: {'BẬT' if pass_on else 'TẮT'}",
-            bg=GREEN if pass_on else CARD_ALT,
-            fg="#052e16" if pass_on else FG,
+        self.mon_btn.config(
+            text=f"[{self.cfg.hotkey_monitor.upper()}] Monitor: {'BẬT' if mon_on else 'TẮT'}",
+            bg=CYAN if mon_on else CARD_ALT,
+            fg="#082f49" if mon_on else FG,
         )
 
     def _start_hotkeys(self) -> None:
@@ -915,8 +973,8 @@ class AnnaDiscordStudioApp:
                     self.root.after(0, self.engine.start_ptt)
             elif k == self.cfg.hotkey_live.lower():
                 self.root.after(0, self._on_toggle_live)
-            elif k == self.cfg.hotkey_passthrough.lower():
-                self.root.after(0, self._on_toggle_passthrough)
+            elif k == self.cfg.hotkey_monitor.lower():
+                self.root.after(0, self._on_toggle_monitor)
             elif k == self.cfg.hotkey_panic.lower():
                 self.root.after(0, self.engine.panic_stop)
 
@@ -943,7 +1001,7 @@ class AnnaDiscordStudioApp:
         if self.engine.last_latency_sec > 0:
             self.latency_var.set(f"Latency: {self.engine.last_latency_sec:.2f}s")
 
-        # VU meter with Noise Gate marker
+        # VU meter with dynamic Auto/Manual Input Sensitivity marker
         c = self.vu_canvas
         w = max(100, c.winfo_width())
         h = max(18, c.winfo_height())
@@ -957,10 +1015,22 @@ class AnnaDiscordStudioApp:
         elif db > -14.0:
             bar_col = AMBER
         c.create_rectangle(0, 0, fill_w, h, fill=bar_col, width=0)
-        gate_ratio = (max(-65.0, min(0.0, float(self.cfg.gate_db))) + 65.0) / 65.0
+        eff_gate = max(-65.0, min(0.0, float(self.engine.effective_gate_db)))
+        gate_ratio = (eff_gate + 65.0) / 65.0
         gx = int(gate_ratio * w)
-        c.create_line(gx, 0, gx, h, fill=RED, width=2)
+        is_auto = bool(self.cfg.auto_sensitivity)
+        c.create_line(gx, 0, gx, h, fill=CYAN if is_auto else RED, width=2)
         c.create_text(8, h // 2, text=f"{db:+.0f} dB", fill="#ffffff", anchor="w", font=("Segoe UI", 8, "bold"))
+        tag_txt = f"AUTO {eff_gate:.0f} dB" if is_auto else f"TAY {eff_gate:.0f} dB"
+        c.create_text(w - 8, h // 2, text=tag_txt, fill=CYAN if is_auto else "#fca5a5", anchor="e", font=("Segoe UI", 8, "bold"))
+        if hasattr(self, "sens_status_lbl"):
+            if is_auto:
+                self.sens_status_lbl.config(
+                    text=f"Nền {self.engine.sensitivity.noise_floor_db:.0f} → Cắt {eff_gate:.0f} dB",
+                    fg=CYAN,
+                )
+            else:
+                self.sens_status_lbl.config(text=f"TAY {eff_gate:.0f} dB", fg="#fca5a5")
 
         self.root.after(60, self._tick_ui)
 

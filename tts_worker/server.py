@@ -492,6 +492,7 @@ class VieNeuRvcEngine:
         active_preset: VoiceTuningPreset,
         *,
         keep_sec: float = 0.70,
+        pad_sec: float = 0.10,
         model_name: Optional[str] = None,
         epoch: Optional[int] = None,
         pitch: Optional[int] = None,
@@ -527,6 +528,7 @@ class VieNeuRvcEngine:
         chosen_env = volume_envelope if volume_envelope is not None else active_preset.volume_envelope
         chosen_f0 = f0_method or active_preset.f0_method
 
+        pad_samples_16k = max(800, min(3200, (int(round(pad_sec * 16000)) // 160) * 160))
         t0 = time.perf_counter()
         with self._lock:
             worker = self._get_rvc_worker()
@@ -534,6 +536,7 @@ class VieNeuRvcEngine:
                 {
                     "pcm_b64": base64.b64encode(pcm_bytes).decode("ascii"),
                     "keep_samples_16k": int(round(keep_sec * 16000)),
+                    "pad_samples_16k": pad_samples_16k,
                     "pitch": int(chosen_pitch),
                     "index_rate": float(chosen_idx),
                     "volume_envelope": float(chosen_env),
@@ -723,6 +726,7 @@ def create_tts_app(backend: Optional[str] = None, preset_path: Path = PRESET_FIL
     async def rvc_stream_chunk(
         request: Request,
         keep_sec: float = Query(default=0.70, ge=0.10, le=5.0),
+        pad_sec: float = Query(default=0.10, ge=0.05, le=0.25),
         model_name: Optional[str] = Query(default=None),
         epoch: Optional[int] = Query(default=None, ge=0, le=5000),
         pitch: Optional[int] = Query(default=None, ge=-16, le=16),
@@ -739,7 +743,7 @@ def create_tts_app(backend: Optional[str] = None, preset_path: Path = PRESET_FIL
         if len(body) > 2 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="PCM chunk exceeds 2 MB limit")
         if active_backend == "stub":
-            return {"ok": True, "backend": "stub", "samples": len(body) // 4, "keep_sec": keep_sec}
+            return {"ok": True, "backend": "stub", "samples": len(body) // 4, "keep_sec": keep_sec, "pad_sec": pad_sec}
         if active_backend != "vieneu_rvc":
             raise HTTPException(status_code=501, detail=f"Unsupported backend: {active_backend}")
         preset = load_preset(preset_path)
@@ -748,6 +752,7 @@ def create_tts_app(backend: Optional[str] = None, preset_path: Path = PRESET_FIL
             body,
             preset,
             keep_sec=keep_sec,
+            pad_sec=pad_sec,
             model_name=model_name,
             epoch=epoch,
             pitch=pitch,

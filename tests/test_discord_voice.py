@@ -28,16 +28,21 @@ class DiscordVoiceBackendTests(unittest.TestCase):
             )
             tc = TestClient(app)
 
-            # Valid float32 PCM chunk
+            # Valid float32 PCM chunk + pad_sec
             pcm = np.zeros(1600, dtype="<f4").tobytes()
             r = tc.post(
-                "/rvc-stream-chunk?keep_sec=0.60&pitch=12",
+                "/rvc-stream-chunk?keep_sec=0.60&pad_sec=0.10&pitch=12",
                 content=pcm,
                 headers={"Content-Type": "application/octet-stream"},
             )
             self.assertEqual(r.status_code, 200)
             self.assertEqual(r.json()["samples"], 1600)
             self.assertAlmostEqual(r.json()["keep_sec"], 0.60, places=2)
+            self.assertAlmostEqual(r.json()["pad_sec"], 0.10, places=2)
+
+            # Out-of-range pad_sec rejected (422)
+            r_pad = tc.post("/rvc-stream-chunk?pad_sec=0.01", content=pcm)
+            self.assertEqual(r_pad.status_code, 422)
 
             # Empty rejected
             r_empty = tc.post("/rvc-stream-chunk", content=b"")
@@ -147,8 +152,9 @@ class DiscordAudioDspTests(unittest.TestCase):
 
     def test_voice_mode_state_passthrough_suppression_and_panic(self):
         st = dae.VoiceModeState()
-        st.set_passthrough(True)
+        # No High-Z state: real voice always flows unless Anna is active
         self.assertTrue(st.should_passthrough)
+        self.assertEqual(st.mode_badge[0], "GIỌNG THẬT (THÔNG)")
 
         st.start_ptt()
         self.assertFalse(st.should_passthrough)
@@ -167,6 +173,71 @@ class DiscordAudioDspTests(unittest.TestCase):
         self.assertFalse(st.ptt_recording)
         self.assertFalse(st.clip_playing)
         self.assertTrue(st.should_passthrough)
+
+    def test_live_window_params_and_f0_auto_resolution(self):
+        p_fast = dae.compute_live_window_params(240)
+        self.assertEqual(p_fast["delay_ms"], 240)
+        self.assertEqual(p_fast["tier_label"], "Siêu nhanh")
+        self.assertAlmostEqual(p_fast["pad_sec"], 0.10)
+        self.assertAlmostEqual(p_fast["fade_sec"], 0.04)
+
+        p_bal = dae.compute_live_window_params(400)
+        self.assertEqual(p_bal["tier_label"], "Cân bằng")
+        self.assertAlmostEqual(p_bal["chunk_sec"], 0.40)
+
+        p_clear = dae.compute_live_window_params(650)
+        self.assertEqual(p_clear["tier_label"], "Rõ chữ")
+        self.assertAlmostEqual(p_clear["pad_sec"], 0.15)
+        self.assertAlmostEqual(p_clear["fade_sec"], 0.06)
+
+        self.assertEqual(dae.compute_live_window_params(100)["delay_ms"], 240)
+        self.assertEqual(dae.compute_live_window_params(1500)["delay_ms"], 900)
+
+        self.assertEqual(dae.resolve_f0_method("auto", "live"), "fcpe")
+        self.assertEqual(dae.resolve_f0_method("auto", "ptt"), "rmvpe")
+        self.assertEqual(dae.resolve_f0_method("rmvpe", "live"), "rmvpe")
+        self.assertEqual(dae.resolve_f0_method("fcpe", "ptt"), "fcpe")
+
+    def test_adaptive_input_sensitivity_tracks_noise_not_speech(self):
+        sens = dae.AdaptiveInputSensitivity(initial_floor_db=-50.0)
+        for _ in range(12):
+            eff, opened = sens.update(-56.0, 0.02, auto_enabled=True, manual_gate_db=-38.0)
+        self.assertLess(sens.noise_floor_db, -53.0)
+        self.assertFalse(opened)
+        quiet_floor = sens.noise_floor_db
+
+        # Loud speech must open gate and MUST NOT pull floor upward
+        for _ in range(50):
+            eff_sp, opened_sp = sens.update(-18.0, 0.02, auto_enabled=True, manual_gate_db=-38.0)
+        self.assertTrue(opened_sp)
+        self.assertAlmostEqual(sens.noise_floor_db, quiet_floor, places=2)
+
+        # Manual mode bypasses adaptive threshold
+        eff_m, _ = sens.update(-35.0, 0.02, auto_enabled=False, manual_gate_db=-30.0)
+        self.assertAlmostEqual(eff_m, -30.0)
+
+    def test_toggle_monitor_clears_buffer_when_disabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = dae.DiscordAppConfig(monitor_enabled=True)
+            sb = dae.SoundboardStore(json_path=Path(tmp) / "sb.json", wav_dir=Path(tmp) / "wavs")
+            eng = dae.DiscordVoiceEngine(cfg, sb)
+            try:
+                eng._monitor_stream = object()
+                eng._monitor_buf.push(np.full(960, 0.2, dtype=np.float32))
+                self.assertEqual(eng._monitor_buf.available(), 960)
+                self.assertFalse(eng.toggle_monitor())
+                self.assertEqual(eng._monitor_buf.available(), 0)
+                self.assertTrue(eng.toggle_monitor())
+            finally:
+                eng.close()
+
+    def test_legacy_config_migration_live_chunk_to_delay_ms(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "cfg.json"
+            p.write_text(json.dumps({"live_chunk_sec": 0.55, "hotkey_passthrough": "f9"}), encoding="utf-8")
+            cfg = dae.load_discord_config(p)
+            self.assertEqual(cfg.live_delay_ms, 550)
+            self.assertEqual(cfg.hotkey_monitor, "f9")
 
     def test_push_anna_output_skips_closed_streams(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -192,7 +263,7 @@ class DiscordAudioDspTests(unittest.TestCase):
         import threading
 
         with tempfile.TemporaryDirectory() as tmp:
-            cfg = dae.DiscordAppConfig(live_chunk_sec=0.40)
+            cfg = dae.DiscordAppConfig(live_delay_ms=400)
             sb = dae.SoundboardStore(json_path=Path(tmp) / "sb.json", wav_dir=Path(tmp) / "wavs")
             eng = dae.DiscordVoiceEngine(cfg, sb)
             errors: list[Exception] = []
