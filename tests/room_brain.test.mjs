@@ -78,12 +78,13 @@ test('rbGetState initializes default roadmap, dual-batch BOM, and isolates Beare
   const state = sb.rbGetState();
 
   assert.ok(state && typeof state === 'object');
-  assert.equal(state.config.brainUrl, 'http://localhost:8000');
-  assert.equal(state.config.ttsUrl, 'http://localhost:8001');
+  assert.equal(state.config.brainUrl, 'http://localhost:8080');
+  assert.equal(state.config.ttsUrl, 'http://localhost:8090');
+  assert.equal(state.config.annaLang, 'vi');
   assert.equal(Object.prototype.hasOwnProperty.call(state.config, 'token'), false);
   assert.equal(sb.rbGetToken(), '');
 
-  // Legacy token inside saved workspace state migrates to localStorage secret and is stripped
+  // Legacy token + legacy ports migrate cleanly
   const legacyWs = {
     room_brain: {
       config: { brainUrl: 'http://localhost:8000', ttsUrl: 'http://localhost:8001', token: 'secret-abc' }
@@ -91,18 +92,21 @@ test('rbGetState initializes default roadmap, dual-batch BOM, and isolates Beare
   };
   const { sb: sb2, store: store2 } = createRoomBrainSandbox(legacyWs);
   const st2 = sb2.rbGetState();
+  assert.equal(st2.config.brainUrl, 'http://localhost:8080');
+  assert.equal(st2.config.ttsUrl, 'http://localhost:8090');
   assert.equal(Object.prototype.hasOwnProperty.call(st2.config, 'token'), false);
   assert.equal(sb2.rbGetToken(), 'secret-abc');
   assert.equal(store2.get('ee_room_brain_token'), 'secret-abc');
   assert.equal(store.get('ee_room_brain_token'), undefined);
 
-  // GĐ 0 completed by default; GĐ 1 has pre-checked dataset steps + in_progress RVC training
+  // GĐ 0/1/2 completed; GĐ 3.2 in progress pending live E2E FFT smoke
   assert.equal(state.taskStatus['0.1'], 'Hoàn thành');
   assert.equal(state.stepChecks['0.1_1'], true);
   assert.equal(state.taskStatus['1.1'], 'Hoàn thành');
-  assert.equal(state.taskStatus['1.2'], 'Đang làm');
+  assert.equal(state.taskStatus['1.2'], 'Hoàn thành');
   assert.equal(state.stepChecks['1.2_1'], true);
-  assert.equal(state.stepChecks['1.2_2'], false);
+  assert.equal(state.stepChecks['1.2_2'], true);
+  assert.equal(state.taskStatus['3.2'], 'Đang làm');
 
   assert.ok(Array.isArray(state.bomItems) && state.bomItems.length >= 6);
   const batches = new Set(state.bomItems.map((it) => Number(it.batch)));
@@ -228,4 +232,24 @@ test('rbRenderControlTab consumes one-shot ttsAutoplayPending, preserves drafts,
   assert.deepEqual(revoked, ['blob:https://example.test/123']);
   assert.equal(sb.rbRuntime.ttsAudioUrl, '');
   assert.equal(sb.rbRuntime.chatDraft, '');
+});
+
+test('rbRenderControlTab supports VI/JA toggle, renders JP + Vietsub reply, and shows Mic button', () => {
+  const { sb } = createRoomBrainSandbox({});
+  const st = sb.rbGetState();
+  st.config.annaLang = 'ja';
+  sb.rbRuntime.lastChatResp = {
+    route: 'llm_fallback',
+    action: 'gemini.chat',
+    language: 'ja',
+    speak_text: 'おかえりなさい！',
+    subtitle_text: 'Mừng bạn về nhà!',
+    reply_text: 'Mừng bạn về nhà!'
+  };
+  const html = sb.rbRenderControlTab(st);
+  assert.ok(html.includes('rbMicBtn'));
+  assert.ok(html.includes("rbSetAnnaLang('ja')"));
+  assert.ok(html.includes('おかえりなさい！'));
+  assert.ok(html.includes('Mừng bạn về nhà!'));
+  assert.ok(html.includes('Phát tiếng Nhật (Nanami)'));
 });

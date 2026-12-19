@@ -46,40 +46,40 @@ window.ROOM_BRAIN_BLUEPRINT = {
       id: '1.2',
       phase: 'GĐ 1: Giọng Anna Yanami (RVC v2 + VieNeu)',
       title: '1.2 Train song song RVC v2 48kHz (contentvec + spin-v2) & Test A/B',
-      priority: 'P0 - Đang chạy',
-      defaultStatus: 'Đang làm',
+      priority: 'P0 - Đã xong',
+      defaultStatus: 'Hoàn thành',
       dod: 'Hoàn tất 400 epochs cả 2 model, xuất index & chọn được 1 cặp giọng nền VieNeu-TTS + checkpoint mượt nhất.',
       steps: [
         { id: '1.2_1', text: 'Khởi chạy RoomBrainAnnaV2DualTrain (Batch=8, --cache-data-in-gpu, xuất checkpoint mỗi 25e)', defaultDone: true },
-        { id: '1.2_2', text: 'Hoàn tất cả 2 model (anna_yanami_v2_cv & anna_yanami_v2_spinv2) + build FAISS .index', defaultDone: false },
-        { id: '1.2_3', text: 'Chạy tts_worker/benchmark_anna_v2.py test chéo mốc 200..400e với Trúc Ly / Đoan Trang / Mỹ Duyên', defaultDone: false },
-        { id: '1.2_4', text: 'Nghe A/B chọn 1 checkpoint & 1 giọng nền VieNeu chốt cho Anna nói tiếng Việt tự nhiên', defaultDone: false }
+        { id: '1.2_2', text: 'Hoàn tất cả 2 model (anna_yanami_v2_cv & anna_yanami_v2_spinv2) + build FAISS .index', defaultDone: true },
+        { id: '1.2_3', text: 'Chạy tts_worker/benchmark_anna_v2.py test chéo mốc 200..400e với Trúc Ly / Đoan Trang / Mỹ Duyên', defaultDone: true },
+        { id: '1.2_4', text: 'Nghe A/B chọn 1 checkpoint & 1 giọng nền VieNeu chốt cho Anna (cv e250 myduyen)', defaultDone: true }
       ]
     },
     {
       id: '2.1',
       phase: 'GĐ 2: TTS Server & Caching',
       title: '2.1 Nâng cấp TTS Worker chạy nóng trên RTX 5050 (<1s/câu)',
-      priority: 'P0 - Bắt buộc',
-      defaultStatus: 'Chưa làm',
+      priority: 'P0 - Đã xong',
+      defaultStatus: 'Hoàn thành',
       dod: 'Gọi POST /tts trên server.py trả WAV giọng Anna dưới 1 giây và speak_anna.ps1 dùng pipeline mới.',
       steps: [
-        { id: '2.1_1', text: 'Cập nhật tts_worker/speak_anna.ps1 dùng VieNeu-TTS + checkpoint RVC v2 + .index đã chốt', defaultDone: false },
-        { id: '2.1_2', text: 'Nâng cấp tts_worker/server.py giữ VieNeu-TTS & RVC nóng trên VRAM GPU (bổ sung /health & /tts)', defaultDone: false },
-        { id: '2.1_3', text: 'Bổ sung SSD voice cache cho các câu chào / nhắc ngủ / phản hồi nhanh hay lặp lại', defaultDone: false }
+        { id: '2.1_1', text: 'Cập nhật cấu hình preset (anna_preset.json) & pipeline VieNeu/Edge-TTS + RVC v2 + .index', defaultDone: true },
+        { id: '2.1_2', text: 'Nâng cấp tts_worker/server.py giữ VieNeu-TTS & RVC nóng trên VRAM GPU (/health, /tts, /tuner)', defaultDone: true },
+        { id: '2.1_3', text: 'Bổ sung SSD voice cache cho các câu chào / nhắc ngủ / phản hồi nhanh hay lặp lại', defaultDone: true }
       ]
     },
     {
       id: '3.1',
       phase: 'GĐ 3: Brain Orchestrator (FastAPI + Mosquitto + Gemini)',
-      title: '3.1 Nối Intent Router cục bộ (<0.5s) & Gemini API nhân cách Anna',
-      priority: 'P1 - Quan trọng',
-      defaultStatus: 'Chưa làm',
-      dod: 'Ra lệnh nhanh không cần chờ LLM; hỏi đáp dài tự gọi Gemini với system prompt Anna Yanami.',
+      title: '3.1 Nối Intent Router cục bộ (<0.5s) & Gemini API nhân cách Anna (VI/JA)',
+      priority: 'P1 - Đã xong',
+      defaultStatus: 'Hoàn thành',
+      dod: 'Ra lệnh nhanh không cần chờ LLM; hỏi đáp dài tự gọi Gemini song ngữ Việt / Nhật + Vietsub.',
       steps: [
-        { id: '3.1_1', text: 'Hoàn thiện từ điển lệnh nhanh trong brain/app/intent_router.py (đèn, quạt, cảnh, cảm biến)', defaultDone: false },
-        { id: '3.1_2', text: 'Tích hợp Gemini API vào /api/voice/text với system prompt waifu Anna + bộ nhớ ngữ cảnh ngắn', defaultDone: false },
-        { id: '3.1_3', text: 'Nối Brain gọi sang TTS Worker (server.py) khi Laptop online và fallback im lặng/text khi offline', defaultDone: false }
+        { id: '3.1_1', text: 'Hoàn thiện từ điển lệnh nhanh trong brain/app/intent_router.py (đèn, quạt, cảnh, cảm biến)', defaultDone: true },
+        { id: '3.1_2', text: 'Tích hợp Gemini API vào /api/voice/text với nhân cách Anna song ngữ Việt / Nhật + Vietsub', defaultDone: true },
+        { id: '3.1_3', text: 'Nối Brain gọi sang TTS Worker (server.py :8090) khi Laptop online và fallback text khi offline', defaultDone: true }
       ]
     },
     {
@@ -87,11 +87,11 @@ window.ROOM_BRAIN_BLUEPRINT = {
       phase: 'GĐ 3: Brain Orchestrator (FastAPI + Mosquitto + Gemini)',
       title: '3.2 Kết nối Bedlight ESP32-S3, Sleep Gate & FFT Matrix UDP :12345',
       priority: 'P1 - Quan trọng',
-      defaultStatus: 'Chưa làm',
+      defaultStatus: 'Đang làm',
       dod: 'Brain điều khiển Bedlight qua LAN/MQTT, tự tắt tiếng theo SleepDetectState & đẩy audio FFT xuống LED Matrix.',
       steps: [
-        { id: '3.2_1', text: 'Nối action executor từ Brain sang Bedlight HTTP/MQTT (bật/tắt đèn, dimmer, quạt SSR, đổi scene)', defaultDone: false },
-        { id: '3.2_2', text: 'Đồng bộ trạng thái ngủ (SleepDetectState) từ Bedlight để khóa loa tự động ban đêm trừ khẩn cấp', defaultDone: false },
+        { id: '3.2_1', text: 'Nối action executor từ Brain sang Bedlight HTTP/MQTT (bật/tắt đèn, dimmer, quạt SSR, đổi scene)', defaultDone: true },
+        { id: '3.2_2', text: 'Đồng bộ trạng thái ngủ (SleepDetectState) từ Bedlight để khóa loa tự động ban đêm trừ khẩn cấp', defaultDone: true },
         { id: '3.2_3', text: 'Stream gói 256-sample float qua UDP :12345 sang esp32s3-fft để LED nháy theo giọng Anna', defaultDone: false }
       ]
     },
@@ -241,30 +241,37 @@ window.ROOM_BRAIN_BLUEPRINT = {
       code: `powershell -NoProfile -ExecutionPolicy Bypass -File "C:\\Projects\\room-ecosystem\\room-brain\\tts_worker\\speak_anna.ps1" -Text "Chào mừng chủ nhân về phòng ạ!"`
     },
     {
+      id: 'cmd_start_all',
+      group: '3. Khởi chạy Server & Tests (room-brain)',
+      title: 'Chạy nhanh Brain (:8080) + TTS Worker (:8090) trên Windows',
+      desc: 'Launcher 1-click mở cả Anna TTS Worker và Room Brain Orchestrator trên laptop RTX 5050.',
+      code: `C:\\Projects\\room-ecosystem\\room-brain\\start_room_brain.bat`
+    },
+    {
       id: 'cmd_tts_server',
       group: '3. Khởi chạy Server & Tests (room-brain)',
-      title: 'Bật Anna TTS Worker FastAPI (:8001)',
+      title: 'Bật Anna TTS Worker FastAPI (:8090)',
       desc: 'Chạy trên Laptop RTX 5050 để giữ model nóng trên VRAM và nhận request từ PWA / Brain.',
-      code: `Set-Location -LiteralPath "C:\\Projects\\room-ecosystem\\room-brain\\tts_worker"\n& ".\\.venv\\Scripts\\uvicorn.exe" server:app --host 0.0.0.0 --port 8001`
+      code: `Set-Location -LiteralPath "C:\\Projects\\room-ecosystem\\room-brain\\tts_worker"\n& ".\\.venv\\Scripts\\python.exe" -m uvicorn server:app --host 127.0.0.1 --port 8090`
     },
     {
       id: 'cmd_brain_docker',
       group: '3. Khởi chạy Server & Tests (room-brain)',
       title: 'Khởi chạy Brain + Mosquitto (Docker Compose)',
-      desc: 'Dựng FastAPI Orchestrator (:8000) và Mosquitto MQTT (:1883 / :9001).',
+      desc: 'Dựng FastAPI Orchestrator (:8080) và Mosquitto MQTT (:1883 / :9001).',
       code: `Set-Location -LiteralPath "C:\\Projects\\room-ecosystem\\room-brain"\ndocker compose up -d --build`
     },
     {
       id: 'cmd_unittest',
       group: '3. Khởi chạy Server & Tests (room-brain)',
       title: 'Chạy toàn bộ Unit Test room-brain',
-      desc: 'Kiểm tra logic Intent Router, SQLite WAL, Quiet Hours và parser ASS.',
-      code: `Set-Location -LiteralPath "C:\\Projects\\room-ecosystem\\room-brain"\n& ".\\tts_worker\\.venv_dataset\\Scripts\\python.exe" -m unittest discover -s tests -p "test_*.py" -v`
+      desc: 'Kiểm tra logic Intent Router, song ngữ VI/JA, SQLite WAL, Quiet Hours và Discord Voice.',
+      code: `Set-Location -LiteralPath "C:\\Projects\\room-ecosystem\\room-brain"\n& ".\\tts_worker\\.venv\\Scripts\\python.exe" -m unittest discover -s tests -p "test_*.py" -v`
     }
   ],
   nodes: [
-    { id: 'brain', label: 'Mini PC N100 (Brain)', role: 'FastAPI :8000 • Mosquitto :1883', hw: 'Ubuntu + Docker 24/7', accent: 'sky' },
-    { id: 'tts', label: 'Laptop RTX 5050 (Anna)', role: 'TTS Worker :8001', hw: 'VieNeu + RVC v2 (8GB VRAM)', accent: 'rose' },
+    { id: 'brain', label: 'Room Brain (Laptop / N100)', role: 'FastAPI :8080 • Mosquitto :1883', hw: 'Intent + Gemini VI/JA', accent: 'sky' },
+    { id: 'tts', label: 'Laptop RTX 5050 (Anna)', role: 'TTS Worker :8090', hw: 'VieNeu / Nanami + RVC v2', accent: 'rose' },
     { id: 'bedlight', label: 'Bedlight Hub (ESP32-S3)', role: 'esp32-s3-bedlight.local', hw: 'Đèn PWM, Quạt SSR, Radar, LCD', accent: 'cyan' },
     { id: 'fft', label: 'FFT Matrix (ESP32-S3)', role: 'esp32-s3-fft.local • UDP :12345', hw: '512 WS2812B + SHT45 + SCD40', accent: 'emerald' },
     { id: 's31', label: 'Hologram Node (S31)', role: 'Đợt 2 • AIRR Display', hw: 'Biểu cảm Anna nổi 3D', accent: 'violet' }
@@ -294,11 +301,13 @@ let rbRuntime = {
   chatEmergency: false,
   ttsDraft: '',
   ttsPreset: 'butler',
+  micListening: false,
   sendingChat: false,
   sendingTts: false
 };
 let _rbSaveTimer = null;
 let _rbChatSeq = 0;
+let _rbSpeechRec = null;
 
 function rbGetToken() {
   if (typeof localStorage === 'undefined') return '';
@@ -315,6 +324,10 @@ function rbSetToken(val) {
 }
 
 function rbResetSessionCache() {
+  if (_rbSpeechRec) {
+    try { _rbSpeechRec.abort(); } catch (_) {}
+    _rbSpeechRec = null;
+  }
   if (typeof URL !== 'undefined' && URL.revokeObjectURL) {
     if (rbRuntime.ttsAudioUrl) {
       try { URL.revokeObjectURL(rbRuntime.ttsAudioUrl); } catch (_) {}
@@ -342,6 +355,7 @@ function rbResetSessionCache() {
     chatEmergency: false,
     ttsDraft: '',
     ttsPreset: 'butler',
+    micListening: false,
     sendingChat: false,
     sendingTts: false
   };
@@ -441,8 +455,9 @@ function rbGetState() {
       customTasks: [],
       bomItems: rbCloneDefaultBom(),
       config: {
-        brainUrl: 'http://localhost:8000',
-        ttsUrl: 'http://localhost:8001'
+        brainUrl: 'http://localhost:8080',
+        ttsUrl: 'http://localhost:8090',
+        annaLang: 'vi'
       }
     };
   }
@@ -454,8 +469,13 @@ function rbGetState() {
   if (!Array.isArray(st.customTasks)) st.customTasks = [];
   if (!Array.isArray(st.bomItems) || st.bomItems.length === 0) st.bomItems = rbCloneDefaultBom();
   if (!st.config || typeof st.config !== 'object') st.config = {};
-  if (typeof st.config.brainUrl !== 'string' || !st.config.brainUrl.trim()) st.config.brainUrl = 'http://localhost:8000';
-  if (typeof st.config.ttsUrl !== 'string' || !st.config.ttsUrl.trim()) st.config.ttsUrl = 'http://localhost:8001';
+  if (typeof st.config.brainUrl !== 'string' || !st.config.brainUrl.trim()) st.config.brainUrl = 'http://localhost:8080';
+  else if (st.config.brainUrl.trim() === 'http://localhost:8000') st.config.brainUrl = 'http://localhost:8080';
+  else if (st.config.brainUrl.trim() === 'http://127.0.0.1:8000') st.config.brainUrl = 'http://127.0.0.1:8080';
+  if (typeof st.config.ttsUrl !== 'string' || !st.config.ttsUrl.trim()) st.config.ttsUrl = 'http://localhost:8090';
+  else if (st.config.ttsUrl.trim() === 'http://localhost:8001') st.config.ttsUrl = 'http://localhost:8090';
+  else if (st.config.ttsUrl.trim() === 'http://127.0.0.1:8001') st.config.ttsUrl = 'http://127.0.0.1:8090';
+  st.config.annaLang = st.config.annaLang === 'ja' ? 'ja' : 'vi';
   if (Object.prototype.hasOwnProperty.call(st.config, 'token')) {
     const legacyTok = String(st.config.token || '').trim();
     if (legacyTok && !rbGetToken()) rbSetToken(legacyTok);
@@ -850,17 +870,18 @@ function rbRenderControlTab(st) {
     : 'Mở tab Bedlight & FFT để lấy telemetry';
   const fftOnline = !!(bedStatus && bedStatus.fftAlive);
 
+  const annaLang = cfg.annaLang === 'ja' ? 'ja' : 'vi';
   const nodeCards = [
     {
-      name: 'Mini PC N100 (Room Brain)',
+      name: 'Room Brain (Laptop / N100)',
       sub: rbRuntime.brainStatus === 'online' ? 'Online (/health OK)' : (rbRuntime.brainStatus === 'error' ? 'Offline / Chưa bật' : 'Chưa ping'),
-      detail: rbRuntime.brainData ? `SleepGate: ${rbRuntime.brainData.sleep_state || 'AWAKE'}` : (rbRuntime.brainError || 'Chạy FastAPI :8000 + Mosquitto :1883'),
+      detail: rbRuntime.brainData ? `SleepGate: ${rbRuntime.brainData.sleep_state || 'AWAKE'} • Gemini: ${rbRuntime.brainData.gemini_configured ? 'OK' : 'Chưa gắn key'}` : (rbRuntime.brainError || 'Chạy FastAPI :8080 + Mosquitto :1883'),
       online: rbRuntime.brainStatus === 'online'
     },
     {
       name: 'Laptop RTX 5050 (Anna TTS)',
       sub: rbRuntime.ttsStatus === 'online' ? 'Online (/health OK)' : (rbRuntime.ttsStatus === 'error' ? 'Offline / Chưa bật' : 'Chưa ping'),
-      detail: rbRuntime.ttsData ? `Backend: ${rbRuntime.ttsData.backend || 'ok'} • GPU: ${rbRuntime.ttsData.gpu?.device || 'CPU'}` : (rbRuntime.ttsError || 'VieNeu-TTS + RVC v2 (:8001)'),
+      detail: rbRuntime.ttsData ? `Backend: ${rbRuntime.ttsData.backend || 'ok'} • GPU: ${rbRuntime.ttsData.gpu?.device || 'CPU'}` : (rbRuntime.ttsError || 'VieNeu / Nanami + RVC v2 (:8090)'),
       online: rbRuntime.ttsStatus === 'online'
     },
     {
@@ -916,13 +937,13 @@ function rbRenderControlTab(st) {
 
         <form onsubmit="rbSaveConfig(event)" class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
           <div>
-            <label class="block text-[11px] text-slate-400 mb-1">Brain API URL (FastAPI :8000 / Tunnel HTTPS)</label>
-            <input id="rbCfgBrainUrl" type="text" value="${rbEsc(cfg.brainUrl || '')}" placeholder="https://brain.your-domain.com hoặc http://localhost:8000"
+            <label class="block text-[11px] text-slate-400 mb-1">Brain API URL (FastAPI :8080 / Tunnel HTTPS)</label>
+            <input id="rbCfgBrainUrl" type="text" value="${rbEsc(cfg.brainUrl || '')}" placeholder="https://brain.your-domain.com hoặc http://localhost:8080"
               class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:border-rose-500 focus:outline-none">
           </div>
           <div>
-            <label class="block text-[11px] text-slate-400 mb-1">TTS Worker URL (RTX 5050 :8001 / Tunnel HTTPS)</label>
-            <input id="rbCfgTtsUrl" type="text" value="${rbEsc(cfg.ttsUrl || '')}" placeholder="https://tts.your-domain.com hoặc http://localhost:8001"
+            <label class="block text-[11px] text-slate-400 mb-1">TTS Worker URL (RTX 5050 :8090 / Tunnel HTTPS)</label>
+            <input id="rbCfgTtsUrl" type="text" value="${rbEsc(cfg.ttsUrl || '')}" placeholder="https://tts.your-domain.com hoặc http://localhost:8090"
               class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:border-rose-500 focus:outline-none">
           </div>
           <div>
@@ -936,6 +957,21 @@ function rbRenderControlTab(st) {
             </div>
           </div>
         </form>
+
+        <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-800/80">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-[11px] font-semibold text-slate-300">Ngôn ngữ giọng Anna:</span>
+            <button type="button" onclick="rbSetAnnaLang('vi')"
+              class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${annaLang === 'vi' ? 'bg-rose-500/20 text-rose-200 border-rose-500/50' : 'bg-slate-950 text-slate-400 border-slate-700 hover:text-slate-200'}">
+              🇻🇳 Tiếng Việt (Mỹ Duyên)
+            </button>
+            <button type="button" onclick="rbSetAnnaLang('ja')"
+              class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${annaLang === 'ja' ? 'bg-sky-500/20 text-sky-200 border-sky-500/50' : 'bg-slate-950 text-slate-400 border-slate-700 hover:text-slate-200'}">
+              🇯🇵 日本語 + Vietsub (Nanami)
+            </button>
+          </div>
+          <span class="text-[10px] text-slate-400">${annaLang === 'ja' ? 'Anna nói tiếng Nhật tự nhiên, hiển thị phụ đề tiếng Việt.' : 'Dùng preset /tuner tiếng Việt đã lưu (anna_preset.json).'}</span>
+        </div>
 
         ${mixedWarnings.length > 0 ? `
           <div class="p-3 rounded-xl bg-amber-950/30 border border-amber-500/40 text-amber-200 text-xs flex flex-col gap-1">
@@ -962,19 +998,28 @@ function rbRenderControlTab(st) {
                 <input id="rbBrainEmergency" type="checkbox" ${rbRuntime.chatEmergency ? 'checked' : ''} onchange="rbRuntime.chatEmergency = this.checked" class="accent-rose-500 w-3.5 h-3.5">
                 <span>Bỏ qua Quiet Hours (khẩn cấp)</span>
               </label>
-              <button type="submit" ${rbRuntime.sendingChat ? 'disabled' : ''} class="px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-semibold transition">
-                ${rbRuntime.sendingChat ? 'Đang gửi...' : 'Gửi tới Brain'}
-              </button>
+              <div class="flex items-center gap-2">
+                <button type="button" id="rbMicBtn" onclick="rbToggleVoiceMic()"
+                  class="px-3 py-2 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition ${rbRuntime.micListening ? 'bg-rose-600/30 border-rose-400 text-rose-100 animate-pulse' : 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-200'}">
+                  <i data-lucide="mic" class="w-3.5 h-3.5"></i> ${rbRuntime.micListening ? 'Đang nghe...' : 'Nói (Mic)'}
+                </button>
+                <button type="submit" ${rbRuntime.sendingChat ? 'disabled' : ''} class="px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-semibold transition">
+                  ${rbRuntime.sendingChat ? 'Đang gửi...' : 'Gửi tới Brain'}
+                </button>
+              </div>
             </div>
           </form>
           ${rbRuntime.lastChatError ? `<div class="text-xs text-rose-300 bg-rose-950/30 border border-rose-500/40 rounded-lg p-2.5">${rbEsc(rbRuntime.lastChatError)}</div>` : ''}
           ${rbRuntime.lastChatResp ? `
             <div class="text-xs bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-col gap-1.5">
-              <div class="flex items-center justify-between gap-2">
-                <span class="font-semibold text-emerald-300">Route: ${rbEsc(rbRuntime.lastChatResp.route || '')} • Action: ${rbEsc(rbRuntime.lastChatResp.action || '')}</span>
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="font-semibold text-emerald-300">Route: ${rbEsc(rbRuntime.lastChatResp.route || '')} • Action: ${rbEsc(rbRuntime.lastChatResp.action || '')} • ${rbRuntime.lastChatResp.language === 'ja' ? '🇯🇵 JA' : '🇻🇳 VI'}</span>
                 ${rbRuntime.lastChatResp.audio_muted ? '<span class="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">Muted by Quiet Hours</span>' : ''}
               </div>
-              <p class="text-slate-200">${rbEsc(rbRuntime.lastChatResp.reply_text || '')}</p>
+              ${rbRuntime.lastChatResp.language === 'ja' && rbRuntime.lastChatResp.speak_text ? `
+                <p class="text-sky-200 font-medium">🇯🇵 ${rbEsc(rbRuntime.lastChatResp.speak_text)}</p>
+                <p class="text-slate-200">🇻🇳 ${rbEsc(rbRuntime.lastChatResp.subtitle_text || rbRuntime.lastChatResp.reply_text || '')}</p>
+              ` : `<p class="text-slate-200">${rbEsc(rbRuntime.lastChatResp.reply_text || '')}</p>`}
               ${rbRuntime.chatAudioUrl ? (() => {
                 const autoPlayChat = !!rbRuntime.chatAudioAutoplay;
                 rbRuntime.chatAudioAutoplay = false;
@@ -989,7 +1034,7 @@ function rbRenderControlTab(st) {
             <i data-lucide="volume-2" class="w-4 h-4"></i> Test Giọng Anna trực tiếp (/tts)
           </h4>
           <form onsubmit="rbTestAnnaTts(event)" class="flex flex-col gap-2.5">
-            <textarea id="rbTtsInputText" rows="2" required oninput="rbRuntime.ttsDraft = this.value" placeholder="Chào mừng chủ nhân về phòng ạ! Đèn giường đang bật dịu rồi nha."
+            <textarea id="rbTtsInputText" rows="2" required oninput="rbRuntime.ttsDraft = this.value" placeholder="${annaLang === 'ja' ? 'おかえりなさい！今日もがんばったね。' : 'Chào mừng chủ nhân về phòng ạ! Đèn giường đang bật dịu rồi nha.'}"
               class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-rose-500 focus:outline-none">${rbEsc(rbRuntime.ttsDraft)}</textarea>
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <select id="rbTtsPreset" onchange="rbRuntime.ttsPreset = this.value" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-200 focus:border-rose-500 focus:outline-none">
@@ -998,7 +1043,7 @@ function rbRenderControlTab(st) {
                 <option value="night" ${rbRuntime.ttsPreset === 'night' ? 'selected' : ''}>Preset: Night (Thì thầm ban đêm)</option>
               </select>
               <button type="submit" ${rbRuntime.sendingTts ? 'disabled' : ''} class="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-semibold transition">
-                ${rbRuntime.sendingTts ? 'Đang tạo WAV...' : 'Phát giọng Anna'}
+                ${rbRuntime.sendingTts ? 'Đang tạo WAV...' : (annaLang === 'ja' ? 'Phát tiếng Nhật (Nanami)' : 'Phát giọng Anna (VI)')}
               </button>
             </div>
           </form>
@@ -1046,7 +1091,7 @@ function rbRenderArchTab() {
           <text x="235" y="75" fill="#7dd3fc" font-size="10" font-family="monospace">HTTPS Tunnel</text>
 
           <line x1="535" y1="115" x2="645" y2="65" stroke="#fb7185" stroke-width="2" marker-end="url(#rbArrow)" />
-          <text x="550" y="75" fill="#fda4af" font-size="10" font-family="monospace">POST /tts :8001</text>
+          <text x="550" y="75" fill="#fda4af" font-size="10" font-family="monospace">POST /tts :8090</text>
 
           <line x1="360" y1="165" x2="215" y2="220" stroke="#22d3ee" stroke-width="2" marker-end="url(#rbArrow)" />
           <text x="225" y="185" fill="#67e8f9" font-size="10" font-family="monospace">HTTP / MQTT</text>
@@ -1065,9 +1110,9 @@ function rbRenderArchTab() {
           <text x="115" y="64" text-anchor="middle" fill="#6ee7b7" font-size="10">Control + Vault AES-256</text>
 
           <rect x="325" y="85" width="210" height="80" rx="14" fill="#0f172a" stroke="#38bdf8" stroke-width="2" />
-          <text x="430" y="112" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">Mini PC N100 (Brain)</text>
-          <text x="430" y="131" text-anchor="middle" fill="#7dd3fc" font-size="10">FastAPI :8000 • Mosquitto :1883</text>
-          <text x="430" y="148" text-anchor="middle" fill="#94a3b8" font-size="10">Intent Router + Gemini + EMEET</text>
+          <text x="430" y="112" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="bold">Room Brain (Laptop / N100)</text>
+          <text x="430" y="131" text-anchor="middle" fill="#7dd3fc" font-size="10">FastAPI :8080 • Mosquitto :1883</text>
+          <text x="430" y="148" text-anchor="middle" fill="#94a3b8" font-size="10">Intent Router + Gemini VI/JA</text>
 
           <rect x="645" y="20" width="195" height="65" rx="12" fill="#0f172a" stroke="#fb7185" stroke-width="1.5" />
           <text x="742" y="45" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="bold">Laptop RTX 5050 (TTS)</text>
@@ -1453,6 +1498,88 @@ function rbCopyCommand(cmdId) {
   rbCopyText(cmd.code, `Đã copy lệnh: ${cmd.title}`);
 }
 
+function rbSetAnnaLang(lang) {
+  const st = rbGetState();
+  st.config.annaLang = lang === 'ja' ? 'ja' : 'vi';
+  rbPersistState(false);
+  renderRoomBrainWorkspace();
+  rbShowToast(st.config.annaLang === 'ja' ? 'Đã chuyển giọng Anna sang Tiếng Nhật + Vietsub.' : 'Đã chuyển giọng Anna sang Tiếng Việt (Mỹ Duyên).');
+}
+
+function rbToggleVoiceMic() {
+  if (rbRuntime.micListening && _rbSpeechRec) {
+    const prevRec = _rbSpeechRec;
+    _rbSpeechRec = null;
+    rbRuntime.micListening = false;
+    try { prevRec.stop(); } catch (_) {}
+    renderRoomBrainWorkspace();
+    return;
+  }
+  const Rec = (typeof window !== 'undefined') && (window.SpeechRecognition || window.webkitSpeechRecognition);
+  if (!Rec) {
+    rbShowToast('Trình duyệt này chưa hỗ trợ Web Speech API (dùng Chrome/Edge desktop).');
+    return;
+  }
+  try {
+    if (_rbSpeechRec) {
+      const oldRec = _rbSpeechRec;
+      _rbSpeechRec = null;
+      try { oldRec.abort(); } catch (_) {}
+    }
+    const rec = new Rec();
+    rec.lang = 'vi-VN';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    _rbSpeechRec = rec;
+    rbRuntime.micListening = true;
+    rbRuntime.lastChatError = '';
+    rec.onresult = (evt) => {
+      if (_rbSpeechRec !== rec) return;
+      const transcript = String(evt?.results?.[0]?.[0]?.transcript || '').trim();
+      rbRuntime.micListening = false;
+      _rbSpeechRec = null;
+      if (!transcript) {
+        renderRoomBrainWorkspace();
+        return;
+      }
+      rbRuntime.chatDraft = transcript;
+      const el = document.getElementById('rbBrainCommandText');
+      if (el) el.value = transcript;
+      if (rbRuntime.sendingChat) {
+        rbShowToast('Đã chép câu nói vào ô nhập — chờ lệnh hiện tại xong rồi bấm Gửi.');
+        renderRoomBrainWorkspace();
+        return;
+      }
+      rbSendBrainText();
+    };
+    rec.onerror = (evt) => {
+      if (_rbSpeechRec !== rec) return;
+      rbRuntime.micListening = false;
+      _rbSpeechRec = null;
+      const code = evt?.error || 'unknown';
+      if (code !== 'aborted') {
+        rbRuntime.lastChatError = `Lỗi mic trình duyệt: ${code}`;
+      }
+      renderRoomBrainWorkspace();
+    };
+    rec.onend = () => {
+      if (_rbSpeechRec !== rec) return;
+      if (rbRuntime.micListening) {
+        rbRuntime.micListening = false;
+        _rbSpeechRec = null;
+        renderRoomBrainWorkspace();
+      }
+    };
+    renderRoomBrainWorkspace();
+    rec.start();
+  } catch (err) {
+    rbRuntime.micListening = false;
+    _rbSpeechRec = null;
+    rbRuntime.lastChatError = `Không mở được mic: ${err?.message || err}`;
+    renderRoomBrainWorkspace();
+  }
+}
+
 function rbSaveConfig(event) {
   if (event && event.preventDefault) event.preventDefault();
   const brainInput = document.getElementById('rbCfgBrainUrl');
@@ -1588,9 +1715,13 @@ async function rbSendBrainText(event) {
       {
         method: 'POST',
         headers: rbAuthHeaders(tok),
-        body: JSON.stringify({ text, emergency_override: rbRuntime.chatEmergency })
+        body: JSON.stringify({
+          text,
+          emergency_override: rbRuntime.chatEmergency,
+          language: st.config.annaLang === 'ja' ? 'ja' : 'vi'
+        })
       },
-      25000
+      65000
     );
     if (reqSeq !== _rbChatSeq) return;
     rbRuntime.lastChatResp = data;
@@ -1613,7 +1744,7 @@ async function rbSendBrainText(event) {
     }
   } catch (err) {
     if (reqSeq === _rbChatSeq) {
-      rbRuntime.lastChatError = err?.name === 'AbortError' ? 'Quá thời gian chờ Brain (>25s).' : `Lỗi gọi Brain: ${err?.message || 'Offline'}`;
+      rbRuntime.lastChatError = err?.name === 'AbortError' ? 'Quá thời gian chờ Brain (>65s).' : `Lỗi gọi Brain: ${err?.message || 'Offline'}`;
     }
   } finally {
     if (reqSeq === _rbChatSeq) {
@@ -1648,10 +1779,24 @@ async function rbTestAnnaTts(event) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 30000);
   try {
+    const isJa = st.config.annaLang === 'ja';
+    const ttsBody = isJa
+      ? {
+        text,
+        preset,
+        language: 'japanese',
+        base_voice: 'edge_ja_nanami',
+        pitch: 0,
+        index_rate: 0.75,
+        protect: 0.25,
+        volume_envelope: 0.25,
+        eq_preset: 'balanced'
+      }
+      : { text, preset, language: 'vietnamese' };
     const res = await fetch(`${tCheck.normalized}/tts`, {
       method: 'POST',
       headers: rbAuthHeaders(rbGetToken()),
-      body: JSON.stringify({ text, preset, language: 'vietnamese' }),
+      body: JSON.stringify(ttsBody),
       signal: ctrl.signal
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1662,7 +1807,7 @@ async function rbTestAnnaTts(event) {
     rbRuntime.ttsAudioUrl = URL.createObjectURL(blob);
     rbRuntime.ttsAutoplayPending = true;
     const ms = res.headers.get('X-TTS-Elapsed-Sec');
-    rbRuntime.ttsAudioInfo = `Preset: ${preset}${ms ? ` • ${ms}s` : ''} • ${(blob.size / 1024).toFixed(1)} KB WAV`;
+    rbRuntime.ttsAudioInfo = `${isJa ? '🇯🇵 JA' : '🇻🇳 VI'} • Preset: ${preset}${ms ? ` • ${ms}s` : ''} • ${(blob.size / 1024).toFixed(1)} KB WAV`;
     rbRuntime.ttsStatus = 'online';
   } catch (err) {
     rbRuntime.ttsSpeakError = err?.name === 'AbortError' ? 'Timeout (>30s).' : `Không gọi được TTS Worker: ${err?.message || 'Offline'}`;
