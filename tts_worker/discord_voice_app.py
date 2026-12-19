@@ -460,6 +460,7 @@ class AnnaDiscordStudioApp:
         self.index_var = tk.DoubleVar(value=float(self.cfg.index_rate))
         self.protect_var = tk.DoubleVar(value=float(self.cfg.protect))
         self.env_var = tk.DoubleVar(value=float(self.cfg.volume_envelope))
+        self.mic_gain_var = tk.DoubleVar(value=float(self.cfg.mic_gain_db))
         self.gate_var = tk.DoubleVar(value=float(self.cfg.gate_db))
         self.delay_var = tk.IntVar(value=int(self.cfg.live_delay_ms))
 
@@ -468,6 +469,7 @@ class AnnaDiscordStudioApp:
         self._add_slider(rvc_card, "index_rate", "Index Rate (pha màu Anna)", self.index_var, 0.0, 1.0, lambda v: f"{float(v):.2f}")
         self._add_slider(rvc_card, "protect", "Protect (thấp 0.15–0.33 = giữ phụ âm TV)", self.protect_var, 0.0, 0.5, lambda v: f"{float(v):.2f}")
         self._add_slider(rvc_card, "volume_envelope", "Volume Envelope (thấp = giữ hơi gốc)", self.env_var, 0.0, 1.0, lambda v: f"{float(v):.2f}")
+        self._add_slider(rvc_card, "mic_gain_db", "Tăng âm mic cho Anna (HyperX nhỏ tiếng)", self.mic_gain_var, 0.0, 18.0, lambda v: f"+{float(v):.0f} dB")
 
         # Discord-style Auto Input Sensitivity (Live Anna)
         sens_row = tk.Frame(rvc_card, bg=CARD)
@@ -482,7 +484,7 @@ class AnnaDiscordStudioApp:
         self.sens_status_lbl = tk.Label(sens_row, text="AUTO", bg=CARD, fg=CYAN, font=("Segoe UI", 8, "bold"))
         self.sens_status_lbl.pack(side="right")
 
-        self.gate_scale = self._add_slider(rvc_card, "gate_db", "Ngưỡng cắt im lặng (chỉnh tay khi tắt Auto)", self.gate_var, -60.0, -15.0, lambda v: f"{float(v):.0f} dB")
+        self.gate_scale = self._add_slider(rvc_card, "gate_db", "Ngưỡng cắt im lặng (tay khi tắt Auto)", self.gate_var, -65.0, -25.0, lambda v: f"{float(v):.0f} dB")
         self._sync_gate_slider_state()
 
         # Unified Live Delay Slider (240ms -> 900ms) + 3 Quick Buttons

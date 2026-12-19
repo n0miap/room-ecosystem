@@ -200,22 +200,48 @@ class DiscordAudioDspTests(unittest.TestCase):
         self.assertEqual(dae.resolve_f0_method("fcpe", "ptt"), "fcpe")
 
     def test_adaptive_input_sensitivity_tracks_noise_not_speech(self):
-        sens = dae.AdaptiveInputSensitivity(initial_floor_db=-50.0)
-        for _ in range(12):
-            eff, opened = sens.update(-56.0, 0.02, auto_enabled=True, manual_gate_db=-38.0)
-        self.assertLess(sens.noise_floor_db, -53.0)
+        sens = dae.AdaptiveInputSensitivity(initial_floor_db=-58.0)
+        for _ in range(16):
+            eff, opened = sens.update(-66.0, 0.02, auto_enabled=True, manual_gate_db=-46.0)
+        self.assertLess(sens.noise_floor_db, -60.0)
         self.assertFalse(opened)
         quiet_floor = sens.noise_floor_db
 
-        # Loud speech must open gate and MUST NOT pull floor upward
+        # Quiet HyperX speech (-36 dB) must open gate and MUST NOT pull floor upward
         for _ in range(50):
-            eff_sp, opened_sp = sens.update(-18.0, 0.02, auto_enabled=True, manual_gate_db=-38.0)
+            eff_sp, opened_sp = sens.update(-36.0, 0.02, auto_enabled=True, manual_gate_db=-46.0)
         self.assertTrue(opened_sp)
         self.assertAlmostEqual(sens.noise_floor_db, quiet_floor, places=2)
 
         # Manual mode bypasses adaptive threshold
         eff_m, _ = sens.update(-35.0, 0.02, auto_enabled=False, manual_gate_db=-30.0)
         self.assertAlmostEqual(eff_m, -30.0)
+
+    def test_max_frame_rms_catches_short_word_in_long_silent_chunk(self):
+        sr = 16000
+        chunk = np.zeros(int(0.55 * sr), dtype=np.float32)
+        t = np.arange(int(0.10 * sr), dtype=np.float32) / sr
+        chunk[1000 : 1000 + t.size] = 0.032 * np.sin(2 * np.pi * 300.0 * t)
+        # Whole-chunk RMS drops way below a -38 dB gate, while frame-peak stays loud enough
+        self.assertLess(dae.rms_db(chunk), -38.0)
+        self.assertGreater(dae.max_frame_rms_db(chunk, sr=sr, frame_ms=25.0), -35.0)
+
+    def test_raising_mic_gain_shifts_adaptive_noise_floor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = dae.DiscordAppConfig(mic_gain_db=6.0, auto_sensitivity=True)
+            sb = dae.SoundboardStore(json_path=Path(tmp) / "sb.json", wav_dir=Path(tmp) / "wavs")
+            eng = dae.DiscordVoiceEngine(cfg, sb)
+            try:
+                eng.sensitivity.noise_floor_db = -62.0
+                eng.sensitivity._seed_samples = [-62.0] * 12
+                cfg.mic_gain_db = 14.0
+                # Ambient hiss at -62 dBFS pre-boost -> -54 dBFS after +8 dB jump
+                t = np.arange(480, dtype=np.float32) / 48000.0
+                hiss = (dae.db_to_linear(-68.0) * np.sin(2.0 * np.pi * 400.0 * t)).astype(np.float32).reshape(-1, 1)
+                eng._input_callback(hiss, 480, None, None)
+                self.assertAlmostEqual(eng.sensitivity.noise_floor_db, -54.0, delta=0.5)
+            finally:
+                eng.close()
 
     def test_toggle_monitor_clears_buffer_when_disabled(self):
         with tempfile.TemporaryDirectory() as tmp:

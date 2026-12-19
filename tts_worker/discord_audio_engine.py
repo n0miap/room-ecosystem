@@ -59,6 +59,23 @@ def rms_db(pcm: np.ndarray) -> float:
     return float(max(-100.0, 20.0 * math.log10(rms)))
 
 
+def max_frame_rms_db(pcm: np.ndarray, sr: int = RVC_SR, frame_ms: float = 25.0) -> float:
+    """Loudest short-frame RMS dBFS in a chunk so brief words/syllables aren't averaged away."""
+    x = np.asarray(pcm, dtype=np.float32).reshape(-1)
+    if x.size == 0:
+        return -100.0
+    win = max(64, int(round(sr * (float(frame_ms) / 1000.0))))
+    if x.size <= win:
+        return rms_db(x)
+    n_frames = x.size // win
+    trimmed = x[: n_frames * win].reshape(n_frames, win)
+    frame_rms = np.sqrt(np.mean(trimmed * trimmed, axis=1) + 1e-12)
+    peak_rms = float(np.max(frame_rms))
+    if peak_rms <= 1e-6:
+        return -100.0
+    return float(max(-100.0, 20.0 * math.log10(peak_rms)))
+
+
 def compute_live_window_params(delay_ms: int) -> dict[str, Any]:
     """Scale Live RVC chunk/context/padding/fade cleanly from one delay slider (280..900ms)."""
     ms = max(280, min(900, int(round(delay_ms))))
@@ -95,16 +112,16 @@ def resolve_f0_method(configured: str, mode: str) -> str:
 class AdaptiveInputSensitivity:
     """Discord-style automatic ambient noise-floor tracker for speech activity detection."""
 
-    def __init__(self, initial_floor_db: float = -52.0, hangover_sec: float = 0.18) -> None:
+    def __init__(self, initial_floor_db: float = -60.0, hangover_sec: float = 0.22) -> None:
         self.noise_floor_db: float = float(initial_floor_db)
-        self.effective_threshold_db: float = max(-55.0, min(-22.0, self.noise_floor_db + 8.0))
+        self.effective_threshold_db: float = max(-60.0, min(-34.0, self.noise_floor_db + 5.5))
         self._hangover_sec = max(0.02, float(hangover_sec))
         self._hangover_left = 0.0
         self._seed_samples: list[float] = []
 
-    def reset(self, floor_db: float = -52.0) -> None:
+    def reset(self, floor_db: float = -60.0) -> None:
         self.noise_floor_db = float(floor_db)
-        self.effective_threshold_db = max(-55.0, min(-22.0, self.noise_floor_db + 8.0))
+        self.effective_threshold_db = max(-60.0, min(-34.0, self.noise_floor_db + 5.5))
         self._hangover_left = 0.0
         self._seed_samples.clear()
 
@@ -118,16 +135,16 @@ class AdaptiveInputSensitivity:
         fdb = float(frame_db)
         dt = max(0.001, float(dt_sec))
         if auto_enabled:
-            if len(self._seed_samples) < 10 and fdb > -95.0:
+            if len(self._seed_samples) < 12 and fdb > -98.0:
                 self._seed_samples.append(fdb)
-                self.noise_floor_db = float(np.median(self._seed_samples))
+                self.noise_floor_db = float(np.percentile(self._seed_samples, 30))
             elif fdb < self.noise_floor_db:
                 self.noise_floor_db += 0.08 * (fdb - self.noise_floor_db)
-            elif fdb < self.noise_floor_db + 5.0:
+            elif fdb < self.noise_floor_db + 4.5:
                 # Quiet ambient drift only — active speech never pulls floor up
-                self.noise_floor_db += 0.008 * (fdb - self.noise_floor_db)
-            self.noise_floor_db = max(-68.0, min(-30.0, self.noise_floor_db))
-            eff_thresh = max(-55.0, min(-22.0, self.noise_floor_db + 8.0))
+                self.noise_floor_db += 0.006 * (fdb - self.noise_floor_db)
+            self.noise_floor_db = max(-78.0, min(-40.0, self.noise_floor_db))
+            eff_thresh = max(-60.0, min(-34.0, self.noise_floor_db + 5.5))
         else:
             eff_thresh = float(manual_gate_db)
 
@@ -208,16 +225,16 @@ class HighPassNoiseGate:
 
 def apply_autogain_limiter(
     pcm: np.ndarray,
-    target_rms: float = 0.12,
-    max_gain_db: float = 9.0,
+    target_rms: float = 0.14,
+    max_gain_db: float = 12.0,
     ceiling: float = 0.92,
 ) -> np.ndarray:
-    """Gentle RMS auto-gain (ignores quiet background) + tanh soft limiter."""
+    """Gentle RMS auto-gain (keeps quiet speech audible, ignores silence) + tanh soft limiter."""
     if pcm.size == 0:
         return np.zeros(0, dtype=np.float32)
     x = np.asarray(pcm, dtype=np.float32).reshape(-1)
     rms = float(np.sqrt(np.mean(x * x) + 1e-12))
-    silence_thresh = db_to_linear(-42.0)
+    silence_thresh = db_to_linear(-52.0)
     if rms > silence_thresh:
         desired_gain = float(target_rms) / rms
         max_lin = db_to_linear(max_gain_db)
@@ -461,7 +478,8 @@ class DiscordAppConfig:
     protect: float = 0.15
     volume_envelope: float = 0.20
     auto_sensitivity: bool = True
-    gate_db: float = -38.0
+    gate_db: float = -46.0
+    mic_gain_db: float = 6.0
     live_delay_ms: int = 550
     auto_gain_limiter: bool = True
     ptt_denoise: bool = True
@@ -720,6 +738,7 @@ class DiscordVoiceEngine:
         self.current_vu_db: float = -100.0
         self.effective_gate_db: float = float(config.gate_db)
         self.gate_open: bool = False
+        self._last_mic_gain_db: float = max(0.0, min(18.0, float(config.mic_gain_db)))
         self.has_vbcable: bool = False
         self.last_latency_sec: float = 0.0
         self.capture_sr: int = CAPTURE_SR
@@ -923,7 +942,14 @@ class DiscordVoiceEngine:
     def _input_callback(self, indata, _frames, _time_info, _status) -> None:
         raw = indata[:, 0].copy()
         dt_sec = float(raw.shape[0]) / float(max(1, self.capture_sr))
-        _gated, level_db, _hp_open = self._gate.process(raw, gate_db=self.effective_gate_db)
+        gain_db = max(0.0, min(18.0, float(self.cfg.mic_gain_db)))
+        if abs(gain_db - self._last_mic_gain_db) >= 0.5:
+            delta_db = gain_db - self._last_mic_gain_db
+            self._last_mic_gain_db = gain_db
+            self.sensitivity.noise_floor_db = max(-78.0, min(-40.0, self.sensitivity.noise_floor_db + delta_db))
+        gain_lin = db_to_linear(gain_db)
+        boosted = np.clip(raw * gain_lin, -1.0, 1.0).astype(np.float32, copy=False) if gain_lin > 1.001 else raw
+        _gated, level_db, _hp_open = self._gate.process(boosted, gate_db=self.effective_gate_db)
         eff_db, is_open = self.sensitivity.update(
             level_db,
             dt_sec=dt_sec,
@@ -943,7 +969,7 @@ class DiscordVoiceEngine:
         # PTT recording buffer (native capture_sr; resampled ONCE on release for zero block artifacts)
         if self.mode.ptt_recording:
             with self._ptt_lock:
-                self._ptt_frames.append(raw)
+                self._ptt_frames.append(boosted)
 
         # Live streaming chunk accumulator (native capture_sr; resampled ONCE per chunk for zero block artifacts)
         if self.mode.live_enabled:
@@ -961,8 +987,8 @@ class DiscordVoiceEngine:
                     if copy_n > 0:
                         new_ctx[-copy_n:] = self._live_context[-copy_n:]
                     self._live_context = new_ctx
-                self._live_accum.append(raw)
-                self._live_accum_samples += int(raw.shape[0])
+                self._live_accum.append(boosted)
+                self._live_accum_samples += int(boosted.shape[0])
                 if self._live_accum_samples >= chunk_target_cap:
                     buf = np.concatenate(self._live_accum)
                     new_chunk_cap = buf[:chunk_target_cap]
@@ -983,8 +1009,9 @@ class DiscordVoiceEngine:
                     full_win = np.concatenate([self._live_context, new_chunk])
                     self._live_context = full_win[-ctx_len:].copy()
 
-                    chunk_db = rms_db(new_chunk)
-                    if chunk_db >= float(self.effective_gate_db) - 1.5:
+                    # Use loudest 25ms frame RMS so short words inside a longer chunk are NEVER dropped
+                    chunk_active_db = max_frame_rms_db(new_chunk, sr=RVC_SR, frame_ms=25.0)
+                    if chunk_active_db >= float(self.effective_gate_db) - 1.5:
                         self._live_hangover = 1
                         active = True
                     elif self._live_hangover > 0:
