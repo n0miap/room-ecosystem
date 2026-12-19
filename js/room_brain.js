@@ -306,13 +306,18 @@ let rbRuntime = {
   ttsDraft: '',
   ttsPreset: 'butler',
   micListening: false,
+  micTranscribing: false,
   sendingChat: false,
   sendingTts: false
 };
 let _rbSaveTimer = null;
 let _rbChatSeq = 0;
 let _rbHistorySeq = 0;
+let _rbMicSeq = 0;
 let _rbSpeechRec = null;
+let _rbMediaRecorder = null;
+let _rbMicStream = null;
+let _rbMicTimer = null;
 
 function rbGetToken() {
   if (typeof localStorage === 'undefined') return '';
@@ -328,11 +333,32 @@ function rbSetToken(val) {
   } catch (_) {}
 }
 
-function rbResetSessionCache() {
-  if (_rbSpeechRec) {
-    try { _rbSpeechRec.abort(); } catch (_) {}
-    _rbSpeechRec = null;
+function rbCleanupMicResources() {
+  if (_rbMicTimer) {
+    clearTimeout(_rbMicTimer);
+    _rbMicTimer = null;
   }
+  if (_rbSpeechRec) {
+    const rec = _rbSpeechRec;
+    _rbSpeechRec = null;
+    try { rec.abort(); } catch (_) {}
+  }
+  if (_rbMediaRecorder) {
+    const mr = _rbMediaRecorder;
+    _rbMediaRecorder = null;
+    try {
+      if (mr.state !== 'inactive') mr.stop();
+    } catch (_) {}
+  }
+  if (_rbMicStream) {
+    try { _rbMicStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+    _rbMicStream = null;
+  }
+}
+
+function rbResetSessionCache() {
+  _rbMicSeq += 1;
+  rbCleanupMicResources();
   if (typeof URL !== 'undefined' && URL.revokeObjectURL) {
     if (rbRuntime.ttsAudioUrl) {
       try { URL.revokeObjectURL(rbRuntime.ttsAudioUrl); } catch (_) {}
@@ -365,6 +391,7 @@ function rbResetSessionCache() {
     ttsDraft: '',
     ttsPreset: 'butler',
     micListening: false,
+    micTranscribing: false,
     sendingChat: false,
     sendingTts: false
   };
@@ -466,7 +493,8 @@ function rbGetState() {
       config: {
         brainUrl: 'http://localhost:8080',
         ttsUrl: 'http://localhost:8090',
-        annaLang: 'vi'
+        annaLang: 'vi',
+        micAutoSend: false
       }
     };
   }
@@ -485,6 +513,7 @@ function rbGetState() {
   else if (st.config.ttsUrl.trim() === 'http://localhost:8001') st.config.ttsUrl = 'http://localhost:8090';
   else if (st.config.ttsUrl.trim() === 'http://127.0.0.1:8001') st.config.ttsUrl = 'http://127.0.0.1:8090';
   st.config.annaLang = st.config.annaLang === 'ja' ? 'ja' : 'vi';
+  st.config.micAutoSend = !!st.config.micAutoSend;
   if (Object.prototype.hasOwnProperty.call(st.config, 'token')) {
     const legacyTok = String(st.config.token || '').trim();
     if (legacyTok && !rbGetToken()) rbSetToken(legacyTok);
@@ -1059,14 +1088,20 @@ function rbRenderControlTab(st) {
             <textarea id="rbBrainCommandText" rows="2" required oninput="rbRuntime.chatDraft = this.value" placeholder="VD: Bật đèn ngủ 30% / Nhiệt độ phòng bao nhiêu? / Anna ơi nhắc tớ đi ngủ sớm..."
               class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none">${rbEsc(rbRuntime.chatDraft)}</textarea>
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-                <input id="rbBrainEmergency" type="checkbox" ${rbRuntime.chatEmergency ? 'checked' : ''} onchange="rbRuntime.chatEmergency = this.checked" class="accent-rose-500 w-3.5 h-3.5">
-                <span>Bỏ qua Quiet Hours (khẩn cấp)</span>
-              </label>
+              <div class="flex items-center gap-3 flex-wrap">
+                <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+                  <input id="rbBrainEmergency" type="checkbox" ${rbRuntime.chatEmergency ? 'checked' : ''} onchange="rbRuntime.chatEmergency = this.checked" class="accent-rose-500 w-3.5 h-3.5">
+                  <span>Bỏ qua Quiet Hours</span>
+                </label>
+                <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer" title="Tắt = điền chữ vào ô chat để xem/sửa trước khi gửi">
+                  <input id="rbMicAutoSend" type="checkbox" ${cfg.micAutoSend ? 'checked' : ''} onchange="rbSetMicAutoSend(this.checked)" class="accent-sky-500 w-3.5 h-3.5">
+                  <span>Tự gửi sau khi nói</span>
+                </label>
+              </div>
               <div class="flex items-center gap-2">
-                <button type="button" id="rbMicBtn" onclick="rbToggleVoiceMic()"
-                  class="px-3 py-2 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition ${rbRuntime.micListening ? 'bg-rose-600/30 border-rose-400 text-rose-100 animate-pulse' : 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-200'}">
-                  <i data-lucide="mic" class="w-3.5 h-3.5"></i> ${rbRuntime.micListening ? 'Đang nghe...' : 'Nói (Mic)'}
+                <button type="button" id="rbMicBtn" onclick="rbToggleVoiceMic()" ${rbRuntime.micTranscribing ? 'disabled' : ''}
+                  class="px-3 py-2 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition disabled:opacity-60 ${rbRuntime.micListening ? 'bg-rose-600/30 border-rose-400 text-rose-100 animate-pulse' : 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-200'}">
+                  <i data-lucide="mic" class="w-3.5 h-3.5"></i> ${rbRuntime.micTranscribing ? 'Đang chuyển chữ...' : (rbRuntime.micListening ? 'Dừng ghi' : 'Nói (Mic)')}
                 </button>
                 <button type="submit" ${rbRuntime.sendingChat ? 'disabled' : ''} class="px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-semibold transition">
                   ${rbRuntime.sendingChat ? 'Đang gửi...' : 'Gửi tới Brain'}
@@ -1571,26 +1606,48 @@ function rbSetAnnaLang(lang) {
   rbShowToast(st.config.annaLang === 'ja' ? 'Đã chuyển giọng Anna sang Tiếng Nhật + Vietsub.' : 'Đã chuyển giọng Anna sang Tiếng Việt (Mỹ Duyên).');
 }
 
-function rbToggleVoiceMic() {
-  if (rbRuntime.micListening && _rbSpeechRec) {
-    const prevRec = _rbSpeechRec;
-    _rbSpeechRec = null;
-    rbRuntime.micListening = false;
-    try { prevRec.stop(); } catch (_) {}
+function rbSetMicAutoSend(enabled) {
+  const st = rbGetState();
+  st.config.micAutoSend = !!enabled;
+  rbPersistState(false);
+}
+
+function _rbApplyTranscript(transcript) {
+  const text = String(transcript || '').trim();
+  if (!text) {
+    rbShowToast('Không nghe rõ câu nào — thử nói lại nhé.');
     renderRoomBrainWorkspace();
     return;
   }
+  rbRuntime.chatDraft = text;
+  const el = document.getElementById('rbBrainCommandText');
+  if (el) el.value = text;
+  const st = rbGetState();
+  if (st.config.micAutoSend) {
+    if (rbRuntime.sendingChat) {
+      rbShowToast('Đã chép câu nói vào ô nhập — chờ lệnh hiện tại xong rồi bấm Gửi.');
+      renderRoomBrainWorkspace();
+      return;
+    }
+    rbSendBrainText();
+  } else {
+    renderRoomBrainWorkspace();
+    const el2 = document.getElementById('rbBrainCommandText');
+    if (el2 && typeof el2.focus === 'function') {
+      try { el2.focus(); } catch (_) {}
+    }
+    rbShowToast('Đã chuyển giọng nói — xem lại/sửa rồi bấm Gửi.');
+  }
+}
+
+function _rbStartWebSpeechFallback(mySeq) {
   const Rec = (typeof window !== 'undefined') && (window.SpeechRecognition || window.webkitSpeechRecognition);
   if (!Rec) {
-    rbShowToast('Trình duyệt này chưa hỗ trợ Web Speech API (dùng Chrome/Edge desktop).');
+    rbRuntime.lastChatError = 'Trình duyệt không hỗ trợ ghi âm / Web Speech API (dùng Chrome/Edge).';
+    renderRoomBrainWorkspace();
     return;
   }
   try {
-    if (_rbSpeechRec) {
-      const oldRec = _rbSpeechRec;
-      _rbSpeechRec = null;
-      try { oldRec.abort(); } catch (_) {}
-    }
     const rec = new Rec();
     rec.lang = 'vi-VN';
     rec.interimResults = false;
@@ -1599,26 +1656,14 @@ function rbToggleVoiceMic() {
     rbRuntime.micListening = true;
     rbRuntime.lastChatError = '';
     rec.onresult = (evt) => {
-      if (_rbSpeechRec !== rec) return;
+      if (_rbSpeechRec !== rec || mySeq !== _rbMicSeq) return;
       const transcript = String(evt?.results?.[0]?.[0]?.transcript || '').trim();
       rbRuntime.micListening = false;
       _rbSpeechRec = null;
-      if (!transcript) {
-        renderRoomBrainWorkspace();
-        return;
-      }
-      rbRuntime.chatDraft = transcript;
-      const el = document.getElementById('rbBrainCommandText');
-      if (el) el.value = transcript;
-      if (rbRuntime.sendingChat) {
-        rbShowToast('Đã chép câu nói vào ô nhập — chờ lệnh hiện tại xong rồi bấm Gửi.');
-        renderRoomBrainWorkspace();
-        return;
-      }
-      rbSendBrainText();
+      _rbApplyTranscript(transcript);
     };
     rec.onerror = (evt) => {
-      if (_rbSpeechRec !== rec) return;
+      if (_rbSpeechRec !== rec || mySeq !== _rbMicSeq) return;
       rbRuntime.micListening = false;
       _rbSpeechRec = null;
       const code = evt?.error || 'unknown';
@@ -1628,7 +1673,7 @@ function rbToggleVoiceMic() {
       renderRoomBrainWorkspace();
     };
     rec.onend = () => {
-      if (_rbSpeechRec !== rec) return;
+      if (_rbSpeechRec !== rec || mySeq !== _rbMicSeq) return;
       if (rbRuntime.micListening) {
         rbRuntime.micListening = false;
         _rbSpeechRec = null;
@@ -1638,10 +1683,130 @@ function rbToggleVoiceMic() {
     renderRoomBrainWorkspace();
     rec.start();
   } catch (err) {
+    if (mySeq !== _rbMicSeq) return;
     rbRuntime.micListening = false;
     _rbSpeechRec = null;
     rbRuntime.lastChatError = `Không mở được mic: ${err?.message || err}`;
     renderRoomBrainWorkspace();
+  }
+}
+
+async function rbToggleVoiceMic() {
+  if (rbRuntime.micTranscribing) return;
+  if (rbRuntime.micListening) {
+    if (_rbMediaRecorder) {
+      if (_rbMediaRecorder.state !== 'inactive') {
+        if (_rbMicTimer) {
+          clearTimeout(_rbMicTimer);
+          _rbMicTimer = null;
+        }
+        try { _rbMediaRecorder.stop(); } catch (_) {}
+      }
+      return;
+    }
+    if (_rbSpeechRec) {
+      const prevRec = _rbSpeechRec;
+      _rbSpeechRec = null;
+      rbRuntime.micListening = false;
+      try { prevRec.stop(); } catch (_) {}
+      renderRoomBrainWorkspace();
+      return;
+    }
+    rbRuntime.micListening = false;
+    renderRoomBrainWorkspace();
+    return;
+  }
+
+  const st = rbGetState();
+  const bCheck = rbInspectEndpointUrl(st.config.brainUrl, window.location?.protocol);
+  const mySeq = ++_rbMicSeq;
+  const canRecord = (
+    typeof navigator !== 'undefined'
+    && navigator.mediaDevices
+    && typeof navigator.mediaDevices.getUserMedia === 'function'
+    && typeof MediaRecorder !== 'undefined'
+    && bCheck.valid
+  );
+  if (!canRecord) {
+    _rbStartWebSpeechFallback(mySeq);
+    return;
+  }
+
+  rbRuntime.lastChatError = '';
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (mySeq !== _rbMicSeq) {
+      try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      return;
+    }
+    _rbMicStream = stream;
+    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    let pickedMime = '';
+    if (typeof MediaRecorder.isTypeSupported === 'function') {
+      pickedMime = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+    }
+    const mr = pickedMime ? new MediaRecorder(stream, { mimeType: pickedMime }) : new MediaRecorder(stream);
+    const chunks = [];
+    _rbMediaRecorder = mr;
+    rbRuntime.micListening = true;
+    mr.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+    };
+    mr.onstop = async () => {
+      if (_rbMicTimer) {
+        clearTimeout(_rbMicTimer);
+        _rbMicTimer = null;
+      }
+      if (_rbMicStream) {
+        try { _rbMicStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        _rbMicStream = null;
+      }
+      _rbMediaRecorder = null;
+      if (mySeq !== _rbMicSeq) return;
+      rbRuntime.micListening = false;
+      const mime = pickedMime || mr.mimeType || 'audio/webm';
+      const blob = new Blob(chunks, { type: mime });
+      if (blob.size < 256) {
+        rbShowToast('Đoạn ghi âm quá ngắn — thử bấm nói lại nhé.');
+        renderRoomBrainWorkspace();
+        return;
+      }
+      rbRuntime.micTranscribing = true;
+      renderRoomBrainWorkspace();
+      try {
+        const tok = rbGetToken();
+        const hdrs = { 'Content-Type': mime };
+        if (tok) hdrs.Authorization = `Bearer ${tok}`;
+        const langParam = st.config.annaLang === 'ja' ? 'ja' : 'vi';
+        const data = await rbFetchJsonTimeout(
+          `${bCheck.normalized}/api/voice/transcribe?lang=${langParam}`,
+          { method: 'POST', headers: hdrs, body: blob },
+          25000
+        );
+        if (mySeq !== _rbMicSeq) return;
+        rbRuntime.micTranscribing = false;
+        _rbApplyTranscript(data?.text || '');
+      } catch (err) {
+        if (mySeq !== _rbMicSeq) return;
+        rbRuntime.micTranscribing = false;
+        rbRuntime.lastChatError = `Gemini Transcribe lỗi (${err?.message || 'Offline'}) — bạn có thể thử gõ hoặc bật lại sau.`;
+        renderRoomBrainWorkspace();
+      }
+    };
+    mr.start();
+    _rbMicTimer = setTimeout(() => {
+      if (_rbMediaRecorder === mr && mr.state !== 'inactive') {
+        try { mr.stop(); } catch (_) {}
+      }
+    }, 20000);
+    renderRoomBrainWorkspace();
+  } catch (err) {
+    if (mySeq !== _rbMicSeq) return;
+    rbCleanupMicResources();
+    rbRuntime.micListening = false;
+    rbRuntime.micTranscribing = false;
+    rbShowToast('Không mở được ghi âm — chuyển sang Web Speech dự phòng.');
+    _rbStartWebSpeechFallback(mySeq);
   }
 }
 

@@ -265,4 +265,13 @@ test('rbRenderControlTab supports VI/JA toggle, renders JP + Vietsub reply, and 
   assert.ok(htmlMem.includes('nomiap thích uống matcha'));
   assert.ok(htmlMem.includes('Mình bật đèn lên cho bạn nha.'));
   assert.ok(htmlMem.includes('bedlight.power'));
+
+  // micAutoSend defaults false (review before send) and persists cleanly when toggled
+  assert.equal(st.config.micAutoSend, false);
+  assert.ok(htmlMem.includes('rbMicAutoSend'));
+  assert.ok(htmlMem.includes('Tự gửi sau khi nói'));
+  sb.rbSetMicAutoSend(true);
+  assert.equal(sb.rbGetState().config.micAutoSend, true);
+  sb.rbSetMicAutoSend(false);
+  assert.equal(sb.rbGetState().config.micAutoSend, false);
 });
