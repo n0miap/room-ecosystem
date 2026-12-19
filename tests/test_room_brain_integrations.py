@@ -17,10 +17,10 @@ for p in (str(REPO_ROOT), str(TTS_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from brain.app.config import BrainConfig  # noqa: E402
-from brain.app.device_bridge import BedlightClient, stream_wav_to_fft_udp  # noqa: E402
-from brain.app.intent_router import format_room_sensor_reply, parse_local_intent  # noqa: E402
-from brain.app.llm_anna import ask_gemini_anna  # noqa: E402
+from brain.app.config import BrainConfig, load_env_file  # noqa: E402
+from brain.app.device_bridge import BedlightClient, request_tts_wav, stream_wav_to_fft_udp  # noqa: E402
+from brain.app.intent_router import format_room_sensor_reply, localize_intent_reply, parse_local_intent  # noqa: E402
+from brain.app.llm_anna import ask_gemini_anna, ask_gemini_anna_bilingual  # noqa: E402
 from brain.app.main import create_app  # noqa: E402
 from brain.app.storage import voice_cache_key  # noqa: E402
 import benchmark_anna_v2  # noqa: E402
@@ -309,6 +309,130 @@ class RoomBrainIntegrationTests(unittest.TestCase):
             s2s = client.post("/rvc-convert?ext=webm&pitch=12", content=b"fake-audio")
             self.assertEqual(s2s.status_code, 200)
             self.assertEqual(s2s.json()["bytes"], 10)
+
+    def test_bilingual_ja_intents_gemini_tts_and_env_loader(self):
+        # 1. Localized intent reply returns (JP speech, VI subtitle)
+        intent = parse_local_intent("Bật đèn 40%")
+        self.assertIsNotNone(intent)
+        jp_speak, vi_sub = localize_intent_reply(intent, {}, language="ja")
+        self.assertIn("40パーセント", jp_speak)
+        self.assertIn("40%", vi_sub)
+
+        # 2. Gemini bilingual JSON parsing (including fenced JSON) + cache key separation
+        class _FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                payload = '```json\n{"jp":"おかえり、ちょっと疲れてる？","vi":"Mừng về nhà, bạn hơi mệt à?","emotion":"playful"}\n```'
+                return json.dumps({"candidates": [{"content": {"parts": [{"text": payload}]}}]}).encode("utf-8")
+
+        with patch("brain.app.llm_anna.urllib_request.urlopen", return_value=_FakeResp()):
+            bi = ask_gemini_anna_bilingual("Tớ mệt quá", [], {"temp_c": 29}, api_key="k", language="ja")
+        self.assertEqual(bi["language"], "ja")
+        self.assertIn("おかえり", bi["speak_text"])
+        self.assertIn("Mừng về nhà", bi["subtitle_text"])
+        self.assertEqual(bi["preset"], "playful")
+
+        # 2b. Truncated/malformed JSON does NOT speak raw JSON braces
+        class _BadJsonResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps({"candidates": [{"content": {"parts": [{"text": '{"jp":"おかえり'}] }}]}).encode("utf-8")
+
+        with patch("brain.app.llm_anna.urllib_request.urlopen", return_value=_BadJsonResp()):
+            bi_bad = ask_gemini_anna_bilingual("Hi", [], {}, api_key="k", language="ja")
+        self.assertNotIn("{", bi_bad["speak_text"])
+        self.assertNotIn('"jp"', bi_bad["subtitle_text"])
+        self.assertNotEqual(
+            voice_cache_key("abc", "playful", "", language="vi"),
+            voice_cache_key("abc", "playful", "", language="ja"),
+        )
+
+        # 3. /api/voice/text language='ja' calls edge_ja_nanami overrides and returns JP + Vietsub
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = BrainConfig(
+                bedlight_url="",
+                tts_worker_url="http://127.0.0.1:8090",
+                gemini_api_key="test-key",
+                fft_stream_enabled=False,
+                sqlite_path=os.path.join(tmp, "brain.db"),
+                voice_cache_dir=os.path.join(tmp, "vcache"),
+            )
+            tc = TestClient(create_app(cfg))
+            wav_bytes = _make_wav_bytes(samples=256)
+            with patch(
+                "brain.app.main.ask_gemini_anna_bilingual",
+                return_value={
+                    "speak_text": "おやすみー。",
+                    "subtitle_text": "Ngủ ngon nhé.",
+                    "preset": "night",
+                    "language": "ja",
+                },
+            ), patch("brain.app.main.request_tts_wav", return_value=(wav_bytes, {})) as mock_tts:
+                res = tc.post("/api/voice/text", json={"text": "Chúc ngủ ngon đi", "language": "ja", "hour_override": 14})
+                self.assertEqual(res.status_code, 200)
+                body = res.json()
+                self.assertEqual(body["language"], "ja")
+                self.assertEqual(body["speak_text"], "おやすみー。")
+                self.assertEqual(body["subtitle_text"], "Ngủ ngon nhé.")
+                self.assertEqual(body["reply_text"], "Ngủ ngon nhé.")
+                self.assertEqual(mock_tts.call_args.kwargs["language"], "japanese")
+                self.assertEqual(mock_tts.call_args.kwargs["base_voice"], "edge_ja_nanami")
+                self.assertEqual(mock_tts.call_args.kwargs["pitch"], 0)
+                self.assertEqual(mock_tts.call_args.kwargs["index_rate"], 0.75)
+
+            # 4. request_tts_wav omits VN overrides when not supplied and includes JP ones when supplied
+            captured = {}
+
+            class _FakeWavResp:
+                headers = {"Content-Type": "audio/wav"}
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def read(self):
+                    return b"RIFF0000"
+
+            def _fake_open(req, timeout=45.0):
+                captured["body"] = json.loads(req.data.decode("utf-8"))
+                return _FakeWavResp()
+
+            with patch("brain.app.device_bridge.urllib_request.urlopen", side_effect=_fake_open):
+                request_tts_wav("http://127.0.0.1:8090", "Xin chào", preset="butler", language="vietnamese")
+                self.assertNotIn("base_voice", captured["body"])
+                request_tts_wav(
+                    "http://127.0.0.1:8090",
+                    "こんにちは",
+                    preset="playful",
+                    language="japanese",
+                    base_voice="edge_ja_nanami",
+                    pitch=0,
+                    index_rate=0.75,
+                )
+                self.assertEqual(captured["body"]["base_voice"], "edge_ja_nanami")
+                self.assertEqual(captured["body"]["language"], "japanese")
+
+            # 5. load_env_file loads new vars without clobbering existing environment vars
+            env_file = Path(tmp) / ".env"
+            env_file.write_text('# comment\nRB_TEST_A="from_file"\nRB_TEST_EXISTING=override\n', encoding="utf-8")
+            with patch.dict(os.environ, {"RB_TEST_EXISTING": "keep_me"}, clear=False):
+                os.environ.pop("RB_TEST_A", None)
+                load_env_file(str(env_file))
+                self.assertEqual(os.environ.get("RB_TEST_A"), "from_file")
+                self.assertEqual(os.environ.get("RB_TEST_EXISTING"), "keep_me")
+                os.environ.pop("RB_TEST_A", None)
 
 
 if __name__ == "__main__":

@@ -48,7 +48,7 @@ class BedlightClient:
         slp = raw.get("sleep") or {}
         return {
             "online": True,
-            "lamp_pwm": raw.get("bri"),
+            "lamp_pwm": raw.get("bri") if raw.get("bri") is not None else room.get("lampActualPct"),
             "fan_on": raw.get("fan"),
             "fft_on": raw.get("fftOn"),
             "sleep_state": slp.get("stateTxt") or "AWAKE",
@@ -113,7 +113,14 @@ def request_tts_wav(
     text: str,
     preset: str = "butler",
     bearer_token: str = "",
-    timeout: float = 25.0,
+    language: str = "vietnamese",
+    base_voice: Optional[str] = None,
+    pitch: Optional[int] = None,
+    index_rate: Optional[float] = None,
+    protect: Optional[float] = None,
+    volume_envelope: Optional[float] = None,
+    eq_preset: Optional[str] = None,
+    timeout: float = 45.0,
 ) -> tuple[bytes, dict[str, str]] | None:
     """Call TTS Worker POST /tts cleanly; returns (wav_bytes, meta_headers) or None if offline."""
     base = (tts_worker_url or "").rstrip("/")
@@ -122,7 +129,20 @@ def request_tts_wav(
     headers = {"Content-Type": "application/json"}
     if bearer_token.strip():
         headers["Authorization"] = f"Bearer {bearer_token.strip()}"
-    payload = json.dumps({"text": text, "preset": preset, "language": "vietnamese"}).encode("utf-8")
+    body: dict[str, Any] = {"text": text, "preset": preset, "language": language}
+    if base_voice:
+        body["base_voice"] = base_voice
+    if pitch is not None:
+        body["pitch"] = pitch
+    if index_rate is not None:
+        body["index_rate"] = index_rate
+    if protect is not None:
+        body["protect"] = protect
+    if volume_envelope is not None:
+        body["volume_envelope"] = volume_envelope
+    if eq_preset:
+        body["eq_preset"] = eq_preset
+    payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = urllib_request.Request(f"{base}/tts", data=payload, headers=headers, method="POST")
     try:
         with urllib_request.urlopen(req, timeout=timeout) as resp:

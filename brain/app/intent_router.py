@@ -170,3 +170,69 @@ def format_room_sensor_reply(room_ctx: dict[str, Any]) -> str:
     summary = ", ".join(parts)
     co2_note = " Không khí hơi bí rồi đó, nhớ bật quạt hoặc mở hé cửa nha." if co2 and int(co2) >= 1200 else ""
     return f"Trong phòng hiện tại {summary}.{co2_note}"
+
+
+def format_room_sensor_reply_ja(room_ctx: dict[str, Any]) -> str:
+    """Format a short spoken Japanese room telemetry summary for Anna."""
+    if not room_ctx:
+        return "まだ部屋の新しいセンサーデータが届いてないみたい。"
+    parts: list[str] = []
+    temp = room_ctx.get("temp_c")
+    hum = room_ctx.get("hum")
+    co2 = room_ctx.get("co2_ppm")
+    lux = room_ctx.get("lux")
+    if temp is not None:
+        parts.append(f"気温は{float(temp):.1f}度")
+    if hum is not None and float(hum) > 0:
+        parts.append(f"湿度は{float(hum):.0f}パーセント")
+    if co2 is not None and int(co2) > 0:
+        parts.append(f"二酸化炭素は{int(co2)}ピーピーエム")
+    if lux is not None:
+        parts.append(f"明るさは{float(lux):.1f}ルクス")
+    if not parts:
+        return "ベッドライトはつながってるけど、環境データはまだこれからだよ。"
+    co2_note = "ちょっと空気がこもってるから、換気か扇風機をつけようね。" if co2 and int(co2) >= 1200 else ""
+    return f"今の部屋は、{'、'.join(parts)}だよ。{co2_note}"
+
+
+def localize_intent_reply(
+    intent: LocalIntent,
+    room_ctx: dict[str, Any],
+    language: str = "vi",
+) -> tuple[str, str]:
+    """Return (speak_text, subtitle_text) for a matched local intent."""
+    vi_reply = format_room_sensor_reply(room_ctx) if intent.action == "room.sensor_query" else intent.reply_text
+    if not str(language or "vi").strip().lower().startswith("ja"):
+        return vi_reply, vi_reply
+
+    act = intent.action
+    params = intent.params or {}
+    if act == "room.sensor_query":
+        ja_reply = format_room_sensor_reply_ja(room_ctx)
+    elif act == "bedlight.scene":
+        scene = str(params.get("scene") or "chill")
+        ja_map = {
+            "off": "はーい、ライトと扇風機をぜんぶ消したよ。気をつけていってらっしゃい。",
+            "sleep": "おやすみモードに切り替えたよ。今日もゆっくり休んでね、おやすみ。",
+            "work": "集中モードにしたよ！明るくしたから一緒にがんばろー。",
+            "chill": "チルモードに切り替えたよ。のんびりリラックスしてね。",
+        }
+        ja_reply = ja_map.get(scene, "シーンを切り替えたよ。")
+    elif act == "bedlight.fft_brightness":
+        pct = max(0, min(100, int(params.get("pct", 50))))
+        ja_reply = f"エルイーディーマトリクスの明るさを{pct}パーセントにしたよ。"
+    elif act == "bedlight.fft_power":
+        ja_reply = "エルイーディーマトリクスをつけたよ！" if params.get("on") else "エルイーディーマトリクスを消したよ。"
+    elif act == "bedlight.set_brightness":
+        pct = max(0, min(100, int(params.get("pct", 50))))
+        ja_reply = f"はーい、部屋のライトを{pct}パーセントにしたよ。"
+    elif act == "bedlight.power":
+        ja_reply = "ライトをつけたよ！" if params.get("on") else "ベッドライトを消したよ。ゆっくり休んでね。"
+    elif act == "bedlight.fan":
+        ja_reply = "扇風機をつけたよ。" if params.get("on") else "扇風機を止めたよ。"
+    elif act == "bedlight.sleep_timer":
+        mins = max(5, min(180, int(params.get("minutes", 30))))
+        ja_reply = f"スリープタイマーを{mins}分にセットしたよ。おやすみー。"
+    else:
+        ja_reply = "了解だよ、やっておいたよ。"
+    return ja_reply, vi_reply

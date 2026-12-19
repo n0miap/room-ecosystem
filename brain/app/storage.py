@@ -70,6 +70,8 @@ def get_recent_chat_turns(db_path: str, limit: int = 10) -> list[dict[str, Any]]
     return [{"role": r[0], "text": r[1], "action": r[2], "ts": r[3]} for r in rows]
 
 
-def voice_cache_key(text: str, preset: str, voice_sig: str = "") -> str:
-    prefix = f"{preset}:{voice_sig}" if voice_sig else preset
-    return hashlib.sha256(f"{prefix}:{text.strip()}".encode("utf-8")).hexdigest()[:24]
+def voice_cache_key(text: str, preset: str, voice_sig: str = "", language: str = "vi") -> str:
+    lang_norm = (language or "vi").strip().lower()
+    lang_prefix = "ja:" if lang_norm.startswith("ja") else ""
+    base_prefix = f"{preset}:{voice_sig}" if voice_sig else preset
+    return hashlib.sha256(f"{lang_prefix}{base_prefix}:{text.strip()}".encode("utf-8")).hexdigest()[:24]

@@ -6,7 +6,7 @@ import re
 import sqlite3
 import threading
 import time
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 import uuid
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
@@ -15,8 +15,8 @@ from pydantic import BaseModel, Field
 
 from .config import BrainConfig
 from .device_bridge import BedlightClient, fetch_tts_preset_sig, request_tts_wav, stream_wav_to_fft_udp
-from .intent_router import format_room_sensor_reply, is_quiet_hours_active, parse_local_intent
-from .llm_anna import ask_gemini_anna
+from .intent_router import format_room_sensor_reply, is_quiet_hours_active, localize_intent_reply, parse_local_intent
+from .llm_anna import ask_gemini_anna, ask_gemini_anna_bilingual
 from .storage import append_chat_turn, get_recent_chat_turns, init_db, voice_cache_key
 
 
@@ -28,6 +28,7 @@ class VoiceCommandRequest(BaseModel):
     emergency_override: bool = False
     hour_override: Optional[int] = Field(default=None, ge=0, le=23)
     speak: bool = True
+    language: Literal["vi", "ja"] = "vi"
 
 
 class TelemetryUpdate(BaseModel):
@@ -134,6 +135,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             "tts_worker_url": config.tts_worker_url,
             "bedlight_url": config.bedlight_url,
             "gemini_configured": bool((config.gemini_api_key or os.getenv("GEMINI_API_KEY", "")).strip()),
+            "supported_languages": ["vi", "ja"],
             "nodes": nodes,
         }
 
@@ -177,6 +179,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             end_hour=config.quiet_hours_end,
         )
 
+        lang = "ja" if req.language == "ja" else "vi"
         intent = parse_local_intent(req.text)
         action_result: dict[str, Any] = {}
         if intent:
@@ -184,24 +187,39 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             action = intent.action
             params = intent.params
             preset = intent.preset
-            if action == "room.sensor_query":
-                reply = format_room_sensor_reply(room_ctx)
-            else:
-                reply = intent.reply_text
+            if action != "room.sensor_query":
                 action_result = bedlight.execute_action(action, params)
+            speak_text, subtitle_text = localize_intent_reply(intent, room_ctx, language=lang)
+            reply = subtitle_text
         else:
             route = "llm_fallback"
             action = "gemini.chat"
             params = {}
             history = get_recent_chat_turns(config.sqlite_path, limit=config.history_turns)
             api_key = (config.gemini_api_key or os.getenv("GEMINI_API_KEY", "")).strip()
-            reply, preset = ask_gemini_anna(
-                user_text=req.text,
-                history=history,
-                room_context=room_ctx,
-                api_key=api_key,
-                model=config.gemini_model,
-            )
+            if lang == "ja":
+                bi = ask_gemini_anna_bilingual(
+                    user_text=req.text,
+                    history=history,
+                    room_context=room_ctx,
+                    api_key=api_key,
+                    language="ja",
+                    model=config.gemini_model,
+                )
+                speak_text = bi["speak_text"]
+                subtitle_text = bi["subtitle_text"]
+                preset = bi["preset"]
+                reply = subtitle_text
+            else:
+                reply, preset = ask_gemini_anna(
+                    user_text=req.text,
+                    history=history,
+                    room_context=room_ctx,
+                    api_key=api_key,
+                    model=config.gemini_model,
+                )
+                speak_text = reply
+                subtitle_text = reply
 
         append_chat_turn(config.sqlite_path, "user", req.text, action=action)
         append_chat_turn(config.sqlite_path, "assistant", reply, action=action)
@@ -213,8 +231,9 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                     (datetime.now().isoformat(timespec="seconds"), req.text, action, int(quiet_locked)),
                 )
 
-        voice_sig = _current_tts_sig() if (req.speak and not quiet_locked) else ""
-        cache_id = voice_cache_key(reply, preset, voice_sig=voice_sig)
+        # Japanese uses fixed edge_ja_nanami + JP RVC overrides, so VN /tuner sig only scopes Vietnamese cache
+        voice_sig = _current_tts_sig() if (req.speak and not quiet_locked and lang == "vi") else ""
+        cache_id = voice_cache_key(speak_text, preset, voice_sig=voice_sig, language=lang)
         cached_wav = os.path.join(config.voice_cache_dir, f"{cache_id}.wav")
         cache_hit = os.path.isfile(cached_wav)
         audio_url: Optional[str] = None
@@ -226,12 +245,26 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                     wav_bytes = wf.read()
                 audio_url = f"/api/voice/audio/{cache_id}.wav"
             elif config.tts_worker_url:
-                tts_res = request_tts_wav(
-                    config.tts_worker_url,
-                    text=reply,
-                    preset=preset,
-                    bearer_token=(config.room_brain_token or os.getenv("ROOM_BRAIN_TOKEN", "")),
-                )
+                tts_kwargs: dict[str, Any] = {
+                    "text": speak_text,
+                    "preset": preset,
+                    "bearer_token": (config.room_brain_token or os.getenv("ROOM_BRAIN_TOKEN", "")),
+                }
+                if lang == "ja":
+                    tts_kwargs.update(
+                        {
+                            "language": "japanese",
+                            "base_voice": "edge_ja_nanami",
+                            "pitch": 0,
+                            "index_rate": 0.75,
+                            "protect": 0.25,
+                            "volume_envelope": 0.25,
+                            "eq_preset": "balanced",
+                        }
+                    )
+                else:
+                    tts_kwargs["language"] = "vietnamese"
+                tts_res = request_tts_wav(config.tts_worker_url, **tts_kwargs)
                 if tts_res is not None:
                     wav_bytes, tts_headers = tts_res
                     hdr_sig = ""
@@ -239,11 +272,11 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                         if hk.lower() == "x-preset-sig":
                             hdr_sig = str(hv).strip()
                             break
-                    if hdr_sig and hdr_sig != voice_sig:
+                    if lang == "vi" and hdr_sig and hdr_sig != voice_sig:
                         with state_lock:
                             state["tts_preset_sig"] = hdr_sig
                             state["last_tts_sig_poll_mono"] = time.monotonic()
-                        cache_id = voice_cache_key(reply, preset, voice_sig=hdr_sig)
+                        cache_id = voice_cache_key(speak_text, preset, voice_sig=hdr_sig, language=lang)
                         cached_wav = os.path.join(config.voice_cache_dir, f"{cache_id}.wav")
                     os.makedirs(config.voice_cache_dir, exist_ok=True)
                     tmp_wav = f"{cached_wav}.{uuid.uuid4().hex[:8]}.tmp"
@@ -271,7 +304,10 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             "action": action,
             "params": params,
             "action_result": action_result,
+            "language": lang,
             "reply_text": reply,
+            "speak_text": speak_text,
+            "subtitle_text": subtitle_text,
             "preset": preset,
             "audio_muted": quiet_locked,
             "cache_hit": cache_hit,

@@ -1,5 +1,32 @@
 from dataclasses import dataclass
 import os
+from pathlib import Path
+from typing import Optional
+
+
+def load_env_file(env_path: Optional[str] = None) -> None:
+    """Minimal stdlib .env loader (no python-dotenv dependency; real env vars win)."""
+    path = Path(env_path) if env_path else Path(__file__).resolve().parents[2] / ".env"
+    if not path.is_file():
+        return
+    try:
+        for raw_line in path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip()
+            if not key:
+                continue
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                val = val[1:-1]
+            os.environ.setdefault(key, val)
+    except OSError:
+        return
+
+
+load_env_file()
 
 
 def _env_int(name: str, default: int) -> int:
@@ -20,7 +47,7 @@ def _env_bool(name: str, default: bool) -> bool:
 class BrainConfig:
     mqtt_host: str = os.getenv("MQTT_HOST", "localhost")
     mqtt_port: int = _env_int("MQTT_PORT", 1883)
-    tts_worker_url: str = os.getenv("TTS_WORKER_URL", "http://192.168.100.50:8090")
+    tts_worker_url: str = os.getenv("TTS_WORKER_URL", "http://127.0.0.1:8090")
     tts_speaker_preset: str = os.getenv("TTS_SPEAKER_PRESET", "butler")
     bedlight_url: str = os.getenv("BEDLIGHT_BASE_URL", "http://esp32-s3-bedlight.local")
     bedlight_token: str = os.getenv("BEDLIGHT_TOKEN", "")
