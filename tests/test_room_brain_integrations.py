@@ -20,9 +20,9 @@ for p in (str(REPO_ROOT), str(TTS_DIR)):
 from brain.app.config import BrainConfig, load_env_file  # noqa: E402
 from brain.app.device_bridge import BedlightClient, request_tts_wav, stream_wav_to_fft_udp  # noqa: E402
 from brain.app.intent_router import format_room_sensor_reply, localize_intent_reply, parse_local_intent  # noqa: E402
-from brain.app.llm_anna import ask_gemini_anna, ask_gemini_anna_bilingual  # noqa: E402
+from brain.app.llm_anna import ask_gemini_anna, ask_gemini_anna_bilingual, validate_llm_action  # noqa: E402
 from brain.app.main import create_app  # noqa: E402
-from brain.app.storage import voice_cache_key  # noqa: E402
+from brain.app.storage import add_memory, clear_chat_turns, delete_memory, list_memories, voice_cache_key  # noqa: E402
 import benchmark_anna_v2  # noqa: E402
 import server as tts_server  # noqa: E402
 
@@ -134,7 +134,7 @@ class RoomBrainIntegrationTests(unittest.TestCase):
             self.assertEqual(pre.headers.get("access-control-allow-origin"), "https://n0miap.github.io")
 
             wav_bytes = _make_wav_bytes(samples=256)
-            with patch("brain.app.main.ask_gemini_anna", return_value=("Hôm nay nhớ uống đủ nước nha Ê tô.", "playful")) as mock_llm, \
+            with patch("brain.app.main.ask_gemini_anna_bilingual", return_value={"speak_text": "Hôm nay nhớ uống đủ nước nha.", "subtitle_text": "Hôm nay nhớ uống đủ nước nha.", "preset": "playful", "language": "vi", "action": None, "remember": ""}) as mock_llm, \
                  patch("brain.app.main.request_tts_wav", return_value=(wav_bytes, {"X-Sample-Rate": "22050"})):
                 r1 = tc.post(
                     "/api/voice/text",
@@ -442,6 +442,83 @@ class RoomBrainIntegrationTests(unittest.TestCase):
                 self.assertEqual(os.environ.get("RB_TEST_A"), "from_file")
                 self.assertEqual(os.environ.get("RB_TEST_EXISTING"), "keep_me")
                 os.environ.pop("RB_TEST_A", None)
+
+
+        # 6. validate_llm_action allowlist & clamping + memories CRUD + history DELETE
+        self.assertEqual(
+            validate_llm_action({"name": "bedlight.set_brightness", "params": {"pct": 140}}),
+            {"name": "bedlight.set_brightness", "params": {"pct": 100}},
+        )
+        self.assertEqual(
+            validate_llm_action({"name": "bedlight.scene", "params": {"scene": "sleep"}}),
+            {"name": "bedlight.scene", "params": {"scene": "sleep"}},
+        )
+        self.assertIsNone(validate_llm_action({"name": "system.exec", "params": {"cmd": "rm -rf /"}}))
+        self.assertIsNone(validate_llm_action({"name": "bedlight.scene", "params": {"scene": "invalid"}}))
+        self.assertIsNone(validate_llm_action({"name": "bedlight.power", "params": {"on": None}}))
+        self.assertIsNone(validate_llm_action({"name": "bedlight.power", "params": {"on": "maybe"}}))
+        self.assertIsNone(validate_llm_action({"name": "bedlight.set_brightness", "params": {"pct": float("inf")}}))
+        self.assertIsNone(validate_llm_action({"name": "bedlight.sleep_timer", "params": {"minutes": True}}))
+
+        class _EmptyReplyResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                body = '{"reply":"","action":{"name":"bedlight.power","params":{"on":false}},"remember":"should not save"}'
+                return json.dumps({"candidates": [{"content": {"parts": [{"text": body}]}}]}).encode("utf-8")
+
+        with patch("brain.app.llm_anna.urllib_request.urlopen", return_value=_EmptyReplyResp()):
+            bi_empty = ask_gemini_anna_bilingual("hi", [], {}, api_key="k", language="vi")
+        self.assertIsNone(bi_empty["action"])
+        self.assertEqual(bi_empty["remember"], "")
+
+        with tempfile.TemporaryDirectory() as tmp2:
+            db_path = os.path.join(tmp2, "mem.db")
+            m1 = add_memory(db_path, "nomiap thích uống trà sữa ít đường", source="auto")
+            self.assertIsNotNone(m1)
+            self.assertIsNone(add_memory(db_path, "  nomiap thích uống trà sữa ít đường  ", source="manual"))
+            self.assertEqual(len(list_memories(db_path)), 1)
+            self.assertTrue(delete_memory(db_path, m1["id"]))
+            self.assertEqual(len(list_memories(db_path)), 0)
+
+            cfg2 = BrainConfig(
+                bedlight_url="",
+                tts_worker_url="",
+                gemini_api_key="test-key",
+                room_brain_token="",
+                fft_stream_enabled=False,
+                sqlite_path=db_path,
+                voice_cache_dir=os.path.join(tmp2, "vc"),
+            )
+            tc2 = TestClient(create_app(cfg2))
+            mc = tc2.post("/api/memories", json={"fact": "nomiap hay học khuya"})
+            self.assertEqual(mc.status_code, 200)
+            mid = mc.json()["saved"]["id"]
+            with patch(
+                "brain.app.main.ask_gemini_anna_bilingual",
+                return_value={
+                    "speak_text": "Để mình bật quạt cho mát nha.",
+                    "subtitle_text": "Để mình bật quạt cho mát nha.",
+                    "preset": "butler",
+                    "language": "vi",
+                    "action": {"name": "bedlight.fan", "params": {"on": True}},
+                    "remember": "nomiap hay thấy nóng ban đêm",
+                },
+            ):
+                r_act = tc2.post("/api/voice/text", json={"text": "nóng quá trời", "language": "vi", "speak": False, "hour_override": 14})
+            self.assertEqual(r_act.status_code, 200)
+            self.assertEqual(r_act.json()["action"], "bedlight.fan")
+            self.assertEqual(r_act.json()["remembered_fact"], "nomiap hay thấy nóng ban đêm")
+            self.assertEqual(len(tc2.get("/api/voice/history").json()["turns"]), 2)
+            self.assertEqual(tc2.delete("/api/voice/history").json()["deleted"], 2)
+            # Memories survive clearing short-term chat history!
+            self.assertEqual(len(tc2.get("/api/memories").json()["memories"]), 2)
+            self.assertEqual(tc2.delete(f"/api/memories/{mid}").status_code, 200)
+            self.assertEqual(clear_chat_turns(db_path), 0)
 
 
 if __name__ == "__main__":

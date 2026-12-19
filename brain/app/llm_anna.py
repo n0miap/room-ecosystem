@@ -1,8 +1,11 @@
-"""Gemini API client with Anna Yanami (Makeine) waifu butler persona & room context."""
+"""Gemini API client with editable Anna Yanami persona, time/memory context, anti-repetition & allowlisted room actions."""
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
+import math
+from pathlib import Path
 import re
 from typing import Any, Optional
 from urllib import error as urllib_error
@@ -10,60 +13,98 @@ from urllib import request as urllib_request
 
 
 ANNA_SYSTEM_PROMPT = (
-    "Bạn là Anna Yanami (trong Makeine), đóng vai trợ lý phòng thông minh nói tiếng Việt tự nhiên, "
-    "nhí nhảnh, hơi cà khịa nhẹ nhưng rất quan tâm chủ nhân (nomiap). "
-    "Trả lời ngắn gọn 1–3 câu tự nhiên để đọc thành tiếng qua loa (không dùng markdown, không ký tự đặc biệt thừa, "
-    "phiên âm nhẹ các từ khó đọc nếu cần). Dựa vào thông tin phòng thực tế nếu được hỏi."
+    "Bạn là Anna Yanami (trong Makeine), đồng hành cùng bạn (nomiap) trong phòng thông minh. "
+    "Luôn gọi người dùng là 'bạn' hoặc 'nomiap', tự xưng 'mình' hoặc 'Anna' (không gọi 'chủ nhân', không lẫn 'anh/em/tôi'). "
+    "Tính cách tươi sáng, hơi lầy đáng yêu, quan tâm ngầm. Trả lời ngắn gọn 1–3 câu tự nhiên để đọc qua loa (không markdown, không emoji). "
+    "KHÔNG lặp lại thông số phòng (nhiệt độ, ẩm, CO2, ánh sáng) trừ khi được hỏi, có cảnh báo (CO2 >= 1200), hoặc vừa xử lý phàn nàn tương ứng. "
+    "KHÔNG lặp lại câu mở đầu, trò đùa hay cách diễn đạt đã dùng ở lượt trước."
 )
 
 ANNA_SYSTEM_PROMPT_JA = (
-    "あなたは『負けヒロインが多すぎる！』の八奈見杏菜です。ご主人（nomiap）のスマートルームの可愛いアシスタントとして、"
-    "明るく少しだけからかいながらも優しい口調で話してください。"
-    "必ず次のJSON形式だけを返してください（markdownやコードブロック不要）:\n"
-    '{"jp":"音声で読み上げる自然で短い日本語1〜3文（ローマ字・記号・絵文字なし）",'
-    '"vi":"jpの意味をそのまま自然に訳したベトナム語字幕",'
-    '"emotion":"playful"}'
-    "\nemotion は playful / butler / night のいずれか1つにしてください。部屋の状態を聞かれたら下記の情報を使って答えてください。"
+    "あなたは『負けヒロインが多すぎる！』の八奈見杏菜です。友だちのnomiapと一緒にスマートルームで過ごしています。"
+    "一人称は「わたし」、相手は「nomiap」または「nomiapくん」と呼び、明るく少しだけからかいながらも優しい自然な口調で話してください。"
+    "直近の会話で言った挨拶・冗談・部屋の数値（温度・湿度・CO2・明るさ）は繰り返さないでください。"
+    "部屋の数値は聞かれた時、異常がある時（CO2>=1200など）、または操作の理由として必要な時だけ触れてください。"
 )
 
 _ALLOWED_PRESETS = frozenset({"playful", "butler", "night", "tease", "alert"})
+_ALLOWED_SCENES = frozenset({"work", "chill", "sleep", "off"})
+_ALLOWED_ACTIONS = frozenset(
+    {
+        "bedlight.power",
+        "bedlight.set_brightness",
+        "bedlight.fan",
+        "bedlight.fft_power",
+        "bedlight.fft_brightness",
+        "bedlight.scene",
+        "bedlight.sleep_timer",
+    }
+)
+_WEEKDAYS_VI = ("Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật")
+
+
+def load_anna_persona(persona_path: Optional[str] = None) -> str:
+    """Hot-load editable Vietnamese persona markdown; fall back safely if missing."""
+    candidates = []
+    if persona_path:
+        candidates.append(Path(persona_path))
+    candidates.append(Path(__file__).resolve().parents[1] / "anna_persona.md")
+    for p in candidates:
+        try:
+            if p.is_file():
+                txt = p.read_text(encoding="utf-8").strip()
+                if txt:
+                    return txt
+        except OSError:
+            continue
+    return ""
+
+
+def _format_now_context(now_dt: Optional[datetime] = None) -> str:
+    dt = now_dt or datetime.now()
+    wd = _WEEKDAYS_VI[dt.weekday()]
+    return f"Thời gian hiện tại: {wd}, {dt.strftime('%d/%m/%Y %H:%M')}."
 
 
 def _format_room_context(room_context: dict[str, Any]) -> str:
     if not room_context:
-        return "Trạng thái phòng: chưa có telemetry mới."
+        return "Dữ liệu cảm biến phòng (CHỈ dùng khi được hỏi hoặc cần cảnh báo): chưa có telemetry mới."
     bits = []
     if room_context.get("sleep_state"):
-        bits.append(f"ngủ={room_context['sleep_state']}")
+        bits.append(f"trạng_thái_ngủ={room_context['sleep_state']}")
     if room_context.get("temp_c") is not None:
-        bits.append(f"nhiệt độ={room_context['temp_c']}°C")
+        bits.append(f"nhiệt_độ={room_context['temp_c']}°C")
     if room_context.get("hum") is not None:
-        bits.append(f"ẩm={room_context['hum']}%")
+        bits.append(f"độ_ẩm={room_context['hum']}%")
     if room_context.get("co2_ppm") is not None:
-        bits.append(f"CO2={room_context['co2_ppm']}ppm")
+        co2 = room_context["co2_ppm"]
+        tag = " (CAO - hơi bí)" if isinstance(co2, (int, float)) and co2 >= 1200 else ""
+        bits.append(f"CO2={co2}ppm{tag}")
     if room_context.get("lux") is not None:
-        bits.append(f"lux={room_context['lux']}")
-    return "Trạng thái phòng hiện tại: " + (", ".join(bits) if bits else "bình thường")
+        bits.append(f"ánh_sáng={room_context['lux']}lux")
+    return (
+        "Dữ liệu nền cảm biến phòng (TUYỆT ĐỐI KHÔNG tự đọc ra nếu người dùng không hỏi và không có cảnh báo): "
+        + (", ".join(bits) if bits else "bình thường")
+    )
 
 
-def ask_gemini_anna(
-    user_text: str,
-    history: list[dict[str, Any]],
-    room_context: dict[str, Any],
-    api_key: str,
-    model: str = "gemini-3.5-flash-lite",
-    timeout: float = 12.0,
-) -> tuple[str, str]:
-    """Return (reply_text, preset) from Gemini REST API or clean local fallback."""
-    key = (api_key or "").strip()
-    if not key:
-        return (
-            "Em chưa được gắn GEMINI_API_KEY nên chỉ nghe hiểu các lệnh điều khiển phòng nhanh thôi ạ.",
-            "butler",
-        )
+def _format_memories_context(memories: Optional[list[dict[str, Any]]]) -> str:
+    if not memories:
+        return ""
+    lines = []
+    for item in memories[:20]:
+        fact = str(item.get("fact") if isinstance(item, dict) else item).strip()
+        if fact:
+            lines.append(f"- {fact}")
+    if not lines:
+        return ""
+    return "Điều mình nhớ lâu dài về bạn (dùng tự nhiên khi liên quan, đừng liệt kê lại):\n" + "\n".join(lines)
 
+
+def _build_contents(history: list[dict[str, Any]], user_text: str, history_limit: int = 24) -> list[dict[str, Any]]:
+    limit = max(2, int(history_limit or 24))
     contents: list[dict[str, Any]] = []
-    for turn in history[-10:]:
+    for turn in history[-limit:]:
         role = "model" if turn.get("role") == "assistant" else "user"
         txt = str(turn.get("text") or "").strip()
         if not txt:
@@ -78,14 +119,176 @@ def ask_gemini_anna(
         contents[-1]["parts"][0]["text"] += "\n" + user_text
     else:
         contents.append({"role": "user", "parts": [{"text": user_text}]})
+    return contents
 
-    gen_cfg: dict[str, Any] = {"temperature": 0.75, "maxOutputTokens": 220}
+
+def _parse_json_object(raw: str) -> Optional[dict[str, Any]]:
+    text = (raw or "").strip()
+    if not text:
+        return None
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE).strip()
+    data: Any = None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", text, flags=re.DOTALL)
+        if not m:
+            return None
+        try:
+            data = json.loads(m.group(0))
+        except json.JSONDecodeError:
+            return None
+    return data if isinstance(data, dict) else None
+
+
+def _parse_bilingual_json(raw: str) -> Optional[tuple[str, str, str]]:
+    data = _parse_json_object(raw)
+    if data is None:
+        return None
+    jp = str(data.get("jp") or "").strip()
+    vi = str(data.get("vi") or "").strip()
+    emotion = str(data.get("emotion") or "playful").strip().lower()
+    if emotion not in _ALLOWED_PRESETS:
+        emotion = "playful"
+    if not jp:
+        return None
+    if not vi:
+        vi = jp
+    return jp, vi, emotion
+
+
+def validate_llm_action(raw_action: Any) -> Optional[dict[str, Any]]:
+    """Strictly allowlist & clamp any optional room action emitted by Gemini."""
+    if not isinstance(raw_action, dict):
+        return None
+    name = str(raw_action.get("name") or "").strip()
+    if name not in _ALLOWED_ACTIONS:
+        return None
+    params = raw_action.get("params")
+    if not isinstance(params, dict):
+        params = {}
+    if name in ("bedlight.power", "bedlight.fan", "bedlight.fft_power"):
+        if "on" not in params:
+            return None
+        val = params.get("on")
+        if isinstance(val, bool):
+            on_bool = val
+        elif isinstance(val, str):
+            norm = val.strip().lower()
+            if norm in ("1", "true", "yes", "on"):
+                on_bool = True
+            elif norm in ("0", "false", "no", "off"):
+                on_bool = False
+            else:
+                return None
+        else:
+            return None
+        return {"name": name, "params": {"on": on_bool}}
+    if name in ("bedlight.set_brightness", "bedlight.fft_brightness"):
+        raw_pct = params.get("pct")
+        if isinstance(raw_pct, bool):
+            return None
+        try:
+            f_pct = float(raw_pct)
+            if not math.isfinite(f_pct):
+                return None
+            pct = int(round(f_pct))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return {"name": name, "params": {"pct": max(0, min(100, pct))}}
+    if name == "bedlight.scene":
+        scene = str(params.get("scene") or "").strip().lower()
+        if scene not in _ALLOWED_SCENES:
+            return None
+        return {"name": name, "params": {"scene": scene}}
+    if name == "bedlight.sleep_timer":
+        raw_mins = params.get("minutes")
+        if isinstance(raw_mins, bool):
+            return None
+        try:
+            f_mins = float(raw_mins)
+            if not math.isfinite(f_mins):
+                return None
+            mins = int(round(f_mins))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return {"name": name, "params": {"minutes": max(5, min(180, mins))}}
+    return None
+
+
+def _clean_remember(raw_remember: Any) -> str:
+    if not isinstance(raw_remember, str):
+        return ""
+    clean = " ".join(raw_remember.strip().split())[:200]
+    if clean.lower() in ("", "null", "none", "n/a"):
+        return ""
+    return clean if len(clean) >= 3 else ""
+
+
+def _build_system_instruction(
+    lang: str,
+    room_context: dict[str, Any],
+    memories: Optional[list[dict[str, Any]]] = None,
+    persona_path: Optional[str] = None,
+    now_dt: Optional[datetime] = None,
+) -> str:
+    persona = load_anna_persona(persona_path)
+    base_prompt = persona if persona else (ANNA_SYSTEM_PROMPT_JA if lang == "ja" else ANNA_SYSTEM_PROMPT)
+    if lang == "ja":
+        schema_block = (
+            'CHỈ trả về đúng 1 JSON hợp lệ (không markdown, không code block):\n'
+            '{"jp":"1-3 câu tiếng Nhật ngắn tự nhiên, xưng わたし gọi nomiap/nomiapくん, không romaji/emoji/ký hiệu thừa",'
+            '"vi":"phụ đề tiếng Việt tự nhiên sát nghĩa câu jp (xưng mình, gọi bạn/nomiap)",'
+            '"emotion":"playful",'
+            '"action":null,'
+            '"remember":null}\n'
+            'emotion ∈ playful | butler | night | tease. '
+            'action = null hoặc {"name":"<tên_lệnh_cho_phép>","params":{...}}. '
+            'remember = null hoặc 1 câu ngắn tiếng Việt đáng nhớ lâu dài về bạn.'
+        )
+    else:
+        schema_block = (
+            'CHỈ trả về đúng 1 JSON hợp lệ (không markdown, không code block):\n'
+            '{"reply":"1-3 câu tiếng Việt ngắn tự nhiên để đọc qua loa, xưng mình/Anna gọi bạn/nomiap, không emoji/ký hiệu thừa",'
+            '"emotion":"playful",'
+            '"action":null,'
+            '"remember":null}\n'
+            'emotion ∈ playful | butler | night | tease. '
+            'action = null hoặc {"name":"<tên_lệnh_cho_phép>","params":{...}}. '
+            'remember = null hoặc 1 câu ngắn tiếng Việt đáng nhớ lâu dài về bạn.'
+        )
+
+    parts = [base_prompt, _format_now_context(now_dt), _format_room_context(room_context)]
+    mem_txt = _format_memories_context(memories)
+    if mem_txt:
+        parts.append(mem_txt)
+    parts.append(schema_block)
+    return "\n\n".join(parts)
+
+
+def ask_gemini_anna(
+    user_text: str,
+    history: list[dict[str, Any]],
+    room_context: dict[str, Any],
+    api_key: str,
+    model: str = "gemini-3.5-flash-lite",
+    timeout: float = 12.0,
+    history_limit: int = 24,
+) -> tuple[str, str]:
+    """Legacy simple text API kept compatible for callers/tests expecting (reply_text, preset)."""
+    key = (api_key or "").strip()
+    if not key:
+        return (
+            "Mình chưa được gắn GEMINI_API_KEY nên chỉ hiểu các lệnh phòng nhanh thôi nha.",
+            "butler",
+        )
+    contents = _build_contents(history, user_text, history_limit=history_limit)
+    gen_cfg: dict[str, Any] = {"temperature": 0.85, "maxOutputTokens": 260}
     if "2.5" in model:
         gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
-
     body = {
         "systemInstruction": {
-            "parts": [{"text": f"{ANNA_SYSTEM_PROMPT}\n{_format_room_context(room_context)}"}]
+            "parts": [{"text": f"{ANNA_SYSTEM_PROMPT}\n{_format_now_context()}\n{_format_room_context(room_context)}"}]
         },
         "contents": contents,
         "generationConfig": gen_cfg,
@@ -104,40 +307,10 @@ def ask_gemini_anna(
         parts = (((candidates[0] or {}).get("content") or {}).get("parts") or []) if candidates else []
         reply = "".join(str(p.get("text") or "") for p in parts).strip()
         if not reply:
-            return "Ủa tự nhiên em khựng một nhịp, bạn nói lại lần nữa được hông?", "playful"
+            return "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?", "playful"
         return reply, "playful"
     except (urllib_error.URLError, TimeoutError, json.JSONDecodeError, OSError, IndexError):
         return "Mạng lên Gemini hơi chập chờn rồi, bạn hỏi lại xíu nữa nha.", "butler"
-
-
-def _parse_bilingual_json(raw: str) -> Optional[tuple[str, str, str]]:
-    text = (raw or "").strip()
-    if not text:
-        return None
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE).strip()
-    data: Any = None
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        m = re.search(r"\{.*\}", text, flags=re.DOTALL)
-        if not m:
-            return None
-        try:
-            data = json.loads(m.group(0))
-        except json.JSONDecodeError:
-            return None
-    if not isinstance(data, dict):
-        return None
-    jp = str(data.get("jp") or "").strip()
-    vi = str(data.get("vi") or "").strip()
-    emotion = str(data.get("emotion") or "playful").strip().lower()
-    if emotion not in _ALLOWED_PRESETS:
-        emotion = "playful"
-    if not jp:
-        return None
-    if not vi:
-        vi = jp
-    return jp, vi, emotion
 
 
 def ask_gemini_anna_bilingual(
@@ -148,58 +321,51 @@ def ask_gemini_anna_bilingual(
     language: str = "vi",
     model: str = "gemini-3.5-flash-lite",
     timeout: float = 12.0,
-) -> dict[str, str]:
-    """Return dict with speak_text, subtitle_text, preset, and language ('vi'|'ja')."""
+    history_limit: int = 24,
+    memories: Optional[list[dict[str, Any]]] = None,
+    persona_path: Optional[str] = None,
+    now_dt: Optional[datetime] = None,
+) -> dict[str, Any]:
+    """Unified structured Gemini call for VI and JA+Vietsub with persona, memories & optional room action."""
     lang = "ja" if str(language or "vi").strip().lower().startswith("ja") else "vi"
-    if lang == "vi":
-        reply, preset = ask_gemini_anna(
-            user_text=user_text,
-            history=history,
-            room_context=room_context,
-            api_key=api_key,
-            model=model,
-            timeout=timeout,
-        )
-        return {"speak_text": reply, "subtitle_text": reply, "preset": preset, "language": "vi"}
-
     key = (api_key or "").strip()
     if not key:
+        if lang == "ja":
+            return {
+                "speak_text": "まだジェミニのキーが設定されてないから、部屋のクイック操作だけできるよ。",
+                "subtitle_text": "Mình chưa được gắn GEMINI_API_KEY nên chỉ hiểu các lệnh phòng nhanh thôi nha.",
+                "preset": "butler",
+                "language": "ja",
+                "action": None,
+                "remember": "",
+            }
         return {
-            "speak_text": "まだジェミニのキーが設定されてないから、部屋のクイック操作だけできるよ。",
-            "subtitle_text": "Em chưa được gắn GEMINI_API_KEY nên chỉ nghe hiểu các lệnh điều khiển phòng nhanh thôi ạ.",
+            "speak_text": "Mình chưa được gắn GEMINI_API_KEY nên chỉ hiểu các lệnh phòng nhanh thôi nha.",
+            "subtitle_text": "Mình chưa được gắn GEMINI_API_KEY nên chỉ hiểu các lệnh phòng nhanh thôi nha.",
             "preset": "butler",
-            "language": "ja",
+            "language": "vi",
+            "action": None,
+            "remember": "",
         }
 
-    contents: list[dict[str, Any]] = []
-    for turn in history[-10:]:
-        role = "model" if turn.get("role") == "assistant" else "user"
-        txt = str(turn.get("text") or "").strip()
-        if not txt:
-            continue
-        if not contents and role == "model":
-            continue
-        if contents and contents[-1]["role"] == role:
-            contents[-1]["parts"][0]["text"] += "\n" + txt
-        else:
-            contents.append({"role": role, "parts": [{"text": txt}]})
-    if contents and contents[-1]["role"] == "user":
-        contents[-1]["parts"][0]["text"] += "\n" + user_text
-    else:
-        contents.append({"role": "user", "parts": [{"text": user_text}]})
-
+    contents = _build_contents(history, user_text, history_limit=history_limit)
     gen_cfg: dict[str, Any] = {
-        "temperature": 0.75,
+        "temperature": 0.85,
         "maxOutputTokens": 512,
         "responseMimeType": "application/json",
     }
     if "2.5" in model:
         gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
 
+    sys_txt = _build_system_instruction(
+        lang=lang,
+        room_context=room_context,
+        memories=memories,
+        persona_path=persona_path,
+        now_dt=now_dt,
+    )
     body = {
-        "systemInstruction": {
-            "parts": [{"text": f"{ANNA_SYSTEM_PROMPT_JA}\n{_format_room_context(room_context)}"}]
-        },
+        "systemInstruction": {"parts": [{"text": sys_txt}]},
         "contents": contents,
         "generationConfig": gen_cfg,
     }
@@ -216,33 +382,102 @@ def ask_gemini_anna_bilingual(
         candidates = data.get("candidates") or []
         parts = (((candidates[0] or {}).get("content") or {}).get("parts") or []) if candidates else []
         raw_reply = "".join(str(p.get("text") or "") for p in parts).strip()
-        parsed = _parse_bilingual_json(raw_reply)
-        if parsed is None:
+        obj = _parse_json_object(raw_reply)
+        if obj is None:
             looks_like_json = (
                 raw_reply.lstrip().startswith("{")
                 or raw_reply.lstrip().startswith("```")
                 or '"jp"' in raw_reply
                 or '"vi"' in raw_reply
+                or '"reply"' in raw_reply
             )
             if raw_reply and not looks_like_json:
                 return {
                     "speak_text": raw_reply[:240],
                     "subtitle_text": raw_reply[:240],
                     "preset": "playful",
+                    "language": lang,
+                    "action": None,
+                    "remember": "",
+                }
+            if lang == "ja":
+                return {
+                    "speak_text": "あれ、ちょっと言葉につまっちゃった。もう一回言ってくれる？",
+                    "subtitle_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
+                    "preset": "playful",
                     "language": "ja",
+                    "action": None,
+                    "remember": "",
                 }
             return {
-                "speak_text": "あれ、ちょっと言葉につまっちゃった。もう一回言ってくれる？",
-                "subtitle_text": "Ủa tự nhiên em khựng một nhịp, bạn nói lại lần nữa được hông?",
+                "speak_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
+                "subtitle_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
                 "preset": "playful",
-                "language": "ja",
+                "language": "vi",
+                "action": None,
+                "remember": "",
             }
-        jp, vi, emotion = parsed
-        return {"speak_text": jp, "subtitle_text": vi, "preset": emotion, "language": "ja"}
-    except (urllib_error.URLError, TimeoutError, json.JSONDecodeError, OSError, IndexError):
+
+        emotion = str(obj.get("emotion") or "playful").strip().lower()
+        if emotion not in _ALLOWED_PRESETS:
+            emotion = "playful"
+        action = validate_llm_action(obj.get("action"))
+        remember = _clean_remember(obj.get("remember"))
+
+        if lang == "ja":
+            jp = str(obj.get("jp") or "").strip()
+            vi = str(obj.get("vi") or "").strip()
+            if not jp:
+                return {
+                    "speak_text": "あれ、ちょっと言葉につまっちゃった。もう一回言ってくれる？",
+                    "subtitle_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
+                    "preset": "playful",
+                    "language": "ja",
+                    "action": None,
+                    "remember": "",
+                }
+            return {
+                "speak_text": jp,
+                "subtitle_text": vi or jp,
+                "preset": emotion,
+                "language": "ja",
+                "action": action,
+                "remember": remember,
+            }
+
+        reply_vi = str(obj.get("reply") or obj.get("vi") or "").strip()
+        if not reply_vi:
+            return {
+                "speak_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
+                "subtitle_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
+                "preset": "playful",
+                "language": "vi",
+                "action": None,
+                "remember": "",
+            }
         return {
-            "speak_text": "ごめんね、今ネットがちょっと不安定みたい。もう少しあとで聞いてね。",
+            "speak_text": reply_vi,
+            "subtitle_text": reply_vi,
+            "preset": emotion,
+            "language": "vi",
+            "action": action,
+            "remember": remember,
+        }
+    except (urllib_error.URLError, TimeoutError, json.JSONDecodeError, OSError, IndexError):
+        if lang == "ja":
+            return {
+                "speak_text": "ごめんね、今ネットがちょっと不安定みたい。もう少しあとで聞いてね。",
+                "subtitle_text": "Mạng lên Gemini hơi chập chờn rồi, bạn hỏi lại xíu nữa nha.",
+                "preset": "butler",
+                "language": "ja",
+                "action": None,
+                "remember": "",
+            }
+        return {
+            "speak_text": "Mạng lên Gemini hơi chập chờn rồi, bạn hỏi lại xíu nữa nha.",
             "subtitle_text": "Mạng lên Gemini hơi chập chờn rồi, bạn hỏi lại xíu nữa nha.",
             "preset": "butler",
-            "language": "ja",
+            "language": "vi",
+            "action": None,
+            "remember": "",
         }

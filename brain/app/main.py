@@ -16,8 +16,17 @@ from pydantic import BaseModel, Field
 from .config import BrainConfig
 from .device_bridge import BedlightClient, fetch_tts_preset_sig, request_tts_wav, stream_wav_to_fft_udp
 from .intent_router import format_room_sensor_reply, is_quiet_hours_active, localize_intent_reply, parse_local_intent
-from .llm_anna import ask_gemini_anna, ask_gemini_anna_bilingual
-from .storage import append_chat_turn, get_recent_chat_turns, init_db, voice_cache_key
+from .llm_anna import ask_gemini_anna_bilingual
+from .storage import (
+    add_memory,
+    append_chat_turn,
+    clear_chat_turns,
+    delete_memory,
+    get_recent_chat_turns,
+    init_db,
+    list_memories,
+    voice_cache_key,
+)
 
 
 _CACHE_ID_RE = re.compile(r"^[0-9a-f]{16,32}$")
@@ -37,6 +46,10 @@ class TelemetryUpdate(BaseModel):
     lux: Optional[float] = None
     temp_c: Optional[float] = None
     co2_ppm: Optional[int] = None
+
+
+class MemoryCreateRequest(BaseModel):
+    fact: str = Field(..., min_length=3, max_length=200)
 
 
 def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
@@ -95,7 +108,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             cur_sig = str(state["tts_preset_sig"])
         if not stale:
             return cur_sig
-        tok = config.room_brain_token or os.getenv("ROOM_BRAIN_TOKEN", "")
+        tok = (config.room_brain_token or "").strip()
         new_sig = fetch_tts_preset_sig(config.tts_worker_url, bearer_token=tok, timeout=0.5)
         with state_lock:
             state["last_tts_sig_poll_mono"] = time.monotonic()
@@ -120,7 +133,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
         ],
         allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+)(:\d+)?$",
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
 
@@ -134,8 +147,9 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             "sleep_state": slp,
             "tts_worker_url": config.tts_worker_url,
             "bedlight_url": config.bedlight_url,
-            "gemini_configured": bool((config.gemini_api_key or os.getenv("GEMINI_API_KEY", "")).strip()),
+            "gemini_configured": bool((config.gemini_api_key or "").strip()),
             "supported_languages": ["vi", "ja"],
+            "history_limit": config.history_turns,
             "nodes": nodes,
         }
 
@@ -168,6 +182,35 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                 )
         return {"ok": True, "sleep_state": cur_sleep}
 
+    @app.get("/api/voice/history", dependencies=[Depends(verify_optional_bearer)])
+    def get_voice_history(limit: int = 24) -> dict[str, Any]:
+        safe_limit = max(1, min(100, int(limit or config.history_turns)))
+        return {"ok": True, "turns": get_recent_chat_turns(config.sqlite_path, limit=safe_limit)}
+
+    @app.delete("/api/voice/history", dependencies=[Depends(verify_optional_bearer)])
+    def reset_voice_history() -> dict[str, Any]:
+        deleted = clear_chat_turns(config.sqlite_path)
+        return {"ok": True, "deleted": deleted}
+
+    @app.get("/api/memories", dependencies=[Depends(verify_optional_bearer)])
+    def get_memories() -> dict[str, Any]:
+        return {"ok": True, "memories": list_memories(config.sqlite_path, limit=50)}
+
+    @app.post("/api/memories", dependencies=[Depends(verify_optional_bearer)])
+    def create_memory(req: MemoryCreateRequest) -> dict[str, Any]:
+        clean = " ".join(req.fact.strip().split())
+        if len(clean) < 3:
+            raise HTTPException(status_code=400, detail="Memory fact must be at least 3 non-space characters")
+        saved = add_memory(config.sqlite_path, clean, source="manual", max_items=50)
+        return {"ok": True, "saved": saved, "memories": list_memories(config.sqlite_path, limit=50)}
+
+    @app.delete("/api/memories/{mem_id}", dependencies=[Depends(verify_optional_bearer)])
+    def remove_memory(mem_id: int) -> dict[str, Any]:
+        ok = delete_memory(config.sqlite_path, mem_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Memory not found")
+        return {"ok": True, "deleted_id": mem_id}
+
     @app.post("/api/voice/text", dependencies=[Depends(verify_optional_bearer)])
     def handle_voice_text(req: VoiceCommandRequest) -> dict[str, Any]:
         room_ctx = _merged_room_context(force_poll=False)
@@ -182,6 +225,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
         lang = "ja" if req.language == "ja" else "vi"
         intent = parse_local_intent(req.text)
         action_result: dict[str, Any] = {}
+        remembered_fact = ""
         if intent:
             route = "local_fast"
             action = intent.action
@@ -196,30 +240,33 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             action = "gemini.chat"
             params = {}
             history = get_recent_chat_turns(config.sqlite_path, limit=config.history_turns)
-            api_key = (config.gemini_api_key or os.getenv("GEMINI_API_KEY", "")).strip()
-            if lang == "ja":
-                bi = ask_gemini_anna_bilingual(
-                    user_text=req.text,
-                    history=history,
-                    room_context=room_ctx,
-                    api_key=api_key,
-                    language="ja",
-                    model=config.gemini_model,
-                )
-                speak_text = bi["speak_text"]
-                subtitle_text = bi["subtitle_text"]
-                preset = bi["preset"]
-                reply = subtitle_text
-            else:
-                reply, preset = ask_gemini_anna(
-                    user_text=req.text,
-                    history=history,
-                    room_context=room_ctx,
-                    api_key=api_key,
-                    model=config.gemini_model,
-                )
-                speak_text = reply
-                subtitle_text = reply
+            memories = list_memories(config.sqlite_path, limit=config.memory_limit)
+            api_key = (config.gemini_api_key or "").strip()
+            bi = ask_gemini_anna_bilingual(
+                user_text=req.text,
+                history=history,
+                room_context=room_ctx,
+                api_key=api_key,
+                language=lang,
+                model=config.gemini_model,
+                history_limit=config.history_turns,
+                memories=memories,
+                persona_path=config.persona_path,
+            )
+            speak_text = bi["speak_text"]
+            subtitle_text = bi["subtitle_text"]
+            preset = bi["preset"]
+            reply = subtitle_text
+            llm_action = bi.get("action")
+            if isinstance(llm_action, dict) and llm_action.get("name"):
+                action = str(llm_action["name"])
+                params = dict(llm_action.get("params") or {})
+                action_result = bedlight.execute_action(action, params)
+            rem = str(bi.get("remember") or "").strip()
+            if rem:
+                saved_mem = add_memory(config.sqlite_path, rem, source="auto", max_items=50)
+                if saved_mem:
+                    remembered_fact = saved_mem["fact"]
 
         append_chat_turn(config.sqlite_path, "user", req.text, action=action)
         append_chat_turn(config.sqlite_path, "assistant", reply, action=action)
@@ -248,7 +295,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                 tts_kwargs: dict[str, Any] = {
                     "text": speak_text,
                     "preset": preset,
-                    "bearer_token": (config.room_brain_token or os.getenv("ROOM_BRAIN_TOKEN", "")),
+                    "bearer_token": (config.room_brain_token or "").strip(),
                 }
                 if lang == "ja":
                     tts_kwargs.update(
@@ -308,6 +355,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             "reply_text": reply,
             "speak_text": speak_text,
             "subtitle_text": subtitle_text,
+            "remembered_fact": remembered_fact,
             "preset": preset,
             "audio_muted": quiet_locked,
             "cache_hit": cache_hit,

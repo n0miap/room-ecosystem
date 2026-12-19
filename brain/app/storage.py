@@ -3,7 +3,7 @@ from datetime import datetime
 import hashlib
 import os
 import sqlite3
-from typing import Any
+from typing import Any, Optional
 
 
 def init_db(db_path: str) -> None:
@@ -46,6 +46,16 @@ def init_db(db_path: str) -> None:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS memories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts TEXT NOT NULL,
+                    fact TEXT NOT NULL,
+                    source TEXT DEFAULT 'auto'
+                )
+                """
+            )
 
 
 def append_chat_turn(db_path: str, role: str, text: str, action: str = "") -> None:
@@ -58,7 +68,7 @@ def append_chat_turn(db_path: str, role: str, text: str, action: str = "") -> No
             )
 
 
-def get_recent_chat_turns(db_path: str, limit: int = 10) -> list[dict[str, Any]]:
+def get_recent_chat_turns(db_path: str, limit: int = 24) -> list[dict[str, Any]]:
     if limit <= 0 or not os.path.isfile(db_path):
         return []
     with closing(sqlite3.connect(db_path)) as conn:
@@ -68,6 +78,61 @@ def get_recent_chat_turns(db_path: str, limit: int = 10) -> list[dict[str, Any]]
         ).fetchall()
     rows.reverse()
     return [{"role": r[0], "text": r[1], "action": r[2], "ts": r[3]} for r in rows]
+
+
+def clear_chat_turns(db_path: str) -> int:
+    if not os.path.isfile(db_path):
+        return 0
+    with closing(sqlite3.connect(db_path)) as conn:
+        with conn:
+            cur = conn.execute("DELETE FROM chat_turns")
+            return int(cur.rowcount or 0)
+
+
+def list_memories(db_path: str, limit: int = 30) -> list[dict[str, Any]]:
+    if limit <= 0 or not os.path.isfile(db_path):
+        return []
+    with closing(sqlite3.connect(db_path)) as conn:
+        rows = conn.execute(
+            "SELECT id, fact, source, ts FROM memories ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [{"id": int(r[0]), "fact": r[1], "source": r[2], "ts": r[3]} for r in rows]
+
+
+def add_memory(db_path: str, fact: str, source: str = "auto", max_items: int = 50) -> Optional[dict[str, Any]]:
+    clean = " ".join(str(fact or "").strip().split())[:200]
+    if len(clean) < 3:
+        return None
+    norm = clean.lower()
+    now = datetime.now().isoformat(timespec="seconds")
+    init_db(db_path)
+    with closing(sqlite3.connect(db_path)) as conn:
+        with conn:
+            existing = conn.execute("SELECT id, fact FROM memories").fetchall()
+            for eid, efact in existing:
+                if " ".join(str(efact or "").strip().split()).lower() == norm:
+                    return None
+            cur = conn.execute(
+                "INSERT INTO memories (ts, fact, source) VALUES (?, ?, ?)",
+                (now, clean, (source or "auto")[:16]),
+            )
+            new_id = int(cur.lastrowid)
+            if max_items > 0:
+                conn.execute(
+                    "DELETE FROM memories WHERE id NOT IN (SELECT id FROM memories ORDER BY id DESC LIMIT ?)",
+                    (max_items,),
+                )
+    return {"id": new_id, "fact": clean, "source": (source or "auto")[:16], "ts": now}
+
+
+def delete_memory(db_path: str, mem_id: int) -> bool:
+    if not os.path.isfile(db_path):
+        return False
+    with closing(sqlite3.connect(db_path)) as conn:
+        with conn:
+            cur = conn.execute("DELETE FROM memories WHERE id = ?", (int(mem_id),))
+            return int(cur.rowcount or 0) > 0
 
 
 def voice_cache_key(text: str, preset: str, voice_sig: str = "", language: str = "vi") -> str:

@@ -59,7 +59,12 @@ class BrainConfig:
     fft_stream_enabled: bool = _env_bool("FFT_STREAM_ENABLED", True)
     quiet_hours_start: int = _env_int("QUIET_HOURS_START", 23)
     quiet_hours_end: int = _env_int("QUIET_HOURS_END", 7)
-    history_turns: int = _env_int("BRAIN_HISTORY_TURNS", 10)
+    history_turns: int = _env_int("BRAIN_HISTORY_TURNS", 24)
+    memory_limit: int = _env_int("BRAIN_MEMORY_LIMIT", 20)
+    persona_path: str = os.getenv(
+        "ANNA_PERSONA_PATH",
+        str(Path(__file__).resolve().parents[1] / "anna_persona.md"),
+    )
     sqlite_path: str = os.getenv("SQLITE_PATH", "./data/room_brain.db")
     voice_cache_dir: str = os.getenv("VOICE_CACHE_DIR", "./data/voice_cache")
 
