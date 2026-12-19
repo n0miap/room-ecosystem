@@ -72,6 +72,7 @@ BASE_VOICES: dict[str, BaseVoiceSpec] = {
     "thucdoan": BaseVoiceSpec("thucdoan", "vieneu", "Thục Đoan", 1.0, "VieNeu Thục Đoan (Nam · kể chuyện)"),
     "kimthanh": BaseVoiceSpec("kimthanh", "vieneu", "Kim Thanh", 1.0, "VieNeu Kim Thanh (Nam · đọc truyện)"),
     "edge_hoaimy": BaseVoiceSpec("edge_hoaimy", "edge_tts", "vi-VN-HoaiMyNeural", 1.0, "Edge-TTS Hoài My (Online · không ổn định)"),
+    "edge_ja_nanami": BaseVoiceSpec("edge_ja_nanami", "edge_tts", "ja-JP-NanamiNeural", 1.0, "Edge-TTS Nanami (Tiếng Nhật · siêu giống Anna)"),
 }
 
 
@@ -263,9 +264,119 @@ asyncio.run(run_all(json.loads(sys.argv[1])))
 
 
 _WORKER_SERVER_SCRIPT = r"""
-import json, os, sys
+import base64, json, os, sys
+import faiss
+import numpy as np
+from scipy import signal
+import torch
+
 sys.path.insert(0, os.getcwd())
 import core
+from rvc.infer.pipeline import AudioProcessor, ah, bh
+
+_INDEX_CACHE = {"path": "", "mtime": 0.0, "index": None, "big_npy": None}
+
+
+def _get_cached_index(index_path: str):
+    if not index_path or not os.path.exists(index_path):
+        return None, None
+    mtime = os.path.getmtime(index_path)
+    if (
+        _INDEX_CACHE["path"] == index_path
+        and _INDEX_CACHE["mtime"] == mtime
+        and _INDEX_CACHE["index"] is not None
+    ):
+        return _INDEX_CACHE["index"], _INDEX_CACHE["big_npy"]
+    idx = faiss.read_index(index_path)
+    big_npy = idx.reconstruct_n(0, idx.ntotal)
+    _INDEX_CACHE["path"] = index_path
+    _INDEX_CACHE["mtime"] = mtime
+    _INDEX_CACHE["index"] = idx
+    _INDEX_CACHE["big_npy"] = big_npy
+    return idx, big_npy
+
+
+def _handle_stream_pcm(req: dict):
+    audio = np.frombuffer(base64.b64decode(req["pcm_b64"]), dtype=np.float32).copy()
+    if audio.size == 0:
+        raise ValueError("Empty PCM chunk")
+    vc_inst = core.import_voice_converter()
+    vc_inst.get_vc(str(req["pth_path"]), 0)
+    emb = str(req.get("embedder_model", "contentvec"))
+    if not vc_inst.hubert_model or emb != vc_inst.last_embedder_model:
+        vc_inst.load_hubert(emb, None)
+        vc_inst.last_embedder_model = emb
+
+    window = int(vc_inst.vc.window)
+    rem = audio.shape[0] % window
+    if rem != 0:
+        audio = np.pad(audio, (window - rem, 0), mode="constant")
+
+    audio = signal.filtfilt(bh, ah, audio).astype(np.float32, copy=False)
+    audio_max = float(np.abs(audio).max()) / 0.95
+    if audio_max > 1.0:
+        audio = audio / audio_max
+
+    pad_s = 3200  # 20 * 160 = 0.20s @ 16kHz
+    pad_tgt = (pad_s * int(vc_inst.tgt_sr)) // 16000
+    audio_pad = np.pad(audio, (pad_s, pad_s), mode="reflect")
+    p_len = audio_pad.shape[0] // window
+    sid_t = torch.tensor(0, device=vc_inst.vc.device).unsqueeze(0).long()
+
+    pitch_shift = int(req.get("pitch", 0))
+    f0_method = str(req.get("f0_method", "rmvpe"))
+    if vc_inst.use_f0:
+        pitch_q, pitchf = vc_inst.vc.get_f0(
+            audio_pad,
+            p_len,
+            f0_method,
+            pitch_shift,
+            False,
+            1.0,
+            False,
+            155.0,
+        )
+        pitch_q = torch.tensor(pitch_q[:p_len], device=vc_inst.vc.device).unsqueeze(0).long()
+        pitchf = torch.tensor(pitchf[:p_len], dtype=torch.float32, device=vc_inst.vc.device).unsqueeze(0)
+    else:
+        pitch_q, pitchf = None, None
+
+    index_rate = float(req.get("index_rate", 0.35))
+    index_path = str(req.get("index_path") or "")
+    index, big_npy = _get_cached_index(index_path) if (index_rate > 0.0 and index_path) else (None, None)
+    protect = float(req.get("protect", 0.15))
+
+    audio_opt = vc_inst.vc.voice_conversion(
+        vc_inst.hubert_model,
+        vc_inst.net_g,
+        sid_t,
+        audio_pad,
+        pitch_q,
+        pitchf,
+        index,
+        big_npy,
+        index_rate,
+        vc_inst.version,
+        protect,
+    )[pad_tgt:-pad_tgt]
+
+    volume_envelope = float(req.get("volume_envelope", 0.20))
+    if volume_envelope < 0.99:
+        audio_opt = AudioProcessor.change_rms(audio, 16000, audio_opt, int(vc_inst.tgt_sr), volume_envelope)
+
+    out_max = float(np.abs(audio_opt).max()) / 0.99
+    if out_max > 1.0:
+        audio_opt = audio_opt / out_max
+
+    keep_16k = int(req.get("keep_samples_16k") or audio.shape[0])
+    keep_tgt = max(1, min(audio_opt.shape[0], int(round(keep_16k * (int(vc_inst.tgt_sr) / 16000.0)))))
+    tail = np.ascontiguousarray(audio_opt[-keep_tgt:], dtype=np.float32)
+    return {
+        "ok": True,
+        "sr": int(vc_inst.tgt_sr),
+        "pcm_b64": base64.b64encode(tail.tobytes()).decode("ascii"),
+    }
+
 
 for raw_line in sys.stdin:
     line = raw_line.strip()
@@ -275,6 +386,10 @@ for raw_line in sys.stdin:
         break
     try:
         req = json.loads(line)
+        if req.get("mode") == "stream_pcm":
+            res = _handle_stream_pcm(req)
+            print("__RVC_RESULT__" + json.dumps(res), flush=True)
+            continue
         core.run_infer_script(
             pitch=int(req.get("pitch", 0)),
             index_rate=float(req.get("index_rate", 0.20)),
@@ -393,6 +508,8 @@ class _JsonLinesSubprocessWorker:
             try:
                 for line in proc.stdout:
                     out_q.put(line)
+            except Exception:
+                pass
             finally:
                 out_q.put(None)
 
@@ -521,6 +638,12 @@ class RvcPersistentWorker(_JsonLinesSubprocessWorker):
 
     def infer(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._send_and_wait(payload, self._ensure_started)
+
+    def infer_stream_pcm(self, payload: dict[str, Any]) -> tuple[bytes, int]:
+        import base64
+
+        res = self._send_and_wait({**payload, "mode": "stream_pcm"}, self._ensure_started)
+        return base64.b64decode(res["pcm_b64"]), int(res["sr"])
 
 
 def run_rvc_batch(

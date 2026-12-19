@@ -20,6 +20,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 TTS_DIR = Path(__file__).resolve().parent
 if str(TTS_DIR) not in sys.path:
@@ -85,7 +86,7 @@ class TtsRequest(BaseModel):
     epoch: Optional[int] = Field(default=None, ge=0, le=5000)
     base_voice: Optional[str] = None
     speed: Optional[float] = Field(default=None, ge=0.65, le=1.40)
-    pitch: Optional[int] = Field(default=None, ge=-12, le=12)
+    pitch: Optional[int] = Field(default=None, ge=-16, le=16)
     protect: Optional[float] = Field(default=None, ge=0.0, le=0.5)
     index_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     volume_envelope: Optional[float] = Field(default=None, ge=0.0, le=1.0)
@@ -222,7 +223,7 @@ class VieNeuRvcEngine:
             if req.epoch is None:
                 epoch = None
         pth_path, idx_path, embedder, resolved_epoch = resolve_model_artifacts(model_name, epoch=epoch)
-        base_slug = req.base_voice or preset.base_voice
+        base_slug = req.base_voice or ("edge_ja_nanami" if req.language.lower().startswith("ja") else preset.base_voice)
         base_spec = get_base_voice(base_slug)
         eq_preset = req.eq_preset or preset.eq_preset
         if eq_preset not in EQ_PRESETS:
@@ -254,7 +255,8 @@ class VieNeuRvcEngine:
         }
 
     def synthesize_wav(self, req: TtsRequest, active_preset: VoiceTuningPreset) -> tuple[bytes, dict[str, Any]]:
-        norm_text = normalize_tts_text(req.text)
+        is_ja = req.language.lower().startswith("ja") or (req.base_voice == "edge_ja_nanami")
+        norm_text = req.text.strip() if is_ja else normalize_tts_text(req.text)
         if not norm_text:
             raise HTTPException(status_code=400, detail="Normalized text is empty")
 
@@ -484,6 +486,72 @@ class VieNeuRvcEngine:
                 p.unlink(missing_ok=True)
 
 
+    def convert_stream_chunk_pcm(
+        self,
+        pcm_bytes: bytes,
+        active_preset: VoiceTuningPreset,
+        *,
+        keep_sec: float = 0.70,
+        model_name: Optional[str] = None,
+        epoch: Optional[int] = None,
+        pitch: Optional[int] = None,
+        protect: Optional[float] = None,
+        index_rate: Optional[float] = None,
+        volume_envelope: Optional[float] = None,
+        f0_method: Optional[str] = None,
+    ) -> tuple[bytes, dict[str, Any]]:
+        import base64
+
+        if not pcm_bytes:
+            raise HTTPException(status_code=400, detail="Empty PCM chunk")
+        if len(pcm_bytes) % 4 != 0:
+            raise HTTPException(status_code=400, detail="PCM chunk must be float32 aligned (multiple of 4 bytes)")
+        if len(pcm_bytes) > 2 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="PCM chunk exceeds 2 MB limit")
+
+        chosen_model = model_name or active_preset.model_name
+        models = list_available_models()
+        chosen_epoch = epoch if epoch is not None else active_preset.epoch
+        if chosen_model not in {m["name"] for m in models} and models:
+            chosen_model = models[0]["name"]
+            if epoch is None:
+                chosen_epoch = None
+        try:
+            pth_path, idx_path, embedder, resolved_epoch = resolve_model_artifacts(chosen_model, epoch=chosen_epoch)
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        chosen_idx = (index_rate if index_rate is not None else active_preset.index_rate) if idx_path else 0.0
+        chosen_pitch = pitch if pitch is not None else active_preset.pitch
+        chosen_protect = protect if protect is not None else active_preset.protect
+        chosen_env = volume_envelope if volume_envelope is not None else active_preset.volume_envelope
+        chosen_f0 = f0_method or active_preset.f0_method
+
+        t0 = time.perf_counter()
+        with self._lock:
+            worker = self._get_rvc_worker()
+            out_pcm, sr = worker.infer_stream_pcm(
+                {
+                    "pcm_b64": base64.b64encode(pcm_bytes).decode("ascii"),
+                    "keep_samples_16k": int(round(keep_sec * 16000)),
+                    "pitch": int(chosen_pitch),
+                    "index_rate": float(chosen_idx),
+                    "volume_envelope": float(chosen_env),
+                    "protect": float(chosen_protect),
+                    "f0_method": str(chosen_f0),
+                    "pth_path": str(pth_path),
+                    "index_path": str(idx_path) if (idx_path and chosen_idx > 0) else "",
+                    "embedder_model": embedder,
+                }
+            )
+        elapsed = time.perf_counter() - t0
+        return out_pcm, {
+            "elapsed": elapsed,
+            "sample_rate": sr,
+            "model_name": chosen_model,
+            "epoch": resolved_epoch,
+        }
+
     def close(self) -> None:
         if self._f5_worker is not None:
             self._f5_worker.close()
@@ -615,7 +683,8 @@ def create_tts_app(backend: Optional[str] = None, preset_path: Path = PRESET_FIL
         if active_backend != "vieneu_rvc":
             raise HTTPException(status_code=501, detail=f"Unsupported backend: {active_backend}")
         preset = load_preset(preset_path)
-        wav_bytes, meta = engine.convert_audio_wav(
+        wav_bytes, meta = await run_in_threadpool(
+            engine.convert_audio_wav,
             body,
             ext,
             preset,
@@ -650,14 +719,62 @@ def create_tts_app(backend: Optional[str] = None, preset_path: Path = PRESET_FIL
             },
         )
 
+    @app.post("/rvc-stream-chunk", dependencies=[Depends(verify_optional_bearer)])
+    async def rvc_stream_chunk(
+        request: Request,
+        keep_sec: float = Query(default=0.70, ge=0.10, le=5.0),
+        model_name: Optional[str] = Query(default=None),
+        epoch: Optional[int] = Query(default=None, ge=0, le=5000),
+        pitch: Optional[int] = Query(default=None, ge=-16, le=16),
+        protect: Optional[float] = Query(default=None, ge=0.0, le=0.5),
+        index_rate: Optional[float] = Query(default=None, ge=0.0, le=1.0),
+        volume_envelope: Optional[float] = Query(default=None, ge=0.0, le=1.0),
+        f0_method: Optional[Literal["rmvpe", "fcpe"]] = Query(default=None),
+    ):
+        body = await request.body()
+        if not body:
+            raise HTTPException(status_code=400, detail="Empty PCM chunk")
+        if len(body) % 4 != 0:
+            raise HTTPException(status_code=400, detail="PCM chunk must be float32 aligned (multiple of 4 bytes)")
+        if len(body) > 2 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="PCM chunk exceeds 2 MB limit")
+        if active_backend == "stub":
+            return {"ok": True, "backend": "stub", "samples": len(body) // 4, "keep_sec": keep_sec}
+        if active_backend != "vieneu_rvc":
+            raise HTTPException(status_code=501, detail=f"Unsupported backend: {active_backend}")
+        preset = load_preset(preset_path)
+        out_pcm, meta = await run_in_threadpool(
+            engine.convert_stream_chunk_pcm,
+            body,
+            preset,
+            keep_sec=keep_sec,
+            model_name=model_name,
+            epoch=epoch,
+            pitch=pitch,
+            protect=protect,
+            index_rate=index_rate,
+            volume_envelope=volume_envelope,
+            f0_method=f0_method,
+        )
+        return Response(
+            content=out_pcm,
+            media_type="application/octet-stream",
+            headers={
+                "X-Sample-Rate": str(meta["sample_rate"]),
+                "X-Gen-Seconds": f"{meta['elapsed']:.3f}",
+            },
+        )
+
     @app.post("/tts", dependencies=[Depends(verify_optional_bearer)])
     def synthesize(req: TtsRequest):
         if active_backend == "stub":
+            is_ja = req.language.lower().startswith("ja") or (req.base_voice == "edge_ja_nanami")
+            norm_text = req.text.strip() if is_ja else normalize_tts_text(req.text)
             return {
                 "ok": True,
                 "backend": "stub",
                 "preset": req.preset,
-                "normalized_text": normalize_tts_text(req.text),
+                "normalized_text": norm_text,
                 "text": req.text,
             }
         if active_backend != "vieneu_rvc":

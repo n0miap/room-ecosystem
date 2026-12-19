@@ -18,4 +18,7 @@ tts_worker/applio/
 tts_worker/datasets/
 tts_worker/dataset_work/
 tts_worker/uvr_models/
+tts_worker/tools/
+tts_worker/discord_config.json
+tts_worker/discord_soundboard.json
 .DS_Store
