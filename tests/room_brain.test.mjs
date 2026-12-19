@@ -252,4 +252,17 @@ test('rbRenderControlTab supports VI/JA toggle, renders JP + Vietsub reply, and 
   assert.ok(html.includes('おかえりなさい！'));
   assert.ok(html.includes('Mừng bạn về nhà!'));
   assert.ok(html.includes('Phát tiếng Nhật (Nanami)'));
+
+  sb.rbRuntime.chatHistory = [
+    { role: 'user', text: 'Tối quá', action: 'bedlight.power' },
+    { role: 'assistant', text: 'Mình bật đèn lên cho bạn nha.', action: 'bedlight.power' }
+  ];
+  sb.rbRuntime.memories = [{ id: 7, fact: 'nomiap thích uống matcha' }];
+  sb.rbRuntime.memoryPanelOpen = true;
+  const htmlMem = sb.rbRenderControlTab(st);
+  assert.ok(htmlMem.includes('Chat mới'));
+  assert.ok(htmlMem.includes('Ký ức (1)'));
+  assert.ok(htmlMem.includes('nomiap thích uống matcha'));
+  assert.ok(htmlMem.includes('Mình bật đèn lên cho bạn nha.'));
+  assert.ok(htmlMem.includes('bedlight.power'));
 });

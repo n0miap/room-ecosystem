@@ -299,6 +299,10 @@ let rbRuntime = {
   ttsAutoplayPending: false,
   chatDraft: '',
   chatEmergency: false,
+  chatHistory: [],
+  memories: [],
+  memoryDraft: '',
+  memoryPanelOpen: false,
   ttsDraft: '',
   ttsPreset: 'butler',
   micListening: false,
@@ -307,6 +311,7 @@ let rbRuntime = {
 };
 let _rbSaveTimer = null;
 let _rbChatSeq = 0;
+let _rbHistorySeq = 0;
 let _rbSpeechRec = null;
 
 function rbGetToken() {
@@ -353,6 +358,10 @@ function rbResetSessionCache() {
     ttsAutoplayPending: false,
     chatDraft: '',
     chatEmergency: false,
+    chatHistory: [],
+    memories: [],
+    memoryDraft: '',
+    memoryPanelOpen: false,
     ttsDraft: '',
     ttsPreset: 'butler',
     micListening: false,
@@ -982,9 +991,65 @@ function rbRenderControlTab(st) {
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div class="bg-slate-900/85 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
-          <h4 class="text-xs font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
-            <i data-lucide="message-square" class="w-4 h-4"></i> Ra lệnh / Chat thử qua Room Brain (/api/voice/text)
-          </h4>
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+              <i data-lucide="message-square" class="w-4 h-4"></i> Trò chuyện với Anna (/api/voice/text)
+            </h4>
+            <div class="flex items-center gap-1.5">
+              <button type="button" onclick="rbLoadChatAndMemories()" class="px-2 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-300 transition" title="Tải lại lịch sử & ký ức">
+                Tải lại
+              </button>
+              <button type="button" onclick="rbToggleMemoryPanel()" class="px-2 py-1 rounded-lg border text-[11px] font-semibold transition ${rbRuntime.memoryPanelOpen ? 'bg-violet-500/20 border-violet-500/50 text-violet-200' : 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-300'}">
+                Ký ức (${(rbRuntime.memories || []).length})
+              </button>
+              <button type="button" onclick="rbClearChatHistory()" class="px-2 py-1 rounded-lg bg-rose-950/30 hover:bg-rose-900/40 border border-rose-500/40 text-[11px] text-rose-200 transition">
+                Chat mới
+              </button>
+            </div>
+          </div>
+          ${rbRuntime.memoryPanelOpen ? `
+            <div class="bg-slate-950 border border-violet-500/30 rounded-xl p-3 flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-semibold text-violet-300">Ký ức dài hạn của Anna (giữ lại cả khi bấm Chat mới)</span>
+              </div>
+              <form onsubmit="rbAddMemoryManual(event)" class="flex gap-2">
+                <input id="rbMemoryInput" type="text" value="${rbEsc(rbRuntime.memoryDraft || '')}" oninput="rbRuntime.memoryDraft = this.value" placeholder="VD: nomiap thích ngủ trước 12h đêm / hay học môn mạch điện tử..."
+                  class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none">
+                <button type="submit" class="px-2.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shrink-0">+ Lưu</button>
+              </form>
+              ${(rbRuntime.memories || []).length === 0
+                ? '<p class="text-[11px] text-slate-500">Chưa có ký ức dài hạn nào.</p>'
+                : `<div class="max-h-36 overflow-y-auto flex flex-col gap-1 pr-1">
+                    ${(rbRuntime.memories || []).map((m) => `
+                      <div class="flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-800 rounded-lg px-2.5 py-1.5 text-[11px]">
+                        <span class="text-slate-200 min-w-0 break-words">${rbEsc(m.fact || '')}</span>
+                        <button type="button" data-mem-id="${rbEsc(m.id)}" onclick="rbDeleteMemory(Number(this.dataset.memId))" class="text-slate-400 hover:text-rose-300 shrink-0 px-1" title="Xóa ký ức này">✕</button>
+                      </div>
+                    `).join('')}
+                  </div>`
+              }
+            </div>
+          ` : ''}
+          ${(rbRuntime.chatHistory || []).length > 0 ? `
+            <div class="max-h-56 overflow-y-auto bg-slate-950/70 border border-slate-800/90 rounded-xl p-2.5 flex flex-col gap-2">
+              ${(rbRuntime.chatHistory || []).map((turn) => {
+                const isUser = turn.role === 'user';
+                const actTag = (!isUser && turn.action && turn.action !== 'gemini.chat')
+                  ? `<span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">${rbEsc(turn.action)}</span>`
+                  : '';
+                return `
+                  <div class="flex ${isUser ? 'justify-end' : 'justify-start'}">
+                    <div class="max-w-[85%] rounded-xl px-2.5 py-1.5 text-xs ${isUser ? 'bg-sky-600/25 border border-sky-500/35 text-sky-100' : 'bg-slate-900 border border-slate-700/80 text-slate-200'}">
+                      <div class="flex items-center gap-1.5 mb-0.5 text-[10px] ${isUser ? 'text-sky-300 justify-end' : 'text-rose-300'}">
+                        <span>${isUser ? 'Bạn' : 'Anna'}</span>${actTag}
+                      </div>
+                      <p class="leading-relaxed break-words">${rbEsc(turn.text || '')}</p>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
           <div class="flex flex-wrap gap-1.5">
             ${['Bật đèn 30%', 'Nhiệt độ phòng?', 'Chế độ chill', 'Chế độ ngủ', 'Anna ơi nhắc ngủ sớm đi']
               .map((q) => `<button type="button" data-q="${rbEsc(q)}" onclick="rbQuickBrainCommand(this.dataset.q)" class="px-2.5 py-1 rounded-full bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-300 transition">${rbEsc(q)}</button>`)
@@ -1644,6 +1709,7 @@ async function rbPingEndpoints() {
         rbRuntime.brainStatus = 'online';
         rbRuntime.brainData = data;
         rbRuntime.brainError = '';
+        rbLoadChatAndMemories(true).catch(() => {});
       } catch (err) {
         rbRuntime.brainStatus = 'error';
         rbRuntime.brainData = null;
@@ -1671,6 +1737,109 @@ async function rbPingEndpoints() {
   ]);
 
   renderRoomBrainWorkspace();
+}
+
+function rbToggleMemoryPanel() {
+  rbRuntime.memoryPanelOpen = !rbRuntime.memoryPanelOpen;
+  renderRoomBrainWorkspace();
+  if (rbRuntime.memoryPanelOpen && (rbRuntime.memories || []).length === 0) {
+    rbLoadChatAndMemories(true).catch(() => {});
+  }
+}
+
+async function rbLoadChatAndMemories(silent = false, skipRender = false) {
+  const st = rbGetState();
+  const bCheck = rbInspectEndpointUrl(st.config.brainUrl, window.location?.protocol);
+  if (!bCheck.valid) return;
+  const tok = rbGetToken();
+  const hdrs = tok ? { Authorization: `Bearer ${tok}` } : {};
+  const histSeq = ++_rbHistorySeq;
+  try {
+    const [hData, mData] = await Promise.all([
+      rbFetchJsonTimeout(`${bCheck.normalized}/api/voice/history?limit=24`, { headers: hdrs }, 4500),
+      rbFetchJsonTimeout(`${bCheck.normalized}/api/memories`, { headers: hdrs }, 4500)
+    ]);
+    if (histSeq !== _rbHistorySeq) return;
+    rbRuntime.chatHistory = Array.isArray(hData?.turns) ? hData.turns : [];
+    rbRuntime.memories = Array.isArray(mData?.memories) ? mData.memories : [];
+    if (!skipRender) renderRoomBrainWorkspace();
+  } catch (err) {
+    if (histSeq !== _rbHistorySeq) return;
+    if (!silent) rbShowToast(`Không tải được lịch sử/ký ức: ${err?.message || 'Offline'}`);
+  }
+}
+
+async function rbClearChatHistory() {
+  const st = rbGetState();
+  const bCheck = rbInspectEndpointUrl(st.config.brainUrl, window.location?.protocol);
+  if (!bCheck.valid) {
+    rbShowToast('Brain URL chưa hợp lệ.');
+    return;
+  }
+  const clearSeq = ++_rbHistorySeq;
+  _rbChatSeq += 1;
+  rbRuntime.sendingChat = false;
+  try {
+    const tok = rbGetToken();
+    const hdrs = tok ? { Authorization: `Bearer ${tok}` } : {};
+    await rbFetchJsonTimeout(`${bCheck.normalized}/api/voice/history`, { method: 'DELETE', headers: hdrs }, 4500);
+    if (clearSeq !== _rbHistorySeq) return;
+    rbRuntime.chatHistory = [];
+    rbRuntime.lastChatResp = null;
+    rbRuntime.lastChatError = '';
+    if (rbRuntime.chatAudioUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+      try { URL.revokeObjectURL(rbRuntime.chatAudioUrl); } catch (_) {}
+    }
+    rbRuntime.chatAudioUrl = '';
+    rbShowToast('Đã bắt đầu cuộc trò chuyện mới (ký ức dài hạn vẫn giữ nguyên).');
+    renderRoomBrainWorkspace();
+  } catch (err) {
+    if (clearSeq !== _rbHistorySeq) return;
+    rbShowToast(`Không xóa được chat cũ: ${err?.message || 'Offline'}`);
+  }
+}
+
+async function rbAddMemoryManual(event) {
+  if (event && event.preventDefault) event.preventDefault();
+  const el = document.getElementById('rbMemoryInput');
+  const fact = String(el ? el.value : rbRuntime.memoryDraft).trim();
+  if (fact.length < 3) return;
+  const st = rbGetState();
+  const bCheck = rbInspectEndpointUrl(st.config.brainUrl, window.location?.protocol);
+  if (!bCheck.valid) return;
+  try {
+    const data = await rbFetchJsonTimeout(
+      `${bCheck.normalized}/api/memories`,
+      {
+        method: 'POST',
+        headers: rbAuthHeaders(rbGetToken()),
+        body: JSON.stringify({ fact })
+      },
+      4500
+    );
+    rbRuntime.memories = Array.isArray(data?.memories) ? data.memories : rbRuntime.memories;
+    rbRuntime.memoryDraft = '';
+    rbShowToast(data?.saved ? 'Đã lưu ký ức mới cho Anna.' : 'Ký ức này đã có sẵn rồi.');
+    renderRoomBrainWorkspace();
+  } catch (err) {
+    rbShowToast(`Không lưu được ký ức: ${err?.message || 'Offline'}`);
+  }
+}
+
+async function rbDeleteMemory(memId) {
+  if (!Number.isFinite(memId)) return;
+  const st = rbGetState();
+  const bCheck = rbInspectEndpointUrl(st.config.brainUrl, window.location?.protocol);
+  if (!bCheck.valid) return;
+  try {
+    const tok = rbGetToken();
+    const hdrs = tok ? { Authorization: `Bearer ${tok}` } : {};
+    await rbFetchJsonTimeout(`${bCheck.normalized}/api/memories/${memId}`, { method: 'DELETE', headers: hdrs }, 4500);
+    rbRuntime.memories = (rbRuntime.memories || []).filter((m) => Number(m.id) !== Number(memId));
+    renderRoomBrainWorkspace();
+  } catch (err) {
+    rbShowToast(`Không xóa được ký ức: ${err?.message || 'Offline'}`);
+  }
 }
 
 function rbQuickBrainCommand(text) {
@@ -1726,6 +1895,11 @@ async function rbSendBrainText(event) {
     if (reqSeq !== _rbChatSeq) return;
     rbRuntime.lastChatResp = data;
     rbRuntime.brainStatus = 'online';
+    if (data?.remembered_fact) {
+      rbShowToast(`Anna vừa nhớ thêm: "${data.remembered_fact}"`);
+    }
+    await rbLoadChatAndMemories(true, true);
+    if (reqSeq !== _rbChatSeq) return;
     if (data && data.audio_url && !data.audio_muted) {
       try {
         const hdrs = tok ? { Authorization: `Bearer ${tok}` } : {};
