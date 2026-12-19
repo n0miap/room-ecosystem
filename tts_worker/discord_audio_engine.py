@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import asdict, dataclass, field
 import io
 import json
@@ -774,7 +775,8 @@ class DiscordVoiceEngine:
         self._live_context = np.zeros(int(1.13 * RVC_SR), dtype=np.float32)
         self._live_hangover = 0
         self._live_stream_seq: int = 0
-        self._live_job_slot: Optional[tuple[np.ndarray, float, float, float, int, int]] = None
+        self._live_job_queue: deque[tuple[np.ndarray, float, float, float, int, int]] = deque(maxlen=2)
+        self._live_warm_key: tuple[str, int, str] = ("", -1, "")
         self._live_job_event = threading.Event()
         self._live_lock = threading.Lock()
         self._stop_event = threading.Event()
@@ -1024,17 +1026,57 @@ class DiscordVoiceEngine:
                     seq = self._live_stream_seq
                     if active:
                         gen = self._cancel_gen
-                        self._live_job_slot = (
-                            full_win.astype(np.float32, copy=True),
-                            float(chunk_target_16k) / RVC_SR,
-                            float(lp["pad_sec"]),
-                            float(lp["fade_sec"]),
-                            gen,
-                            seq,
+                        self._live_job_queue.append(
+                            (
+                                full_win.astype(np.float32, copy=True),
+                                float(chunk_target_16k) / RVC_SR,
+                                float(lp["pad_sec"]),
+                                float(lp["fade_sec"]),
+                                gen,
+                                seq,
+                            )
                         )
                         notify_worker = True
             if notify_worker:
                 self._live_job_event.set()
+
+    def _warmup_live_model(self, gen: int) -> None:
+        model = str(self.cfg.model_name)
+        epoch = int(self.cfg.epoch)
+        f0 = resolve_f0_method(self.cfg.f0_method, "live")
+        key = (model, epoch, f0)
+        if self._live_warm_key == key:
+            return
+        self._emit_status(f"⏳ Đang nạp GPU cho Live Anna ({model} e{epoch} · {f0}) — chờ xíu rồi nói...")
+        try:
+            silent = np.zeros(int(1.0 * RVC_SR), dtype="<f4").tobytes()
+            with self._http_lock:
+                resp = self._http.post(
+                    "/rvc-stream-chunk",
+                    params={
+                        "keep_sec": "0.200",
+                        "pad_sec": "0.150",
+                        "model_name": model,
+                        "epoch": epoch,
+                        "pitch": int(self.cfg.pitch),
+                        "protect": float(self.cfg.protect),
+                        "index_rate": float(self.cfg.index_rate),
+                        "volume_envelope": float(self.cfg.volume_envelope),
+                        "f0_method": f0,
+                    },
+                    content=silent,
+                    headers={"Content-Type": "application/octet-stream"},
+                    timeout=90.0,
+                )
+            if gen != self._cancel_gen or not self.mode.live_enabled:
+                return
+            if resp.status_code == 200:
+                self._live_warm_key = key
+                self._emit_status(f"✅ Live Anna SẴN SÀNG ({self.cfg.live_delay_ms}ms · {f0}) — nói đi!")
+            else:
+                self._emit_status(f"⚠ Warmup GPU lỗi HTTP {resp.status_code}: {resp.text[:120]}")
+        except Exception as exc:
+            self._emit_status(f"⚠ Warmup GPU lỗi: {exc}")
 
     def _live_worker_loop(self) -> None:
         prev_tail: Optional[np.ndarray] = None
@@ -1042,10 +1084,10 @@ class DiscordVoiceEngine:
         last_seq = -1
         while not self._stop_event.is_set():
             self._live_job_event.wait(timeout=0.25)
-            self._live_job_event.clear()
             with self._live_lock:
-                job = self._live_job_slot
-                self._live_job_slot = None
+                job = self._live_job_queue.popleft() if self._live_job_queue else None
+                if not self._live_job_queue:
+                    self._live_job_event.clear()
             if job is None:
                 continue
             win_16k, chunk_sec, pad_sec, fade_sec, gen, seq = job
@@ -1054,6 +1096,7 @@ class DiscordVoiceEngine:
                 continue
             fade_samples = int(round(fade_sec * OUTPUT_SR))
             keep_sec = min(4.8, chunk_sec + fade_sec)
+            f0_live = resolve_f0_method(self.cfg.f0_method, "live")
             params = {
                 "keep_sec": f"{keep_sec:.3f}",
                 "pad_sec": f"{pad_sec:.3f}",
@@ -1063,7 +1106,7 @@ class DiscordVoiceEngine:
                 "protect": float(self.cfg.protect),
                 "index_rate": float(self.cfg.index_rate),
                 "volume_envelope": float(self.cfg.volume_envelope),
-                "f0_method": resolve_f0_method(self.cfg.f0_method, "live"),
+                "f0_method": f0_live,
             }
             try:
                 t0 = time.perf_counter()
@@ -1073,7 +1116,7 @@ class DiscordVoiceEngine:
                         params=params,
                         content=win_16k.astype("<f4", copy=False).tobytes(),
                         headers={"Content-Type": "application/octet-stream"},
-                        timeout=15.0,
+                        timeout=30.0,
                     )
                 if gen != self._cancel_gen or not self.mode.live_enabled:
                     prev_tail = None
@@ -1082,6 +1125,7 @@ class DiscordVoiceEngine:
                     prev_tail = None
                     self._emit_status(f"⚠ Live RVC lỗi HTTP {resp.status_code}: {resp.text[:120]}")
                     continue
+                self._live_warm_key = (str(self.cfg.model_name), int(self.cfg.epoch), f0_live)
                 sr = int(resp.headers.get("X-Sample-Rate", str(OUTPUT_SR)))
                 out_pcm = np.frombuffer(resp.content, dtype="<f4").copy()
                 if sr != OUTPUT_SR:
@@ -1159,13 +1203,17 @@ class DiscordVoiceEngine:
             self._live_accum_samples = 0
             self._live_context[:] = 0.0
             self._live_hangover = 0
-            self._live_job_slot = None
+            self._live_job_queue.clear()
             self._live_stream_seq += 1
-        self._bump_gen()
+        gen = self._bump_gen()
         if nxt:
             lp = compute_live_window_params(self.cfg.live_delay_ms)
             self.mode.set_live(True)
-            self._emit_status(f"Live Anna BẬT ({lp['delay_ms']}ms · {lp['tier_label']} · {resolve_f0_method(self.cfg.f0_method, 'live')})")
+            f0_live = resolve_f0_method(self.cfg.f0_method, "live")
+            if self._live_warm_key != (str(self.cfg.model_name), int(self.cfg.epoch), f0_live):
+                threading.Thread(target=self._warmup_live_model, args=(gen,), daemon=True).start()
+            else:
+                self._emit_status(f"Live Anna BẬT ({lp['delay_ms']}ms · {lp['tier_label']} · {f0_live})")
         else:
             self.mode.set_live(False)
             self._emit_status("Live Anna TẮT → Giọng thật thông thẳng")
@@ -1244,7 +1292,7 @@ class DiscordVoiceEngine:
         with self._ptt_lock:
             self._ptt_frames.clear()
         with self._live_lock:
-            self._live_job_slot = None
+            self._live_job_queue.clear()
             self._live_accum.clear()
             self._live_accum_samples = 0
             self._live_context[:] = 0.0
