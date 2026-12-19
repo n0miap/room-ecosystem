@@ -330,8 +330,14 @@ def _handle_stream_pcm(req: dict):
     pitch_shift = int(req.get("pitch", 0))
     f0_method = str(req.get("f0_method", "rmvpe"))
     if vc_inst.use_f0:
+        f0_in = audio_pad
+        if f0_method == "fcpe":
+            # Applio pipeline.get_f0 divides by quantile(|x|, 0.999); clip outliers so torchfcpe stays in [-1, 1].
+            q = float(np.quantile(np.abs(audio_pad), 0.999))
+            if q > 1e-6:
+                f0_in = np.clip(audio_pad, -q, q).astype(np.float32, copy=False)
         pitch_q, pitchf = vc_inst.vc.get_f0(
-            audio_pad,
+            f0_in,
             p_len,
             f0_method,
             pitch_shift,

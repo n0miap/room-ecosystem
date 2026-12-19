@@ -440,7 +440,7 @@ class AnnaDiscordStudioApp:
         mid_sel.pack(fill="x", pady=(6, 6))
         mid_sel.columnconfigure(0, weight=1)
         mid_sel.columnconfigure(1, weight=1)
-        tk.Label(mid_sel, text="F0 (auto=Live fcpe · PTT rmvpe)", bg=CARD, fg=MUTED, font=("Segoe UI", 8)).grid(row=0, column=0, sticky="w")
+        tk.Label(mid_sel, text="F0 (auto=rmvpe chuẩn · fcpe nhanh)", bg=CARD, fg=MUTED, font=("Segoe UI", 8)).grid(row=0, column=0, sticky="w")
         tk.Label(mid_sel, text="EQ hậu kỳ (PTT)", bg=CARD, fg=MUTED, font=("Segoe UI", 8)).grid(row=0, column=1, sticky="w", padx=(6, 0))
         self.f0_var = tk.StringVar(value=self.cfg.f0_method)
         f0_cb = ttk.Combobox(mid_sel, textvariable=self.f0_var, values=["auto", "fcpe", "rmvpe"], state="readonly")
@@ -491,16 +491,16 @@ class AnnaDiscordStudioApp:
             "live_delay_ms",
             "Độ trễ Live Anna (ms)",
             self.delay_var,
-            240,
+            280,
             900,
             self._format_delay_label,
             is_int=True,
         )
         delay_btns = tk.Frame(rvc_card, bg=CARD)
         delay_btns.pack(fill="x", pady=(3, 0))
-        self._btn(delay_btns, "⚡ Siêu nhanh 240ms", lambda: self._set_live_delay(240), bg=CARD_ALT, fg=AMBER, font_size=8, pady=3).pack(side="left", fill="x", expand=True, padx=(0, 2))
-        self._btn(delay_btns, "⚖ Cân bằng 400ms", lambda: self._set_live_delay(400), bg=CARD_ALT, fg=GREEN, font_size=8, pady=3).pack(side="left", fill="x", expand=True, padx=2)
-        self._btn(delay_btns, "✨ Rõ chữ 650ms", lambda: self._set_live_delay(650), bg=CARD_ALT, fg=CYAN, font_size=8, pady=3).pack(side="left", fill="x", expand=True, padx=(2, 0))
+        self._btn(delay_btns, "⚡ Nhanh 400ms", lambda: self._set_live_delay(400), bg=CARD_ALT, fg=AMBER, font_size=8, pady=3).pack(side="left", fill="x", expand=True, padx=(0, 2))
+        self._btn(delay_btns, "⚖ Cân bằng 550ms", lambda: self._set_live_delay(550), bg=CARD_ALT, fg=GREEN, font_size=8, pady=3).pack(side="left", fill="x", expand=True, padx=2)
+        self._btn(delay_btns, "✨ Rõ chữ 750ms", lambda: self._set_live_delay(750), bg=CARD_ALT, fg=CYAN, font_size=8, pady=3).pack(side="left", fill="x", expand=True, padx=(2, 0))
 
         self._btn(rvc_card, "💾 Lưu cấu hình hiện tại", self._save_config_now, bg=GREEN, fg="#052e16", pady=6).pack(fill="x", pady=(10, 0))
 

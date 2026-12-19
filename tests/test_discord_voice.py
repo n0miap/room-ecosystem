@@ -175,25 +175,26 @@ class DiscordAudioDspTests(unittest.TestCase):
         self.assertTrue(st.should_passthrough)
 
     def test_live_window_params_and_f0_auto_resolution(self):
-        p_fast = dae.compute_live_window_params(240)
-        self.assertEqual(p_fast["delay_ms"], 240)
-        self.assertEqual(p_fast["tier_label"], "Siêu nhanh")
-        self.assertAlmostEqual(p_fast["pad_sec"], 0.10)
-        self.assertAlmostEqual(p_fast["fade_sec"], 0.04)
+        p_fast = dae.compute_live_window_params(400)
+        self.assertEqual(p_fast["delay_ms"], 400)
+        self.assertEqual(p_fast["tier_label"], "Nhanh")
+        self.assertAlmostEqual(p_fast["pad_sec"], 0.15)
+        self.assertGreaterEqual(p_fast["context_sec"], 0.80)
 
-        p_bal = dae.compute_live_window_params(400)
+        p_bal = dae.compute_live_window_params(550)
         self.assertEqual(p_bal["tier_label"], "Cân bằng")
-        self.assertAlmostEqual(p_bal["chunk_sec"], 0.40)
+        self.assertAlmostEqual(p_bal["chunk_sec"], 0.55)
+        self.assertAlmostEqual(p_bal["pad_sec"], 0.20)
 
-        p_clear = dae.compute_live_window_params(650)
+        p_clear = dae.compute_live_window_params(750)
         self.assertEqual(p_clear["tier_label"], "Rõ chữ")
-        self.assertAlmostEqual(p_clear["pad_sec"], 0.15)
+        self.assertAlmostEqual(p_clear["pad_sec"], 0.20)
         self.assertAlmostEqual(p_clear["fade_sec"], 0.06)
 
-        self.assertEqual(dae.compute_live_window_params(100)["delay_ms"], 240)
+        self.assertEqual(dae.compute_live_window_params(100)["delay_ms"], 280)
         self.assertEqual(dae.compute_live_window_params(1500)["delay_ms"], 900)
 
-        self.assertEqual(dae.resolve_f0_method("auto", "live"), "fcpe")
+        self.assertEqual(dae.resolve_f0_method("auto", "live"), "rmvpe")
         self.assertEqual(dae.resolve_f0_method("auto", "ptt"), "rmvpe")
         self.assertEqual(dae.resolve_f0_method("rmvpe", "live"), "rmvpe")
         self.assertEqual(dae.resolve_f0_method("fcpe", "ptt"), "fcpe")

@@ -60,19 +60,19 @@ def rms_db(pcm: np.ndarray) -> float:
 
 
 def compute_live_window_params(delay_ms: int) -> dict[str, Any]:
-    """Scale Live RVC chunk/context/padding/fade cleanly from one delay slider (240..900ms)."""
-    ms = max(240, min(900, int(round(delay_ms))))
+    """Scale Live RVC chunk/context/padding/fade cleanly from one delay slider (280..900ms)."""
+    ms = max(280, min(900, int(round(delay_ms))))
     chunk_sec = round(ms / 1000.0, 3)
-    context_sec = round(max(0.55, min(1.10, 0.35 + 0.95 * chunk_sec)), 2)
-    pad_sec = 0.10 if ms <= 500 else 0.15
-    fade_sec = 0.04 if ms <= 320 else 0.06
-    if ms <= 300:
-        tier_label = "Siêu nhanh"
-    elif ms <= 520:
+    context_sec = round(max(0.80, min(1.20, 0.55 + 1.05 * chunk_sec)), 2)
+    pad_sec = 0.15 if ms <= 450 else 0.20
+    fade_sec = 0.05 if ms <= 350 else 0.06
+    if ms <= 420:
+        tier_label = "Nhanh"
+    elif ms <= 620:
         tier_label = "Cân bằng"
     else:
         tier_label = "Rõ chữ"
-    est_total_sec = round(chunk_sec + (0.19 if ms <= 520 else 0.25), 2)
+    est_total_sec = round(chunk_sec + (0.26 if ms <= 550 else 0.31), 2)
     return {
         "delay_ms": ms,
         "chunk_sec": chunk_sec,
@@ -85,11 +85,11 @@ def compute_live_window_params(delay_ms: int) -> dict[str, Any]:
 
 
 def resolve_f0_method(configured: str, mode: str) -> str:
-    """Resolve 'auto' to fast fcpe for Live streaming and accurate rmvpe for PTT/TTS."""
+    """Resolve 'auto' to accurate rmvpe for all modes (fcpe remains opt-in for speed)."""
     val = str(configured or "auto").strip().lower()
     if val in ("rmvpe", "fcpe"):
         return val
-    return "fcpe" if mode == "live" else "rmvpe"
+    return "rmvpe"
 
 
 class AdaptiveInputSensitivity:
@@ -208,16 +208,16 @@ class HighPassNoiseGate:
 
 def apply_autogain_limiter(
     pcm: np.ndarray,
-    target_rms: float = 0.16,
-    max_gain_db: float = 14.0,
+    target_rms: float = 0.12,
+    max_gain_db: float = 9.0,
     ceiling: float = 0.92,
 ) -> np.ndarray:
-    """Gentle RMS auto-gain (ignores silence) + tanh soft limiter."""
+    """Gentle RMS auto-gain (ignores quiet background) + tanh soft limiter."""
     if pcm.size == 0:
         return np.zeros(0, dtype=np.float32)
     x = np.asarray(pcm, dtype=np.float32).reshape(-1)
     rms = float(np.sqrt(np.mean(x * x) + 1e-12))
-    silence_thresh = db_to_linear(-48.0)
+    silence_thresh = db_to_linear(-42.0)
     if rms > silence_thresh:
         desired_gain = float(target_rms) / rms
         max_lin = db_to_linear(max_gain_db)
@@ -462,7 +462,7 @@ class DiscordAppConfig:
     volume_envelope: float = 0.20
     auto_sensitivity: bool = True
     gate_db: float = -38.0
-    live_delay_ms: int = 400
+    live_delay_ms: int = 550
     auto_gain_limiter: bool = True
     ptt_denoise: bool = True
     hotkey_ptt: str = "f7"
@@ -749,10 +749,10 @@ class DiscordVoiceEngine:
         self._ptt_frames: list[np.ndarray] = []
         self._ptt_lock = threading.Lock()
 
-        # Live RVC streaming state (16kHz rolling window)
+        # Live RVC streaming state (accumulate native capture_sr, resample ONCE per chunk)
         self._live_accum: list[np.ndarray] = []
         self._live_accum_samples = 0
-        self._live_context = np.zeros(int(0.73 * RVC_SR), dtype=np.float32)
+        self._live_context = np.zeros(int(1.13 * RVC_SR), dtype=np.float32)
         self._live_hangover = 0
         self._live_stream_seq: int = 0
         self._live_job_slot: Optional[tuple[np.ndarray, float, float, float, int, int]] = None
@@ -940,17 +940,16 @@ class DiscordVoiceEngine:
             np.clip(out_48, -1.0, 1.0, out=out_48)
             self._discord_buf.push(out_48)
 
-        # PTT recording buffer (16kHz mono)
+        # PTT recording buffer (native capture_sr; resampled ONCE on release for zero block artifacts)
         if self.mode.ptt_recording:
-            pcm_16 = resample_mono_f32(raw, self.capture_sr, RVC_SR) if self.capture_sr != RVC_SR else raw
             with self._ptt_lock:
-                self._ptt_frames.append(pcm_16)
+                self._ptt_frames.append(raw)
 
-        # Live streaming chunk accumulator (16kHz mono)
+        # Live streaming chunk accumulator (native capture_sr; resampled ONCE per chunk for zero block artifacts)
         if self.mode.live_enabled:
-            pcm_16 = resample_mono_f32(raw, self.capture_sr, RVC_SR) if self.capture_sr != RVC_SR else raw
             lp = compute_live_window_params(self.cfg.live_delay_ms)
-            chunk_target = max(1600, (int(round(lp["chunk_sec"] * RVC_SR)) // 160) * 160)
+            chunk_target_16k = max(1600, (int(round(lp["chunk_sec"] * RVC_SR)) // 160) * 160)
+            chunk_target_cap = max(1600, int(round((float(chunk_target_16k) / RVC_SR) * self.capture_sr)))
             ctx_len = max(1600, (int(round(lp["context_sec"] * RVC_SR)) // 160) * 160)
             notify_worker = False
             with self._live_lock:
@@ -962,14 +961,24 @@ class DiscordVoiceEngine:
                     if copy_n > 0:
                         new_ctx[-copy_n:] = self._live_context[-copy_n:]
                     self._live_context = new_ctx
-                self._live_accum.append(pcm_16)
-                self._live_accum_samples += int(pcm_16.shape[0])
-                if self._live_accum_samples >= chunk_target:
+                self._live_accum.append(raw)
+                self._live_accum_samples += int(raw.shape[0])
+                if self._live_accum_samples >= chunk_target_cap:
                     buf = np.concatenate(self._live_accum)
-                    new_chunk = buf[:chunk_target]
-                    leftover = buf[chunk_target:]
+                    new_chunk_cap = buf[:chunk_target_cap]
+                    leftover = buf[chunk_target_cap:]
                     self._live_accum = [leftover] if leftover.size > 0 else []
                     self._live_accum_samples = int(leftover.shape[0])
+
+                    new_chunk = (
+                        resample_mono_f32(new_chunk_cap, self.capture_sr, RVC_SR)
+                        if self.capture_sr != RVC_SR
+                        else new_chunk_cap
+                    )
+                    if new_chunk.shape[0] > chunk_target_16k:
+                        new_chunk = new_chunk[:chunk_target_16k]
+                    elif new_chunk.shape[0] < chunk_target_16k:
+                        new_chunk = np.pad(new_chunk, (0, chunk_target_16k - new_chunk.shape[0]), mode="constant")
 
                     full_win = np.concatenate([self._live_context, new_chunk])
                     self._live_context = full_win[-ctx_len:].copy()
@@ -990,7 +999,7 @@ class DiscordVoiceEngine:
                         gen = self._cancel_gen
                         self._live_job_slot = (
                             full_win.astype(np.float32, copy=True),
-                            float(chunk_target) / RVC_SR,
+                            float(chunk_target_16k) / RVC_SR,
                             float(lp["pad_sec"]),
                             float(lp["fade_sec"]),
                             gen,
@@ -1153,7 +1162,8 @@ class DiscordVoiceEngine:
         if not frames:
             self._emit_status("PTT trống, bỏ qua.")
             return
-        pcm_16 = np.concatenate(frames).astype(np.float32, copy=False)
+        raw_cap = np.concatenate(frames).astype(np.float32, copy=False)
+        pcm_16 = resample_mono_f32(raw_cap, self.capture_sr, RVC_SR) if self.capture_sr != RVC_SR else raw_cap
         if pcm_16.shape[0] < int(0.18 * RVC_SR):
             self._emit_status("Câu nói quá ngắn (<0.18s), bỏ qua.")
             return
