@@ -306,6 +306,10 @@ class RoomBrainIntegrationTests(unittest.TestCase):
                 self.assertEqual(mock_res.call_args.kwargs["epoch"], None)
                 self.assertEqual(params["epoch"], 100)
 
+            s2s = client.post("/rvc-convert?ext=webm&pitch=12", content=b"fake-audio")
+            self.assertEqual(s2s.status_code, 200)
+            self.assertEqual(s2s.json()["bytes"], 10)
+
 
 if __name__ == "__main__":
     unittest.main()

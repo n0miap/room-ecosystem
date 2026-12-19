@@ -41,7 +41,33 @@
     </div>
 
     <div class="card">
-      <label>Câu test nhanh</label>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        <div>
+          <strong style="font-size:15px;">🎙️ Thu mic &amp; Chuyển giọng trực tiếp (Speech-to-Speech)</strong>
+          <div class="sub">Bấm Thu → nói xong bấm Dừng → RVC đổi sang Anna và tự phát lại luôn. Kéo slider bên dưới rồi bấm <em>Chuyển lại câu vừa thu</em> để tự mò khỏi phải thu lại!</div>
+        </div>
+        <button type="button" class="pill" onclick="applyMaleToAnnaPreset()">Nam → Anna (+12)</button>
+      </div>
+      <div class="btns" style="margin-top:10px;">
+        <button id="btnRec" class="btn-gen" type="button" onclick="toggleRecord()">● Bắt đầu thu</button>
+        <button id="btnReconv" class="btn-save" type="button" onclick="convertLastMic()" disabled>Chuyển lại câu vừa thu</button>
+        <label style="margin:0;cursor:pointer;" class="pill">Chọn file (.wav/.m4a/.mp3)
+          <input id="micFile" type="file" accept="audio/*" style="display:none;" onchange="onPickFile(this)">
+        </label>
+        <label style="margin:0;display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;">
+          <input id="micDenoise" type="checkbox" checked> Khử ồn nhẹ
+        </label>
+        <label style="margin:0;display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;">
+          Gain <input id="micGain" type="range" min="-6" max="18" step="1" value="6" style="width:85px;" oninput="syncVals()">
+          <span class="val" id="vGain" style="float:none;">+6dB</span>
+        </label>
+      </div>
+      <div id="micStatus" class="status" style="margin-top:8px;">Chưa có bản thu.</div>
+      <audio id="micOrigPlayer" controls style="display:none;margin-top:8px;height:34px;"></audio>
+    </div>
+
+    <div class="card">
+      <label>Câu test nhanh (Chế độ TTS văn bản)</label>
       <div class="pills">
         <button type="button" class="pill" onclick="setSample('Chủ nhân về phòng rồi à, để em bật đèn ấm lên cho thoải mái nhé.', 'butler')">Quản gia về phòng</button>
         <button type="button" class="pill" onclick="setSample('Hello Ê tô từ Sam Shelter nghe, Anna yêu Nô mi áp lắm á, Ê tô biết hong!', 'playful')">Nhí nhảnh (Sam Shelter)</button>
@@ -94,8 +120,8 @@
         <input id="speed" type="range" min="0.70" max="1.30" step="0.05" value="1.00" oninput="syncVals()">
       </div>
       <div>
-        <label>Pitch (nửa cung) <span class="val" id="vPitch">0</span></label>
-        <input id="pitch" type="range" min="-4" max="4" step="1" value="0" oninput="syncVals()">
+        <label>Pitch (nửa cung; Nam→Anna +11..+13) <span class="val" id="vPitch">0</span></label>
+        <input id="pitch" type="range" min="-4" max="16" step="1" value="0" oninput="syncVals()">
       </div>
       <div>
         <label>Protect (thấp 0.15–0.33 = giữ phụ âm TV; 0.50 = tắt) <span class="val" id="vProtect">0.20</span></label>
@@ -146,6 +172,11 @@
   <script>
     let MODELS = [];
     let LAST_URL = null;
+    let LAST_MIC_BLOB = null;
+    let LAST_MIC_EXT = 'webm';
+    let LAST_MIC_URL = null;
+    let MEDIA_REC = null;
+    let REC_CHUNKS = [];
 
     function syncVals() {
       document.getElementById('vSpeed').textContent = Number(document.getElementById('speed').value).toFixed(2) + 'x';
@@ -156,6 +187,122 @@
       document.getElementById('vTemp').textContent = Number(document.getElementById('temperature').value).toFixed(2);
       document.getElementById('vQf').textContent = Number(document.getElementById('formantQf').value).toFixed(2);
       document.getElementById('vTb').textContent = Number(document.getElementById('formantTb').value).toFixed(2);
+      const g = Number(document.getElementById('micGain').value);
+      document.getElementById('vGain').textContent = (g >= 0 ? '+' : '') + g + 'dB';
+    }
+
+    function applyMaleToAnnaPreset() {
+      document.getElementById('pitch').value = 12;
+      document.getElementById('protect').value = 0.20;
+      document.getElementById('indexRate').value = 0.35;
+      document.getElementById('volumeEnv').value = 0.25;
+      document.getElementById('eqPreset').value = 'raw';
+      syncVals();
+      document.getElementById('micStatus').textContent = 'Đã áp preset Nam → Anna (pitch +12, protect 0.20, index 0.35, env 0.25, raw).';
+    }
+
+    function setMicSource(blob, ext, label) {
+      LAST_MIC_BLOB = blob;
+      LAST_MIC_EXT = ext;
+      if (LAST_MIC_URL) URL.revokeObjectURL(LAST_MIC_URL);
+      LAST_MIC_URL = URL.createObjectURL(blob);
+      const origEl = document.getElementById('micOrigPlayer');
+      origEl.src = LAST_MIC_URL;
+      origEl.style.display = 'block';
+      document.getElementById('btnReconv').disabled = false;
+      document.getElementById('micStatus').textContent = label;
+    }
+
+    async function toggleRecord() {
+      const btn = document.getElementById('btnRec');
+      const ms = document.getElementById('micStatus');
+      if (MEDIA_REC && MEDIA_REC.state === 'recording') {
+        MEDIA_REC.stop();
+        btn.textContent = '● Bắt đầu thu';
+        ms.textContent = 'Đang xử lý bản thu...';
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+        REC_CHUNKS = [];
+        const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
+        MEDIA_REC = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        MEDIA_REC.ondataavailable = (e) => { if (e.data && e.data.size > 0) REC_CHUNKS.push(e.data); };
+        MEDIA_REC.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const blob = new Blob(REC_CHUNKS, { type: MEDIA_REC.mimeType || 'audio/webm' });
+          const ext = (MEDIA_REC.mimeType || '').includes('mp4') ? 'mp4' : 'webm';
+          setMicSource(blob, ext, `Đã thu ${(blob.size / 1024).toFixed(1)} KB — đang chuyển sang Anna...`);
+          await convertLastMic();
+        };
+        MEDIA_REC.start();
+        btn.textContent = '■ Dừng & Chuyển ngay';
+        ms.textContent = 'Đang thu âm... (bấm Dừng khi nói xong)';
+      } catch (err) {
+        ms.textContent = 'Không mở được mic: ' + err.message;
+      }
+    }
+
+    async function onPickFile(input) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const parts = file.name.split('.');
+      const ext = parts.length > 1 ? parts.pop().toLowerCase() : 'wav';
+      setMicSource(file, ext, `Đã chọn ${file.name} (${(file.size / 1024).toFixed(1)} KB) — đang chuyển sang Anna...`);
+      await convertLastMic();
+    }
+
+    async function convertLastMic() {
+      if (!LAST_MIC_BLOB) return;
+      const btn = document.getElementById('btnReconv');
+      const ms = document.getElementById('micStatus');
+      const st = document.getElementById('status');
+      btn.disabled = true;
+      ms.textContent = 'Đang chạy RVC trên RTX 5050...';
+      try {
+        const epRaw = document.getElementById('epoch').value;
+        const qs = new URLSearchParams({
+          ext: LAST_MIC_EXT,
+          model_name: document.getElementById('modelName').value || '',
+          pitch: document.getElementById('pitch').value,
+          protect: document.getElementById('protect').value,
+          index_rate: document.getElementById('indexRate').value,
+          volume_envelope: document.getElementById('volumeEnv').value,
+          eq_preset: document.getElementById('eqPreset').value,
+          f0_method: document.getElementById('f0Method').value,
+          formant_shifting: String(document.getElementById('formantShift').checked),
+          formant_qfrency: document.getElementById('formantQf').value,
+          formant_timbre: document.getElementById('formantTb').value,
+          denoise: String(document.getElementById('micDenoise').checked),
+          gain_db: document.getElementById('micGain').value,
+        });
+        if (epRaw) qs.set('epoch', epRaw);
+        const headers = {};
+        const tok = document.getElementById('token').value.trim();
+        if (tok) headers.Authorization = 'Bearer ' + tok;
+        const res = await fetch('/rvc-convert?' + qs.toString(), { method: 'POST', headers, body: LAST_MIC_BLOB });
+        if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+        const blob = await res.blob();
+        if (LAST_URL) URL.revokeObjectURL(LAST_URL);
+        LAST_URL = URL.createObjectURL(blob);
+        const player = document.getElementById('player');
+        player.src = LAST_URL;
+        document.getElementById('playerWrap').style.display = 'block';
+        player.play().catch(() => {});
+        const pStatus = res.headers.get('X-Pretest-Status') || 'OK';
+        const pScore = res.headers.get('X-Pretest-Score') || '--';
+        const genSec = res.headers.get('X-TTS-Elapsed-Sec') || '--';
+        const badge = document.getElementById('scoreBadge');
+        badge.textContent = `Pretest ${pStatus} ${pScore}/100`;
+        badge.className = 'score ' + (pStatus === 'PASS' ? 'pass' : 'fail');
+        document.getElementById('metaLine').textContent = `${genSec}s • ${(blob.size / 1024).toFixed(1)} KB`;
+        ms.textContent = `Xong trong ${genSec}s! Kéo slider bên dưới rồi bấm "Chuyển lại câu vừa thu" để nghe đổi liền.`;
+        st.textContent = 'Xong (Speech-to-Speech)!';
+      } catch (err) {
+        ms.textContent = 'Lỗi chuyển giọng: ' + err.message;
+      } finally {
+        btn.disabled = false;
+      }
     }
 
     function setSample(t, p) {
