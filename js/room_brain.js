@@ -313,6 +313,7 @@ let rbRuntime = {
 let _rbSaveTimer = null;
 let _rbChatSeq = 0;
 let _rbHistorySeq = 0;
+let _rbLastChatLen = 0;
 let _rbMicSeq = 0;
 let _rbSpeechRec = null;
 let _rbMediaRecorder = null;
@@ -358,6 +359,7 @@ function rbCleanupMicResources() {
 
 function rbResetSessionCache() {
   _rbMicSeq += 1;
+  _rbLastChatLen = 0;
   rbCleanupMicResources();
   if (typeof URL !== 'undefined' && URL.revokeObjectURL) {
     if (rbRuntime.ttsAudioUrl) {
@@ -1048,7 +1050,7 @@ function rbRenderControlTab(st) {
               </form>
               ${(rbRuntime.memories || []).length === 0
                 ? '<p class="text-[11px] text-slate-500">Chưa có ký ức dài hạn nào.</p>'
-                : `<div class="max-h-36 overflow-y-auto flex flex-col gap-1 pr-1">
+                : `<div id="rbMemoryScroll" class="max-h-36 overflow-y-auto flex flex-col gap-1 pr-1">
                     ${(rbRuntime.memories || []).map((m) => `
                       <div class="flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-800 rounded-lg px-2.5 py-1.5 text-[11px]">
                         <span class="text-slate-200 min-w-0 break-words">${rbEsc(m.fact || '')}</span>
@@ -1060,7 +1062,7 @@ function rbRenderControlTab(st) {
             </div>
           ` : ''}
           ${(rbRuntime.chatHistory || []).length > 0 ? `
-            <div class="max-h-56 overflow-y-auto bg-slate-950/70 border border-slate-800/90 rounded-xl p-2.5 flex flex-col gap-2">
+            <div id="rbChatScroll" class="max-h-56 overflow-y-auto bg-slate-950/70 border border-slate-800/90 rounded-xl p-2.5 flex flex-col gap-2">
               ${(rbRuntime.chatHistory || []).map((turn) => {
                 const isUser = turn.role === 'user';
                 const actTag = (!isUser && turn.action && turn.action !== 'gemini.chat')
@@ -1391,6 +1393,16 @@ function renderRoomBrainWorkspace() {
   const winX = typeof window.scrollX === 'number' ? window.scrollX : 0;
   const winY = typeof window.scrollY === 'number' ? window.scrollY : 0;
   const hadContent = container.innerHTML.trim().length > 0;
+  const prevChatEl = document.getElementById('rbChatScroll');
+  const prevChatTop = prevChatEl ? prevChatEl.scrollTop : 0;
+  const prevChatNearBottom = prevChatEl
+    ? (prevChatEl.scrollHeight - prevChatEl.scrollTop - prevChatEl.clientHeight) <= 32
+    : true;
+  const prevMemEl = document.getElementById('rbMemoryScroll');
+  const prevMemTop = prevMemEl ? prevMemEl.scrollTop : 0;
+  const curChatLen = Array.isArray(rbRuntime.chatHistory) ? rbRuntime.chatHistory.length : 0;
+  const chatGrew = curChatLen > _rbLastChatLen;
+  _rbLastChatLen = curChatLen;
 
   const st = rbGetState();
   const prog = rbComputeProgress(st);
@@ -1461,6 +1473,18 @@ function renderRoomBrainWorkspace() {
   `;
 
   if (typeof lucide !== 'undefined') lucide.createIcons();
+  const nextChatEl = document.getElementById('rbChatScroll');
+  if (nextChatEl) {
+    if (!prevChatEl || prevChatNearBottom || chatGrew) {
+      nextChatEl.scrollTop = nextChatEl.scrollHeight;
+    } else {
+      nextChatEl.scrollTop = prevChatTop;
+    }
+  }
+  const nextMemEl = document.getElementById('rbMemoryScroll');
+  if (nextMemEl && prevMemEl) {
+    nextMemEl.scrollTop = prevMemTop;
+  }
   if (hadContent && typeof window.scrollTo === 'function') window.scrollTo(winX, winY);
 }
 
@@ -1950,6 +1974,7 @@ async function rbClearChatHistory() {
     await rbFetchJsonTimeout(`${bCheck.normalized}/api/voice/history`, { method: 'DELETE', headers: hdrs }, 4500);
     if (clearSeq !== _rbHistorySeq) return;
     rbRuntime.chatHistory = [];
+    _rbLastChatLen = 0;
     rbRuntime.lastChatResp = null;
     rbRuntime.lastChatError = '';
     if (rbRuntime.chatAudioUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) {

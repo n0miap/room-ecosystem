@@ -270,6 +270,8 @@ test('rbRenderControlTab supports VI/JA toggle, renders JP + Vietsub reply, and 
   assert.equal(st.config.micAutoSend, false);
   assert.ok(htmlMem.includes('rbMicAutoSend'));
   assert.ok(htmlMem.includes('Tự gửi sau khi nói'));
+  assert.ok(htmlMem.includes('id="rbChatScroll"'));
+  assert.ok(htmlMem.includes('id="rbMemoryScroll"'));
   sb.rbSetMicAutoSend(true);
   assert.equal(sb.rbGetState().config.micAutoSend, true);
   sb.rbSetMicAutoSend(false);
