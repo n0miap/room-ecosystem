@@ -120,7 +120,7 @@ def request_tts_wav(
     protect: Optional[float] = None,
     volume_envelope: Optional[float] = None,
     eq_preset: Optional[str] = None,
-    timeout: float = 45.0,
+    timeout: float = 60.0,
 ) -> tuple[bytes, dict[str, str]] | None:
     """Call TTS Worker POST /tts cleanly; returns (wav_bytes, meta_headers) or None if offline."""
     base = (tts_worker_url or "").rstrip("/")
@@ -151,7 +151,8 @@ def request_tts_wav(
             if "audio/wav" not in ctype and not raw.startswith(b"RIFF"):
                 return None
             return raw, {k: v for k, v in resp.headers.items()}
-    except (urllib_error.URLError, TimeoutError, OSError):
+    except (urllib_error.URLError, TimeoutError, OSError) as exc:
+        print(f"[Brain->TTS] request failed ({language}/{base_voice or 'default'}): {exc}", flush=True)
         return None
 
 

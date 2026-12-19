@@ -264,7 +264,7 @@ asyncio.run(run_all(json.loads(sys.argv[1])))
 
 
 _WORKER_SERVER_SCRIPT = r"""
-import base64, json, os, sys
+import base64, json, math, os, sys, wave
 import faiss
 import numpy as np
 from scipy import signal
@@ -388,6 +388,114 @@ def _handle_stream_pcm(req: dict):
     }
 
 
+def _read_wav_16k_mono(input_path: str) -> np.ndarray:
+    try:
+        with wave.open(input_path, "rb") as wf:
+            sr = wf.getframerate()
+            n_ch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            raw = wf.readframes(wf.getnframes())
+        if sw == 2:
+            audio = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+        elif sw == 4:
+            audio = np.frombuffer(raw, dtype="<i4").astype(np.float32) / 2147483648.0
+        else:
+            raise ValueError(f"Unsupported sample width: {sw}")
+        if n_ch > 1:
+            audio = audio.reshape(-1, n_ch).mean(axis=1)
+    except Exception:
+        import soundfile as sf
+        audio, sr = sf.read(input_path, dtype="float32", always_2d=False)
+        if audio.ndim > 1:
+            audio = audio.mean(axis=1)
+    audio = np.ascontiguousarray(audio, dtype=np.float32)
+    if sr != 16000 and audio.size > 0:
+        g = math.gcd(int(sr), 16000)
+        audio = signal.resample_poly(audio, 16000 // g, int(sr) // g).astype(np.float32, copy=False)
+    return audio
+
+
+def _handle_infer_file(req: dict):
+    # Resident GPU + RAM-cached FAISS file inference (skips Applio reload/cleanup_model overhead).
+    import soundfile as sf
+
+    audio = _read_wav_16k_mono(str(req["input_path"]))
+    if audio.size == 0:
+        raise ValueError("Empty input audio")
+    vc_inst = core.import_voice_converter()
+    vc_inst.get_vc(str(req["pth_path"]), 0)
+    emb = str(req.get("embedder_model", "contentvec"))
+    if not vc_inst.hubert_model or emb != vc_inst.last_embedder_model:
+        vc_inst.load_hubert(emb, None)
+        vc_inst.last_embedder_model = emb
+
+    window = int(vc_inst.vc.window)
+    orig_16k = audio
+    rem = audio.shape[0] % window
+    if rem != 0:
+        audio = np.pad(audio, (0, window - rem), mode="constant")
+
+    audio = signal.filtfilt(bh, ah, audio).astype(np.float32, copy=False)
+    audio_max = float(np.abs(audio).max()) / 0.95
+    if audio_max > 1.0:
+        audio = audio / audio_max
+
+    pad_s = (1600 // window) * window
+    if pad_s < window:
+        pad_s = window
+    tgt_sr = int(vc_inst.tgt_sr)
+    pad_tgt = (pad_s * tgt_sr) // 16000
+    audio_pad = np.pad(audio, (pad_s, pad_s), mode="reflect")
+    p_len = audio_pad.shape[0] // window
+    sid_t = torch.tensor(0, device=vc_inst.vc.device).unsqueeze(0).long()
+
+    pitch_shift = int(req.get("pitch", 0))
+    f0_method = str(req.get("f0_method", "rmvpe"))
+    if vc_inst.use_f0:
+        f0_in = audio_pad
+        if f0_method == "fcpe":
+            q = float(np.quantile(np.abs(audio_pad), 0.999))
+            if q > 1e-6:
+                f0_in = np.clip(audio_pad, -q, q).astype(np.float32, copy=False)
+        pitch_q, pitchf = vc_inst.vc.get_f0(
+            f0_in, p_len, f0_method, pitch_shift, False, 1.0, False, 155.0
+        )
+        pitch_q = torch.tensor(pitch_q[:p_len], device=vc_inst.vc.device).unsqueeze(0).long()
+        pitchf = torch.tensor(pitchf[:p_len], dtype=torch.float32, device=vc_inst.vc.device).unsqueeze(0)
+    else:
+        pitch_q, pitchf = None, None
+
+    index_rate = float(req.get("index_rate", 0.25))
+    index_path = str(req.get("index_path") or "")
+    index, big_npy = _get_cached_index(index_path) if (index_rate > 0.0 and index_path) else (None, None)
+    protect = float(req.get("protect", 0.20))
+
+    audio_opt = vc_inst.vc.voice_conversion(
+        vc_inst.hubert_model,
+        vc_inst.net_g,
+        sid_t,
+        audio_pad,
+        pitch_q,
+        pitchf,
+        index,
+        big_npy,
+        index_rate,
+        vc_inst.version,
+        protect,
+    )[pad_tgt:-pad_tgt]
+
+    volume_envelope = float(req.get("volume_envelope", 0.25))
+    if volume_envelope < 0.99:
+        audio_opt = AudioProcessor.change_rms(orig_16k, 16000, audio_opt, tgt_sr, volume_envelope)
+
+    out_max = float(np.abs(audio_opt).max()) / 0.99
+    if out_max > 1.0:
+        audio_opt = audio_opt / out_max
+
+    sf.write(str(req["output_path"]), np.ascontiguousarray(audio_opt, dtype=np.float32), tgt_sr, subtype="PCM_16")
+    return {"ok": True, "sr": tgt_sr, "resident": True}
+
+
 for raw_line in sys.stdin:
     line = raw_line.strip()
     if not line:
@@ -398,6 +506,15 @@ for raw_line in sys.stdin:
         req = json.loads(line)
         if req.get("mode") == "stream_pcm":
             res = _handle_stream_pcm(req)
+            print("__RVC_RESULT__" + json.dumps(res), flush=True)
+            continue
+        if (
+            req.get("mode") == "infer_file"
+            and not bool(req.get("formant_shifting", False))
+            and not bool(req.get("f0_autotune", False))
+            and not bool(req.get("proposed_pitch", False))
+        ):
+            res = _handle_infer_file(req)
             print("__RVC_RESULT__" + json.dumps(res), flush=True)
             continue
         core.run_infer_script(

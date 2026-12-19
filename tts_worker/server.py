@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from threading import Lock
+from threading import Lock, Thread
 import time
 from typing import Any, Literal, Optional
 import uuid
@@ -189,6 +189,45 @@ class VieNeuRvcEngine:
         self._f5_worker: Optional[F5TtsPersistentWorker] = None
         self._rvc_worker: Optional[RvcPersistentWorker] = None
         self._lock = Lock()
+        self._warmed = False
+
+    def warmup_async(self, preset_path: Path) -> None:
+        """Pre-load VieNeu + RVC + FAISS index in background so first request never times out."""
+        def _job() -> None:
+            t0 = time.perf_counter()
+            try:
+                preset = load_preset(preset_path)
+                pth_path, idx_path, embedder, _ep = resolve_model_artifacts(preset.model_name, epoch=preset.epoch)
+                with self._lock:
+                    base_spec = get_base_voice(preset.base_voice)
+                    if base_spec.engine == "vieneu":
+                        tts = self._ensure_vieneu()
+                        tts.infer(text="Chào bạn.", voice=base_spec.voice_id, temperature=preset.temperature)
+                    import base64
+
+                    worker = self._get_rvc_worker()
+                    silent_b64 = base64.b64encode(bytes(4 * 16000)).decode("ascii")
+                    worker.infer_stream_pcm(
+                        {
+                            "pcm_b64": silent_b64,
+                            "pth_path": str(pth_path),
+                            "index_path": str(idx_path) if idx_path else "",
+                            "embedder_model": embedder,
+                            "pitch": preset.pitch,
+                            "index_rate": preset.index_rate,
+                            "volume_envelope": preset.volume_envelope,
+                            "protect": preset.protect,
+                            "f0_method": preset.f0_method,
+                            "keep_samples_16k": 8000,
+                            "pad_samples_16k": 1600,
+                        }
+                    )
+                self._warmed = True
+                print(f"[TTS] Warmup complete in {time.perf_counter() - t0:.2f}s (model={preset.model_name} e{preset.epoch})", flush=True)
+            except Exception as exc:
+                print(f"[TTS] Warmup warning: {exc}", flush=True)
+
+        Thread(target=_job, daemon=True).start()
 
     def _get_f5_worker(self) -> F5TtsPersistentWorker:
         if self._f5_worker is None:
@@ -295,6 +334,7 @@ class VieNeuRvcEngine:
         try:
             t0 = time.perf_counter()
             with self._lock:
+                t_base0 = time.perf_counter()
                 if params["base_engine"] == "f5_tts_vi":
                     f5_worker = self._get_f5_worker()
                     f5_worker.infer(
@@ -332,10 +372,13 @@ class VieNeuRvcEngine:
                         cmd += ["-af", f"atempo={float(params['base_tempo']):.3f}"]
                     cmd += ["-ar", "40000", "-ac", "1", "-c:a", "pcm_s16le", str(base_40k)]
                     subprocess.run(cmd, check=True)
+                t_base = time.perf_counter() - t_base0
 
+                t_rvc0 = time.perf_counter()
                 worker = self._get_rvc_worker()
                 worker.infer(
                     {
+                        "mode": "infer_file",
                         "pitch": params["pitch"],
                         "index_rate": params["index_rate"],
                         "volume_envelope": params["volume_envelope"],
@@ -351,9 +394,11 @@ class VieNeuRvcEngine:
                         "formant_timbre": params["formant_timbre"],
                     }
                 )
+                t_rvc = time.perf_counter() - t_rvc0
 
             apply_clarity_eq(raw_rvc, tmp_eq, eq_preset=params["eq_preset"])
             elapsed = time.perf_counter() - t0
+            print(f"[TTS] {params['base_voice']} base={t_base:.2f}s rvc={t_rvc:.2f}s total={elapsed:.2f}s", flush=True)
             metrics = analyze_wav_metrics(tmp_eq)
             rubric = evaluate_rubric(metrics, profile=req.preset)
             wav_bytes = tmp_eq.read_bytes()
@@ -451,6 +496,7 @@ class VieNeuRvcEngine:
                 worker = self._get_rvc_worker()
                 worker.infer(
                     {
+                        "mode": "infer_file",
                         "pitch": int(chosen_pitch),
                         "index_rate": float(chosen_idx),
                         "volume_envelope": float(chosen_env),
@@ -568,6 +614,8 @@ def create_tts_app(backend: Optional[str] = None, preset_path: Path = PRESET_FIL
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI):
+        if active_backend == "vieneu_rvc" and not os.getenv("TTS_SKIP_WARMUP", "").strip() in ("1", "true"):
+            engine.warmup_async(preset_path)
         try:
             yield
         finally:
@@ -614,6 +662,7 @@ def create_tts_app(backend: Optional[str] = None, preset_path: Path = PRESET_FIL
         return {
             "status": "ok",
             "backend": active_backend,
+            "warm": engine._warmed,
             "preset": asdict(preset),
             "preset_sig": preset_fingerprint(preset),
             "models": list_available_models(),
