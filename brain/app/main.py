@@ -55,7 +55,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
     }
 
     def verify_optional_bearer(authorization: Optional[str] = Header(default=None)) -> None:
-        expected = (config.room_brain_token or os.getenv("ROOM_BRAIN_TOKEN", "")).strip()
+        expected = (config.room_brain_token or "").strip()
         if not expected:
             return
         if not authorization or not authorization.startswith("Bearer "):

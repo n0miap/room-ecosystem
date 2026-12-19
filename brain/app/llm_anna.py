@@ -51,7 +51,7 @@ def ask_gemini_anna(
     history: list[dict[str, Any]],
     room_context: dict[str, Any],
     api_key: str,
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-3.5-flash-lite",
     timeout: float = 12.0,
 ) -> tuple[str, str]:
     """Return (reply_text, preset) from Gemini REST API or clean local fallback."""
@@ -146,7 +146,7 @@ def ask_gemini_anna_bilingual(
     room_context: dict[str, Any],
     api_key: str,
     language: str = "vi",
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-3.5-flash-lite",
     timeout: float = 12.0,
 ) -> dict[str, str]:
     """Return dict with speak_text, subtitle_text, preset, and language ('vi'|'ja')."""

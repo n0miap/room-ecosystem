@@ -180,29 +180,30 @@ class RoomBrainIntegrationTests(unittest.TestCase):
             self.assertIn("edge_hoaimy", slugs)
             self.assertIn("myduyen", slugs)
 
-            save_res = tc.post(
-                "/tuner/save-preset",
-                json={
-                    "model_name": "anna_yanami_v2_spinv2",
-                    "epoch": 400,
-                    "base_voice": "edge_hoaimy",
-                    "pitch": 1,
-                    "protect": 0.25,
-                    "index_rate": 0.5,
-                    "volume_envelope": 0.35,
-                    "eq_preset": "warm",
-                },
-            )
-            self.assertEqual(save_res.status_code, 200)
-            saved = json.loads(preset_path.read_text(encoding="utf-8"))
-            self.assertEqual(saved["base_voice"], "edge_hoaimy")
-            self.assertEqual(saved["eq_preset"], "warm")
+            with patch.dict(os.environ, {"ROOM_BRAIN_TOKEN": ""}, clear=False):
+                save_res = tc.post(
+                    "/tuner/save-preset",
+                    json={
+                        "model_name": "anna_yanami_v2_spinv2",
+                        "epoch": 400,
+                        "base_voice": "edge_hoaimy",
+                        "pitch": 1,
+                        "protect": 0.25,
+                        "index_rate": 0.5,
+                        "volume_envelope": 0.35,
+                        "eq_preset": "warm",
+                    },
+                )
+                self.assertEqual(save_res.status_code, 200)
+                saved = json.loads(preset_path.read_text(encoding="utf-8"))
+                self.assertEqual(saved["base_voice"], "edge_hoaimy")
+                self.assertEqual(saved["eq_preset"], "warm")
 
-            stub_tts = tc.post("/tts", json={"text": "hello etou từ nomiap", "preset": "playful"})
-            self.assertEqual(stub_tts.status_code, 200)
-            self.assertIn("Ê tô", stub_tts.json()["normalized_text"])
-            health = tc.get("/health").json()
-            self.assertIn("preset_sig", health)
+                stub_tts = tc.post("/tts", json={"text": "hello etou từ nomiap", "preset": "playful"})
+                self.assertEqual(stub_tts.status_code, 200)
+                self.assertIn("Ê tô", stub_tts.json()["normalized_text"])
+                health = tc.get("/health").json()
+                self.assertIn("preset_sig", health)
 
     def test_gemini_uses_header_and_alternating_roles_and_cache_sig_splits_key(self):
         captured = {}
@@ -233,7 +234,7 @@ class RoomBrainIntegrationTests(unittest.TestCase):
             {"role": "assistant", "text": "m1"},
         ]
         with patch("brain.app.llm_anna.urllib_request.urlopen", side_effect=_fake_open):
-            reply, _ = ask_gemini_anna("u_now", odd_hist, {"temp_c": 26}, api_key="gem-secret")
+            reply, _ = ask_gemini_anna("u_now", odd_hist, {"temp_c": 26}, api_key="gem-secret", model="gemini-2.5-flash")
 
         self.assertEqual(reply, "Ngủ đi nè!")
         self.assertNotIn("gem-secret", captured["url"])
@@ -242,6 +243,12 @@ class RoomBrainIntegrationTests(unittest.TestCase):
         self.assertEqual(roles, ["user", "model", "user"])
         self.assertEqual(captured["body"]["generationConfig"]["thinkingConfig"]["thinkingBudget"], 0)
         self.assertNotEqual(voice_cache_key("abc", "butler", "sigA"), voice_cache_key("abc", "butler", "sigB"))
+
+        # Default gemini-3.5-flash-lite omits legacy 2.5 thinkingConfig
+        with patch("brain.app.llm_anna.urllib_request.urlopen", side_effect=_fake_open):
+            reply2, _ = ask_gemini_anna("u_now", [], {}, api_key="gem-secret")
+        self.assertEqual(reply2, "Ngủ đi nè!")
+        self.assertNotIn("thinkingConfig", captured["body"]["generationConfig"])
 
     def test_benchmark_ab_html_builder_and_dry_run(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -292,23 +299,24 @@ class RoomBrainIntegrationTests(unittest.TestCase):
 
             app = create_tts_app(backend="stub", preset_path=p, cache_dir=Path(tmp) / "cache")
             client = TestClient(app)
-            r = client.post("/tuner/save-preset", json={"base_voice": "nonexistent_voice"})
-            self.assertEqual(r.status_code, 400)
+            with patch.dict(os.environ, {"ROOM_BRAIN_TOKEN": ""}, clear=False):
+                r = client.post("/tuner/save-preset", json={"base_voice": "nonexistent_voice"})
+                self.assertEqual(r.status_code, 400)
 
-            eng = VieNeuRvcEngine(cache_dir=Path(tmp) / "cache")
-            loaded.epoch = 250
-            fake_models = [{"name": "fallback_m", "embedder": "spin-v2", "epochs": [100], "has_index": False}]
-            with patch("tts_worker.server.list_available_models", return_value=fake_models), patch(
-                "tts_worker.server.resolve_model_artifacts",
-                return_value=(Path(tmp) / "f.pth", None, "spin-v2", 100),
-            ) as mock_res:
-                params = eng._resolve_params(TtsRequest(text="Xin chào."), loaded)
-                self.assertEqual(mock_res.call_args.kwargs["epoch"], None)
-                self.assertEqual(params["epoch"], 100)
+                eng = VieNeuRvcEngine(cache_dir=Path(tmp) / "cache")
+                loaded.epoch = 250
+                fake_models = [{"name": "fallback_m", "embedder": "spin-v2", "epochs": [100], "has_index": False}]
+                with patch("tts_worker.server.list_available_models", return_value=fake_models), patch(
+                    "tts_worker.server.resolve_model_artifacts",
+                    return_value=(Path(tmp) / "f.pth", None, "spin-v2", 100),
+                ) as mock_res:
+                    params = eng._resolve_params(TtsRequest(text="Xin chào."), loaded)
+                    self.assertEqual(mock_res.call_args.kwargs["epoch"], None)
+                    self.assertEqual(params["epoch"], 100)
 
-            s2s = client.post("/rvc-convert?ext=webm&pitch=12", content=b"fake-audio")
-            self.assertEqual(s2s.status_code, 200)
-            self.assertEqual(s2s.json()["bytes"], 10)
+                s2s = client.post("/rvc-convert?ext=webm&pitch=12", content=b"fake-audio")
+                self.assertEqual(s2s.status_code, 200)
+                self.assertEqual(s2s.json()["bytes"], 10)
 
     def test_bilingual_ja_intents_gemini_tts_and_env_loader(self):
         # 1. Localized intent reply returns (JP speech, VI subtitle)
@@ -363,6 +371,7 @@ class RoomBrainIntegrationTests(unittest.TestCase):
                 bedlight_url="",
                 tts_worker_url="http://127.0.0.1:8090",
                 gemini_api_key="test-key",
+                room_brain_token="",
                 fft_stream_enabled=False,
                 sqlite_path=os.path.join(tmp, "brain.db"),
                 voice_cache_dir=os.path.join(tmp, "vcache"),
