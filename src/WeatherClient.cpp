@@ -96,7 +96,7 @@ bool fetchMetNorwayForCoords(const String& latCopy, const String& lonCopy, Weath
   if (!http.begin(client, url)) return false;
   http.useHTTP10(true);
   http.setTimeout(8000);
-  http.setUserAgent("SmartBedlightESP32/1.0 (github.com/n0miap/bedlight)");
+  http.setUserAgent("SmartBedlightESP32/1.0 (github.com/n0miap/room-ecosystem)");
 
   int httpCode = http.GET();
   bool ok = false;
