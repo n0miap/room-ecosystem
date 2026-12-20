@@ -30,7 +30,7 @@ BRAIN_PORT = 8080
 TTS_PORT = 8090
 LOCK_PORT = 48089
 MAX_LOG_BYTES = 2 * 1024 * 1024
-PWA_URL = "https://n0miap.github.io/vui-vui/"
+PWA_URL = "https://n0miap.github.io/room-ecosystem/"
 TUNER_URL = f"http://127.0.0.1:{TTS_PORT}/tuner"
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 STARTUP_SHORTCUT_NAME = "AnnaRoomBrain.lnk"

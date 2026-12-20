@@ -13,7 +13,14 @@
 <!-- AUTO-TOC:START -->
 | File | Lines | Key Symbols & Line Ranges (Auto-Synced) |
 | :--- | :--- | :--- |
-| `tts_worker/tuner_ui.html` | ~272 | Module (272 lines) |
+| `tts_worker/outputs/ab_v2/index.html` | ~73 | Module (73 lines) |
+| `tts_worker/outputs/ab_v2/morning_report.html` | ~137 | Module (137 lines) |
+| `tts_worker/outputs/ot_cv_final_md/index.html` | ~79 | Module (79 lines) |
+| `tts_worker/outputs/ot_cv_final/index.html` | ~97 | Module (97 lines) |
+| `tts_worker/outputs/ot_cv_screen/index.html` | ~106 | Module (106 lines) |
+| `tts_worker/outputs/ot_cv_tune1/index.html` | ~133 | Module (133 lines) |
+| `tts_worker/outputs/ot_cv_tune2/index.html` | ~133 | Module (133 lines) |
+| `tts_worker/tuner_ui.html` | ~468 | Module (468 lines) |
 
-> **Graphify (AST)**: 290 nodes · 648 edges · 18 communities | Top hubs: `create_app()` (24), `analyze_wav_metrics()` (17), `run_benchmark()` (14), `create_tts_app()` (14), `list_available_models()` (13)
+> **Graphify (AST)**: 651 nodes · 1581 edges · 40 communities | Top hubs: `AnnaDiscordStudioApp` (49), `create_app()` (40), `DiscordVoiceEngine` (33), `create_tts_app()` (20), `analyze_wav_metrics()` (20)
 <!-- AUTO-TOC:END -->
