@@ -29,7 +29,7 @@ bool fetchMetNorwayPoint(WiFiClientSecure& client,  HTTPClient& http,  const cha
     http.setReuse(false);
     http.useHTTP10(true);
     http.setTimeout(7000);
-    http.setUserAgent("SmartBedlightESP32-FFT/1.0 (github.com/n0miap/esp32s3-fft)");
+    http.setUserAgent("SmartBedlightESP32-FFT/1.0 (github.com/n0miap/room-ecosystem)");
     if (http.GET() == HTTP_CODE_OK) {
       JsonDocument filter;
       JsonObject ts0 = filter["properties"]["timeseries"][0].to<JsonObject>();
