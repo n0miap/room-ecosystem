@@ -1,0 +1,16 @@
+{
+  "model_name": "anna_yanami_v2_cv",
+  "epoch": 250,
+  "base_voice": "myduyen",
+  "speed": 1.05,
+  "pitch": 2,
+  "protect": 0.15,
+  "index_rate": 0.4,
+  "volume_envelope": 0.2,
+  "eq_preset": "clear",
+  "temperature": 0.3,
+  "f0_method": "rmvpe",
+  "formant_shifting": false,
+  "formant_qfrency": 1.0,
+  "formant_timbre": 1.0
+}

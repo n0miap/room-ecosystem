@@ -1,0 +1,74 @@
+from dataclasses import dataclass
+import os
+from pathlib import Path
+from typing import Optional
+
+
+def load_env_file(env_path: Optional[str] = None) -> None:
+    """Minimal stdlib .env loader (no python-dotenv dependency; real env vars win)."""
+    path = Path(env_path) if env_path else Path(__file__).resolve().parents[2] / ".env"
+    if not path.is_file():
+        return
+    try:
+        for raw_line in path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip()
+            if not key:
+                continue
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                val = val[1:-1]
+            os.environ.setdefault(key, val)
+    except OSError:
+        return
+
+
+load_env_file()
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+@dataclass(frozen=True)
+class BrainConfig:
+    mqtt_host: str = os.getenv("MQTT_HOST", "localhost")
+    mqtt_port: int = _env_int("MQTT_PORT", 1883)
+    tts_worker_url: str = os.getenv("TTS_WORKER_URL", "http://127.0.0.1:8090")
+    tts_speaker_preset: str = os.getenv("TTS_SPEAKER_PRESET", "butler")
+    bedlight_url: str = os.getenv("BEDLIGHT_BASE_URL", "http://esp32-s3-bedlight.local")
+    bedlight_token: str = os.getenv("BEDLIGHT_TOKEN", "")
+    gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    gemini_transcribe_model: str = os.getenv("GEMINI_TRANSCRIBE_MODEL", "gemini-3.5-transcribe")
+    room_brain_token: str = os.getenv("ROOM_BRAIN_TOKEN", "")
+    fft_udp_host: str = os.getenv("FFT_UDP_HOST", "192.168.100.145")
+    fft_udp_port: int = _env_int("FFT_UDP_PORT", 12345)
+    fft_stream_enabled: bool = _env_bool("FFT_STREAM_ENABLED", True)
+    quiet_hours_start: int = _env_int("QUIET_HOURS_START", 23)
+    quiet_hours_end: int = _env_int("QUIET_HOURS_END", 7)
+    history_turns: int = _env_int("BRAIN_HISTORY_TURNS", 24)
+    memory_limit: int = _env_int("BRAIN_MEMORY_LIMIT", 20)
+    persona_path: str = os.getenv(
+        "ANNA_PERSONA_PATH",
+        str(Path(__file__).resolve().parents[1] / "anna_persona.md"),
+    )
+    sqlite_path: str = os.getenv("SQLITE_PATH", "./data/room_brain.db")
+    voice_cache_dir: str = os.getenv("VOICE_CACHE_DIR", "./data/voice_cache")
+
+
+# Matches bedlight/include/AppTypes.h SleepDetectState values where audio must stay muted
+SLEEP_LOCKED_STATES = frozenset({"PRE_SLEEP", "SLEEPING", "2", "3"})
