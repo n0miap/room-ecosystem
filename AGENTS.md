@@ -1,4 +1,4 @@
-# EE Lab Inventory & Smart Bedlight PWA (`ee-lab-pwa` / `n0miap/vui-vui`) — Codebase Table of Contents (`AGENTS.md`)
+# EE Lab Inventory & Smart Bedlight PWA (`ee-lab-pwa` / `n0miap/room-ecosystem`) — Codebase Table of Contents (`AGENTS.md`)
 
 > Consult this map first; read target blocks in 1 shot instead of tiny probes. Lines inside `AUTO-TOC` are auto-synced by `toc-guard`.
 
@@ -53,7 +53,7 @@
 | `cloudflare_worker/src/routes/pinout.js` | ~688 | `buildComponentAliases`/`scorePinoutCandidate`..`fetchWikimediaPinouts` (`L17-L175`), `findBestJlcpcbComponents`/`fetchEasyEdaPins`..`renderIcPinoutSvg` (`L176-L389`), `fetchEasyEdaPinoutItem`/`searchPinoutImages`..`searchJlcpcbDatasheets` (`L390-L583`), `searchDatasheetPdfs`..`handlePinoutRoutes` (`L584-L688`) |
 | `cloudflare_worker/src/routes/price.js` | ~587 | `getFriendlyShopName`/`parseTuyetNgaCards`..`pickBestVariant` (`L5-L166`), `extractFromProductJson`..`scrapeStructuredShop` (`L167-L311`), `searchShopProducts`..`scrapeProductUrlPrice` (`L312-L526`), `fetchDescription`..`handlePriceRoutes` (`L527-L587`) |
 | `js/lazy_loader.js` | ~236 | Module (236 lines) |
-| `js/room_brain.js` | ~1721 | `rbGetToken`/`rbSetToken`..`rbComputeProgress` (`L302-L560`), `rbComputeBomTotals`/`rbBuildMarkdownReport`..`rbRenderChecklistTab` (`L561-L838`), `rbRenderControlTab`..`rbRenderArchTab` (`L839-L1100`), `rbRenderBomBatchHtml`/`rbRenderBomTab`..`renderRoomBrainWorkspace` (`L1101-L1320`), `refreshRoomBrainIfOpen`/`rbSetPhaseFilter`..`rbPingEndpoints` (`L1321-L1547`), `rbQuickBrainCommand`/`rbSendBrainText`..`rbDeleteCustomBomItem` (`L1548-L1721`) |
+| `js/room_brain.js` | ~2243 | `rbGetToken`/`rbSetToken`..`rbGetState` (`L323-L542`), `rbPersistState`/`rbComputeProgress`..`rbRenderChecklistTab` (`L543-L899`), `rbRenderControlTab` (`L900-L1168`), `rbRenderArchTab`/`rbRenderBomBatchHtml`..`renderRoomBrainWorkspace` (`L1169-L1490`), `refreshRoomBrainIfOpen`/`rbSetPhaseFilter`..`_rbStartWebSpeechFallback` (`L1491-L1717`), `rbToggleVoiceMic`/`rbSaveConfig`..`rbToggleMemoryPanel` (`L1718-L1938`), `rbLoadChatAndMemories`/`rbClearChatHistory`..`rbDeleteCustomBomItem` (`L1939-L2243`) |
 | `scripts/build-worker.mjs` | ~51 | `stripEsmModuleSyntax` |
 | `scripts/bump-cache.mjs` | ~64 | Module (64 lines) |
 | `tests/auth_crypto.test.mjs` | ~99 | `createAuthSandbox` (`L12`) |
@@ -61,8 +61,8 @@
 | `tests/cross_repo_contract.test.mjs` | ~85 | Module (85 lines) |
 | `tests/lux_curve.test.mjs` | ~211 | `createLuxToolsSandbox` (`L11`) |
 | `tests/proteus_solver.test.mjs` | ~90 | `createProteusSandbox` (`L12`) |
-| `tests/room_brain.test.mjs` | ~231 | `createRoomBrainSandbox` (`L10`) |
+| `tests/room_brain.test.mjs` | ~279 | `createRoomBrainSandbox` (`L10`) |
 | `tests/worker_routes.test.mjs` | ~86 | Module (86 lines) |
 
-> **Graphify (AST)**: 1203 nodes · 2951 edges · 40 communities | Top hubs: `renderProjectsWorkspace()` (35), `blRenderLuxCurveSvg()` (30), `renderRoomBrainWorkspace()` (29), `phGetProjectState()` (25), `rbGetState()` (24)
+> **Graphify (AST)**: 1214 nodes · 3014 edges · 40 communities | Top hubs: `renderRoomBrainWorkspace()` (38), `renderProjectsWorkspace()` (35), `rbGetState()` (32), `blRenderLuxCurveSvg()` (30), `phGetProjectState()` (25)
 <!-- AUTO-TOC:END -->
