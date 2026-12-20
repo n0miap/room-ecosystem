@@ -1,0 +1,49 @@
+# OS & editor
+.DS_Store
+Thumbs.db
+desktop.ini
+/.vscode/
+*.tmp
+*.log
+
+# PlatformIO / ESP-IDF builds
+**/.pio/
+**/build/
+**/managed_components/
+**/sdkconfig.old
+**/.cache/
+
+# Local secrets & credentials (never commit)
+**/include/Secrets.h
+**/.env
+*.pem
+*.key
+**/tunnel_config.json
+**/discord_config.json
+**/discord_soundboard.json
+
+# Node / Python / tooling
+**/node_modules/
+**/__pycache__/
+*.py[cod]
+**/.venv/
+**/.venv*/
+**/venv/
+**/graphify-out/
+**/cloudflared.exe
+
+# Runtime data, audio & ML weights
+room-brain/data/
+room-brain/voices/*/models/
+room-brain/outputs/
+room-brain/tts_worker/applio/
+room-brain/tts_worker/datasets/
+room-brain/tts_worker/dataset_work/
+room-brain/tts_worker/uvr_models/
+room-brain/tts_worker/tools/
+*.wav
+*.mp3
+*.pt
+*.pth
+*.ckpt
+*.onnx

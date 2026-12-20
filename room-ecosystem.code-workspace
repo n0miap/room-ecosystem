@@ -1,0 +1,35 @@
+{
+  "folders": [
+    {
+      "name": "🏠 Root (room-ecosystem)",
+      "path": "."
+    },
+    {
+      "name": "🧠 room-brain (Mini PC + Waifu TTS)",
+      "path": "room-brain"
+    },
+    {
+      "name": "💡 bedlight (ESP32-S3 Hub)",
+      "path": "bedlight"
+    },
+    {
+      "name": "🌈 esp32s3-fft (LED Matrix + Sensors)",
+      "path": "esp32s3-fft"
+    },
+    {
+      "name": "🌐 ee-lab-pwa (Web + Worker)",
+      "path": "ee-lab-pwa"
+    },
+    {
+      "name": "🔮 aerial-hologram-s31 (ESP32-S31)",
+      "path": "aerial-hologram-s31"
+    }
+  ],
+  "settings": {
+    "files.exclude": {
+      "**/.pio": true,
+      "**/build": true,
+      "**/__pycache__": true
+    }
+  }
+}
