@@ -15,10 +15,10 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from .config import BrainConfig
-from .context_hub import InventorySnapshotStore, build_selective_context_blocks
+from .context_hub import InventorySnapshotStore, UserProfileStore, build_selective_context_blocks
 from .device_bridge import BedlightClient, fetch_tts_preset_sig, request_tts_wav, stream_wav_to_fft_udp
 from .intent_router import format_room_sensor_reply, is_quiet_hours_active, localize_intent_reply, parse_local_intent
-from .llm_anna import ask_gemini_anna_bilingual, room_query_relevant, transcribe_audio_gemini
+from .llm_anna import ask_gemini_anna_bilingual, room_query_relevant, select_gemini_model, transcribe_audio_gemini
 from .pc_tools import PcToolsManager
 from .storage import (
     add_memory,
@@ -41,6 +41,7 @@ class VoiceCommandRequest(BaseModel):
     hour_override: Optional[int] = Field(default=None, ge=0, le=23)
     speak: bool = True
     language: Literal["vi", "ja"] = "vi"
+    model_mode: Literal["auto", "fast", "smart"] = "auto"
 
 
 class TelemetryUpdate(BaseModel):
@@ -91,6 +92,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
     config = cfg or BrainConfig()
     bedlight = BedlightClient(config.bedlight_url, config.bedlight_token)
     inventory_store = InventorySnapshotStore(config.inventory_snapshot_path)
+    profile_store = UserProfileStore(config.user_profile_path)
     pc_manager = PcToolsManager(config.pc_tools_path)
     state_lock = threading.Lock()
     fft_lock = threading.Lock()
@@ -187,6 +189,9 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             "tts_worker_url": config.tts_worker_url,
             "bedlight_url": config.bedlight_url,
             "gemini_configured": bool((config.gemini_api_key or "").strip()),
+            "gemini_model": config.gemini_model,
+            "gemini_smart_model": config.gemini_smart_model,
+            "profile_loaded": bool(profile_store.get_core()),
             "supported_languages": ["vi", "ja"],
             "history_limit": config.history_turns,
             "inventory_synced": inventory_store.get_status()["synced"],
@@ -349,6 +354,8 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
         intent = parse_local_intent(req.text)
         action_result: dict[str, Any] = {}
         remembered_fact = ""
+        model_used = ""
+        model_tier = "local"
         if intent:
             route = "local_fast"
             action = intent.action
@@ -378,17 +385,24 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                 pc_manager=pc_manager,
                 bedlight_client=bedlight,
                 cache_state=state["ctx_cache"],
+                user_profile_store=profile_store,
             )
             pc_actions_hint = pc_manager.build_enabled_actions_prompt()
             allowed_app_ids = set(pc_manager.get_apps_by_id().keys())
             allowed_script_ids = set(pc_manager.get_scripts_by_id().keys())
+            chosen_model, chosen_tier = select_gemini_model(
+                req.text,
+                model_mode=req.model_mode,
+                fast_model=config.gemini_model,
+                smart_model=config.gemini_smart_model,
+            )
             bi = ask_gemini_anna_bilingual(
                 user_text=req.text,
                 history=history,
                 room_context=room_ctx,
                 api_key=api_key,
                 language=lang,
-                model=config.gemini_model,
+                model=chosen_model,
                 history_limit=config.history_turns,
                 memories=memories,
                 persona_path=config.persona_path,
@@ -399,7 +413,12 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                 pc_actions_hint=pc_actions_hint,
                 allowed_app_ids=allowed_app_ids,
                 allowed_script_ids=allowed_script_ids,
+                user_profile_core=profile_store.get_core(),
+                fallback_model=config.gemini_model,
+                model_tier=chosen_tier,
             )
+            model_used = str(bi.get("model_used") or chosen_model)
+            model_tier = str(bi.get("model_tier") or chosen_tier)
             speak_text = bi["speak_text"]
             subtitle_text = bi["subtitle_text"]
             preset = bi["preset"]
@@ -503,6 +522,8 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             "action_result": action_result,
             "pending_approval": action_result.get("approval") if action_result.get("requires_approval") else None,
             "language": lang,
+            "model_used": model_used,
+            "model_tier": model_tier,
             "reply_text": reply,
             "speak_text": speak_text,
             "subtitle_text": subtitle_text,

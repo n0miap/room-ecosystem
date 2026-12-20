@@ -523,7 +523,8 @@ function rbGetState() {
         ttsUrl: 'http://localhost:8090',
         annaLang: 'vi',
         micAutoSend: false,
-        autoSyncInventory: true
+        autoSyncInventory: true,
+        modelMode: 'auto'
       }
     };
   }
@@ -544,6 +545,7 @@ function rbGetState() {
   st.config.annaLang = st.config.annaLang === 'ja' ? 'ja' : 'vi';
   st.config.micAutoSend = !!st.config.micAutoSend;
   st.config.autoSyncInventory = st.config.autoSyncInventory !== false;
+  st.config.modelMode = (st.config.modelMode === 'fast' || st.config.modelMode === 'smart') ? st.config.modelMode : 'auto';
   if (Object.prototype.hasOwnProperty.call(st.config, 'token')) {
     const legacyTok = String(st.config.token || '').trim();
     if (legacyTok && !rbGetToken()) rbSetToken(legacyTok);
@@ -990,6 +992,7 @@ function rbRenderControlTab(st) {
   const fftOnline = !!(bedStatus && bedStatus.fftAlive);
 
   const annaLang = cfg.annaLang === 'ja' ? 'ja' : 'vi';
+  const modelMode = (cfg.modelMode === 'fast' || cfg.modelMode === 'smart') ? cfg.modelMode : 'auto';
   const nodeCards = [
     {
       name: 'Room Brain (Laptop / N100)',
@@ -1267,6 +1270,13 @@ function rbRenderControlTab(st) {
                   <input id="rbMicAutoSend" type="checkbox" ${cfg.micAutoSend ? 'checked' : ''} onchange="rbSetMicAutoSend(this.checked)" class="accent-sky-500 w-3.5 h-3.5">
                   <span>Tự gửi sau khi nói</span>
                 </label>
+                <div class="flex items-center gap-1 bg-slate-950 border border-slate-700/90 rounded-lg p-0.5" title="Auto: câu thường dùng 3.5-flash-lite, câu khó/kỹ thuật tự lên gemini-4-helium">
+                  ${[
+                    { id: 'auto', label: 'Auto' },
+                    { id: 'fast', label: 'Fast' },
+                    { id: 'smart', label: 'Smart' }
+                  ].map((m) => `<button type="button" onclick="rbSetModelMode('${m.id}')" class="px-2 py-0.5 rounded text-[10px] font-semibold transition ${modelMode === m.id ? (m.id === 'smart' ? 'bg-violet-600 text-white' : 'bg-sky-600 text-white') : 'text-slate-400 hover:text-slate-200'}">${m.label}</button>`).join('')}
+                </div>
               </div>
               <div class="flex items-center gap-2">
                 <button type="button" id="rbMicBtn" onclick="rbToggleVoiceMic()" ${rbRuntime.micTranscribing ? 'disabled' : ''}
@@ -1283,7 +1293,7 @@ function rbRenderControlTab(st) {
           ${rbRuntime.lastChatResp ? `
             <div class="text-xs bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-col gap-1.5">
               <div class="flex items-center justify-between gap-2 flex-wrap">
-                <span class="font-semibold text-emerald-300">Route: ${rbEsc(rbRuntime.lastChatResp.route || '')} • Action: ${rbEsc(rbRuntime.lastChatResp.action || '')} • ${rbRuntime.lastChatResp.language === 'ja' ? '🇯🇵 JA' : '🇻🇳 VI'}</span>
+                <span class="font-semibold text-emerald-300">Route: ${rbEsc(rbRuntime.lastChatResp.route || '')} • Action: ${rbEsc(rbRuntime.lastChatResp.action || '')} • ${rbRuntime.lastChatResp.language === 'ja' ? '🇯🇵 JA' : '🇻🇳 VI'}${rbRuntime.lastChatResp.model_used ? ` • <span class="${rbRuntime.lastChatResp.model_tier === 'smart' ? 'text-violet-300' : 'text-sky-300'} font-mono text-[10px]">${rbEsc(rbRuntime.lastChatResp.model_used)}</span>` : ''}</span>
                 ${rbRuntime.lastChatResp.audio_muted ? '<span class="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">Muted by Quiet Hours</span>' : ''}
               </div>
               ${rbRuntime.lastChatResp.language === 'ja' && rbRuntime.lastChatResp.speak_text ? `
@@ -1797,6 +1807,16 @@ function rbSetAnnaLang(lang) {
   rbPersistState(false);
   renderRoomBrainWorkspace();
   rbShowToast(st.config.annaLang === 'ja' ? 'Đã chuyển giọng Anna sang Tiếng Nhật + Vietsub.' : 'Đã chuyển giọng Anna sang Tiếng Việt (Mỹ Duyên).');
+}
+
+function rbSetModelMode(mode) {
+  const st = rbGetState();
+  const clean = (mode === 'fast' || mode === 'smart') ? mode : 'auto';
+  st.config.modelMode = clean;
+  rbPersistState(false);
+  renderRoomBrainWorkspace();
+  const label = clean === 'smart' ? 'Smart (gemini-4-helium)' : (clean === 'fast' ? 'Fast (gemini-3.5-flash-lite)' : 'Auto (tự chọn lite ↔ helium)');
+  rbShowToast(`Đã chuyển chế độ model sang: ${label}.`);
 }
 
 function rbSetMicAutoSend(enabled) {
@@ -2521,7 +2541,8 @@ async function rbSendBrainText(event) {
         body: JSON.stringify({
           text,
           emergency_override: rbRuntime.chatEmergency,
-          language: st.config.annaLang === 'ja' ? 'ja' : 'vi'
+          language: st.config.annaLang === 'ja' ? 'ja' : 'vi',
+          model_mode: (st.config.modelMode === 'fast' || st.config.modelMode === 'smart') ? st.config.modelMode : 'auto'
         })
       },
       65000

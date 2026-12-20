@@ -139,7 +139,7 @@ flowchart TB
 
 - **Stack điều phối (Docker Compose):** `eclipse-mosquitto:2` (`:1883`, `:9001`) + container `brain` FastAPI (`:8080`) + SQLite WAL (`./data/room_brain.db`).
 - **TTS Worker (tùy chọn GPU):** Chạy trên máy Windows có GPU (hiện cấu hình cho laptop RTX 5050, `PyTorch cu128`) tại `:8090`, kèm `anna_tray.py` điều khiển khay hệ thống.
-- **Tri thức đọc-only & PC Agent an toàn:** Tra cứu chọn lọc theo từ khóa (0 token thừa cho chat thường) trên kho linh kiện/dự án EE Lab (đồng bộ sạch không secrets), `git status` monorepo, lịch sử ngủ Bedlight, thông số CPU/RAM/GPU, ghi chú cục bộ (`data/notes`) và clipboard opt-in (tắt mặc định + lọc secret). Lệnh PC nhạy cảm (`pc.lock`, `pc.sleep`, `pc.shutdown_timer`, `pc.run_script`) bắt buộc bấm nút **Duyệt** trên PWA (TTL 60s, không shell tự do, không duyệt bằng giọng nói).
+- **Tri thức đọc-only & PC Agent an toàn:** Tra cứu chọn lọc theo từ khóa (0 token thừa cho chat thường) trên kho linh kiện/dự án EE Lab (đồng bộ sạch không secrets), `git status` monorepo, lịch sử ngủ Bedlight, thông số CPU/RAM/GPU, ghi chú cục bộ (`data/notes`), hồ sơ cá nhân 2 tầng (`data/user_profile.md` gitignored — lõi ngắn + chi tiết theo chủ đề) và clipboard opt-in (tắt mặc định + lọc secret). Tự động định tuyến model `Auto / Fast / Smart` (`gemini-3.5-flash-lite` ↔ `gemini-4-helium`, có fallback về `fast`). Lệnh PC nhạy cảm (`pc.lock`, `pc.sleep`, `pc.shutdown_timer`, `pc.run_script`) bắt buộc bấm nút **Duyệt** trên PWA (TTL 60s, không shell tự do, không duyệt bằng giọng nói).
 
 ## Cấu trúc file
 
@@ -212,7 +212,7 @@ ee-lab-pwa/
 │   ├── wrangler.toml / worker.js # Worker bundle
 │   └── src/routes/{ai,cache,pinout,price}.js
 ├── scripts/                      # build-worker.mjs, bump-cache.mjs
-└── tests/*.test.mjs              # 46 bài test unit & hợp đồng liên repo
+└── tests/*.test.mjs              # 47 bài test unit & hợp đồng liên repo
 
 room-brain/
 ├── docker-compose.yml            # Mosquitto (:1883/:9001) + FastAPI (:8080)
@@ -220,9 +220,10 @@ room-brain/
 ├── mosquitto/mosquitto.conf      # Cấu hình broker MQTT
 ├── anna_tray.py                  # Icon khay hệ thống Windows
 ├── brain/                        # FastAPI server, intent router, SQLite, Gemini agent
+│   ├── user_profile.example.md   # Mẫu hồ sơ 2 tầng (copy → data/user_profile.md)
 │   └── app/{main,llm_anna,context_hub,pc_tools,device_bridge,intent_router,storage,config}.py
 ├── tts_worker/                   # Worker TTS/RVC chạy GPU (:8090) & script tiện ích
-└── tests/                        # 48 unit test (brain, PC tools, context, voice, integration)
+└── tests/                        # 53 unit test (brain, profile/routing, PC tools, context, voice, integration)
 
 aerial-hologram-s31/
 ├── CMakeLists.txt / sdkconfig.defaults # Cấu hình dự án ESP-IDF v6.1
@@ -269,7 +270,7 @@ Mở cả 5 phần trong 1 cửa sổ VS Code bằng [`room-ecosystem.code-works
 ### PWA & Cloudflare Worker (`ee-lab-pwa/`)
 ```bash
 cd ee-lab-pwa
-npm test                  # Chạy 46 test unit & kiểm tra hợp đồng liên repo
+npm test                  # Chạy 47 test unit & kiểm tra hợp đồng liên repo
 npm run bump:cache        # Tăng CACHE_NAME trong sw.js và ?v= trong index.html
 npm run build:worker      # Đóng gói cloudflare_worker/src → worker.js
 npm run build:css         # Build lại css/tailwind.min.css
@@ -443,7 +444,7 @@ flowchart TB
 
 - **Docker Compose stack:** `eclipse-mosquitto:2` (`:1883`, `:9001`) + `brain` FastAPI container (`:8080`) + SQLite WAL (`./data/room_brain.db`).
 - **Optional GPU TTS worker:** Runs on a CUDA Windows host (currently tuned for laptop RTX 5050, `PyTorch cu128`) on `:8090`, paired with the `anna_tray.py` system-tray utility.
-- **Read-only context & safe PC Agent:** Keyword-gated selective retrieval (0 extra tokens on casual chat) over sanitized EE Lab inventory/projects, monorepo git status, Bedlight sleep sessions, CPU/RAM/GPU stats, local notes (`data/notes`), and opt-in redacted clipboard (disabled by default). Impactful PC actions (`pc.lock`, `pc.sleep`, `pc.shutdown_timer`, `pc.run_script`) always require an explicit **Approve** click on the PWA (60s TTL, no arbitrary shell, never voice-approved).
+- **Read-only context & safe PC Agent:** Keyword-gated selective retrieval (0 extra tokens on casual chat) over sanitized EE Lab inventory/projects, monorepo git status, Bedlight sleep sessions, CPU/RAM/GPU stats, local notes (`data/notes`), 2-tier personal profile (`data/user_profile.md`, gitignored — compact core + on-demand topics), and opt-in redacted clipboard (disabled by default). Supports `Auto / Fast / Smart` Gemini routing (`gemini-3.5-flash-lite` ↔ `gemini-4-helium` with fast fallback). Impactful PC actions (`pc.lock`, `pc.sleep`, `pc.shutdown_timer`, `pc.run_script`) always require an explicit **Approve** click on the PWA (60s TTL, no arbitrary shell, never voice-approved).
 
 ## File Structure
 
@@ -516,7 +517,7 @@ ee-lab-pwa/
 │   ├── wrangler.toml / worker.js # Bundled Worker
 │   └── src/routes/{ai,cache,pinout,price}.js
 ├── scripts/                      # build-worker.mjs, bump-cache.mjs
-└── tests/*.test.mjs              # 46 unit & cross-repo contract tests
+└── tests/*.test.mjs              # 47 unit & cross-repo contract tests
 
 room-brain/
 ├── docker-compose.yml            # Mosquitto (:1883/:9001) + FastAPI (:8080)
@@ -524,9 +525,10 @@ room-brain/
 ├── mosquitto/mosquitto.conf      # MQTT broker configuration
 ├── anna_tray.py                  # Windows system-tray launcher
 ├── brain/                        # FastAPI server, intent router, SQLite, Gemini agent
+│   ├── user_profile.example.md   # 2-tier profile template (copy → data/user_profile.md)
 │   └── app/{main,llm_anna,context_hub,pc_tools,device_bridge,intent_router,storage,config}.py
 ├── tts_worker/                   # GPU TTS/RVC worker (:8090) & helper scripts
-└── tests/                        # 48 unit, PC tools, context, voice-pretest & integration tests
+└── tests/                        # 53 unit, profile/routing, PC tools, context, voice-pretest & integration tests
 
 aerial-hologram-s31/
 ├── CMakeLists.txt / sdkconfig.defaults # ESP-IDF v6.1 project config
@@ -573,7 +575,7 @@ Open all five subprojects in one VS Code window via [`room-ecosystem.code-worksp
 ### PWA & Cloudflare Worker (`ee-lab-pwa/`)
 ```bash
 cd ee-lab-pwa
-npm test                  # Run 46 unit & cross-repo contract tests
+npm test                  # Run 47 unit & cross-repo contract tests
 npm run bump:cache        # Bump CACHE_NAME in sw.js and ?v= in index.html
 npm run build:worker      # Bundle cloudflare_worker/src → worker.js
 npm run build:css         # Rebuild css/tailwind.min.css

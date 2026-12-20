@@ -53,6 +53,7 @@ class BrainConfig:
     bedlight_token: str = os.getenv("BEDLIGHT_TOKEN", "")
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    gemini_smart_model: str = os.getenv("GEMINI_SMART_MODEL", "gemini-4-helium")
     gemini_transcribe_model: str = os.getenv("GEMINI_TRANSCRIBE_MODEL", "gemini-3.5-transcribe")
     room_brain_token: str = os.getenv("ROOM_BRAIN_TOKEN", "")
     fft_udp_host: str = os.getenv("FFT_UDP_HOST", "192.168.100.145")
@@ -66,6 +67,7 @@ class BrainConfig:
         "ANNA_PERSONA_PATH",
         str(Path(__file__).resolve().parents[1] / "anna_persona.md"),
     )
+    user_profile_path: str = os.getenv("USER_PROFILE_PATH", "./data/user_profile.md")
     sqlite_path: str = os.getenv("SQLITE_PATH", "./data/room_brain.db")
     voice_cache_dir: str = os.getenv("VOICE_CACHE_DIR", "./data/voice_cache")
     pc_tools_path: str = os.getenv("PC_TOOLS_PATH", "./data/pc_tools.json")

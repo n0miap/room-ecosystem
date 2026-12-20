@@ -40,6 +40,31 @@ _PC_STATS_KEYWORDS = (
 _NOTES_KEYWORDS = ("ghi chú", "note", "todo", "nhắc việc", "việc cần làm")
 _CLIPBOARD_KEYWORDS = ("clipboard", "vừa copy", "bộ nhớ tạm", "mới copy", "copy cái")
 
+_PROFILE_TOPIC_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "lab": (
+        "mạch", "op-amp", "opamp", "fpga", "verilog", "systemverilog", "quartus", "breadboard",
+        "oscilloscope", "dao động ký", "máy phát", "nguồn", "đồ đo", "bàn lab", "74hc", "74ls",
+        "at28c64", "sst39", "6264", "62256", "mcp602", "tl074", "ad633", "dg412", "cd4066",
+        "de10", "de23", "esp32", "esp8266", "arduino", "raspberry", "zt-703", "fy6900",
+        "udp3305", "ut39e", "zk-4kx", "hub75", "ne555", "sram", "eeprom",
+    ),
+    "software": (
+        "proteus", "ltspice", "matlab", "latex", "overleaf", "autohotkey", "platformio",
+        "vs code", "vscode", "mô phỏng", "numpy", "matplotlib", "smart ee lab", "home assistant",
+    ),
+    "racing_games": (
+        "f1", "formula 1", "đua xe", "sim racing", "g923", "assetto", "spa", "monaco",
+        "jeddah", "red bull ring", "le mans", "nürburgring", "nurburgring", "chiến thuật",
+        "telemetry", "dark souls", "minecraft", "atm10", "fabric", "satisfactory", "cyberpunk",
+        "chơi game", "game",
+    ),
+    "puzzles_media": (
+        "minesweeper", "sudoku", "nonogram", "wordle", "binary puzzle", "domino", "yahtzee",
+        "puzzle", "giải đố", "harry potter", "mcu", "marvel", "tam thể", "all tomorrows",
+        "rusty lake", "death note", "money heist", "manga", "truyện", "ocr",
+    ),
+}
+
 _MAX_TOTAL_CHARS = 1800
 _WORKSPACE_CACHE_TTL = 30.0
 _SLEEP_CACHE_TTL = 60.0
@@ -430,6 +455,114 @@ def _format_pc_stats_block(stats: dict[str, Any]) -> str:
     return out[:450]
 
 
+def _classify_profile_section(heading: str) -> str:
+    h = (heading or "").strip().lower()
+    if any(k in h for k in ("lab", "phần cứng", "điện tử", "hardware")):
+        return "lab"
+    if any(k in h for k in ("phần mềm", "công cụ", "lập trình", "software", "tool")):
+        return "software"
+    if any(k in h for k in ("đua xe", "game", "trò chơi", "racing")):
+        return "racing_games"
+    if any(k in h for k in ("giải đố", "sở thích", "puzzle", "media")):
+        return "puzzles_media"
+    return h
+
+
+def parse_user_profile_md(raw_text: str) -> dict[str, Any]:
+    """Parse 2-tier markdown profile into always-on `core` and keyword-gated `topics`."""
+    core_lines: list[str] = []
+    topics: dict[str, list[str]] = {}
+    section = ""
+    subsection = ""
+    for raw_line in (raw_text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(">") or line.startswith("# "):
+            continue
+        if line.startswith("## "):
+            sec_title = line[3:].strip().lower()
+            if "core" in sec_title or "cốt lõi" in sec_title:
+                section = "core"
+            elif "chi tiết" in sec_title or "chủ đề" in sec_title or "topic" in sec_title:
+                section = "topics"
+            else:
+                section = "other"
+            subsection = ""
+            continue
+        if line.startswith("### ") and section == "topics":
+            subsection = line[4:].strip()
+            topics.setdefault(subsection, [])
+            continue
+        cleaned = redact_sensitive_text(line)
+        if section == "core":
+            core_lines.append(cleaned)
+        elif section == "topics" and subsection:
+            topics[subsection].append(cleaned)
+
+    core_txt = "\n".join(core_lines).strip()[:600]
+    topic_entries: list[dict[str, str]] = []
+    for title, lines in topics.items():
+        body = "\n".join(lines).strip()[:700]
+        if body:
+            topic_entries.append({"title": title, "bucket": _classify_profile_section(title), "text": body})
+    return {"core": core_txt, "topics": topic_entries}
+
+
+class UserProfileStore:
+    """Thread-safe mtime-cached reader for local gitignored data/user_profile.md."""
+
+    def __init__(self, path: str) -> None:
+        self.path = Path(path)
+        self._lock = threading.Lock()
+        self._cached_mtime: float = -1.0
+        self._cached: dict[str, Any] = {"core": "", "topics": []}
+
+    def load(self) -> dict[str, Any]:
+        with self._lock:
+            if not self.path.is_file():
+                self._cached_mtime = -1.0
+                self._cached = {"core": "", "topics": []}
+                return self._cached
+            try:
+                mtime = self.path.stat().st_mtime
+            except OSError:
+                return self._cached
+            if mtime == self._cached_mtime:
+                return self._cached
+            try:
+                raw = self.path.read_text(encoding="utf-8", errors="replace")
+                self._cached = parse_user_profile_md(raw)
+                self._cached_mtime = mtime
+            except OSError:
+                pass
+            return self._cached
+
+    def get_core(self) -> str:
+        return str(self.load().get("core") or "")
+
+    def match_topic_blocks(self, user_text: str, max_chars: int = 750) -> list[str]:
+        t_low = (user_text or "").strip().lower()
+        if not t_low:
+            return []
+        topics = self.load().get("topics") or []
+        hits: list[str] = []
+        used = 0
+        for item in topics:
+            bucket = str(item.get("bucket") or "")
+            kws = _PROFILE_TOPIC_KEYWORDS.get(bucket, ())
+            title_low = str(item.get("title") or "").lower()
+            matched = any(kw in t_low for kw in kws) or (len(title_low) >= 4 and title_low in t_low)
+            if not matched:
+                continue
+            chunk = f"Hồ sơ liên quan ({item['title']}):\n{item['text']}"
+            remain = max_chars - used
+            if remain <= 60:
+                break
+            piece = chunk[:remain]
+            hits.append(piece)
+            used += len(piece) + 2
+        return hits
+
+
 def build_selective_context_blocks(
     user_text: str,
     permissions: dict[str, bool],
@@ -437,6 +570,7 @@ def build_selective_context_blocks(
     pc_manager: PcToolsManager,
     bedlight_client: Any = None,
     cache_state: Optional[dict[str, Any]] = None,
+    user_profile_store: Optional[UserProfileStore] = None,
 ) -> list[str]:
     """Return ONLY relevant read-only context blocks (empty list on casual chat = 0 extra tokens)."""
     t_low = (user_text or "").strip().lower()
@@ -488,6 +622,10 @@ def build_selective_context_blocks(
                 blocks.append("Clipboard hiện tại đang trống hoặc không có văn bản.")
         else:
             blocks.append("Quyền đọc clipboard hiện đang TẮT — hãy bảo người dùng bật 'Đọc Clipboard' trong bảng Quyền trên PWA nếu muốn.")
+
+    # 7. On-demand User Profile topic snippets (0 tokens on casual chat)
+    if user_profile_store is not None:
+        blocks.extend(user_profile_store.match_topic_blocks(user_text, max_chars=750))
 
     # Hard total budget guard
     capped: list[str] = []

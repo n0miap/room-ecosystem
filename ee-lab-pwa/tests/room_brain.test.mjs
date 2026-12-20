@@ -351,3 +351,28 @@ test('rbRenderControlTab displays pending approval banner and permissions panel 
   assert.ok(html.includes('Đọc Clipboard'));
   assert.ok(html.includes('12 linh kiện'));
 });
+
+test('rbSetModelMode persists Auto/Fast/Smart selection and renders active pill plus model_used badge', () => {
+  const { sb } = createRoomBrainSandbox({});
+  const st = sb.rbGetState();
+  assert.equal(st.config.modelMode, 'auto');
+
+  sb.rbSetModelMode('smart');
+  assert.equal(sb.rbGetState().config.modelMode, 'smart');
+  sb.rbSetModelMode('invalid');
+  assert.equal(sb.rbGetState().config.modelMode, 'auto');
+
+  sb.rbRuntime.lastChatResp = {
+    route: 'llm_fallback',
+    action: 'gemini.chat',
+    language: 'vi',
+    model_used: 'gemini-4-helium',
+    model_tier: 'smart',
+    reply_text: 'Đã phân tích mạch op-amp!'
+  };
+  const html = sb.rbRenderControlTab(sb.rbGetState());
+  assert.ok(html.includes("rbSetModelMode('auto')"));
+  assert.ok(html.includes("rbSetModelMode('fast')"));
+  assert.ok(html.includes("rbSetModelMode('smart')"));
+  assert.ok(html.includes('gemini-4-helium'));
+});

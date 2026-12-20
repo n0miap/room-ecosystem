@@ -51,6 +51,34 @@ _ALLOWED_ACTIONS = frozenset(
 _ALLOWED_MEDIA_CMDS = frozenset({"play_pause", "next", "prev", "mute", "vol_up", "vol_down"})
 _WEEKDAYS_VI = ("Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật")
 
+_SMART_MODEL_KEYWORDS = (
+    "phân tích kỹ", "suy nghĩ sâu", "giải thích kỹ", "chứng minh", "tính toán", "tối ưu",
+    "debug", "fpga", "verilog", "systemverilog", "quartus", "ltspice", "proteus", "matlab",
+    "op-amp", "opamp", "bode", "laplace", "thevenin", "norton", "kcl", "kvl", "vi phân",
+    "xác suất", "thuật toán", "kiến trúc", "chiến thuật", "giải bài", "tại sao lại",
+    "so sánh chi tiết", "thiết kế mạch", "mô phỏng", "code ", "lập trình",
+)
+
+
+def select_gemini_model(
+    user_text: str,
+    model_mode: str = "auto",
+    fast_model: str = "gemini-3.5-flash-lite",
+    smart_model: str = "gemini-4-helium",
+) -> tuple[str, str]:
+    """Choose fast vs smart Gemini model per turn without losing SQLite conversation history."""
+    mode = str(model_mode or "auto").strip().lower()
+    fast = (fast_model or "gemini-3.5-flash-lite").strip()
+    smart = (smart_model or fast).strip()
+    if mode == "fast":
+        return fast, "fast"
+    if mode == "smart":
+        return smart, ("smart" if smart != fast else "fast")
+    text = (user_text or "").strip().lower()
+    if smart != fast and (len(text) >= 180 or any(kw in text for kw in _SMART_MODEL_KEYWORDS)):
+        return smart, "smart"
+    return fast, "fast"
+
 
 def load_anna_persona(persona_path: Optional[str] = None) -> str:
     """Hot-load editable Vietnamese persona markdown; fall back safely if missing."""
@@ -321,6 +349,7 @@ def _build_system_instruction(
     alert_hints: Optional[list[str]] = None,
     extra_context_blocks: Optional[list[str]] = None,
     pc_actions_hint: str = "",
+    user_profile_core: str = "",
 ) -> str:
     persona = load_anna_persona(persona_path)
     base_prompt = persona if persona else (ANNA_SYSTEM_PROMPT_JA if lang == "ja" else ANNA_SYSTEM_PROMPT)
@@ -348,7 +377,10 @@ def _build_system_instruction(
             'remember = null hoặc 1 câu ngắn tiếng Việt đáng nhớ lâu dài về bạn.'
         )
 
-    parts = [base_prompt, _format_now_context(now_dt)]
+    parts = [base_prompt]
+    if user_profile_core and str(user_profile_core).strip():
+        parts.append("Hồ sơ nền ngắn gọn của người dùng (chỉ dùng tự nhiên khi liên quan, không lặp lại vô duyên):\n" + str(user_profile_core).strip())
+    parts.append(_format_now_context(now_dt))
     room_txt = _format_room_context(room_context, include_telemetry=include_room_telemetry, alert_hints=alert_hints)
     if room_txt:
         parts.append(room_txt)
@@ -435,6 +467,9 @@ def ask_gemini_anna_bilingual(
     pc_actions_hint: str = "",
     allowed_app_ids: Optional[set[str]] = None,
     allowed_script_ids: Optional[set[str]] = None,
+    user_profile_core: str = "",
+    fallback_model: str = "",
+    model_tier: str = "fast",
 ) -> dict[str, Any]:
     """Unified structured Gemini call for VI and JA+Vietsub with persona, memories & optional room action."""
     lang = "ja" if str(language or "vi").strip().lower().startswith("ja") else "vi"
@@ -477,128 +512,155 @@ def ask_gemini_anna_bilingual(
         alert_hints=alert_hints,
         extra_context_blocks=extra_context_blocks,
         pc_actions_hint=pc_actions_hint,
+        user_profile_core=user_profile_core,
     )
     body = {
         "systemInstruction": {"parts": [{"text": sys_txt}]},
         "contents": contents,
         "generationConfig": gen_cfg,
     }
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    req = urllib_request.Request(
-        url,
-        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json", "x-goog-api-key": key},
-        method="POST",
-    )
-    try:
-        with urllib_request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        candidates = data.get("candidates") or []
-        parts = (((candidates[0] or {}).get("content") or {}).get("parts") or []) if candidates else []
-        raw_reply = "".join(str(p.get("text") or "") for p in parts).strip()
-        obj = _parse_json_object(raw_reply)
-        if obj is None:
-            looks_like_json = (
-                raw_reply.lstrip().startswith("{")
-                or raw_reply.lstrip().startswith("```")
-                or '"jp"' in raw_reply
-                or '"vi"' in raw_reply
-                or '"reply"' in raw_reply
-            )
-            if raw_reply and not looks_like_json:
-                return {
-                    "speak_text": raw_reply[:240],
-                    "subtitle_text": raw_reply[:240],
-                    "preset": "playful",
-                    "language": lang,
-                    "action": None,
-                    "remember": "",
-                }
-            if lang == "ja":
-                return {
-                    "speak_text": "あれ、ちょっと言葉につまっちゃった。もう一回言ってくれる？",
-                    "subtitle_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
-                    "preset": "playful",
-                    "language": "ja",
-                    "action": None,
-                    "remember": "",
-                }
-            return {
-                "speak_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
-                "subtitle_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
-                "preset": "playful",
-                "language": "vi",
-                "action": None,
-                "remember": "",
-            }
+    models_to_try: list[tuple[str, str]] = [(model, model_tier or "fast")]
+    fb = (fallback_model or "").strip()
+    if fb and fb != model:
+        models_to_try.append((fb, "fast"))
 
-        emotion = str(obj.get("emotion") or "playful").strip().lower()
-        if emotion not in _ALLOWED_PRESETS:
-            emotion = "playful"
-        action = validate_llm_action(
-            obj.get("action"),
-            allowed_app_ids=allowed_app_ids,
-            allowed_script_ids=allowed_script_ids,
+    for attempt_idx, (active_model, active_tier) in enumerate(models_to_try):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{active_model}:generateContent"
+        req = urllib_request.Request(
+            url,
+            data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "x-goog-api-key": key},
+            method="POST",
         )
-        remember = _clean_remember(obj.get("remember"))
-
-        if lang == "ja":
-            jp = str(obj.get("jp") or "").strip()
-            vi = str(obj.get("vi") or "").strip()
-            if not jp:
+        try:
+            with urllib_request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            candidates = data.get("candidates") or []
+            parts = (((candidates[0] or {}).get("content") or {}).get("parts") or []) if candidates else []
+            raw_reply = "".join(str(p.get("text") or "") for p in parts).strip()
+            obj = _parse_json_object(raw_reply)
+            if obj is None:
+                looks_like_json = (
+                    raw_reply.lstrip().startswith("{")
+                    or raw_reply.lstrip().startswith("```")
+                    or '"jp"' in raw_reply
+                    or '"vi"' in raw_reply
+                    or '"reply"' in raw_reply
+                )
+                if raw_reply and not looks_like_json:
+                    return {
+                        "speak_text": raw_reply[:240],
+                        "subtitle_text": raw_reply[:240],
+                        "preset": "playful",
+                        "language": lang,
+                        "action": None,
+                        "remember": "",
+                        "model_used": active_model,
+                        "model_tier": active_tier,
+                    }
+                if lang == "ja":
+                    return {
+                        "speak_text": "あれ、ちょっと言葉につまっちゃった。もう一回言ってくれる？",
+                        "subtitle_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
+                        "preset": "playful",
+                        "language": "ja",
+                        "action": None,
+                        "remember": "",
+                        "model_used": active_model,
+                        "model_tier": active_tier,
+                    }
                 return {
-                    "speak_text": "あれ、ちょっと言葉につまっちゃった。もう一回言ってくれる？",
+                    "speak_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
                     "subtitle_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
                     "preset": "playful",
-                    "language": "ja",
+                    "language": "vi",
                     "action": None,
                     "remember": "",
+                    "model_used": active_model,
+                    "model_tier": active_tier,
+                }
+
+            emotion = str(obj.get("emotion") or "playful").strip().lower()
+            if emotion not in _ALLOWED_PRESETS:
+                emotion = "playful"
+            action = validate_llm_action(
+                obj.get("action"),
+                allowed_app_ids=allowed_app_ids,
+                allowed_script_ids=allowed_script_ids,
+            )
+            remember = _clean_remember(obj.get("remember"))
+
+            if lang == "ja":
+                jp = str(obj.get("jp") or "").strip()
+                vi = str(obj.get("vi") or "").strip()
+                if not jp:
+                    return {
+                        "speak_text": "あれ、ちょっと言葉につまっちゃった。もう一回言ってくれる？",
+                        "subtitle_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
+                        "preset": "playful",
+                        "language": "ja",
+                        "action": None,
+                        "remember": "",
+                        "model_used": active_model,
+                        "model_tier": active_tier,
+                    }
+                return {
+                    "speak_text": jp,
+                    "subtitle_text": vi or jp,
+                    "preset": emotion,
+                    "language": "ja",
+                    "action": action,
+                    "remember": remember,
+                    "model_used": active_model,
+                    "model_tier": active_tier,
+                }
+
+            reply_vi = str(obj.get("reply") or obj.get("vi") or "").strip()
+            if not reply_vi:
+                return {
+                    "speak_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
+                    "subtitle_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
+                    "preset": "playful",
+                    "language": "vi",
+                    "action": None,
+                    "remember": "",
+                    "model_used": active_model,
+                    "model_tier": active_tier,
                 }
             return {
-                "speak_text": jp,
-                "subtitle_text": vi or jp,
+                "speak_text": reply_vi,
+                "subtitle_text": reply_vi,
                 "preset": emotion,
-                "language": "ja",
+                "language": "vi",
                 "action": action,
                 "remember": remember,
+                "model_used": active_model,
+                "model_tier": active_tier,
             }
-
-        reply_vi = str(obj.get("reply") or obj.get("vi") or "").strip()
-        if not reply_vi:
+        except (urllib_error.URLError, TimeoutError, json.JSONDecodeError, OSError, IndexError):
+            if attempt_idx + 1 < len(models_to_try):
+                continue
+            if lang == "ja":
+                return {
+                    "speak_text": "ごめんね、今ネットがちょっと不安定みたい。もう少しあとで聞いてね。",
+                    "subtitle_text": "Mạng lên Gemini hơi chập chờn rồi, bạn hỏi lại xíu nữa nha.",
+                    "preset": "butler",
+                    "language": "ja",
+                    "action": None,
+                    "remember": "",
+                    "model_used": active_model,
+                    "model_tier": active_tier,
+                }
             return {
-                "speak_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
-                "subtitle_text": "Ủa tự nhiên mình khựng một nhịp, bạn nói lại lần nữa được hông?",
-                "preset": "playful",
+                "speak_text": "Mạng lên Gemini hơi chập chờn rồi, bạn hỏi lại xíu nữa nha.",
+                "subtitle_text": "Mạng lên Gemini hơi chập chờn rồi, bạn hỏi lại xíu nữa nha.",
+                "preset": "butler",
                 "language": "vi",
                 "action": None,
                 "remember": "",
+                "model_used": active_model,
+                "model_tier": active_tier,
             }
-        return {
-            "speak_text": reply_vi,
-            "subtitle_text": reply_vi,
-            "preset": emotion,
-            "language": "vi",
-            "action": action,
-            "remember": remember,
-        }
-    except (urllib_error.URLError, TimeoutError, json.JSONDecodeError, OSError, IndexError):
-        if lang == "ja":
-            return {
-                "speak_text": "ごめんね、今ネットがちょっと不安定みたい。もう少しあとで聞いてね。",
-                "subtitle_text": "Mạng lên Gemini hơi chập chờn rồi, bạn hỏi lại xíu nữa nha.",
-                "preset": "butler",
-                "language": "ja",
-                "action": None,
-                "remember": "",
-            }
-        return {
-            "speak_text": "Mạng lên Gemini hơi chập chờn rồi, bạn hỏi lại xíu nữa nha.",
-            "subtitle_text": "Mạng lên Gemini hơi chập chờn rồi, bạn hỏi lại xíu nữa nha.",
-            "preset": "butler",
-            "language": "vi",
-            "action": None,
-            "remember": "",
-        }
 
 
 _ALLOWED_AUDIO_MIMES = frozenset(
