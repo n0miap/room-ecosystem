@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import io
 import json
 import socket
@@ -57,6 +58,54 @@ class BedlightClient:
             "co2_ppm": room.get("co2") if room.get("valid") else None,
             "lux": room.get("lux") if room.get("vemlOk") else None,
         }
+
+    def fetch_sleep_sessions(self, limit: int = 5, timeout: float = 1.5) -> list[dict[str, Any]]:
+        if not self.base_url:
+            return []
+        safe_limit = max(1, min(30, int(limit or 5)))
+        req = urllib_request.Request(
+            f"{self.base_url}/api/sleep_sessions",
+            headers=self._headers(),
+            method="GET",
+        )
+        try:
+            with urllib_request.urlopen(req, timeout=timeout) as resp:
+                raw_csv = resp.read().decode("utf-8", errors="replace")
+        except (urllib_error.URLError, TimeoutError, OSError):
+            return []
+
+        rows: list[dict[str, Any]] = []
+        try:
+            reader = csv.DictReader(io.StringIO(raw_csv))
+            for row in reader:
+                if not row:
+                    continue
+                start_ts = str(row.get("StartTS") or "").strip()
+                end_ts = str(row.get("EndTS") or "").strip()
+                dur_raw = str(row.get("DurMin") or "").strip()
+                if not start_ts and not end_ts and not dur_raw:
+                    continue
+                try:
+                    dur_min = int(round(float(dur_raw))) if dur_raw else 0
+                except (TypeError, ValueError):
+                    continue
+                rows.append(
+                    {
+                        "start_ts": start_ts,
+                        "end_ts": end_ts,
+                        "dur_min": dur_min,
+                        "type": str(row.get("Type") or "").strip(),
+                        "avg_temp_c": str(row.get("AvgTempC") or "").strip(),
+                        "avg_hum_pct": str(row.get("AvgHumPct") or "").strip(),
+                        "avg_co2_ppm": str(row.get("AvgCo2Ppm") or "").strip(),
+                        "max_co2_ppm": str(row.get("MaxCo2Ppm") or "").strip(),
+                        "fan_pct": str(row.get("FanPct") or "").strip(),
+                        "still_pct": str(row.get("StillPct") or "").strip(),
+                    }
+                )
+        except csv.Error:
+            return []
+        return rows[-safe_limit:]
 
     def execute_action(self, action: str, params: dict[str, Any], timeout: float = 3.0) -> dict[str, Any]:
         if not self.base_url:

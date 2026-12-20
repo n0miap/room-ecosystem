@@ -61,6 +61,9 @@
             if (res.ok && typeof scheduleSdAutoBackup === 'function') {
               scheduleSdAutoBackup('save');
             }
+            if (typeof rbScheduleAutoInventorySync === 'function' && !rbScheduleAutoInventorySync.__isLazyStub) {
+              rbScheduleAutoInventorySync();
+            }
           } while (_eeCloudSavePending);
         } catch (e) {
           updateSyncBadge('error');
@@ -72,6 +75,10 @@
 
       if (cloudUrl) {
         updateSyncBadge('locked');
+        return;
+      }
+      if (typeof rbScheduleAutoInventorySync === 'function' && !rbScheduleAutoInventorySync.__isLazyStub) {
+        rbScheduleAutoInventorySync();
       }
     }
 
@@ -169,6 +176,9 @@
             }
             updateSyncBadge('synced');
             if (typeof scheduleSdAutoBackup === 'function') scheduleSdAutoBackup('pull');
+            if (typeof rbScheduleAutoInventorySync === 'function' && !rbScheduleAutoInventorySync.__isLazyStub) {
+              rbScheduleAutoInventorySync();
+            }
             if (!silent) {
               closeSettingsModal();
               alert(`Đã tải và giải mã thành công ${parts.length} linh kiện & ${boxes.length} hộp của riêng bạn!`);

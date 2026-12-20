@@ -68,6 +68,8 @@ class BrainConfig:
     )
     sqlite_path: str = os.getenv("SQLITE_PATH", "./data/room_brain.db")
     voice_cache_dir: str = os.getenv("VOICE_CACHE_DIR", "./data/voice_cache")
+    pc_tools_path: str = os.getenv("PC_TOOLS_PATH", "./data/pc_tools.json")
+    inventory_snapshot_path: str = os.getenv("INVENTORY_SNAPSHOT_PATH", "./data/inventory_snapshot.json")
 
 
 # Matches bedlight/include/AppTypes.h SleepDetectState values where audio must stay muted

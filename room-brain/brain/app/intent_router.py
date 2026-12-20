@@ -136,8 +136,9 @@ def parse_local_intent(utterance: str) -> Optional[LocalIntent]:
             preset="night",
         )
 
-    # 6. Sensor / room telemetry queries
-    if any(k in text for k in ("nhiệt độ", "độ ẩm", "co2", "bao nhiêu độ", "ánh sáng", "trong phòng sao")):
+    # 6. Sensor / room telemetry queries (yield to PC stats / sleep history when mentioned)
+    _non_room_targets = ("gpu", "cpu", "rtx", "vram", "laptop", "máy tính", "pc", "giấc ngủ", "hôm qua ngủ", "phiên ngủ", "lịch sử ngủ", "sleep log")
+    if any(k in text for k in ("nhiệt độ", "độ ẩm", "co2", "bao nhiêu độ", "ánh sáng", "trong phòng sao")) and not any(t in text for t in _non_room_targets):
         return LocalIntent(
             action="room.sensor_query",
             params={},

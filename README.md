@@ -34,7 +34,7 @@ Hệ sinh thái nhà thông minh cá nhân hợp nhất trong một monorepo duy
 | [`bedlight/`](./bedlight) | Hub đèn ngủ thông minh (màn hình cảm ứng, radar, IR, voice, PWM, SD, Firebase) | **Đang chạy hằng ngày** |
 | [`esp32s3-fft/`](./esp32s3-fft) | Ma trận LED 32x16 FFT + 5 cảm biến I2C (`SHT45`, `SCD40`, `VEML7700`, `DS3231`, `PAJ7620`) | **Đang chạy hằng ngày** |
 | [`ee-lab-pwa/`](./ee-lab-pwa) | PWA điều khiển phòng + quản lý kho linh kiện EE + Cloudflare Worker proxy | **Đang chạy hằng ngày** ([Live](https://n0miap.github.io/room-ecosystem/)) |
-| [`room-brain/`](./room-brain) | Điều phối cục bộ (Mosquitto MQTT, FastAPI, SQLite, Gemini agent) + GPU TTS worker | **Thử nghiệm / tối ưu trên laptop** (chưa lên Mini PC chạy 24/7) |
+| [`room-brain/`](./room-brain) | Điều phối cục bộ (Mosquitto MQTT, FastAPI, SQLite, Gemini agent song ngữ VI/JA, tra cứu kho/PC đọc-only + PC Agent whitelist có duyệt PWA) + GPU TTS worker | **Thử nghiệm / tối ưu trên laptop** (chưa lên Mini PC chạy 24/7) |
 | [`aerial-hologram-s31/`](./aerial-hologram-s31) | Hologram 3D AIRR phân cực trên ESP32-S31 + giả lập PC + tool `.obj` → `.h3d` | **Prototype / đang thiết kế** |
 
 **Hướng phát triển tiếp theo:**
@@ -139,6 +139,7 @@ flowchart TB
 
 - **Stack điều phối (Docker Compose):** `eclipse-mosquitto:2` (`:1883`, `:9001`) + container `brain` FastAPI (`:8080`) + SQLite WAL (`./data/room_brain.db`).
 - **TTS Worker (tùy chọn GPU):** Chạy trên máy Windows có GPU (hiện cấu hình cho laptop RTX 5050, `PyTorch cu128`) tại `:8090`, kèm `anna_tray.py` điều khiển khay hệ thống.
+- **Tri thức đọc-only & PC Agent an toàn:** Tra cứu chọn lọc theo từ khóa (0 token thừa cho chat thường) trên kho linh kiện/dự án EE Lab (đồng bộ sạch không secrets), `git status` monorepo, lịch sử ngủ Bedlight, thông số CPU/RAM/GPU, ghi chú cục bộ (`data/notes`) và clipboard opt-in (tắt mặc định + lọc secret). Lệnh PC nhạy cảm (`pc.lock`, `pc.sleep`, `pc.shutdown_timer`, `pc.run_script`) bắt buộc bấm nút **Duyệt** trên PWA (TTL 60s, không shell tự do, không duyệt bằng giọng nói).
 
 ## Cấu trúc file
 
@@ -211,7 +212,7 @@ ee-lab-pwa/
 │   ├── wrangler.toml / worker.js # Worker bundle
 │   └── src/routes/{ai,cache,pinout,price}.js
 ├── scripts/                      # build-worker.mjs, bump-cache.mjs
-└── tests/*.test.mjs              # 44 bài test unit & hợp đồng liên repo
+└── tests/*.test.mjs              # 46 bài test unit & hợp đồng liên repo
 
 room-brain/
 ├── docker-compose.yml            # Mosquitto (:1883/:9001) + FastAPI (:8080)
@@ -219,8 +220,9 @@ room-brain/
 ├── mosquitto/mosquitto.conf      # Cấu hình broker MQTT
 ├── anna_tray.py                  # Icon khay hệ thống Windows
 ├── brain/                        # FastAPI server, intent router, SQLite, Gemini agent
+│   └── app/{main,llm_anna,context_hub,pc_tools,device_bridge,intent_router,storage,config}.py
 ├── tts_worker/                   # Worker TTS/RVC chạy GPU (:8090) & script tiện ích
-└── tests/                        # Unit test cho brain, voice pretest, integration
+└── tests/                        # 48 unit test (brain, PC tools, context, voice, integration)
 
 aerial-hologram-s31/
 ├── CMakeLists.txt / sdkconfig.defaults # Cấu hình dự án ESP-IDF v6.1
@@ -253,7 +255,7 @@ aerial-hologram-s31/
 | :--- | :--- | :--- |
 | UDP `:12345` | Stream audio FFT (`256` mẫu `float`) | Gửi tới `<FFT_NODE_IP>` |
 | MQTT `:1883` / WS `:9001` | Broker `room-brain` | Mosquitto trong `docker-compose.yml` |
-| HTTP `:8080` | `room-brain` FastAPI | Quản lý intent, SQLite, voice API |
+| HTTP `:8080` | `room-brain` FastAPI | Voice/chat API, `/api/inventory/{sync,status}`, `/api/pc/{tools,permissions,approvals,stats}` |
 | HTTP `:8090` | `tts_worker` | Worker tổng hợp giọng nói cục bộ |
 | `<firebase-rtdb>/ee_lab_v2/bedlight` | Đồng bộ trạng thái & lệnh từ xa | Xác thực qua Firebase Rules & `ee-lab-pwa/js/auth.js` |
 | `/logs/sleep.csv` & `/logs/sleep_sessions.csv` | Dữ liệu giấc ngủ / môi trường | Schema cố định **13 cột** và **10 cột** |
@@ -267,7 +269,7 @@ Mở cả 5 phần trong 1 cửa sổ VS Code bằng [`room-ecosystem.code-works
 ### PWA & Cloudflare Worker (`ee-lab-pwa/`)
 ```bash
 cd ee-lab-pwa
-npm test                  # Chạy 44 test unit & kiểm tra hợp đồng liên repo
+npm test                  # Chạy 46 test unit & kiểm tra hợp đồng liên repo
 npm run bump:cache        # Tăng CACHE_NAME trong sw.js và ?v= trong index.html
 npm run build:worker      # Đóng gói cloudflare_worker/src → worker.js
 npm run build:css         # Build lại css/tailwind.min.css
@@ -336,7 +338,7 @@ To be upfront about how this repository is created and maintained:
 | [`bedlight/`](./bedlight) | Smart bedlight hub (touch LCD, radar, IR, voice, PWM, SD, Firebase) | **Running daily** |
 | [`esp32s3-fft/`](./esp32s3-fft) | 32x16 FFT LED matrix + 5 I2C sensors (`SHT45`, `SCD40`, `VEML7700`, `DS3231`, `PAJ7620`) | **Running daily** |
 | [`ee-lab-pwa/`](./ee-lab-pwa) | Room control PWA + EE Lab parts inventory + Cloudflare Worker proxy | **Running daily** ([Live](https://n0miap.github.io/room-ecosystem/)) |
-| [`room-brain/`](./room-brain) | Local orchestrator (Mosquitto MQTT, FastAPI, SQLite, Gemini agent) + GPU TTS worker | **Testing / tuning on laptop** (not yet on 24/7 Mini PC) |
+| [`room-brain/`](./room-brain) | Local orchestrator (Mosquitto MQTT, FastAPI, SQLite, bilingual VI/JA Gemini agent, read-only lab/PC context + whitelisted PC Agent with PWA approval gate) + GPU TTS worker | **Testing / tuning on laptop** (not yet on 24/7 Mini PC) |
 | [`aerial-hologram-s31/`](./aerial-hologram-s31) | ESP32-S31 polarized AIRR 3D hologram + PC simulator + `.obj` → `.h3d` tools | **Prototype / design stage** |
 
 **Planned next steps:**
@@ -441,6 +443,7 @@ flowchart TB
 
 - **Docker Compose stack:** `eclipse-mosquitto:2` (`:1883`, `:9001`) + `brain` FastAPI container (`:8080`) + SQLite WAL (`./data/room_brain.db`).
 - **Optional GPU TTS worker:** Runs on a CUDA Windows host (currently tuned for laptop RTX 5050, `PyTorch cu128`) on `:8090`, paired with the `anna_tray.py` system-tray utility.
+- **Read-only context & safe PC Agent:** Keyword-gated selective retrieval (0 extra tokens on casual chat) over sanitized EE Lab inventory/projects, monorepo git status, Bedlight sleep sessions, CPU/RAM/GPU stats, local notes (`data/notes`), and opt-in redacted clipboard (disabled by default). Impactful PC actions (`pc.lock`, `pc.sleep`, `pc.shutdown_timer`, `pc.run_script`) always require an explicit **Approve** click on the PWA (60s TTL, no arbitrary shell, never voice-approved).
 
 ## File Structure
 
@@ -513,7 +516,7 @@ ee-lab-pwa/
 │   ├── wrangler.toml / worker.js # Bundled Worker
 │   └── src/routes/{ai,cache,pinout,price}.js
 ├── scripts/                      # build-worker.mjs, bump-cache.mjs
-└── tests/*.test.mjs              # 44 unit & cross-repo contract tests
+└── tests/*.test.mjs              # 46 unit & cross-repo contract tests
 
 room-brain/
 ├── docker-compose.yml            # Mosquitto (:1883/:9001) + FastAPI (:8080)
@@ -521,8 +524,9 @@ room-brain/
 ├── mosquitto/mosquitto.conf      # MQTT broker configuration
 ├── anna_tray.py                  # Windows system-tray launcher
 ├── brain/                        # FastAPI server, intent router, SQLite, Gemini agent
+│   └── app/{main,llm_anna,context_hub,pc_tools,device_bridge,intent_router,storage,config}.py
 ├── tts_worker/                   # GPU TTS/RVC worker (:8090) & helper scripts
-└── tests/                        # Unit, voice-pretest & integration tests
+└── tests/                        # 48 unit, PC tools, context, voice-pretest & integration tests
 
 aerial-hologram-s31/
 ├── CMakeLists.txt / sdkconfig.defaults # ESP-IDF v6.1 project config
@@ -555,7 +559,7 @@ aerial-hologram-s31/
 | :--- | :--- | :--- |
 | UDP `:12345` | Audio FFT stream (`256` `float` samples) | Sent to `<FFT_NODE_IP>` |
 | MQTT `:1883` / WS `:9001` | `room-brain` broker | Mosquitto via `docker-compose.yml` |
-| HTTP `:8080` | `room-brain` FastAPI | Intent routing, SQLite, voice API |
+| HTTP `:8080` | `room-brain` FastAPI | Voice/chat API, `/api/inventory/{sync,status}`, `/api/pc/{tools,permissions,approvals,stats}` |
 | HTTP `:8090` | `tts_worker` | Local GPU speech synthesis worker |
 | `<firebase-rtdb>/ee_lab_v2/bedlight` | Remote state & command sync | Protected via Firebase Rules & `ee-lab-pwa/js/auth.js` |
 | `/logs/sleep.csv` & `/logs/sleep_sessions.csv` | Sleep & env logs | Fixed **13-column** and **10-column** schemas |
@@ -569,7 +573,7 @@ Open all five subprojects in one VS Code window via [`room-ecosystem.code-worksp
 ### PWA & Cloudflare Worker (`ee-lab-pwa/`)
 ```bash
 cd ee-lab-pwa
-npm test                  # Run 44 unit & cross-repo contract tests
+npm test                  # Run 46 unit & cross-repo contract tests
 npm run bump:cache        # Bump CACHE_NAME in sw.js and ?v= in index.html
 npm run build:worker      # Bundle cloudflare_worker/src → worker.js
 npm run build:css         # Rebuild css/tailwind.min.css

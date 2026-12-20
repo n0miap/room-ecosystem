@@ -15,9 +15,11 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from .config import BrainConfig
+from .context_hub import InventorySnapshotStore, build_selective_context_blocks
 from .device_bridge import BedlightClient, fetch_tts_preset_sig, request_tts_wav, stream_wav_to_fft_udp
 from .intent_router import format_room_sensor_reply, is_quiet_hours_active, localize_intent_reply, parse_local_intent
 from .llm_anna import ask_gemini_anna_bilingual, room_query_relevant, transcribe_audio_gemini
+from .pc_tools import PcToolsManager
 from .storage import (
     add_memory,
     append_chat_turn,
@@ -53,6 +55,10 @@ class MemoryCreateRequest(BaseModel):
     fact: str = Field(..., min_length=3, max_length=200)
 
 
+class PermissionsPatchRequest(BaseModel):
+    permissions: dict[str, bool]
+
+
 _CO2_ALERT_COOLDOWN_SEC = 1800.0
 _LATE_ALERT_COOLDOWN_SEC = 3600.0
 
@@ -84,6 +90,8 @@ def evaluate_alert_hints(
 def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
     config = cfg or BrainConfig()
     bedlight = BedlightClient(config.bedlight_url, config.bedlight_token)
+    inventory_store = InventorySnapshotStore(config.inventory_snapshot_path)
+    pc_manager = PcToolsManager(config.pc_tools_path)
     state_lock = threading.Lock()
     fft_lock = threading.Lock()
     state: dict[str, Any] = {
@@ -95,6 +103,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
         "last_tts_sig_poll_mono": 0.0,
         "active_fft_cancel": None,
         "alert_last_mono": {},
+        "ctx_cache": {},
     }
 
     def verify_optional_bearer(authorization: Optional[str] = Header(default=None)) -> None:
@@ -180,6 +189,8 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             "gemini_configured": bool((config.gemini_api_key or "").strip()),
             "supported_languages": ["vi", "ja"],
             "history_limit": config.history_turns,
+            "inventory_synced": inventory_store.get_status()["synced"],
+            "pending_approvals_count": len(pc_manager.list_pending_approvals()),
             "nodes": nodes,
         }
 
@@ -241,6 +252,64 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Memory not found")
         return {"ok": True, "deleted_id": mem_id}
 
+    @app.get("/api/inventory/status", dependencies=[Depends(verify_optional_bearer)])
+    def get_inventory_status() -> dict[str, Any]:
+        return {"ok": True, **inventory_store.get_status()}
+
+    @app.post("/api/inventory/sync", dependencies=[Depends(verify_optional_bearer)])
+    async def sync_inventory_snapshot(request: Request) -> dict[str, Any]:
+        raw_bytes = await request.body()
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Empty inventory payload")
+        if len(raw_bytes) > 4 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Inventory payload exceeds 4 MB limit")
+        import json as _json
+        try:
+            payload = _json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON payload") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Expected JSON object")
+        status = inventory_store.save(payload)
+        return {"ok": True, **status}
+
+    @app.get("/api/pc/tools", dependencies=[Depends(verify_optional_bearer)])
+    def get_pc_tools() -> dict[str, Any]:
+        return {
+            "ok": True,
+            **pc_manager.get_public_config(),
+            "inventory_status": inventory_store.get_status(),
+        }
+
+    @app.post("/api/pc/permissions", dependencies=[Depends(verify_optional_bearer)])
+    def update_pc_permissions(req: PermissionsPatchRequest) -> dict[str, Any]:
+        updated = pc_manager.update_permissions(req.permissions)
+        return {"ok": True, "permissions": updated}
+
+    @app.get("/api/pc/approvals", dependencies=[Depends(verify_optional_bearer)])
+    def list_pc_approvals() -> dict[str, Any]:
+        return {"ok": True, "pending_approvals": pc_manager.list_pending_approvals()}
+
+    @app.post("/api/pc/approvals/{approval_id}/approve", dependencies=[Depends(verify_optional_bearer)])
+    async def approve_pc_action(approval_id: str) -> dict[str, Any]:
+        status_code, body = await run_in_threadpool(pc_manager.approve_pending, approval_id)
+        if status_code != 200:
+            raise HTTPException(status_code=status_code, detail=body.get("error") or "Approval failed")
+        return body
+
+    @app.post("/api/pc/approvals/{approval_id}/reject", dependencies=[Depends(verify_optional_bearer)])
+    def reject_pc_action(approval_id: str) -> dict[str, Any]:
+        status_code, body = pc_manager.reject_pending(approval_id)
+        if status_code != 200:
+            raise HTTPException(status_code=status_code, detail=body.get("error") or "Reject failed")
+        return body
+
+    @app.get("/api/pc/stats", dependencies=[Depends(verify_optional_bearer)])
+    def get_pc_stats_endpoint() -> dict[str, Any]:
+        if not pc_manager.get_permissions().get("pc_stats_read", False):
+            raise HTTPException(status_code=403, detail="Permission 'pc_stats_read' is disabled")
+        return {"ok": True, "stats": pc_manager.get_stats()}
+
     @app.post("/api/voice/transcribe", dependencies=[Depends(verify_optional_bearer)])
     async def transcribe_voice(request: Request, lang: str = "vi") -> dict[str, Any]:
         api_key = (config.gemini_api_key or "").strip()
@@ -301,6 +370,18 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             with state_lock:
                 alert_hints = evaluate_alert_hints(room_ctx, now_dt, now_mono, state["alert_last_mono"])
             include_telemetry = room_query_relevant(req.text)
+            perms = pc_manager.get_permissions()
+            extra_blocks = build_selective_context_blocks(
+                user_text=req.text,
+                permissions=perms,
+                inventory_store=inventory_store,
+                pc_manager=pc_manager,
+                bedlight_client=bedlight,
+                cache_state=state["ctx_cache"],
+            )
+            pc_actions_hint = pc_manager.build_enabled_actions_prompt()
+            allowed_app_ids = set(pc_manager.get_apps_by_id().keys())
+            allowed_script_ids = set(pc_manager.get_scripts_by_id().keys())
             bi = ask_gemini_anna_bilingual(
                 user_text=req.text,
                 history=history,
@@ -314,6 +395,10 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                 now_dt=now_dt,
                 include_room_telemetry=include_telemetry,
                 alert_hints=alert_hints,
+                extra_context_blocks=extra_blocks,
+                pc_actions_hint=pc_actions_hint,
+                allowed_app_ids=allowed_app_ids,
+                allowed_script_ids=allowed_script_ids,
             )
             speak_text = bi["speak_text"]
             subtitle_text = bi["subtitle_text"]
@@ -323,7 +408,10 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             if isinstance(llm_action, dict) and llm_action.get("name"):
                 action = str(llm_action["name"])
                 params = dict(llm_action.get("params") or {})
-                action_result = bedlight.execute_action(action, params)
+                if action.startswith("pc."):
+                    action_result = pc_manager.dispatch_action(action, params)
+                else:
+                    action_result = bedlight.execute_action(action, params)
             rem = str(bi.get("remember") or "").strip()
             if rem:
                 saved_mem = add_memory(config.sqlite_path, rem, source="auto", max_items=50)
@@ -413,6 +501,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             "action": action,
             "params": params,
             "action_result": action_result,
+            "pending_approval": action_result.get("approval") if action_result.get("requires_approval") else None,
             "language": lang,
             "reply_text": reply,
             "speak_text": speak_text,

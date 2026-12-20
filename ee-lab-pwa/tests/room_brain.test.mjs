@@ -277,3 +277,77 @@ test('rbRenderControlTab supports VI/JA toggle, renders JP + Vietsub reply, and 
   sb.rbSetMicAutoSend(false);
   assert.equal(sb.rbGetState().config.micAutoSend, false);
 });
+
+test('rbBuildCleanInventorySnapshot resolves box names, drops temp/secrets, and includes room_brain progress', () => {
+  const { sb } = createRoomBrainSandbox({});
+  sb.boxes = [{ id: 'box_ic', name: 'Hộp IC Số', note: 'ngăn trên' }];
+  sb.parts = [
+    { id: 'p1', name: '74HC595N', category: 'Logic IC', boxId: 'box_ic', cell: 'A1', subCell: '2', qty: 6, inUse: 2, minQty: 3, project: 'LED Matrix', notes: 'token=leakme' },
+    { id: '__ext_tmp', name: 'IgnoreMe', qty: 1 },
+    { id: '__temp_form__', name: 'IgnoreMe2', qty: 1 }
+  ];
+  sb.projects = [{ id: 'pr1', name: 'Bedlight', status: 'Đang làm', note: 'ESP32-S3' }];
+  const st = sb.rbGetState();
+  assert.equal(st.config.autoSyncInventory, true);
+
+  const snap = sb.rbBuildCleanInventorySnapshot();
+  assert.equal(snap.parts.length, 1);
+  assert.equal(snap.parts[0].box_name, 'Hộp IC Số');
+  assert.ok(snap.parts[0].location.includes('A1'));
+  assert.equal(snap.boxes.length, 1);
+  assert.equal(snap.projects.length, 1);
+  assert.ok(snap.room_brain_progress && typeof snap.room_brain_progress.pct === 'number');
+  const raw = JSON.stringify(snap);
+  assert.equal(raw.includes('ee_room_brain_token'), false);
+  assert.equal(raw.includes('secrets'), false);
+});
+
+test('rbRenderControlTab displays pending approval banner and permissions panel safely (XSS-escaped)', () => {
+  const { sb } = createRoomBrainSandbox({});
+  const st = sb.rbGetState();
+  sb.rbRuntime.pendingApprovals = [
+    {
+      id: 'ap123',
+      action: 'pc.run_script',
+      label: 'Chạy <script>alert(1)</script>',
+      details: 'Chạy test_pwa',
+      expires_in_sec: 48
+    }
+  ];
+  sb.rbRuntime.pcTools = {
+    permissions: {
+      inventory_read: true,
+      workspace_read: true,
+      sleep_history_read: true,
+      pc_stats_read: true,
+      pc_media_control: true,
+      pc_open_app: true,
+      pc_power_control: true,
+      pc_run_script: true,
+      pc_notes_read: true,
+      pc_clipboard_read: false
+    },
+    apps: [{ id: 'vscode', label: 'VS Code', kind: 'command', target: 'code.cmd' }],
+    scripts: [{ id: 'test_pwa', label: 'Test PWA', description: 'node --test', cwd: 'C:\\x', timeout_sec: 45 }],
+    config_path: 'C:\\Projects\\room-ecosystem\\room-brain\\data\\pc_tools.json'
+  };
+  sb.rbRuntime.inventoryStatus = { synced: true, updated_at: '2026-12-20T16:00:00', counts: { parts: 12, boxes: 3, projects: 2, unbought_bom: 4 } };
+
+  const html = sb.rbRenderControlTab(st);
+  assert.ok(html.includes('id="rbPendingApprovalsHost"'));
+  assert.ok(html.includes('Duyệt & Chạy'));
+  assert.ok(html.includes('data-ap-id="ap123"'));
+  assert.ok(html.includes('rbApprovePendingAction(this.dataset.apId)'));
+  assert.ok(html.includes('48s'));
+  sb.rbRuntime.approvingId = 'ap123';
+  const busyHtml = sb.rbBuildPendingApprovalsHtml();
+  assert.ok(busyHtml.includes('Đang chạy...'));
+  assert.ok(busyHtml.includes('disabled'));
+  sb.rbRuntime.approvingId = '';
+  assert.equal(html.includes('<script>alert(1)</script>'), false);
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('Quyền & Kết nối của Anna'));
+  assert.ok(html.includes('Đồng bộ kho ngay cho Anna'));
+  assert.ok(html.includes('Đọc Clipboard'));
+  assert.ok(html.includes('12 linh kiện'));
+});

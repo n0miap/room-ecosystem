@@ -308,9 +308,19 @@ let rbRuntime = {
   micListening: false,
   micTranscribing: false,
   sendingChat: false,
-  sendingTts: false
+  sendingTts: false,
+  pcTools: null,
+  pcToolsError: '',
+  pendingApprovals: [],
+  inventoryStatus: null,
+  syncingInventory: false,
+  pcWhitelistOpen: false,
+  approvingId: ''
 };
 let _rbSaveTimer = null;
+let _rbAutoSyncTimer = null;
+let _rbApprovalPollTimer = null;
+let _rbAutoSyncedOnPing = false;
 let _rbChatSeq = 0;
 let _rbHistorySeq = 0;
 let _rbLastChatLen = 0;
@@ -360,6 +370,15 @@ function rbCleanupMicResources() {
 function rbResetSessionCache() {
   _rbMicSeq += 1;
   _rbLastChatLen = 0;
+  _rbAutoSyncedOnPing = false;
+  if (_rbAutoSyncTimer) {
+    clearTimeout(_rbAutoSyncTimer);
+    _rbAutoSyncTimer = null;
+  }
+  if (_rbApprovalPollTimer) {
+    clearInterval(_rbApprovalPollTimer);
+    _rbApprovalPollTimer = null;
+  }
   rbCleanupMicResources();
   if (typeof URL !== 'undefined' && URL.revokeObjectURL) {
     if (rbRuntime.ttsAudioUrl) {
@@ -395,7 +414,14 @@ function rbResetSessionCache() {
     micListening: false,
     micTranscribing: false,
     sendingChat: false,
-    sendingTts: false
+    sendingTts: false,
+    pcTools: null,
+    pcToolsError: '',
+    pendingApprovals: [],
+    inventoryStatus: null,
+    syncingInventory: false,
+    pcWhitelistOpen: false,
+    approvingId: ''
   };
 }
 
@@ -496,7 +522,8 @@ function rbGetState() {
         brainUrl: 'http://localhost:8080',
         ttsUrl: 'http://localhost:8090',
         annaLang: 'vi',
-        micAutoSend: false
+        micAutoSend: false,
+        autoSyncInventory: true
       }
     };
   }
@@ -516,6 +543,7 @@ function rbGetState() {
   else if (st.config.ttsUrl.trim() === 'http://127.0.0.1:8001') st.config.ttsUrl = 'http://127.0.0.1:8090';
   st.config.annaLang = st.config.annaLang === 'ja' ? 'ja' : 'vi';
   st.config.micAutoSend = !!st.config.micAutoSend;
+  st.config.autoSyncInventory = st.config.autoSyncInventory !== false;
   if (Object.prototype.hasOwnProperty.call(st.config, 'token')) {
     const legacyTok = String(st.config.token || '').trim();
     if (legacyTok && !rbGetToken()) rbSetToken(legacyTok);
@@ -897,6 +925,57 @@ function rbRenderChecklistTab(st, prog) {
   `;
 }
 
+function rbBuildPendingApprovalsHtml() {
+  const pendingApprovals = Array.isArray(rbRuntime.pendingApprovals) ? rbRuntime.pendingApprovals : [];
+  if (pendingApprovals.length === 0) return '';
+  return `
+    <div class="bg-amber-950/40 border border-amber-400/60 rounded-2xl p-4 flex flex-col gap-2.5">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <span class="text-xs font-bold uppercase tracking-wider text-amber-200 flex items-center gap-1.5">
+          <i data-lucide="shield-alert" class="w-4 h-4"></i> Lệnh PC nhạy cảm đang chờ bạn duyệt (${pendingApprovals.length})
+        </span>
+        <span class="text-[10px] text-amber-200/80">Chỉ thực thi khi bấm nút trên PWA (không duyệt bằng giọng nói).</span>
+      </div>
+      <div class="flex flex-col gap-2">
+        ${pendingApprovals.map((ap) => {
+          const isBusy = rbRuntime.approvingId === ap.id;
+          return `
+          <div class="bg-slate-950/80 border border-amber-500/40 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-xs font-bold text-white">${rbEsc(ap.label || ap.action || '')}</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-500/40">${rbEsc(ap.action || '')}</span>
+                <span class="text-[10px] font-mono text-amber-300">Còn ${rbEsc(ap.expires_in_sec ?? 60)}s</span>
+              </div>
+              <p class="text-[11px] text-slate-300 mt-0.5 break-words">${rbEsc(ap.details || '')}</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" data-ap-id="${rbEsc(ap.id || '')}" ${isBusy ? 'disabled' : ''} onclick="rbApprovePendingAction(this.dataset.apId)" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition">
+                ${isBusy ? 'Đang chạy...' : '✓ Duyệt & Chạy'}
+              </button>
+              <button type="button" data-ap-id="${rbEsc(ap.id || '')}" ${isBusy ? 'disabled' : ''} onclick="rbRejectPendingAction(this.dataset.apId)" class="px-3 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 disabled:opacity-50 border border-rose-500/50 text-rose-200 text-xs font-semibold transition">
+                ✕ Hủy
+              </button>
+            </div>
+          </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function rbPatchPendingApprovalsHost() {
+  if (typeof document === 'undefined') return false;
+  const host = document.getElementById('rbPendingApprovalsHost');
+  if (!host) return false;
+  host.innerHTML = rbBuildPendingApprovalsHtml();
+  if (typeof lucide !== 'undefined' && typeof lucide.createIcons === 'function') {
+    try { lucide.createIcons({ nodes: [host] }); } catch (_) {}
+  }
+  return true;
+}
+
 function rbRenderControlTab(st) {
   const cfg = st.config || {};
   const proto = typeof window !== 'undefined' && window.location ? window.location.protocol : 'https:';
@@ -958,9 +1037,98 @@ function rbRenderControlTab(st) {
     ttsCheck.mixedContent ? `TTS URL (${ttsCheck.normalized}): ${ttsCheck.reason}` : ''
   ].filter(Boolean);
 
+  const pendingHtml = `<div id="rbPendingApprovalsHost">${rbBuildPendingApprovalsHtml()}</div>`;
+
+  const invSt = rbRuntime.inventoryStatus || rbRuntime.pcTools?.inventory_status || null;
+  const invText = (invSt && invSt.synced)
+    ? `${invSt.counts?.parts ?? 0} linh kiện • ${invSt.counts?.boxes ?? 0} hộp • ${invSt.counts?.projects ?? 0} dự án${invSt.updated_at ? ` • ${invSt.updated_at}` : ''}`
+    : 'Chưa đồng bộ kho sang Room Brain';
+  const permDefs = [
+    { key: 'inventory_read', label: 'Đọc Kho linh kiện & Dự án', desc: 'Tra tồn kho, vị trí hộp, BOM chưa mua', badge: 'Chỉ đọc' },
+    { key: 'workspace_read', label: 'Đọc Workspace Code', desc: 'git status, commit gần nhất, README/TODO', badge: 'Chỉ đọc' },
+    { key: 'sleep_history_read', label: 'Đọc Lịch sử giấc ngủ', desc: '5 phiên ngủ gần nhất từ Bedlight SD', badge: 'Chỉ đọc' },
+    { key: 'pc_stats_read', label: 'Xem thông số PC', desc: 'CPU, RAM, GPU RTX, pin, ổ đĩa, top app', badge: 'Chỉ đọc' },
+    { key: 'pc_media_control', label: 'Điều khiển Media & Âm lượng', desc: 'Play/pause, next/prev, mute, vol +/-', badge: 'Chạy luôn' },
+    { key: 'pc_open_app', label: 'Mở App/URL trong Whitelist', desc: 'VS Code, Discord, Chrome, YouTube, PWA...', badge: 'Chạy luôn' },
+    { key: 'pc_power_control', label: 'Khóa / Sleep / Hẹn tắt máy', desc: 'Hủy tắt chạy luôn; Lock/Sleep/Tắt cần duyệt', badge: 'Cần bấm Duyệt', warn: true },
+    { key: 'pc_run_script', label: 'Chạy Preset Script', desc: 'Chỉ script trong pc_tools.json, không shell tự do', badge: 'Cần bấm Duyệt', warn: true },
+    { key: 'pc_notes_read', label: 'Đọc Ghi chú cục bộ', desc: 'File .md/.txt trong data/notes (chặn secret)', badge: 'Chỉ đọc' },
+    { key: 'pc_clipboard_read', label: 'Đọc Clipboard', desc: 'TẮT mặc định • tự ẩn chuỗi giống key/token', badge: 'Riêng tư', warn: true }
+  ];
+  const curPerms = rbRuntime.pcTools?.permissions || null;
+  const pcApps = Array.isArray(rbRuntime.pcTools?.apps) ? rbRuntime.pcTools.apps : [];
+  const pcScripts = Array.isArray(rbRuntime.pcTools?.scripts) ? rbRuntime.pcTools.scripts : [];
+  const pcCfgPath = rbRuntime.pcTools?.config_path || 'room-brain/data/pc_tools.json';
+
+  const toolsPanelHtml = `
+    <div class="bg-slate-900/85 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <div class="min-w-0">
+          <h4 class="text-xs font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+            <i data-lucide="shield-check" class="w-4 h-4"></i> Quyền & Kết nối của Anna (Kho EE Lab + PC Agent)
+          </h4>
+          <p class="text-[11px] text-slate-400 mt-0.5">Kho đọc-only: <span class="${invSt?.synced ? 'text-emerald-300' : 'text-amber-300'} font-medium">${rbEsc(invText)}</span></p>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5">
+            <input type="checkbox" ${cfg.autoSyncInventory !== false ? 'checked' : ''} onchange="rbSetAutoSyncInventory(this.checked)" class="accent-emerald-500 w-3.5 h-3.5">
+            <span>Tự đồng bộ kho sạch</span>
+          </label>
+          <button type="button" onclick="rbSyncInventoryToBrain(false)" ${rbRuntime.syncingInventory ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 text-xs font-semibold disabled:opacity-50 transition">
+            ${rbRuntime.syncingInventory ? 'Đang đồng bộ...' : 'Đồng bộ kho ngay cho Anna'}
+          </button>
+          <button type="button" onclick="rbLoadPcTools(false)" class="px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 transition">
+            Tải lại quyền
+          </button>
+        </div>
+      </div>
+      ${rbRuntime.pcToolsError ? `<div class="text-xs text-amber-200 bg-amber-950/30 border border-amber-500/40 rounded-lg p-2.5">${rbEsc(rbRuntime.pcToolsError)}</div>` : ''}
+      ${!curPerms ? `
+        <p class="text-xs text-slate-400">Chưa tải được cấu hình từ Room Brain (:8080). Bấm "Ping /health cả 2 server" hoặc "Tải lại quyền" khi server đã bật.</p>
+      ` : `
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+          ${permDefs.map((p) => {
+            const on = !!curPerms[p.key];
+            return `
+              <label class="flex flex-col gap-1 p-2.5 rounded-xl border cursor-pointer transition ${on ? 'bg-slate-950/90 border-emerald-500/40' : 'bg-slate-950/40 border-slate-800 opacity-75'}">
+                <div class="flex items-start justify-between gap-2">
+                  <span class="text-[11px] font-semibold text-white leading-snug">${rbEsc(p.label)}</span>
+                  <input type="checkbox" ${on ? 'checked' : ''} data-perm-key="${rbEsc(p.key)}" onchange="rbTogglePcPermission(this.dataset.permKey, this.checked)" class="accent-emerald-500 w-3.5 h-3.5 mt-0.5 shrink-0">
+                </div>
+                <span class="text-[10px] text-slate-400 leading-tight">${rbEsc(p.desc)}</span>
+                <span class="self-start text-[9px] px-1.5 py-0.5 rounded border ${p.warn ? 'bg-amber-500/15 text-amber-200 border-amber-500/35' : 'bg-slate-800 text-slate-300 border-slate-700'}">${rbEsc(p.badge)}</span>
+              </label>
+            `;
+          }).join('')}
+        </div>
+        <div class="pt-1 border-t border-slate-800/80 flex flex-col gap-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <button type="button" onclick="rbTogglePcWhitelist()" class="text-[11px] font-semibold text-sky-300 hover:text-sky-200 transition">
+              ${rbRuntime.pcWhitelistOpen ? '▾ Ẩn Whitelist App & Script' : `▸ Xem Whitelist (${pcApps.length} app • ${pcScripts.length} script)`}
+            </button>
+            <span class="text-[10px] text-slate-400 font-mono truncate max-w-full" title="${rbEsc(pcCfgPath)}">Cấu hình tay: ${rbEsc(pcCfgPath)}</span>
+          </div>
+          ${rbRuntime.pcWhitelistOpen ? `
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px]">
+              <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 flex flex-col gap-1">
+                <span class="font-semibold text-slate-200">Apps / URL cho phép mở (${pcApps.length})</span>
+                ${pcApps.map((a) => `<div class="flex items-center justify-between gap-2 text-slate-300"><span class="font-mono text-emerald-300">${rbEsc(a.id)}</span><span class="truncate text-slate-400">${rbEsc(a.label)} (${rbEsc(a.kind)})</span></div>`).join('')}
+              </div>
+              <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 flex flex-col gap-1">
+                <span class="font-semibold text-slate-200">Preset Scripts cần duyệt (${pcScripts.length})</span>
+                ${pcScripts.map((s) => `<div class="flex flex-col border-b border-slate-800/70 last:border-0 pb-1"><span class="font-mono text-amber-300">${rbEsc(s.id)} — ${rbEsc(s.label)}</span><span class="text-[10px] text-slate-400">${rbEsc(s.description || s.cwd)}</span></div>`).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `}
+    </div>
+  `;
+
   return `
     <div class="flex flex-col gap-4">
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">${nodeCards}</div>
+      ${pendingHtml}
 
       <div class="bg-slate-900/85 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -1162,6 +1330,7 @@ function rbRenderControlTab(st) {
           })() : ''}
         </div>
       </div>
+      ${toolsPanelHtml}
     </div>
   `;
 }
@@ -1636,6 +1805,276 @@ function rbSetMicAutoSend(enabled) {
   rbPersistState(false);
 }
 
+function rbSetAutoSyncInventory(enabled) {
+  const st = rbGetState();
+  st.config.autoSyncInventory = !!enabled;
+  rbPersistState(false);
+  if (enabled) rbScheduleAutoInventorySync();
+}
+
+function rbBuildCleanInventorySnapshot() {
+  const rawBoxes = (typeof boxes !== 'undefined' && Array.isArray(boxes))
+    ? boxes
+    : (typeof window !== 'undefined' && Array.isArray(window.boxes) ? window.boxes : []);
+  const rawParts = (typeof parts !== 'undefined' && Array.isArray(parts))
+    ? parts
+    : (typeof window !== 'undefined' && Array.isArray(window.parts) ? window.parts : []);
+  const rawProjects = (typeof projects !== 'undefined' && Array.isArray(projects))
+    ? projects
+    : (typeof window !== 'undefined' && Array.isArray(window.projects) ? window.projects : []);
+
+  const cleanBoxes = rawBoxes.slice(0, 100).map((b) => ({
+    id: String(b?.id || ''),
+    name: String(b?.name || ''),
+    note: String(b?.note || '')
+  })).filter((b) => b.id || b.name);
+
+  const boxMap = new Map(cleanBoxes.map((b) => [b.id, b.name]));
+
+  const cleanParts = rawParts
+    .filter((p) => p && !String(p.id || '').startsWith('__ext_') && p.id !== '__temp_form__' && p.name)
+    .slice(0, 2000)
+    .map((p) => {
+      const boxId = String(p.boxId || '');
+      const boxName = boxMap.get(boxId) || '';
+      const cell = String(p.cell || '');
+      const subCell = String(p.subCell || '');
+      const fallbackLoc = [boxName, cell, subCell ? `Ngăn ${subCell}` : ''].filter(Boolean).join(' • ');
+      return {
+        id: String(p.id || ''),
+        name: String(p.name || ''),
+        category: String(p.category || ''),
+        package: String(p.package || ''),
+        qty: Math.max(0, Number(p.qty) || 0),
+        inUse: Math.max(0, Number(p.inUse) || 0),
+        minQty: Math.max(0, Number(p.minQty) || 0),
+        box_name: boxName,
+        location: String(p.location || fallbackLoc),
+        project: String(p.project || ''),
+        desc: String(p.desc || ''),
+        notes: String(p.notes || '')
+      };
+    });
+
+  const cleanProjects = rawProjects.slice(0, 200).map((pr) => ({
+    id: String(pr?.id || ''),
+    name: String(pr?.name || pr?.title || ''),
+    status: String(pr?.status || ''),
+    note: String(pr?.note || pr?.desc || '')
+  })).filter((pr) => pr.name);
+
+  const st = rbGetState();
+  const prog = rbComputeProgress(st);
+  const bpTasks = (typeof window !== 'undefined' && window.ROOM_BRAIN_BLUEPRINT?.roadmapTasks) || [];
+  const activeTasks = bpTasks
+    .filter((t) => (st.taskStatus?.[t.id] || t.defaultStatus) === 'Đang làm')
+    .map((t) => `${t.id} ${t.title || ''}`.trim())
+    .slice(0, 10);
+  const unboughtBom = (st.bomItems || [])
+    .filter((it) => it && !it.owned && !it.bought)
+    .slice(0, 20)
+    .map((it) => ({
+      name: String(it.name || ''),
+      price_vnd: Math.max(0, Number(it.priceVnd) || 0),
+      qty: Math.max(1, Number(it.qty) || 1),
+      batch: Number(it.batch) === 2 ? 2 : 1
+    }));
+
+  return {
+    updated_at: new Date().toISOString().slice(0, 19),
+    boxes: cleanBoxes,
+    parts: cleanParts,
+    projects: cleanProjects,
+    room_brain_progress: {
+      done_steps: prog.doneSteps,
+      total_steps: prog.totalSteps,
+      pct: prog.pct,
+      active_tasks: activeTasks,
+      unbought_bom: unboughtBom
+    }
+  };
+}
+
+async function rbSyncInventoryToBrain(silent = false) {
+  const st = rbGetState();
+  const bCheck = rbInspectEndpointUrl(st.config.brainUrl, typeof window !== 'undefined' ? window.location?.protocol : 'https:');
+  if (!bCheck.valid || bCheck.mixedContent) {
+    if (!silent) rbShowToast(bCheck.reason || 'Brain URL chưa hợp lệ.');
+    return false;
+  }
+  rbRuntime.syncingInventory = true;
+  if (!silent) renderRoomBrainWorkspace();
+  try {
+    const payload = rbBuildCleanInventorySnapshot();
+    const data = await rbFetchJsonTimeout(
+      `${bCheck.normalized}/api/inventory/sync`,
+      {
+        method: 'POST',
+        headers: rbAuthHeaders(rbGetToken()),
+        body: JSON.stringify(payload)
+      },
+      6000
+    );
+    rbRuntime.inventoryStatus = {
+      synced: !!data?.synced,
+      updated_at: data?.updated_at || payload.updated_at,
+      counts: data?.counts || { parts: payload.parts.length, boxes: payload.boxes.length, projects: payload.projects.length, unbought_bom: payload.room_brain_progress.unbought_bom.length }
+    };
+    if (!silent) {
+      rbShowToast(`Đã đồng bộ ${payload.parts.length} linh kiện & ${payload.projects.length} dự án cho Anna.`);
+    }
+    return true;
+  } catch (err) {
+    if (!silent) rbShowToast(`Đồng bộ kho lỗi: ${err?.message || 'Offline'}`);
+    return false;
+  } finally {
+    rbRuntime.syncingInventory = false;
+    if (typeof blCurrentApp === 'undefined' || blCurrentApp === 'room_brain') {
+      renderRoomBrainWorkspace();
+    }
+  }
+}
+
+function rbScheduleAutoInventorySync() {
+  const st = rbGetState();
+  if (st.config.autoSyncInventory === false) return;
+  const bCheck = rbInspectEndpointUrl(st.config.brainUrl, typeof window !== 'undefined' ? window.location?.protocol : 'https:');
+  if (!bCheck.valid || bCheck.mixedContent) return;
+  if (_rbAutoSyncTimer) clearTimeout(_rbAutoSyncTimer);
+  _rbAutoSyncTimer = setTimeout(() => {
+    _rbAutoSyncTimer = null;
+    rbSyncInventoryToBrain(true).catch(() => {});
+  }, 1500);
+}
+
+function _rbEnsureApprovalPolling() {
+  const hasItems = Array.isArray(rbRuntime.pendingApprovals) && rbRuntime.pendingApprovals.length > 0;
+  if (!hasItems) {
+    if (_rbApprovalPollTimer) {
+      clearInterval(_rbApprovalPollTimer);
+      _rbApprovalPollTimer = null;
+    }
+    return;
+  }
+  if (_rbApprovalPollTimer) return;
+  _rbApprovalPollTimer = setInterval(async () => {
+    if (typeof blCurrentApp !== 'undefined' && blCurrentApp !== 'room_brain') return;
+    const st = rbGetState();
+    const bCheck = rbInspectEndpointUrl(st.config.brainUrl, typeof window !== 'undefined' ? window.location?.protocol : 'https:');
+    if (!bCheck.valid) return;
+    try {
+      const tok = rbGetToken();
+      const hdrs = tok ? { Authorization: `Bearer ${tok}` } : {};
+      const data = await rbFetchJsonTimeout(`${bCheck.normalized}/api/pc/approvals`, { headers: hdrs }, 3500);
+      rbRuntime.pendingApprovals = Array.isArray(data?.pending_approvals) ? data.pending_approvals : [];
+      if (rbRuntime.pendingApprovals.length === 0) _rbEnsureApprovalPolling();
+      if (!rbPatchPendingApprovalsHost() && (typeof blCurrentApp === 'undefined' || blCurrentApp === 'room_brain')) {
+        renderRoomBrainWorkspace();
+      }
+    } catch (_) {}
+  }, 5000);
+}
+
+async function rbLoadPcTools(silent = true) {
+  const st = rbGetState();
+  const bCheck = rbInspectEndpointUrl(st.config.brainUrl, typeof window !== 'undefined' ? window.location?.protocol : 'https:');
+  if (!bCheck.valid) return;
+  try {
+    const tok = rbGetToken();
+    const hdrs = tok ? { Authorization: `Bearer ${tok}` } : {};
+    const data = await rbFetchJsonTimeout(`${bCheck.normalized}/api/pc/tools`, { headers: hdrs }, 4000);
+    rbRuntime.pcTools = data;
+    rbRuntime.pcToolsError = '';
+    rbRuntime.pendingApprovals = Array.isArray(data?.pending_approvals) ? data.pending_approvals : [];
+    if (data?.inventory_status) rbRuntime.inventoryStatus = data.inventory_status;
+    _rbEnsureApprovalPolling();
+    renderRoomBrainWorkspace();
+  } catch (err) {
+    rbRuntime.pcToolsError = `Không tải được cấu hình PC Tools: ${err?.message || 'Offline'}`;
+    if (!silent) rbShowToast(rbRuntime.pcToolsError);
+    renderRoomBrainWorkspace();
+  }
+}
+
+function rbTogglePcWhitelist() {
+  rbRuntime.pcWhitelistOpen = !rbRuntime.pcWhitelistOpen;
+  renderRoomBrainWorkspace();
+}
+
+async function rbTogglePcPermission(permKey, enabled) {
+  const st = rbGetState();
+  const bCheck = rbInspectEndpointUrl(st.config.brainUrl, typeof window !== 'undefined' ? window.location?.protocol : 'https:');
+  if (!bCheck.valid || !permKey) return;
+  try {
+    const data = await rbFetchJsonTimeout(
+      `${bCheck.normalized}/api/pc/permissions`,
+      {
+        method: 'POST',
+        headers: rbAuthHeaders(rbGetToken()),
+        body: JSON.stringify({ permissions: { [permKey]: !!enabled } })
+      },
+      4500
+    );
+    if (rbRuntime.pcTools && data?.permissions) {
+      rbRuntime.pcTools.permissions = data.permissions;
+    }
+    rbShowToast(`Đã ${enabled ? 'bật' : 'tắt'} quyền ${permKey}.`);
+    renderRoomBrainWorkspace();
+  } catch (err) {
+    rbShowToast(`Không cập nhật được quyền: ${err?.message || 'Offline'}`);
+    renderRoomBrainWorkspace();
+  }
+}
+
+async function rbApprovePendingAction(approvalId) {
+  if (!approvalId || rbRuntime.approvingId === approvalId) return;
+  const st = rbGetState();
+  const bCheck = rbInspectEndpointUrl(st.config.brainUrl, typeof window !== 'undefined' ? window.location?.protocol : 'https:');
+  if (!bCheck.valid) return;
+  rbRuntime.approvingId = approvalId;
+  if (!rbPatchPendingApprovalsHost()) renderRoomBrainWorkspace();
+  try {
+    const data = await rbFetchJsonTimeout(
+      `${bCheck.normalized}/api/pc/approvals/${encodeURIComponent(approvalId)}/approve`,
+      { method: 'POST', headers: rbAuthHeaders(rbGetToken()) },
+      50000
+    );
+    rbRuntime.pendingApprovals = (rbRuntime.pendingApprovals || []).filter((a) => a.id !== approvalId);
+    _rbEnsureApprovalPolling();
+    const out = data?.result?.stdout || data?.result?.output || data?.result?.reason || '';
+    rbShowToast(data?.ok ? `Đã thực thi ${data.action}${out ? ': ' + String(out).slice(0, 80) : ''}` : `Thực thi lỗi: ${out || 'Unknown'}`);
+    if (!rbPatchPendingApprovalsHost()) renderRoomBrainWorkspace();
+  } catch (err) {
+    rbShowToast(`Không duyệt được lệnh: ${err?.message || 'Expired/Offline'}`);
+    rbLoadPcTools(true).catch(() => {});
+  } finally {
+    if (rbRuntime.approvingId === approvalId) {
+      rbRuntime.approvingId = '';
+      if (!rbPatchPendingApprovalsHost()) renderRoomBrainWorkspace();
+    }
+  }
+}
+
+async function rbRejectPendingAction(approvalId) {
+  const st = rbGetState();
+  const bCheck = rbInspectEndpointUrl(st.config.brainUrl, typeof window !== 'undefined' ? window.location?.protocol : 'https:');
+  if (!bCheck.valid || !approvalId) return;
+  try {
+    await rbFetchJsonTimeout(
+      `${bCheck.normalized}/api/pc/approvals/${encodeURIComponent(approvalId)}/reject`,
+      { method: 'POST', headers: rbAuthHeaders(rbGetToken()) },
+      4500
+    );
+    rbRuntime.pendingApprovals = (rbRuntime.pendingApprovals || []).filter((a) => a.id !== approvalId);
+    _rbEnsureApprovalPolling();
+    rbShowToast('Đã hủy lệnh PC đang chờ duyệt.');
+    renderRoomBrainWorkspace();
+  } catch (err) {
+    rbShowToast(`Không hủy được lệnh: ${err?.message || 'Offline'}`);
+    rbLoadPcTools(true).catch(() => {});
+  }
+}
+
 function _rbApplyTranscript(transcript) {
   const text = String(transcript || '').trim();
   if (!text) {
@@ -1899,6 +2338,11 @@ async function rbPingEndpoints() {
         rbRuntime.brainData = data;
         rbRuntime.brainError = '';
         rbLoadChatAndMemories(true).catch(() => {});
+        rbLoadPcTools(true).catch(() => {});
+        if (!_rbAutoSyncedOnPing && st.config.autoSyncInventory !== false) {
+          _rbAutoSyncedOnPing = true;
+          rbScheduleAutoInventorySync();
+        }
       } catch (err) {
         rbRuntime.brainStatus = 'error';
         rbRuntime.brainData = null;
@@ -2087,6 +2531,12 @@ async function rbSendBrainText(event) {
     rbRuntime.brainStatus = 'online';
     if (data?.remembered_fact) {
       rbShowToast(`Anna vừa nhớ thêm: "${data.remembered_fact}"`);
+    }
+    if (data?.pending_approval && data.pending_approval.id) {
+      const existing = (rbRuntime.pendingApprovals || []).filter((a) => a.id !== data.pending_approval.id);
+      rbRuntime.pendingApprovals = [data.pending_approval, ...existing];
+      _rbEnsureApprovalPolling();
+      rbShowToast(`Anna đang chờ bạn bấm Duyệt lệnh: ${data.pending_approval.label || data.pending_approval.action}`);
     }
     await rbLoadChatAndMemories(true, true);
     if (reqSeq !== _rbChatSeq) return;
