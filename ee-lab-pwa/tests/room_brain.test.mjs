@@ -1,0 +1,279 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function createRoomBrainSandbox(initialWorkspaceState = {}) {
+  const rbPath = path.join(rootDir, 'js', 'room_brain.js');
+  const rbSrc = fs.readFileSync(rbPath, 'utf8');
+
+  const store = new Map();
+  let saveCount = 0;
+
+  const sandbox = {
+    console,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    JSON,
+    URL,
+    Date,
+    RegExp,
+    Error,
+    Set,
+    Map,
+    NaN,
+    Infinity,
+    isNaN,
+    isFinite,
+    parseInt,
+    parseFloat,
+    encodeURIComponent,
+    decodeURIComponent,
+    setTimeout,
+    clearTimeout,
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); },
+      removeItem: (k) => { store.delete(k); }
+    },
+    document: {
+      getElementById: () => null,
+      addEventListener: () => {}
+    },
+    window: {
+      location: { protocol: 'https:' },
+      addEventListener: () => {}
+    },
+    projectWorkspaceState: initialWorkspaceState,
+    saveData: () => { saveCount += 1; },
+    blCurrentApp: 'inventory',
+    blLastStatus: null
+  };
+  sandbox.window.localStorage = sandbox.localStorage;
+  sandbox.window.projectWorkspaceState = sandbox.projectWorkspaceState;
+
+  vm.createContext(sandbox);
+  vm.runInContext(
+    rbSrc + '\n;this.ROOM_BRAIN_BLUEPRINT = window.ROOM_BRAIN_BLUEPRINT; Object.defineProperty(this, "rbRuntime", { get: () => rbRuntime, set: (v) => { rbRuntime = v; } });',
+    sandbox,
+    { filename: 'room_brain.js' }
+  );
+
+  return {
+    sb: sandbox,
+    store,
+    getSaveCount: () => saveCount
+  };
+}
+
+test('rbGetState initializes default roadmap, dual-batch BOM, and isolates Bearer token from workspace state', () => {
+  const { sb, store } = createRoomBrainSandbox({});
+  const state = sb.rbGetState();
+
+  assert.ok(state && typeof state === 'object');
+  assert.equal(state.config.brainUrl, 'http://localhost:8080');
+  assert.equal(state.config.ttsUrl, 'http://localhost:8090');
+  assert.equal(state.config.annaLang, 'vi');
+  assert.equal(Object.prototype.hasOwnProperty.call(state.config, 'token'), false);
+  assert.equal(sb.rbGetToken(), '');
+
+  // Legacy token + legacy ports migrate cleanly
+  const legacyWs = {
+    room_brain: {
+      config: { brainUrl: 'http://localhost:8000', ttsUrl: 'http://localhost:8001', token: 'secret-abc' }
+    }
+  };
+  const { sb: sb2, store: store2 } = createRoomBrainSandbox(legacyWs);
+  const st2 = sb2.rbGetState();
+  assert.equal(st2.config.brainUrl, 'http://localhost:8080');
+  assert.equal(st2.config.ttsUrl, 'http://localhost:8090');
+  assert.equal(Object.prototype.hasOwnProperty.call(st2.config, 'token'), false);
+  assert.equal(sb2.rbGetToken(), 'secret-abc');
+  assert.equal(store2.get('ee_room_brain_token'), 'secret-abc');
+  assert.equal(store.get('ee_room_brain_token'), undefined);
+
+  // GĐ 0/1/2 completed; GĐ 3.2 in progress pending live E2E FFT smoke
+  assert.equal(state.taskStatus['0.1'], 'Hoàn thành');
+  assert.equal(state.stepChecks['0.1_1'], true);
+  assert.equal(state.taskStatus['1.1'], 'Hoàn thành');
+  assert.equal(state.taskStatus['1.2'], 'Hoàn thành');
+  assert.equal(state.stepChecks['1.2_1'], true);
+  assert.equal(state.stepChecks['1.2_2'], true);
+  assert.equal(state.taskStatus['3.2'], 'Đang làm');
+
+  assert.ok(Array.isArray(state.bomItems) && state.bomItems.length >= 6);
+  const batches = new Set(state.bomItems.map((it) => Number(it.batch)));
+  assert.equal(batches.has(1), true);
+  assert.equal(batches.has(2), true);
+});
+
+test('rbComputeProgress accurately calculates step, task, custom task, and phase progress', () => {
+  const { sb } = createRoomBrainSandbox({});
+  const state = sb.rbGetState();
+
+  const p0 = sb.rbComputeProgress(state);
+  assert.ok(p0.totalTasks >= 8);
+  assert.ok(p0.doneTasks >= 2);
+  assert.ok(p0.inProgressTasks >= 1);
+  assert.ok(p0.totalSteps > p0.doneSteps);
+  assert.ok(p0.pct > 0 && p0.pct < 100);
+  assert.ok(Array.isArray(p0.byPhase) && p0.byPhase.length >= 5);
+
+  // Add a custom task and complete it
+  state.customTasks.push({ id: 'c1', text: 'Test loa USB EMEET', phase: 'GĐ 3: Brain Orchestrator', done: false });
+  const p1 = sb.rbComputeProgress(state);
+  assert.equal(p1.totalTasks, p0.totalTasks + 1);
+  assert.equal(p1.totalSteps, p0.totalSteps + 1);
+  assert.equal(p1.doneTasks, p0.doneTasks);
+
+  state.customTasks[0].done = true;
+  const p2 = sb.rbComputeProgress(state);
+  assert.equal(p2.doneTasks, p0.doneTasks + 1);
+  assert.equal(p2.doneSteps, p0.doneSteps + 1);
+});
+
+test('rbComputeBomTotals splits Batch 1 and Batch 2 budgets accurately', () => {
+  const { sb } = createRoomBrainSandbox({});
+  const state = sb.rbGetState();
+
+  const initialTotals = sb.rbComputeBomTotals(state);
+  assert.ok(initialTotals.batch1.toBuyTotal > 0);
+  assert.ok(initialTotals.batch2.toBuyTotal > 0);
+  assert.equal(initialTotals.batch1.remaining + initialTotals.batch1.spent, initialTotals.batch1.toBuyTotal);
+
+  const miniPc = state.bomItems.find((x) => x.id === 'bom_n100');
+  assert.ok(miniPc);
+  miniPc.bought = true;
+  miniPc.priceVnd = 3500000;
+
+  state.bomItems.push({
+    id: 'bom_custom_1',
+    batch: 1,
+    name: 'Dây nguồn DC dự phòng',
+    category: 'Phụ kiện',
+    priceVnd: 120000,
+    qty: 2,
+    bought: false,
+    owned: false,
+    isCustom: true,
+    note: ''
+  });
+
+  const updatedTotals = sb.rbComputeBomTotals(state);
+  assert.ok(updatedTotals.batch1.spent >= 3500000);
+  assert.equal(updatedTotals.batch1.toBuyTotal, initialTotals.batch1.toBuyTotal - (miniPc.defaultPriceVnd - 3500000) + 240000);
+});
+
+test('rbInspectEndpointUrl rejects unsafe schemes, allows localhost/HTTPS, and flags HTTPS mixed-content', () => {
+  const { sb } = createRoomBrainSandbox({});
+
+  assert.equal(sb.rbInspectEndpointUrl('', 'https:').empty, true);
+  assert.equal(sb.rbInspectEndpointUrl('javascript:alert(1)', 'https:').valid, false);
+  assert.equal(sb.rbInspectEndpointUrl('file:///C:/secret.txt', 'https:').valid, false);
+
+  const httpsTunnel = sb.rbInspectEndpointUrl('https://brain.example.trycloudflare.com/', 'https:');
+  assert.equal(httpsTunnel.valid, true);
+  assert.equal(httpsTunnel.mixedContent, false);
+  assert.equal(httpsTunnel.normalized, 'https://brain.example.trycloudflare.com');
+
+  const localHttp = sb.rbInspectEndpointUrl('http://localhost:8000/', 'https:');
+  assert.equal(localHttp.valid, true);
+  assert.equal(localHttp.mixedContent, false);
+  assert.equal(localHttp.normalized, 'http://localhost:8000');
+
+  const lanHttp = sb.rbInspectEndpointUrl('http://192.168.1.50:8000', 'https:');
+  assert.equal(lanHttp.valid, true);
+  assert.equal(lanHttp.mixedContent, true);
+});
+
+test('rbBuildMarkdownReport outputs readable progress and BOM summary', () => {
+  const { sb } = createRoomBrainSandbox({});
+  const state = sb.rbGetState();
+  const md = sb.rbBuildMarkdownReport(state);
+
+  assert.ok(md.includes('# Room Brain & Anna Yanami Waifu'));
+  assert.ok(md.includes('Tiến độ tổng'));
+  assert.ok(md.includes('Đợt 1'));
+  assert.ok(md.includes('Mini PC'));
+});
+
+test('rbRenderControlTab consumes one-shot ttsAutoplayPending, preserves drafts, and rbResetSessionCache revokes audio URL', () => {
+  const { sb } = createRoomBrainSandbox({});
+  const revoked = [];
+  sb.URL.revokeObjectURL = (u) => revoked.push(u);
+
+  const st = sb.rbGetState();
+  sb.rbRuntime.chatDraft = 'bat den giup t';
+  sb.rbRuntime.chatEmergency = true;
+  sb.rbRuntime.ttsDraft = 'xin chao chu nhan';
+  sb.rbRuntime.ttsPreset = 'playful';
+  sb.rbRuntime.ttsAudioUrl = 'blob:https://example.test/123';
+  sb.rbRuntime.ttsAudioInfo = 'Preset: playful • 12.3 KB WAV';
+  sb.rbRuntime.ttsAutoplayPending = true;
+
+  const html1 = sb.rbRenderControlTab(st);
+  assert.ok(html1.includes('bat den giup t'));
+  assert.ok(html1.includes('xin chao chu nhan'));
+  assert.ok(html1.includes('<option value="playful" selected'));
+  assert.ok(html1.includes('<audio controls autoplay src="blob:https://example.test/123"'));
+  assert.equal(sb.rbRuntime.ttsAutoplayPending, false);
+
+  const html2 = sb.rbRenderControlTab(st);
+  assert.ok(html2.includes('<audio controls  src="blob:https://example.test/123"'));
+
+  sb.rbResetSessionCache();
+  assert.deepEqual(revoked, ['blob:https://example.test/123']);
+  assert.equal(sb.rbRuntime.ttsAudioUrl, '');
+  assert.equal(sb.rbRuntime.chatDraft, '');
+});
+
+test('rbRenderControlTab supports VI/JA toggle, renders JP + Vietsub reply, and shows Mic button', () => {
+  const { sb } = createRoomBrainSandbox({});
+  const st = sb.rbGetState();
+  st.config.annaLang = 'ja';
+  sb.rbRuntime.lastChatResp = {
+    route: 'llm_fallback',
+    action: 'gemini.chat',
+    language: 'ja',
+    speak_text: 'おかえりなさい！',
+    subtitle_text: 'Mừng bạn về nhà!',
+    reply_text: 'Mừng bạn về nhà!'
+  };
+  const html = sb.rbRenderControlTab(st);
+  assert.ok(html.includes('rbMicBtn'));
+  assert.ok(html.includes("rbSetAnnaLang('ja')"));
+  assert.ok(html.includes('おかえりなさい！'));
+  assert.ok(html.includes('Mừng bạn về nhà!'));
+  assert.ok(html.includes('Phát tiếng Nhật (Nanami)'));
+
+  sb.rbRuntime.chatHistory = [
+    { role: 'user', text: 'Tối quá', action: 'bedlight.power' },
+    { role: 'assistant', text: 'Mình bật đèn lên cho bạn nha.', action: 'bedlight.power' }
+  ];
+  sb.rbRuntime.memories = [{ id: 7, fact: 'nomiap thích uống matcha' }];
+  sb.rbRuntime.memoryPanelOpen = true;
+  const htmlMem = sb.rbRenderControlTab(st);
+  assert.ok(htmlMem.includes('Chat mới'));
+  assert.ok(htmlMem.includes('Ký ức (1)'));
+  assert.ok(htmlMem.includes('nomiap thích uống matcha'));
+  assert.ok(htmlMem.includes('Mình bật đèn lên cho bạn nha.'));
+  assert.ok(htmlMem.includes('bedlight.power'));
+
+  // micAutoSend defaults false (review before send) and persists cleanly when toggled
+  assert.equal(st.config.micAutoSend, false);
+  assert.ok(htmlMem.includes('rbMicAutoSend'));
+  assert.ok(htmlMem.includes('Tự gửi sau khi nói'));
+  assert.ok(htmlMem.includes('id="rbChatScroll"'));
+  assert.ok(htmlMem.includes('id="rbMemoryScroll"'));
+  sb.rbSetMicAutoSend(true);
+  assert.equal(sb.rbGetState().config.micAutoSend, true);
+  sb.rbSetMicAutoSend(false);
+  assert.equal(sb.rbGetState().config.micAutoSend, false);
+});

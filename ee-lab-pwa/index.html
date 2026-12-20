@@ -1,0 +1,2156 @@
+﻿<!DOCTYPE html>
+<html lang="vi" class="dark">
+<head>
+  <meta name="referrer" content="no-referrer">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="EE Bedlight">
+  <meta name="theme-color" content="#0b1120">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+  <title>EE Lab Inventory v3.0 - Smart Storage, Bedlight & IC Cross-Ref</title>
+  <link rel="stylesheet" href="css/tailwind.min.css?v=61">
+  <script src="vendor/lucide.min.js?v=61"></script>
+</head>
+<body class="min-h-screen pb-24">
+
+  <!-- ================= AUTH GATE: ĐĂNG NHẬP / KHO RIÊNG TƯ MÃ HÓA AES-256 ================= -->
+  <div id="authGateOverlay" class="fixed inset-0 z-[80] bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-slate-900 border border-slate-700/90 rounded-2xl max-w-md w-full shadow-2xl overflow-hidden my-auto">
+      <div class="p-5 border-b border-slate-800 bg-slate-950/60 flex items-center gap-3">
+        <div class="w-11 h-11 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 flex items-center justify-center shrink-0">
+          <i data-lucide="shield-check" class="w-6 h-6"></i>
+        </div>
+        <div>
+          <h2 class="font-bold text-base text-white">Kho Linh Kiện EE • Bảo Mật Riêng Tư</h2>
+          <p class="text-[11px] text-slate-400">Mã hóa đầu cuối AES-256 theo mật khẩu từng người</p>
+        </div>
+      </div>
+
+      <div class="p-5 flex flex-col gap-3.5 text-sm">
+        <!-- Banner Thiết lập Chủ Kho lần đầu (tự hiện khi trên Cloud chưa có Owner) -->
+        <div id="authOwnerSetupBanner" class="hidden bg-cyan-950/40 border border-cyan-500/40 rounded-xl p-3 text-xs text-cyan-200 leading-relaxed">
+          <p class="font-bold text-cyan-300 flex items-center gap-1.5 mb-1">
+            <i data-lucide="crown" class="w-4 h-4"></i> Thiết lập Chủ Kho (Lần đầu)
+          </p>
+          <p>Bạn là người đăng ký đầu tiên — tài khoản này sẽ giữ quyền <b>Chủ kho (kèm Bedlight &amp; FFT)</b> và tự động nạp &amp; mã hóa toàn bộ kho linh kiện + API Key cũ của bạn. Các bạn bè đăng ký sau sẽ có kho riêng hoàn toàn và không thấy Bedlight.</p>
+        </div>
+
+        <!-- Tabs Đăng nhập / Tạo kho mới -->
+        <div class="flex bg-slate-950 p-1 rounded-xl border border-slate-800 gap-1">
+          <button type="button" id="authTabBtn_login" onclick="switchAuthTab('login')" class="flex-1 py-2 text-xs font-bold rounded-lg bg-emerald-600 text-white shadow transition">
+            Đăng nhập
+          </button>
+          <button type="button" id="authTabBtn_register" onclick="switchAuthTab('register')" class="flex-1 py-2 text-xs font-semibold rounded-lg text-slate-400 hover:text-white transition">
+            Tạo kho riêng mới
+          </button>
+        </div>
+
+        <form onsubmit="handleAuthFormSubmit(event)" class="flex flex-col gap-3">
+          <div>
+            <label class="text-xs font-semibold text-slate-300 block mb-1">Tên tài khoản</label>
+            <input id="authUsernameInput" type="text" autocomplete="username" required placeholder="VD: phu, nam, linh..." class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none">
+          </div>
+
+          <div>
+            <label class="text-xs font-semibold text-slate-300 block mb-1">Mật khẩu mã hóa (tối thiểu 6 ký tự)</label>
+            <div class="relative">
+              <input id="authPasswordInput" type="password" autocomplete="current-password" required placeholder="Nhập mật khẩu để giải mã kho..." class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 pr-9 text-xs text-white focus:border-emerald-500 focus:outline-none">
+              <button type="button" onclick="toggleAuthPassVisibility('authPasswordInput','authPassEyeIcon')" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white">
+                <i id="authPassEyeIcon" data-lucide="eye" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </div>
+
+          <div id="authRegisterExtraFields" class="hidden flex flex-col gap-2.5">
+            <div>
+              <label class="text-xs font-semibold text-slate-300 block mb-1">Xác nhận lại mật khẩu</label>
+              <input id="authPasswordConfirmInput" type="password" autocomplete="new-password" placeholder="Nhập lại mật khẩu..." class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white focus:border-emerald-500 focus:outline-none">
+            </div>
+            <label id="authStarterSamplesWrap" class="hidden flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <input id="authIncludeSamplesCheckbox" type="checkbox" class="w-4 h-4 rounded bg-slate-900 border-slate-700 text-emerald-500 focus:ring-0">
+              <span>Thêm 4 linh kiện mẫu để làm quen giao diện</span>
+            </label>
+          </div>
+
+          <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+            <input id="authRememberCheckbox" type="checkbox" checked class="w-4 h-4 rounded bg-slate-900 border-slate-700 text-emerald-500 focus:ring-0">
+            <span>Ghi nhớ đăng nhập trên thiết bị này</span>
+          </label>
+
+          <div id="authErrorBox" class="hidden text-xs bg-rose-950/50 border border-rose-500/40 text-rose-300 rounded-xl p-2.5"></div>
+
+          <button id="authSubmitBtn" type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-950/40 flex items-center justify-center gap-2 transition">
+            <i data-lucide="lock-open" class="w-4 h-4"></i>
+            <span id="authSubmitBtnText">Mở Khóa Kho Riêng</span>
+          </button>
+        </form>
+
+        <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 text-[11px] text-slate-400 leading-relaxed flex items-start gap-2">
+          <i data-lucide="key-round" class="w-4 h-4 text-amber-400 shrink-0 mt-0.5"></i>
+          <span>Dữ liệu kho &amp; API Key AI của bạn được mã hóa bằng mật khẩu trước khi lên Cloud. Người khác (kể cả cùng dùng chung link web) không thể xem hay mở được kho của bạn.</span>
+        </div>
+
+        <details class="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5 text-[11px] text-slate-400">
+          <summary class="cursor-pointer font-semibold text-amber-300/90 select-none">Quên mật khẩu? Cách cứu dữ liệu kho từ thẻ SD ESP32</summary>
+          <div class="mt-2 space-y-1.5 leading-relaxed">
+            <p>Khi Chủ kho dùng app trên Wi-Fi nhà (<code>http://esp32-s3-bedlight.local</code>), kho đã được tự động sao lưu dạng <code>.json</code> giải mã theo 7 khung giờ vào thẻ microSD (<code>/backups/plain/</code>, không chứa API Key).</p>
+            <div id="authSdRecoveryLanArea" class="pt-1"></div>
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- HEADER -->
+  <header class="sticky top-0 z-30 bg-slate-900/95 backdrop-blur border-b border-slate-800 px-4 py-3">
+    <div class="max-w-6xl mx-auto flex flex-col gap-3">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="bg-emerald-500/20 text-emerald-400 p-2 rounded-xl border border-emerald-500/30 shrink-0">
+            <i data-lucide="cpu" class="w-5 h-5 sm:w-6 sm:h-6"></i>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5 sm:gap-2">
+              <h1 class="font-bold text-base sm:text-lg leading-tight truncate">Kho Linh Kiện EE</h1>
+              <span class="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">v3.0</span>
+            </div>
+            <p id="syncStatus" class="text-[11px] sm:text-xs text-slate-400 flex items-center gap-1 mt-0.5 truncate">
+              <span class="w-2 h-2 rounded-full bg-amber-400 inline-block shrink-0"></span> Lưu trên máy (Local)
+            </p>
+          </div>
+        </div>
+
+        <!-- Desktop Action Buttons (sm+) -->
+        <div id="inventoryDesktopActions" class="hidden sm:flex items-center gap-1.5 sm:gap-2">
+          <button onclick="openBatchEnrichModal()" class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-xs font-medium transition" title="Tự động tìm Mô tả & Pinout cho toàn bộ linh kiện còn thiếu trong kho">
+            <i data-lucide="sparkles" class="w-4 h-4 text-amber-400"></i>
+            <span class="hidden md:inline">Auto Quét Kho</span>
+          </button>
+          <button onclick="openProjectsModal()" class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-medium transition" title="Quản lý Dự Án & Linh kiện cắm Breadboard">
+            <i data-lucide="cpu" class="w-4 h-4"></i>
+            <span class="hidden md:inline">Dự án (Breadboard)</span>
+          </button>
+          <button onclick="openKnowledgeModal()" class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-xs font-medium transition" title="Tra cứu Database mô tả linh kiện & Tự thêm linh kiện mới">
+            <i data-lucide="book-open" class="w-4 h-4 text-cyan-400"></i>
+            <span class="hidden md:inline">Từ điển IC</span>
+          </button>
+          <button onclick="open74AchievementModal()" class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-xs font-medium transition" title="Bộ sưu tập & Bảng thành tích toàn bộ IC họ 74xx">
+            <i data-lucide="award" class="w-4 h-4 text-indigo-400"></i>
+            <span class="hidden md:inline">Thành tích 74xx</span>
+            <span id="header74Badge" class="text-[10px] px-1.5 py-0.2 rounded-full bg-indigo-950 text-indigo-300 border border-indigo-800 font-mono">0%</span>
+          </button>
+          <button onclick="openCategoriesModal()" class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 text-xs font-medium transition" title="Tùy chỉnh & Quản lý Phân Loại">
+            <i data-lucide="tags" class="w-4 h-4"></i>
+            <span class="hidden md:inline">Phân loại</span>
+          </button>
+          <button onclick="openBoxesModal()" class="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 text-xs font-medium transition" title="Tạo & Quản lý Sơ đồ Hộp/Kệ">
+            <i data-lucide="grid" class="w-4 h-4"></i>
+            <span class="hidden md:inline">Sơ đồ Hộp/Kệ</span>
+          </button>
+          <button onclick="openSettingsModal()" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700" title="Cloud Sync & Backup Pi 5">
+            <i data-lucide="cloud-cog" class="w-5 h-5"></i>
+          </button>
+          <button onclick="openPartModal()" class="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-3.5 py-2 rounded-lg shadow-lg shadow-emerald-900/30 text-sm transition">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>Thêm LK</span>
+          </button>
+        </div>
+
+        <!-- Mobile Quick Action Buttons (Chỉ hiện trên mobile: Nút Cloud & Nút Thêm LK) -->
+        <div class="flex sm:hidden items-center gap-1.5 shrink-0">
+          <button onclick="openSettingsModal()" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 active:scale-95 transition" title="Cloud Sync">
+            <i data-lucide="cloud-cog" class="w-4 h-4"></i>
+          </button>
+          <button id="inventoryMobileQuick" onclick="openPartModal()" class="flex items-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-3 py-1.5 rounded-lg text-xs shadow-md shadow-emerald-900/30 active:scale-95 transition">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+            <span>Thêm LK</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- APP SWITCHER HỢP NHẤT (KHO LINH KIỆN EE ↔ SMART BEDLIGHT & FFT) -->
+      <div class="flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <button id="appSwitchBtn_inventory" onclick="switchWorkspaceApp('inventory')" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap bg-emerald-600 text-white border-emerald-400">
+          <i data-lucide="boxes" class="w-3.5 h-3.5"></i>
+          <span>Kho Linh Kiện</span>
+        </button>
+        <button id="appSwitchBtn_projects" onclick="switchWorkspaceApp('projects')" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap bg-slate-800/80 text-slate-300 border-slate-700 hover:text-white">
+          <i data-lucide="folder-kanban" class="w-3.5 h-3.5 text-violet-400"></i>
+          <span>Dự Án Lab</span>
+          <span id="phHeaderBadge" class="inline-flex items-center text-[10px] px-1.5 py-0.2 rounded-full bg-violet-500/20 text-violet-300 border border-violet-500/30 font-mono">2</span>
+        </button>
+        <button id="appSwitchBtn_proteus" onclick="switchWorkspaceApp('proteus')" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap bg-slate-800/80 text-slate-300 border-slate-700 hover:text-white">
+          <i data-lucide="circuit-board" class="w-3.5 h-3.5 text-sky-400"></i>
+          <span>Mini-Proteus</span>
+          <span id="prHeaderBadge" class="inline-flex items-center text-[10px] px-1.5 py-0.2 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30 font-mono">72</span>
+        </button>
+        <button id="appSwitchBtn_bedlight" onclick="switchWorkspaceApp('bedlight')" class="hidden flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap bg-slate-800/80 text-slate-300 border-slate-700 hover:text-white">
+          <i data-lucide="lamp-desk" class="w-3.5 h-3.5 text-cyan-400"></i>
+          <span>Bedlight &amp; FFT</span>
+          <span id="blHeaderBadge" class="inline-flex items-center text-[10px] px-1 py-0.5 rounded-full bg-slate-800 text-slate-400"><span class="w-1.5 h-1.5 rounded-full bg-slate-500 inline-block"></span></span>
+        </button>
+        <button id="appSwitchBtn_roombrain" onclick="switchWorkspaceApp('room_brain')" class="hidden flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition whitespace-nowrap bg-slate-800/80 text-slate-300 border-slate-700 hover:text-white">
+          <i data-lucide="bot" class="w-3.5 h-3.5 text-rose-400"></i>
+          <span>Room Brain &amp; Anna</span>
+          <span id="rbHeaderBadge" class="hidden inline-flex items-center text-[10px] px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 font-mono"></span>
+        </button>
+        <button id="authUserPill" onclick="openAccountModal()" class="hidden ml-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-700 bg-slate-800/90 hover:bg-slate-700 text-slate-200 transition whitespace-nowrap shrink-0" title="Quản lý Tài khoản, Đổi mật khẩu &amp; Đăng xuất">
+        </button>
+      </div>
+
+      <div id="inventoryHeaderSection" class="flex flex-col gap-3">
+      <!-- Mobile Feature Buttons Strip (Thanh công cụ cuộn ngang trên mobile) -->
+      <div class="flex sm:hidden items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 -mx-1 px-1">
+        <button onclick="openKnowledgeModal()" class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-xs font-medium whitespace-nowrap shrink-0 active:scale-95 transition">
+          <i data-lucide="book-open" class="w-3.5 h-3.5 text-cyan-400"></i> Từ điển IC
+        </button>
+        <button onclick="openBatchEnrichModal()" class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 text-xs font-medium whitespace-nowrap shrink-0 active:scale-95 transition">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5 text-amber-400"></i> Quét kho
+        </button>
+        <button onclick="open74AchievementModal()" class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-xs font-medium whitespace-nowrap shrink-0 active:scale-95 transition">
+          <i data-lucide="award" class="w-3.5 h-3.5 text-indigo-400"></i> Thành tích 74xx
+          <span id="header74BadgeMobile" class="text-[10px] px-1.5 py-0.2 rounded-full bg-indigo-950 text-indigo-300 border border-indigo-800 font-mono">0%</span>
+        </button>
+        <button onclick="openProjectsModal()" class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 text-sky-300 border border-slate-700 text-xs font-medium whitespace-nowrap shrink-0 active:scale-95 transition">
+          <i data-lucide="cpu" class="w-3.5 h-3.5"></i> Dự án
+        </button>
+        <button onclick="openCategoriesModal()" class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 text-emerald-300 border border-slate-700 text-xs font-medium whitespace-nowrap shrink-0 active:scale-95 transition">
+          <i data-lucide="tags" class="w-3.5 h-3.5"></i> Phân loại
+        </button>
+        <button onclick="openBoxesModal()" class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 text-amber-300 border border-slate-700 text-xs font-medium whitespace-nowrap shrink-0 active:scale-95 transition">
+          <i data-lucide="grid" class="w-3.5 h-3.5"></i> Sơ đồ Hộp
+        </button>
+      </div>
+
+      <!-- CHẾ ĐỘ XEM (TẤT CẢ / ĐÃ GHIM / ĐANG CẮM MẠCH / CẦN MUA) + TÌM KIẾM -->
+      <div class="flex flex-col md:flex-row gap-2">
+        <div class="flex bg-slate-800/90 p-1 rounded-lg border border-slate-700/80 shrink-0 overflow-x-auto no-scrollbar gap-1">
+          <button onclick="setViewMode('all')" id="tabMode_all" class="whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition">
+            Tất cả kho
+          </button>
+          <button onclick="setViewMode('favorite')" id="tabMode_favorite" class="whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition flex items-center justify-center gap-1 text-slate-400 hover:text-white">
+            <i data-lucide="star" class="w-3.5 h-3.5 text-amber-400 fill-amber-400"></i> Đã ghim <span id="badgeFavorite" class="ml-0.5 px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 text-[10px]">0</span>
+          </button>
+          <button onclick="setViewMode('inuse')" id="tabMode_inuse" class="whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition flex items-center justify-center gap-1 text-slate-400 hover:text-white">
+            <i data-lucide="zap" class="w-3.5 h-3.5 text-sky-400"></i> Đang cắm mạch <span id="badgeInUse" class="ml-0.5 px-1.5 py-0.2 rounded-full bg-sky-500/20 text-sky-300 text-[10px]">0</span>
+          </button>
+          <button onclick="setViewMode('shopping')" id="tabMode_shopping" class="whitespace-nowrap shrink-0 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium transition flex items-center justify-center gap-1 text-slate-400 hover:text-white">
+            <i data-lucide="shopping-cart" class="w-3.5 h-3.5 text-rose-400"></i> Cần mua <span id="badgeShopping" class="ml-0.5 px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-300 text-[10px]">0</span>
+          </button>
+        </div>
+
+        <div class="relative flex-1">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5"></i>
+          <input id="searchInput" oninput="renderParts()" type="text" placeholder="Tìm mã IC, cảm biến, tên mạch (project), hộp..." 
+            class="w-full bg-slate-800/90 border border-slate-700 rounded-lg pl-9 pr-4 py-2 text-sm focus:outline-none focus:border-emerald-500 text-slate-100 placeholder-slate-400">
+        </div>
+      </div>
+
+      <!-- PHÂN LOẠI CHÍNH -->
+      <div class="flex gap-1.5 overflow-x-auto no-scrollbar py-0.5" id="categoryTabs"></div>
+
+      <!-- SUB-CATALOG CHO LOGIC IC (Hiện khi chọn tab Logic IC) -->
+      <div id="logicSubCategoryBar" class="hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 pb-0.5 border-t border-slate-800/80"></div>
+      </div>
+    </div>
+  </header>
+
+  <div id="inventoryMainSection">
+  <!-- THỐNG KÊ NHANH -->
+  <div class="max-w-6xl mx-auto px-4 mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+    <div class="bg-slate-800/50 border border-slate-800 rounded-xl p-3 flex items-center justify-between">
+      <div>
+        <p class="text-[11px] text-slate-400">Tổng mã linh kiện</p>
+        <p id="statTotalTypes" class="text-lg font-bold text-white">0</p>
+      </div>
+      <i data-lucide="layers" class="w-5 h-5 text-slate-500"></i>
+    </div>
+    <div class="bg-slate-800/50 border border-slate-800 rounded-xl p-3 flex items-center justify-between">
+      <div>
+        <p class="text-[11px] text-slate-400">Sẵn trong hộp</p>
+        <p id="statInBox" class="text-lg font-bold text-emerald-400">0</p>
+      </div>
+      <i data-lucide="box" class="w-5 h-5 text-emerald-500/60"></i>
+    </div>
+    <div class="bg-slate-800/50 border border-slate-800 rounded-xl p-3 flex items-center justify-between">
+      <div>
+        <p class="text-[11px] text-slate-400">Đang cắm trên mạch</p>
+        <p id="statInUse" class="text-lg font-bold text-sky-400">0</p>
+      </div>
+      <i data-lucide="cpu" class="w-5 h-5 text-sky-500/60"></i>
+    </div>
+    <div class="bg-slate-800/50 border border-slate-800 rounded-xl p-3 flex items-center justify-between cursor-pointer hover:border-amber-500/40 transition" onclick="openBoxesModal()">
+      <div>
+        <p class="text-[11px] text-slate-400">Số Hộp / Kệ đã tạo</p>
+        <p id="statBoxes" class="text-lg font-bold text-amber-400">0</p>
+      </div>
+      <i data-lucide="grid" class="w-5 h-5 text-amber-500/60"></i>
+    </div>
+  </div>
+
+  <!-- DANH SÁCH LINH KIỆN -->
+  <main class="max-w-6xl mx-auto px-4 mt-4">
+    <!-- Thanh lọc nhanh Dự án khi ở tab Đang cắm mạch -->
+    <div id="inUseProjectFilterBar" class="hidden mb-3.5 p-3 bg-slate-900/90 border border-sky-500/30 rounded-2xl flex items-center justify-between flex-wrap gap-2 text-xs">
+      <div class="flex items-center gap-2 flex-wrap flex-1">
+        <span class="text-sky-400 font-semibold flex items-center gap-1.5 shrink-0">
+          <i data-lucide="cpu" class="w-4 h-4"></i> Dự án Breadboard:
+        </span>
+        <div id="inUseProjectChips" class="flex items-center gap-1.5 flex-wrap"></div>
+      </div>
+      <button onclick="openProjectsModal()" class="px-3 py-1.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 text-sky-300 border border-sky-500/40 font-medium transition flex items-center gap-1.5 text-xs shrink-0">
+        <i data-lucide="sliders" class="w-3.5 h-3.5"></i> Quản lý Dự Án
+      </button>
+    </div>
+    <div id="partsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5"></div>
+  </main>
+  </div>
+
+  <!-- ================= VIEW SMART BEDLIGHT & FFT PRO (TÍCH HỢP CHUNG) ================= -->
+  <section id="bedlightAppView" class="hidden max-w-6xl mx-auto px-4 mt-4 pb-8"></section>
+
+  <!-- ================= VIEW DỰ ÁN LAB (SAP-1 8-BIT & ANALOG COMPUTER) ================= -->
+  <section id="projectsAppView" class="hidden max-w-6xl mx-auto px-4 mt-4 pb-10"></section>
+
+  <!-- ================= VIEW MINI-PROTEUS CIRCUIT SANDBOX ĐỘC LẬP ================= -->
+  <section id="proteusAppView" class="hidden max-w-7xl mx-auto px-4 mt-4 pb-10"></section>
+
+  <!-- ================= VIEW ROOM BRAIN & ANNA WAIFU (CHỦ KHO) ================= -->
+  <section id="roomBrainAppView" class="hidden max-w-6xl mx-auto px-4 mt-4 pb-10"></section>
+
+  <!-- ================= MODAL 1: QUẢN LÝ & VẼ SƠ ĐỒ HỘP NHỰA TỰ DO ================= -->
+  <div id="boxesModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-4xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+        <div>
+          <h3 class="font-bold text-base text-amber-400 flex items-center gap-2">
+            <i data-lucide="grid" class="w-5 h-5"></i> Trình Thiết Kế Sơ Đồ Hộp & Kệ Đựng Đồ
+          </h3>
+          <p class="text-xs text-slate-400">Tự tạo kích thước hàng × cột theo đúng hộp nhựa hoặc kệ ngăn kéo ngoài đời của bạn</p>
+        </div>
+        <button onclick="closeBoxesModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <!-- Cột trái: Tạo hộp mới & Danh sách hộp -->
+        <div class="lg:col-span-5 flex flex-col gap-3">
+          <form onsubmit="saveBox(event)" class="bg-slate-800/70 border border-slate-700 rounded-xl p-3 flex flex-col gap-2.5">
+            <input type="hidden" id="editBoxId">
+            <div class="flex items-center justify-between">
+              <span id="boxFormTitle" class="text-xs font-bold uppercase text-emerald-400">Tạo Hộp / Kệ Mới</span>
+              <button type="button" id="btnCancelEditBox" onclick="resetBoxForm()" class="hidden text-xs text-slate-400 hover:text-white">Hủy sửa</button>
+            </div>
+            <div>
+              <label class="text-xs text-slate-400">Tên Hộp / Kệ *</label>
+              <input id="boxName" required type="text" placeholder="VD: Hộp Nhựa Cam 24 Ngăn, Kệ Tầng 2..." class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm focus:border-emerald-500 focus:outline-none">
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="text-xs text-slate-400">Số hàng ngang (Rows: 1-15)</label>
+                <input id="boxRows" required type="number" min="1" max="15" value="4" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm">
+              </div>
+              <div>
+                <label class="text-xs text-slate-400">Số cột dọc (Cols: 1-15)</label>
+                <input id="boxCols" required type="number" min="1" max="15" value="6" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm">
+              </div>
+            </div>
+            <div>
+              <label class="text-xs text-slate-400">Ghi chú (Loại hộp, chỗ để trong phòng)</label>
+              <input id="boxNote" type="text" placeholder="VD: Để trên bàn làm việc bên phải" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm">
+            </div>
+            <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-2 rounded-lg text-xs mt-1 transition">
+              Lưu Cấu Hình Hộp
+            </button>
+          </form>
+
+          <div class="flex flex-col gap-2">
+            <p class="text-xs font-semibold text-slate-400 uppercase">Danh sách Hộp hiện có:</p>
+            <div id="boxesList" class="flex flex-col gap-2 max-h-[260px] overflow-y-auto pr-1"></div>
+          </div>
+        </div>
+
+        <!-- Cột phải: Xem trước Sơ đồ hộp & Các linh kiện bên trong -->
+        <div class="lg:col-span-7 bg-slate-800/40 border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-2 gap-2 flex-wrap">
+              <div>
+                <h4 id="previewBoxTitle" class="font-bold text-sm text-white">Sơ đồ ngăn chứa</h4>
+                <p id="previewBoxSub" class="text-xs text-slate-400">Bấm vào từng ô để xem hoặc kiểm tra linh kiện bên trong</p>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button type="button" onclick="toggleQuickDivideMode()" id="btnQuickDivideMode" class="text-xs text-amber-300 hover:text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 px-2.5 py-1 rounded-lg transition flex items-center gap-1" title="Bật chế độ nhấp chuột trực tiếp lên ô để chia hoặc gộp nhanh">
+                  <i data-lucide="scissors" class="w-3.5 h-3.5"></i> <span id="txtQuickDivideMode">Sửa vách nhanh</span>
+                </button>
+                <button type="button" onclick="resetAllToSingleCells()" class="text-xs text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1 rounded-lg transition flex items-center gap-1" title="Gộp tất cả các ô về ô đơn chuẩn (1 ngăn)">
+                  <i data-lucide="minimize-2" class="w-3.5 h-3.5 text-rose-400"></i> Gộp hết về ô đơn
+                </button>
+                <button type="button" onclick="divideAllCells()" id="btnToggleAllDivided" class="text-xs text-amber-300 hover:text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 px-2.5 py-1 rounded-lg transition flex items-center gap-1" title="Chia đôi toàn bộ các ô trong hộp này">
+                  <i data-lucide="columns" class="w-3.5 h-3.5"></i> <span id="txtToggleAllDivided">Chia đôi hết</span>
+                </button>
+                <span id="previewHighlightBadge" class="hidden text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-mono font-bold"></span>
+              </div>
+            </div>
+
+            <!-- Banner thông báo khi Chế độ Sửa Vách Nhanh đang bật -->
+            <div id="quickDivideBanner" class="hidden mb-2 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <i data-lucide="sparkles" class="w-4 h-4 text-amber-400 shrink-0"></i>
+                <span><b>Chế độ Sửa Vách Nhanh đang BẬT:</b> Nhấp vào ô bất kỳ trên lưới để chuyển đổi <b>[Ô đơn ↔ Ô chia 2 ngăn]</b>.</span>
+              </div>
+              <button type="button" onclick="toggleQuickDivideMode()" class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-bold hover:bg-amber-300 text-[11px] shrink-0 transition">
+                Xong
+              </button>
+            </div>
+
+            <!-- LƯỚI VẼ SƠ ĐỒ (Có cuộn riêng khi nhiều hàng để không đẩy mất panel chi tiết) -->
+            <div id="visualGridContainer" class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 overflow-x-auto max-h-[380px] overflow-y-auto"></div>
+          </div>
+
+          <!-- Thông tin chi tiết ô đang bấm -->
+          <div id="cellDetailPanel" class="mt-3 bg-slate-900/90 border border-slate-700/80 rounded-xl p-3">
+            <p class="text-xs text-slate-400">Chọn một ô bất kỳ trên sơ đồ để xem những linh kiện nào đang nằm trong ô đó.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 2: THÊM / SỬA LINH KIỆN ================= -->
+  <div id="partModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+        <h3 id="modalFormTitle" class="font-bold text-base text-emerald-400">Thêm Linh Kiện Mới</h3>
+        <button onclick="closePartModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form onsubmit="savePart(event)" class="p-4 flex flex-col gap-3 overflow-y-auto text-sm">
+        <input type="hidden" id="partId">
+        
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div class="sm:col-span-2">
+            <label class="text-xs text-slate-400">Mã / Tên linh kiện *</label>
+            <input id="partName" required type="text" oninput="handlePartNameInput()" onblur="handlePartNameBlur()" placeholder="VD: 74LS04, NE555, ULN2803, ESP32..." class="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none">
+          </div>
+          <div>
+            <label class="text-xs text-slate-400">Kiểu chân (Package)</label>
+            <input id="partPackage" type="text" placeholder="DIP-14, DIP-8, Module..." class="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none">
+          </div>
+        </div>
+
+        <!-- YÊU THÍCH / GHIM IC LÊN ĐẦU -->
+        <div class="flex items-center justify-between bg-slate-800/40 border border-slate-700/60 rounded-xl px-3 py-2">
+          <label for="partFavorite" class="flex items-center gap-2 cursor-pointer text-xs text-slate-300">
+            <input id="partFavorite" type="checkbox" class="w-4 h-4 rounded border-slate-700 text-amber-500 focus:ring-amber-500 bg-slate-900 cursor-pointer">
+            <span class="flex items-center gap-1 font-medium text-amber-300">
+              <i data-lucide="star" class="w-3.5 h-3.5 fill-amber-300 text-amber-300"></i> Ghim linh kiện này (Ưu tiên hiện lên đầu danh sách)
+            </span>
+          </label>
+        </div>
+
+        <!-- QUẢN LÝ SỐ LƯỢNG: TRONG HỘP VS ĐANG CẮM MẠCH -->
+        <div class="bg-slate-800/60 border border-slate-700/80 rounded-xl p-3 grid grid-cols-3 gap-2.5">
+          <div>
+            <label class="text-xs text-emerald-400 font-medium">Sẵn trong hộp *</label>
+            <input id="partQty" required type="number" min="0" value="5" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm font-mono font-bold text-emerald-400">
+          </div>
+          <div>
+            <label class="text-xs text-sky-400 font-medium">Đang cắm mạch</label>
+            <input id="partInUse" type="number" min="0" value="0" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm font-mono font-bold text-sky-400">
+          </div>
+          <div>
+            <label class="text-xs text-rose-400 font-medium" title="Khi tổng số lượng <= mức này sẽ tự báo vào tab Cần Mua">Báo hết khi &le;</label>
+            <input id="partMinQty" type="number" min="0" value="2" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm font-mono text-rose-300">
+          </div>
+          <div class="col-span-3">
+            <div class="flex items-center justify-between">
+              <label class="text-xs text-slate-400">Tên mạch / Breadboard đang cắm (nếu có)</label>
+              <button type="button" onclick="openProjectsModal()" class="text-[11px] text-sky-400 hover:underline flex items-center gap-0.5">
+                <i data-lucide="cpu" class="w-3 h-3"></i> Quản lý Dự án
+              </button>
+            </div>
+            <div class="relative mt-1">
+              <input id="partProject" type="text" list="projectDatalist" onfocus="handleProjectFocus()" oninput="handleProjectInput()" placeholder="VD: Breadboard máy tính 8-bit, Mạch Analog Lorenz..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none">
+              <datalist id="projectDatalist"></datalist>
+            </div>
+            <div id="quickProjectChips" class="flex gap-1.5 flex-wrap mt-1.5"></div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <div class="flex items-center justify-between">
+              <label class="text-xs text-slate-400">Phân loại *</label>
+              <button type="button" onclick="openCategoriesModal()" class="text-[11px] text-emerald-400 hover:underline flex items-center gap-0.5">
+                <i data-lucide="sliders" class="w-3 h-3"></i> Tùy chỉnh
+              </button>
+            </div>
+            <select id="partCategory" onchange="handleCategoryChange()" class="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none">
+            </select>
+          </div>
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-xs text-slate-400 shrink-0">Chức năng</label>
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" onclick="openKnowledgeModal(document.getElementById('partName')?.value || '')" class="whitespace-nowrap text-[11px] text-cyan-400 hover:text-cyan-300 hover:underline flex items-center gap-1 transition font-medium" title="Tra cứu hoặc tự thêm mô tả linh kiện vào Database">
+                  <i data-lucide="book-open" class="w-3 h-3 text-cyan-400"></i> Database IC
+                </button>
+                <button type="button" onclick="askAiForDesc(true)" id="btnAiDesc" class="whitespace-nowrap text-[11px] text-emerald-400 hover:text-emerald-300 hover:underline flex items-center gap-1 transition font-medium" title="Gọi AI viết lại mô tả mới (bỏ qua cache cũ)">
+                  <i data-lucide="sparkles" class="w-3 h-3 text-emerald-400"></i> AI Overview
+                </button>
+                <button type="button" onclick="autoSuggestDesc(true)" id="btnAutoDesc" class="whitespace-nowrap text-[11px] text-amber-400 hover:text-amber-300 hover:underline flex items-center gap-1 transition" title="Tự động tra cứu chức năng IC này">
+                  <i data-lucide="search" class="w-3 h-3"></i> Tự tìm
+                </button>
+              </div>
+            </div>
+            <input id="partDesc" type="text" placeholder="VD: 6 cổng đảo NOT (Hex Inverter)" class="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none">
+            <div id="descAutoBadge" class="hidden mt-1 text-[11px] text-emerald-400 flex items-center gap-1 font-medium"></div>
+          </div>
+        </div>
+
+        <!-- PHÂN LOẠI CHỨC NĂNG SÂU (SUB-CATALOG LOGIC IC) -->
+        <div id="partSubCategoryGroup" class="hidden bg-indigo-950/30 border border-indigo-500/30 rounded-xl p-3 flex flex-col gap-1.5">
+          <div class="flex items-center justify-between">
+            <label id="partSubCategoryLabel" class="text-xs font-semibold text-indigo-300 flex items-center gap-1.5">
+              <i data-lucide="layers" class="w-3.5 h-3.5 text-indigo-400"></i>
+              Phân loại chức năng sâu (Sub-catalog Logic IC)
+            </label>
+            <span class="text-[10px] text-indigo-300/80 font-mono">Tự động nhận diện</span>
+          </div>
+          <select id="partSubCategory" class="w-full mt-1 bg-slate-900 border border-indigo-500/40 rounded-lg px-3 py-2 text-xs text-indigo-200 focus:border-indigo-400 focus:outline-none">
+            <option value="">-- Tự động theo tên chip --</option>
+            <option value="Cổng Logic">🔲 Cổng Logic (NAND, NOR, AND, OR, NOT, XOR)</option>
+            <option value="Bộ Nhớ & Chốt">💾 Bộ Nhớ & Chốt (Flip-Flop, Latch, Register, SRAM, EEPROM)</option>
+            <option value="Bộ Đếm & Chia Tần">⏱️ Bộ Đếm & Chia Tần (Binary/Decade Counter, Divider)</option>
+            <option value="Thanh Ghi Dịch">🔄 Thanh Ghi Dịch (Shift Register: 74595, 74164, 74165...)</option>
+            <option value="Bộ Chọn & Giải Mã">🔀 Bộ Chọn & Giải Mã (MUX, DEMUX, 3-to-8 Decoder, 7447...)</option>
+            <option value="Bộ Đệm & Bus">🚦 Bộ Đệm & Bus (Buffer, Line Driver, Bus Transceiver: 74244, 74245...)</option>
+            <option value="Số Học & So Sánh">🧮 Số Học & So Sánh (ALU 74181, Full Adder, Magnitude Comparator)</option>
+            <option value="Schmitt & Tạo Xung">⚡ Schmitt & Tạo Xung (Schmitt Trigger 7414, Multivibrator 74123, 555)</option>
+          </select>
+        </div>
+
+        <!-- CHỌN HỘP VÀ CLICK CHỌN Ô TRỰC QUAN -->
+        <div class="bg-slate-800/60 border border-amber-500/30 rounded-xl p-3 flex flex-col gap-2">
+          <div class="flex items-center justify-between">
+            <label class="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+              <i data-lucide="map-pin" class="w-3.5 h-3.5"></i> Vị trí cất trong Hộp / Kệ
+            </label>
+            <button type="button" onclick="closePartModal(); openBoxesModal();" class="text-[11px] text-emerald-400 hover:underline">+ Tạo hộp mới</button>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div class="col-span-2 sm:col-span-1">
+              <label class="text-[11px] text-slate-400">Chọn Hộp đã tạo</label>
+              <select id="partBoxId" onchange="renderPickerGrid()" class="w-full mt-0.5 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs">
+                <option value="">-- Không dùng sơ đồ --</option>
+              </select>
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-400">Mã Ô (Click dưới)</label>
+              <input id="partCell" type="text" placeholder="VD: A1, B3..." oninput="updateLocationTextFromGrid()" class="w-full mt-0.5 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-amber-300">
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-400">Vách chia ngăn</label>
+              <select id="partSubCell" onchange="updateLocationTextFromGrid(); renderPickerGrid();" class="w-full mt-0.5 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-amber-300">
+                <option value="">Cả ô (Không chia)</option>
+                <option value="1">Ngăn 1 (Trước / Trái)</option>
+                <option value="2">Ngăn 2 (Sau / Phải)</option>
+              </select>
+            </div>
+            <div class="col-span-2 sm:col-span-1">
+              <label class="text-[11px] text-slate-400">Tên vị trí hiển thị *</label>
+              <input id="partLocation" required type="text" placeholder="VD: Hộp Logic • A1" class="w-full mt-0.5 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs">
+            </div>
+          </div>
+
+          <!-- Lưới mini để click chọn ô nhanh -->
+          <div id="pickerGridWrapper" class="hidden mt-1 pt-2 border-t border-slate-700/70">
+            <div class="flex items-center justify-between mb-1.5">
+              <p class="text-[11px] text-slate-400">Chạm vào ô trên sơ đồ để chọn nhanh ngăn chứa:</p>
+              <span class="text-[10px] text-amber-400/90 font-mono">Ô chia đôi có nút [1 | 2]</span>
+            </div>
+            <div id="pickerGrid" class="overflow-x-auto bg-slate-950/70 p-2 rounded-lg flex justify-start sm:justify-center no-scrollbar"></div>
+          </div>
+        </div>
+
+           <!-- PINOUT, DATASHEET & LINK MUA HANG -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <div class="flex items-center justify-between">
+              <label class="text-xs text-slate-400">Link ảnh Pinout (URL)</label>
+              <div class="flex items-center gap-2">
+                <button type="button" id="btnAutoPinout" onclick="autoFetchPinout()" class="flex items-center gap-1 text-[11px] font-semibold text-amber-300 bg-amber-500/10 hover:bg-amber-500/25 px-2 py-0.5 rounded-md border border-amber-500/30 transition">
+                  <i data-lucide="sparkles" class="w-3 h-3"></i> Auto tìm ảnh
+                </button>
+                <button type="button" onclick="searchGoogle('pinout')" class="text-[11px] text-emerald-400 hover:underline">Google</button>
+              </div>
+            </div>
+            <input id="partPinout" type="url" placeholder="Dán link ảnh, hoặc bấm 'Auto tìm ảnh'..." oninput="onPinoutInputChange()" class="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs">
+            <div id="pinoutAutoResults" class="hidden mt-2 bg-slate-950/80 border border-amber-500/30 rounded-xl p-2">
+              <p id="pinoutResultStatus" class="text-[10px] text-amber-300 mb-1.5 flex items-center gap-1">
+                <i data-lucide="image" class="w-3 h-3"></i> Chọn ảnh pinout đúng nhất:
+              </p>
+              <div id="pinoutThumbsList" class="grid grid-cols-4 gap-1.5"></div>
+            </div>
+            <div id="pinoutMiniPreview" class="hidden mt-2 bg-slate-950/70 border border-emerald-500/30 rounded-lg p-1.5 flex items-center gap-2">
+              <img id="pinoutMiniImg" referrerpolicy="no-referrer" src="" alt="preview" class="w-10 h-10 object-contain rounded bg-white p-0.5 shrink-0">
+              <div class="flex-1 min-w-0">
+                <p class="text-[11px] text-emerald-400 font-semibold">Đã gắn ảnh pinout ✓</p>
+                <p id="pinoutMiniUrl" class="text-[9px] text-slate-500 truncate"></p>
+              </div>
+              <button type="button" onclick="clearPinout()" class="text-slate-500 hover:text-rose-400 shrink-0">
+                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </div>
+          <div>
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-xs text-slate-400">Link Datasheet PDF</label>
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" id="btnAutoDatasheet" onclick="autoFetchDatasheet(false)" class="whitespace-nowrap flex items-center gap-1 text-[11px] font-semibold text-sky-300 bg-sky-500/10 hover:bg-sky-500/25 px-2 py-0.5 rounded-md border border-sky-500/30 transition">
+                  <i data-lucide="sparkles" class="w-3 h-3"></i> Auto tìm PDF
+                </button>
+                <button type="button" onclick="searchGoogle('datasheet')" class="whitespace-nowrap text-[11px] text-sky-400 hover:underline">Tìm PDF</button>
+              </div>
+            </div>
+            <input id="partDatasheet" type="url" placeholder="https://.../datasheet.pdf" class="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs">
+            <div id="datasheetAutoResults" class="hidden mt-2 bg-slate-950/80 border border-sky-500/30 rounded-xl p-2">
+              <p id="datasheetResultStatus" class="text-[10px] text-sky-300 mb-1.5"></p>
+              <div id="datasheetAutoList" class="flex flex-col gap-1.5"></div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <label class="text-xs text-slate-400">Link đặt mua chính (Tuyết Nga, HShop, Caka, Shopee...)</label>
+            <div class="flex items-center gap-2">
+              <button type="button" id="btnFetchBuyUrlPrice" onclick="fetchPriceFromBuyUrlInput()" class="text-[11px] text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 px-2 py-0.5 rounded-md flex items-center gap-1 font-medium transition" title="Lấy tên sản phẩm và giá trực tiếp từ link đã dán">
+                <i data-lucide="tag" class="w-3 h-3"></i> Lấy giá từ link
+              </button>
+              <button type="button" onclick="previewCurrentFormBuyShops()" class="text-[11px] text-rose-400 hover:text-rose-300 flex items-center gap-1 font-medium transition" title="Quét link SP &amp; giá thực tế trên 4 shop">
+                <i data-lucide="shopping-bag" class="w-3.5 h-3.5"></i> So sánh 4 shop mua
+              </button>
+            </div>
+          </div>
+          <input id="partBuyUrl" type="url" placeholder="https://dientutuyetnga.com/products/... hoặc dán link bất kỳ" oninput="if(typeof onPartBuyUrlInput==='function') onPartBuyUrlInput()" class="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs">
+          <div id="partBuyPricePreview" class="hidden mt-1.5 text-[11px] rounded-lg px-2.5 py-1.5 border"></div>
+        </div>
+
+        <div>
+          <label class="text-xs text-slate-400">Ghi chú kỹ thuật (Chân nguồn, áp hoạt động, IC tương đương...)</label>
+          <textarea id="partNotes" rows="2" placeholder="VD: VCC chân 16, GND chân 8. Có thể thay thế bằng..." class="w-full mt-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-xs"></textarea>
+        </div>
+
+        <div class="flex items-center justify-between pt-2 border-t border-slate-800">
+          <button type="button" id="btnDeletePart" onclick="deleteCurrentPart()" class="hidden text-rose-400 hover:text-rose-300 text-xs flex items-center gap-1">
+            <i data-lucide="trash-2" class="w-4 h-4"></i> Xóa linh kiện
+          </button>
+          <div class="flex gap-2 ml-auto">
+            <button type="button" onclick="closePartModal()" class="px-4 py-2 rounded-lg bg-slate-800 text-slate-300 text-xs">Hủy</button>
+            <button type="submit" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs">Lưu Linh Kiện</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 3: XEM PINOUT & DATASHEET ================= -->
+  <div id="pinoutModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+        <div>
+          <h3 id="pinoutTitle" class="font-bold text-lg text-emerald-400"></h3>
+          <p id="pinoutSub" class="text-xs text-slate-400"></p>
+        </div>
+        <button onclick="closePinoutModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="p-4 flex flex-col gap-3 max-h-[80vh] overflow-y-auto">
+        <div id="pinoutImgContainer" class="bg-white rounded-xl p-2 flex items-center justify-center min-h-[200px]">
+          <img id="pinoutImg" referrerpolicy="no-referrer" src="" alt="Pinout" class="max-h-[360px] object-contain rounded" onerror="if(this.getAttribute('src') && typeof handlePinoutImgError==='function') handlePinoutImgError(this)">
+          <div id="pinoutImgFallback" class="hidden text-center p-3 text-slate-800 text-xs">
+            <p class="text-rose-600 font-semibold mb-1">✕ Link ảnh bị lỗi hoặc máy chủ ảnh chặn hiển thị.</p>
+            <div class="flex gap-2 justify-center mt-2">
+              <a id="pinoutDirectLink" href="#" target="_blank" class="px-3 py-1.5 bg-slate-900 text-white rounded-lg text-xs font-medium hover:bg-slate-800 flex items-center gap-1">
+                <i data-lucide="external-link" class="w-3.5 h-3.5"></i> Mở ảnh trong tab mới
+              </a>
+              <button type="button" id="pinoutEditBtn" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-medium hover:bg-emerald-500">
+                Đổi ảnh khác
+              </button>
+            </div>
+          </div>
+        </div>
+        <div id="pinoutNoImg" class="hidden bg-slate-800/60 border border-dashed border-slate-700 rounded-xl p-6 text-center text-slate-400 text-xs">
+          Chưa gắn link ảnh sơ đồ chân cho linh kiện này.
+          <div class="mt-2">
+            <a id="googlePinoutLink" href="#" target="_blank" class="inline-flex items-center gap-1 text-emerald-400 hover:underline">
+              <i data-lucide="external-link" class="w-3.5 h-3.5"></i> Xem ngay Pinout trên Google Images
+            </a>
+          </div>
+        </div>
+        <div class="bg-slate-800/80 rounded-xl p-3 border border-slate-700/70">
+          <p class="text-[11px] font-semibold text-slate-400 uppercase mb-1">Ghi chú kỹ thuật:</p>
+          <p id="pinoutNotes" class="text-xs text-slate-200 whitespace-pre-line leading-relaxed"></p>
+        </div>
+        <div class="flex gap-2" id="pinoutActionLinks"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 4: CÀI ĐẶT CLOUD & SERVER ================= -->
+  <div id="settingsModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl flex flex-col max-h-[88vh]">
+      <!-- Header cố định -->
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800 bg-slate-950/60 shrink-0">
+        <h3 class="font-bold text-base flex items-center gap-2 text-white">
+          <i data-lucide="cloud-cog" class="w-5 h-5 text-emerald-400"></i> Cài Đặt & Đồng Bộ
+        </h3>
+        <button onclick="closeSettingsModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Tab bar bên trong Modal Cài đặt: 3 tab tiện lợi -->
+      <div class="flex border-b border-slate-800 bg-slate-950/40 px-3 pt-2 gap-1.5 shrink-0 overflow-x-auto no-scrollbar">
+        <button type="button" onclick="switchSettingsTab('cloud')" id="settingsTabBtn_cloud" class="px-3 py-2 text-xs font-semibold rounded-t-lg transition border-b-2 border-emerald-500 text-emerald-400 bg-slate-900 flex items-center gap-1.5 shrink-0">
+          <i data-lucide="cloud" class="w-4 h-4"></i> 1. Đồng Bộ Cloud
+        </button>
+        <button type="button" onclick="switchSettingsTab('server')" id="settingsTabBtn_server" class="px-3 py-2 text-xs font-semibold rounded-t-lg transition border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-1.5 shrink-0">
+          <i data-lucide="server" class="w-4 h-4"></i> 2. Server & ĐT
+        </button>
+        <button type="button" onclick="switchSettingsTab('backup')" id="settingsTabBtn_backup" class="px-3 py-2 text-xs font-semibold rounded-t-lg transition border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-1.5 shrink-0">
+          <i data-lucide="database" class="w-4 h-4"></i> 3. Sao Lưu File
+        </button>
+        <button type="button" onclick="switchSettingsTab('ai')" id="settingsTabBtn_ai" class="px-3 py-2 text-xs font-semibold rounded-t-lg transition border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-1.5 shrink-0">
+          <i data-lucide="sparkles" class="w-4 h-4 text-sky-400"></i> 4. AI Overview (Gemini + ChatGPT)
+        </button>
+      </div>
+
+      <!-- Nội dung các Tab cuộn mượt mà -->
+      <div class="p-4 overflow-y-auto flex-1 flex flex-col gap-3 text-sm">
+        <!-- TAB 1: ĐỒNG BỘ CLOUD -->
+        <div id="settingsTabPane_cloud" class="flex flex-col gap-3">
+          <div class="bg-slate-800/70 border border-slate-700 rounded-xl p-3">
+            <p class="font-semibold text-emerald-400 mb-1 flex items-center gap-1.5">
+              <i data-lucide="cloud" class="w-4 h-4"></i> Đồng bộ PC & Điện thoại (Firebase Realtime DB)
+            </p>
+            <p class="text-xs text-slate-400 mb-2">Lưu tự động toàn bộ <b>Danh sách Linh kiện</b> và <b>Sơ đồ Hộp nhựa</b> lên đám mây:</p>
+            <input id="cloudUrlInput" type="url" placeholder="https://ten-project-default-rtdb.asia-southeast1.firebasedatabase.app/ee_lab_v2.json" 
+              class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none mb-2 font-mono">
+            <div class="flex gap-2 flex-wrap sm:flex-nowrap">
+              <button onclick="saveCloudConfig()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-2 rounded-lg font-medium text-xs transition">Lưu & Đồng Bộ</button>
+              <button onclick="pullFromCloud()" class="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-2 rounded-lg text-xs transition">Tải từ Cloud về</button>
+              <button type="button" onclick="copyCloudUrl()" class="px-3 py-2 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/40 text-xs font-medium flex items-center justify-center gap-1 shrink-0 transition" title="Sao chép link này">
+                <i data-lucide="copy" class="w-3.5 h-3.5"></i> Copy link
+              </button>
+            </div>
+            <button type="button" onclick="restoreAutoBackup()" class="w-full mt-2.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 py-1.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition">
+              <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Khôi phục bản lưu trước đó (Chống mất dữ liệu)
+            </button>
+          </div>
+        </div>
+
+        <!-- TAB 2: SERVER CÀO ẢNH & ĐIỆN THOẠI -->
+        <div id="settingsTabPane_server" class="hidden flex flex-col gap-3">
+          <!-- Hộp thông báo Zero-Laptop -->
+          <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+                <i data-lucide="zap" class="w-4 h-4"></i> Chế Độ Không Cần Laptop (Local SD + Firebase 24/7)
+              </span>
+              <span class="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded font-mono font-medium">24/7 Ready</span>
+            </div>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              • <b>Ở nhà (Wi-Fi):</b> Mở thẳng <code>http://esp32-s3-bedlight.local</code> (chạy trực tiếp trên thẻ SD của ESP32).<br>
+              • <b>Ra ngoài 4G:</b> Mở App / GitHub Pages là ESP32 tự nhận lệnh qua <b>Firebase Bridge</b> — không cần bật Laptop hay Cloudflare Tunnel!<br>
+              • Để <b>cào ảnh Pinout &amp; giá 4 shop</b> khi tắt Laptop, triển khai miễn phí <code>cloudflare_worker/worker.js</code> rồi dán link <code>workers.dev</code> vào ô dưới.
+            </p>
+          </div>
+
+          <!-- Ô cấu hình địa chỉ Server -->
+          <div class="bg-slate-800/70 border border-emerald-500/30 rounded-xl p-3 flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-semibold text-emerald-400 flex items-center gap-1.5">
+                <i data-lucide="server" class="w-4 h-4"></i> Server Cào Ảnh Pinout &amp; 4 Shop:
+              </label>
+              <span id="currentServerTypeBadge" class="text-[10px] text-sky-300 bg-sky-500/20 px-1.5 py-0.5 rounded font-mono">Tự động nhận</span>
+            </div>
+            <input id="pinoutServerUrlInput" type="text" placeholder="https://ee-lab-scraper.tenban.workers.dev hoặc http://localhost:5000" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none font-mono">
+            <div class="flex gap-2">
+              <button onclick="savePinoutServerConfig()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-1.5 rounded-lg text-xs transition">Lưu Địa Chỉ</button>
+              <button onclick="testPinoutServerConnection()" class="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs transition">Kiểm tra kết nối</button>
+            </div>
+            <p id="pinoutServerStatus" class="text-[11px] text-center text-slate-400 font-medium"></p>
+          </div>
+
+          <!-- Ô cấu hình địa chỉ ESP32 Bedlight cho LAN trực tiếp -->
+          <div id="settingsBedlightCard" class="bg-slate-800/70 border border-cyan-500/30 rounded-xl p-3 flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-semibold text-cyan-400 flex items-center gap-1.5">
+                <i data-lucide="lamp-desk" class="w-4 h-4"></i> Địa Chỉ ESP32 Bedlight (LAN trực tiếp):
+              </label>
+              <span class="text-[10px] text-cyan-300 bg-cyan-500/20 px-1.5 py-0.5 rounded font-mono">Bedlight &amp; FFT</span>
+            </div>
+            <input id="bedlightHostInput" type="text" placeholder="esp32-s3-bedlight.local hoặc IP LAN" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none font-mono">
+            <div>
+              <label class="text-[11px] text-slate-400 block mb-1">Device Token (X-Device-Token bảo vệ LAN / Web OTA / WS):</label>
+              <input id="bedlightTokenInput" type="password" placeholder="Dán DEVICE_API_TOKEN từ include/Secrets.h (nhập 1 lần)" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-slate-200 focus:border-cyan-500 focus:outline-none font-mono">
+            </div>
+            <div class="flex gap-2">
+              <button onclick="saveBedlightHostSetting()" class="flex-1 bg-cyan-600 hover:bg-cyan-500 text-white font-medium py-1.5 rounded-lg text-xs transition">Lưu IP &amp; Token</button>
+              <button onclick="testBedlightGatewayConnection()" class="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-xs transition">Kiểm tra Bedlight</button>
+            </div>
+            <p id="bedlightConnStatus" class="text-[11px] text-center text-slate-400 font-medium"></p>
+          </div>
+        </div>
+
+        <!-- TAB 3: SAO LƯU FILE JSON -->
+        <div id="settingsTabPane_backup" class="hidden flex flex-col gap-3">
+          <div class="bg-slate-800/70 border border-slate-700 rounded-xl p-3 flex flex-col gap-2">
+            <p class="font-semibold text-amber-400 flex items-center gap-1.5">
+              <i data-lucide="hard-drive-download" class="w-4 h-4"></i> Xuất / Nhập File Toàn Bộ Kho
+            </p>
+            <p class="text-xs text-slate-400">Đóng gói toàn bộ sơ đồ hộp nhựa, ngăn kéo, danh sách linh kiện và dự án thành 1 file JSON duy nhất để lưu trữ offline:</p>
+            <div class="flex gap-2 mt-1">
+              <button onclick="exportJSON()" class="flex-1 flex items-center justify-center gap-1.5 bg-slate-700 hover:bg-slate-600 py-2.5 rounded-lg text-xs font-medium text-white transition">
+                <i data-lucide="download" class="w-4 h-4 text-emerald-400"></i> Xuất file .JSON
+              </button>
+              <label class="flex-1 flex items-center justify-center gap-1.5 bg-slate-700 hover:bg-slate-600 py-2.5 rounded-lg text-xs font-medium text-white cursor-pointer transition">
+                <i data-lucide="upload" class="w-4 h-4 text-sky-400"></i> Nhập file .JSON
+                <input type="file" accept=".json" onchange="importJSON(event)" class="hidden">
+              </label>
+            </div>
+          </div>
+
+          <!-- SAO LƯU TỰ ĐỘNG XOAY VÒNG 7 KHUNG GIỜ TRÊN THẺ SD ESP32 -->
+          <div id="sdBackupPanel" class="bg-slate-800/70 border border-emerald-500/30 rounded-xl p-3 flex flex-col gap-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <p class="font-semibold text-emerald-400 text-xs flex items-center gap-1.5">
+                <i data-lucide="sd-card" class="w-4 h-4"></i> Sao Lưu Xoay Vòng Thẻ SD ESP32 (7 Khung Giờ)
+              </p>
+              <span id="sdBackupModeBadge" class="text-[10px] px-2 py-0.5 rounded-full bg-slate-900 text-slate-400 border border-slate-700">Đang kiểm tra...</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-relaxed">
+              Tự động ghi đè theo đúng khung giờ (Sáng / Trưa / Tối / Đêm + Ngày chẵn / Ngày lẻ / Tuần) để tránh đầy thẻ:
+              <b class="text-emerald-300">Bản Giải mã</b> cứu kho khi quên mật khẩu (khi mở trên LAN) và <b class="text-sky-300">Bản Cloud 24/7</b> do ESP32 tự kéo độc lập ngay cả khi tắt máy tính.
+            </p>
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                <input id="sdAutoBackupCheckbox" type="checkbox" checked onchange="setSdAutoBackupEnabled(this.checked)" class="w-3.5 h-3.5 rounded bg-slate-900 border-slate-700 text-emerald-500 focus:ring-0">
+                <span>Tự động backup bản giải mã lên SD mỗi khi mở / lưu kho trên LAN</span>
+              </label>
+              <a id="sdBackupOpenLanLink" href="http://esp32-s3-bedlight.local" class="hidden text-[11px] text-amber-300 hover:underline font-medium">Mở bản LAN →</a>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" onclick="backupPlaintextToSdNow(true)" class="px-2.5 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 transition">
+                <i data-lucide="save" class="w-3.5 h-3.5"></i> Backup Giải Mã → SD
+              </button>
+              <button type="button" onclick="triggerEspCloudBackupNow()" class="px-2.5 py-1.5 rounded-lg bg-sky-600/80 hover:bg-sky-500 text-white text-[11px] font-semibold flex items-center gap-1 transition">
+                <i data-lucide="cloud-download" class="w-3.5 h-3.5"></i> ESP32 Kéo Cloud → SD Ngay
+              </button>
+              <button type="button" onclick="loadSdBackupList()" class="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 text-[11px] font-medium flex items-center gap-1 transition">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Làm mới
+              </button>
+            </div>
+            <div id="sdBackupStatusMsg" class="text-[11px] text-slate-400">Đang đọc trạng thái thẻ SD...</div>
+            <div id="sdBackupSlotTable"></div>
+          </div>
+        </div>
+
+<!-- TAB 4: AI OVERVIEW (PRIORITY 1: GEMINI -> PRIORITY 2: CHATGPT / LUNA 6.0) -->
+        <div id="settingsTabPane_ai" class="hidden flex flex-col gap-3">
+          <!-- Banner Thứ tự ưu tiên AI -->
+          <div class="bg-sky-950/30 border border-sky-500/30 rounded-xl p-3 flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2">
+                <div class="w-7 h-7 rounded-lg bg-sky-500/20 text-sky-400 flex items-center justify-center font-bold">
+                  <i data-lucide="layers" class="w-4 h-4"></i>
+                </div>
+                <div>
+                  <h4 class="font-bold text-xs text-white">Chuỗi Ưu Tiên AI Chống Quá Hạn Mức</h4>
+                  <p class="text-[11px] text-sky-300/90">1. Cache (0 token) → 2. Gemini API (Ưu tiên #1) → 3. ChatGPT / Luna (Dự phòng #2)</p>
+                </div>
+              </div>
+              <span id="aiPrioritySummaryBadge" class="text-[10px] bg-slate-800 text-slate-400 px-2 py-0.5 rounded font-mono">Chưa cài Key</span>
+            </div>
+            <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer pt-0.5">
+              <input id="aiAutoFallbackCheckbox" type="checkbox" checked onchange="toggleAiAutoFallbackSetting(this.checked)" class="w-3.5 h-3.5 rounded bg-slate-900 border-slate-700 text-sky-500 focus:ring-0">
+              <span>Tự động chuyển sang <b>ChatGPT / Luna 6.0</b> nếu Gemini hết quota (429) hoặc bận</span>
+            </label>
+          </div>
+
+          <!-- PRIORITY 1: GOOGLE GEMINI API -->
+          <div class="bg-slate-800/70 border border-sky-500/40 rounded-xl p-3 flex flex-col gap-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 uppercase">Ưu tiên #1</span>
+                <h4 class="font-bold text-xs text-white">Google Gemini API (Interactions v1)</h4>
+              </div>
+              <span id="geminiKeyStatusBadge" class="text-[10px] bg-slate-800 text-slate-400 px-2 py-0.5 rounded font-mono">Chưa cài key</span>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label class="text-xs font-semibold text-sky-300 flex items-center gap-1.5">
+                  <i data-lucide="key" class="w-3.5 h-3.5"></i> Gemini API Key (Google AI Studio):
+                </label>
+                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="text-[11px] text-sky-400 hover:underline flex items-center gap-1">
+                  Lấy key miễn phí <i data-lucide="external-link" class="w-3 h-3"></i>
+                </a>
+              </div>
+              <div class="relative">
+                <input id="geminiApiKeyInput" type="password" placeholder="Dán mã key Gemini (AIzaSy...) vào đây" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 pr-9 text-xs text-slate-200 focus:border-sky-500 focus:outline-none font-mono">
+                <button type="button" onclick="toggleGeminiKeyVisibility()" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white" title="Ẩn/Hiện Key">
+                  <i id="geminiKeyEyeIcon" data-lucide="eye" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label class="text-[11px] text-slate-400">Model Gemini chính (Tự động xoay sang các model bên dưới nếu gặp 429)</label>
+              <input id="geminiModelInput" type="text" placeholder="gemini-3.5-flash-lite" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none font-mono">
+            </div>
+
+            <div class="flex items-center gap-1.5 flex-wrap text-[11px]">
+              <span class="text-slate-400 text-[10px]">Model còn hỗ trợ:</span>
+              <button type="button" onclick="setQuickGeminiModel('gemini-3.5-flash-lite')" class="px-2 py-0.5 rounded bg-slate-900 border border-sky-500/60 hover:border-sky-400 text-sky-300 font-mono text-[10px]">gemini-3.5-flash-lite (Khuyên dùng)</button>
+              <button type="button" onclick="setQuickGeminiModel('gemini-3.1-flash-lite')" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-sky-400 text-slate-300 font-mono text-[10px]">gemini-3.1-flash-lite</button>
+              <button type="button" onclick="setQuickGeminiModel('gemini-4-hydrogen')" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-sky-400 text-slate-300 font-mono text-[10px]">gemini-4-hydrogen</button>
+              <button type="button" onclick="setQuickGeminiModel('gemma-4-26b-a4b-it')" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-sky-400 text-slate-300 font-mono text-[10px]">gemma-4-26b-a4b-it</button>
+            </div>
+
+            <p class="text-[11px] text-slate-400 leading-relaxed bg-slate-900/70 border border-slate-700/70 rounded-lg p-2">
+              💡 Các model cũ <code>2.5 / 2.0 / 1.5</code> đã ngừng hoặc bị siết quota. Web tự dùng <code>thinking_level: minimal</code>, giãn nhịp gọi &ge;2.2s, lưu Cache vĩnh viễn và tự xoay giữa 4 model còn sống + chuyển sang ChatGPT nếu gặp 429.
+            </p>
+
+            <div class="flex gap-2 pt-0.5 flex-wrap sm:flex-nowrap">
+              <button type="button" onclick="testGeminiConnection()" id="btnTestGemini" class="bg-slate-700 hover:bg-slate-600 text-sky-300 px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="play" class="w-3.5 h-3.5"></i> Thử nghiệm Gemini
+              </button>
+              <button type="button" onclick="checkGeminiAvailableModels()" id="btnCheckGeminiModels" class="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition" title="Kiểm tra các model đang mở cho API Key này">
+                <i data-lucide="list-checks" class="w-3.5 h-3.5 text-amber-400"></i> Kiểm tra Model
+              </button>
+              <button type="button" onclick="saveGeminiConfig()" class="flex-1 bg-sky-600 hover:bg-sky-500 text-white font-medium py-2 rounded-lg text-xs transition flex items-center justify-center gap-1.5">
+                <i data-lucide="save" class="w-3.5 h-3.5"></i> Lưu Gemini
+              </button>
+              <button type="button" onclick="clearGeminiConfig()" class="px-3 bg-slate-800 hover:bg-rose-950/40 text-slate-400 hover:text-rose-400 border border-slate-700 py-2 rounded-lg text-xs transition">
+                Xóa
+              </button>
+            </div>
+
+            <div id="geminiTestResult" class="hidden text-xs p-2.5 rounded-lg bg-slate-900 border border-slate-700"></div>
+          </div>
+
+          <!-- PRIORITY 2: CHATGPT / LUNA 6.0 / OPENAI (DỰ PHÒNG) -->
+          <div class="bg-slate-800/70 border border-emerald-500/30 rounded-xl p-3 flex flex-col gap-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 uppercase">Ưu tiên #2 • Dự phòng</span>
+                <h4 class="font-bold text-xs text-white">ChatGPT / OpenAI / Luna 6.0</h4>
+              </div>
+              <span id="openaiKeyStatusBadge" class="text-[10px] bg-slate-800 text-slate-400 px-2 py-0.5 rounded font-mono">Chưa cài key</span>
+            </div>
+            <!-- API Key -->
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label class="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+                  <i data-lucide="key" class="w-3.5 h-3.5"></i> API Key (OpenAI / Luna Token):
+                </label>
+                <span class="text-[11px] text-slate-400">Lưu ở localStorage</span>
+              </div>
+              <div class="relative">
+                <input id="openaiApiKeyInput" type="password" placeholder="Dán mã key (sk-... hoặc Luna API Token) vào đây" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 pr-9 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none font-mono">
+                <button type="button" onclick="toggleOpenAiKeyVisibility()" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white" title="Ẩn/Hiện Key">
+                  <i id="openaiKeyEyeIcon" data-lucide="eye" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </div>
+
+            <!-- Base URL & Model -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label class="text-[11px] text-slate-400">Base URL (Endpoint API)</label>
+                <input id="openaiBaseUrlInput" type="text" placeholder="https://api.openai.com/v1" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none font-mono">
+              </div>
+              <div>
+                <label class="text-[11px] text-slate-400">Tên Model AI</label>
+                <input id="openaiModelInput" type="text" placeholder="luna-6.0" class="w-full mt-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none font-mono">
+              </div>
+            </div>
+
+            <!-- Quick Model Select chips -->
+            <div class="flex items-center gap-1.5 flex-wrap text-[11px]">
+              <span class="text-slate-400 text-[10px]">Chọn nhanh:</span>
+              <button type="button" onclick="setQuickOpenAiModel('luna-6.0')" class="px-2 py-0.5 rounded bg-slate-900 border border-emerald-500/50 hover:border-emerald-400 text-emerald-300 font-mono text-[10px]">luna-6.0</button>
+              <button type="button" onclick="setQuickOpenAiModel('gpt-4o-mini')" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-emerald-400 text-slate-300 font-mono text-[10px]">gpt-4o-mini</button>
+              <button type="button" onclick="setQuickOpenAiModel('gpt-4o')" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-emerald-400 text-slate-300 font-mono text-[10px]">gpt-4o</button>
+            </div>
+
+            <!-- Nút Thử Nghiệm & Lưu -->
+            <div class="flex gap-2 pt-1">
+              <button type="button" onclick="testOpenAiConnection()" id="btnTestOpenAi" class="bg-slate-700 hover:bg-slate-600 text-emerald-300 px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="play" class="w-3.5 h-3.5"></i> Thử nghiệm ChatGPT
+              </button>
+              <button type="button" onclick="saveOpenAiConfig()" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-2 rounded-lg text-xs transition flex items-center justify-center gap-1.5">
+                <i data-lucide="save" class="w-3.5 h-3.5"></i> Lưu ChatGPT
+              </button>
+              <button type="button" onclick="clearOpenAiConfig()" class="px-3 bg-slate-800 hover:bg-rose-950/40 text-slate-400 hover:text-rose-400 border border-slate-700 py-2 rounded-lg text-xs transition">
+                Xóa Key
+              </button>
+            </div>
+
+            <div id="openaiTestResult" class="hidden text-xs p-2.5 rounded-lg bg-slate-900 border border-slate-700"></div>
+          </div>
+
+          <!-- BỘ NHỚ CACHE LINH KIỆN (TIẾT KIỆM 100% TOKEN CHO CÁC LẦN SAU) -->
+          <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3 flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-amber-400 flex items-center gap-1.5">
+                <i data-lucide="database" class="w-4 h-4"></i> Bộ Nhớ Đệm AI (Cache - 0 Token)
+              </span>
+              <span id="aiCacheCountBadge" class="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded font-mono font-medium">0 linh kiện</span>
+            </div>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              Mỗi linh kiện sau khi AI phân tích xong sẽ được <b>tự động lưu vào file <code>js/ai_cache.js</code></b> và bộ nhớ máy. Những lần tra cứu sau sẽ trả kết quả tức thì (0ms) và <b>tốn đúng 0 token</b>.
+            </p>
+            <div class="flex gap-2 pt-1 flex-wrap sm:flex-nowrap">
+              <button type="button" onclick="closeSettingsModal(); openKnowledgeModal();" class="flex-1 bg-cyan-600/30 hover:bg-cyan-600/40 text-cyan-200 border border-cyan-500/40 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="book-open" class="w-3.5 h-3.5 text-cyan-400"></i> Quản Lý & Xem Toàn Bộ Database IC
+              </button>
+              <button type="button" onclick="exportAiCacheToFile()" class="bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="download" class="w-3.5 h-3.5 text-emerald-400"></i> Xuất file
+              </button>
+              <button type="button" onclick="clearAiCache()" class="px-3 bg-slate-800 hover:bg-rose-950/40 text-slate-400 hover:text-rose-400 border border-slate-700 py-2 rounded-lg text-xs transition">
+                Xóa Cache
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 5: QUẢN LÝ DANH MỤC PHÂN LOẠI ================= -->
+  <div id="categoriesModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+        <div class="flex items-center gap-2">
+          <i data-lucide="tags" class="w-5 h-5 text-emerald-400"></i>
+          <div>
+            <h3 class="font-bold text-base text-white">Quản Lý Danh Mục Phân Loại</h3>
+            <p class="text-xs text-slate-400">Tự do thêm, đổi tên, xóa hoặc chia nhỏ các nhóm linh kiện theo ý bạn</p>
+          </div>
+        </div>
+        <button onclick="closeCategoriesModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-4 flex flex-col gap-4 overflow-y-auto text-sm" id="categoriesModalBody">
+        <!-- Form thêm phân loại mới -->
+        <div class="bg-slate-800/60 border border-emerald-500/30 rounded-xl p-3">
+          <label class="text-xs font-semibold text-emerald-400 block mb-1">Thêm nhóm phân loại mới:</label>
+          <form onsubmit="addCategory(event)" class="flex gap-2">
+            <input id="newCategoryInput" type="text" placeholder="VD: Điện trở, Tụ điện, Diode, LED, Dây cắm..." required
+              class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none">
+            <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-3.5 py-1.5 rounded-lg text-xs transition flex items-center gap-1 shrink-0">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i> Thêm
+            </button>
+          </form>
+        </div>
+
+        <!-- Khung tách / chia bớt linh kiện (Split Category Panel) -->
+        <div id="splitCategoryPanel" class="hidden bg-amber-500/10 border border-amber-500/40 rounded-xl p-3">
+          <div class="flex items-center justify-between mb-1.5">
+            <div class="flex items-center gap-1.5 text-amber-300 font-semibold text-xs">
+              <i data-lucide="scissors" class="w-4 h-4"></i>
+              <span>Tách bớt linh kiện từ: <b id="splitSourceCatName" class="text-white"></b></span>
+            </div>
+            <button onclick="cancelSplitCategory()" class="text-slate-400 hover:text-white text-xs">✕ Đóng</button>
+          </div>
+          <p class="text-[11px] text-slate-400 mb-2">Chọn nhóm đích (hoặc gõ tên nhóm mới) rồi tích chọn những linh kiện bạn muốn chuyển sang:</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2.5">
+            <div>
+              <label class="text-[11px] text-slate-400 block mb-0.5">Chuyển sang nhóm có sẵn:</label>
+              <select id="splitTargetCatSelect" onchange="handleSplitTargetChange()" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"></select>
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-400 block mb-0.5">Hoặc gõ tên nhóm mới cần tạo:</label>
+              <input id="splitTargetCatNew" type="text" placeholder="VD: Điện trở SMD..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none">
+            </div>
+          </div>
+          <div class="mb-2.5">
+            <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+              <span>Danh sách linh kiện trong nhóm (tích chọn để tách):</span>
+              <button type="button" onclick="toggleSelectAllSplitParts()" id="btnSelectAllSplit" class="text-emerald-400 hover:underline">Chọn tất cả</button>
+            </div>
+            <div id="splitPartsList" class="max-h-44 overflow-y-auto bg-slate-900/90 border border-slate-800 rounded-lg p-2 flex flex-col gap-1"></div>
+          </div>
+          <div class="flex justify-end gap-2">
+            <button type="button" onclick="cancelSplitCategory()" class="px-3 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs">Hủy</button>
+            <button type="button" onclick="executeSplitCategory()" class="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition flex items-center gap-1 shadow">
+              <i data-lucide="check" class="w-3.5 h-3.5"></i> Chuyển linh kiện đã chọn
+            </button>
+          </div>
+        </div>
+
+        <!-- Danh sách các phân loại hiện tại -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-semibold text-slate-300 uppercase">Danh sách phân loại hiện có:</span>
+            <span id="categoriesCountBadge" class="text-xs text-slate-400 font-mono"></span>
+          </div>
+          <div id="categoriesList" class="flex flex-col gap-2 max-h-[340px] overflow-y-auto pr-1"></div>
+        </div>
+
+        <div class="flex items-center justify-between pt-2 border-t border-slate-800">
+          <button type="button" onclick="resetCategoriesToDefault()" class="text-xs text-slate-400 hover:text-amber-400 flex items-center gap-1 transition">
+            <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Khôi phục danh mục mẫu
+          </button>
+          <button type="button" onclick="closeCategoriesModal()" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium">
+            Đóng
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 6: QUẢN LÝ DỰ ÁN & BREADBOARD ================= -->
+  <div id="projectsModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+        <div class="flex items-center gap-2">
+          <i data-lucide="cpu" class="w-5 h-5 text-sky-400"></i>
+          <div>
+            <h3 class="font-bold text-base text-white">Quản Lý Dự Án & Linh Kiện Cắm Breadboard</h3>
+            <p class="text-xs text-slate-400">Xem linh kiện đang cắm trên từng mạch, tự điền nhanh và thu hồi về hộp khi xong</p>
+          </div>
+        </div>
+        <button onclick="closeProjectsModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-4 flex flex-col gap-4 overflow-y-auto text-sm">
+        <!-- Form thêm Dự án mới -->
+        <div class="bg-slate-800/60 border border-sky-500/30 rounded-xl p-3">
+          <label class="text-xs font-semibold text-sky-400 block mb-1">Thêm Dự Án / Mạch / Breadboard mới:</label>
+          <form onsubmit="addProject(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <input id="newProjectName" type="text" placeholder="Tên dự án (VD: Máy tính 8-bit SAP-1)..." required
+              class="sm:col-span-2 bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none">
+            <input id="newProjectNote" type="text" placeholder="Ghi chú ngắn (tùy chọn)..."
+              class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none">
+            <div class="sm:col-span-3 flex justify-end">
+              <button type="submit" class="bg-sky-600 hover:bg-sky-500 text-white font-medium px-4 py-1.5 rounded-lg text-xs transition flex items-center gap-1">
+                <i data-lucide="plus" class="w-3.5 h-3.5"></i> Thêm Dự Án
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Danh sách các Dự án đang theo dõi -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-semibold text-slate-300 uppercase">Danh sách Dự án & Breadboard:</span>
+            <span id="projectsCountBadge" class="text-xs text-slate-400 font-mono"></span>
+          </div>
+          <div id="projectsList" class="flex flex-col gap-3 max-h-[420px] overflow-y-auto pr-1"></div>
+        </div>
+
+        <div class="flex items-center justify-between flex-wrap gap-2 pt-2 border-t border-slate-800">
+          <button type="button" onclick="viewAllInUseParts()" class="text-xs text-sky-400 hover:underline flex items-center gap-1 transition">
+            <i data-lucide="zap" class="w-3.5 h-3.5"></i> Xem toàn bộ linh kiện đang cắm trên kho
+          </button>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="closeProjectsModal(); switchWorkspaceApp('projects');" class="px-3 py-1.5 rounded-lg bg-violet-600/25 hover:bg-violet-600/40 text-violet-200 border border-violet-500/40 text-xs font-semibold transition">
+              Mở Dự Án Lab →
+            </button>
+            <button type="button" onclick="closeProjectsModal()" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium">
+              Đóng
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 7: AUTO QUÉT MÔ TẢ & PINOUT TOÀN KHO ================= -->
+  <div id="batchEnrichModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+        <div class="flex items-center gap-2">
+          <i data-lucide="sparkles" class="w-5 h-5 text-amber-400"></i>
+          <div>
+            <h3 class="font-bold text-base text-white">Auto Quét Mô Tả, Pinout, PDF &amp; 4 Shop</h3>
+            <p class="text-xs text-slate-400">Tự động bổ sung mô tả, ảnh sơ đồ chân, Datasheet PDF và giá thật cho ô còn trống</p>
+          </div>
+        </div>
+        <button onclick="closeBatchEnrichModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-4 flex flex-col gap-4 overflow-y-auto text-sm">
+        <!-- Banner an toàn tuyệt đối -->
+        <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3 flex items-start gap-2.5">
+          <i data-lucide="shield-check" class="w-5 h-5 text-emerald-400 shrink-0 mt-0.5"></i>
+          <div class="text-xs text-slate-300 leading-relaxed">
+            <span class="font-bold text-emerald-300 block mb-0.5">Bảo vệ dữ liệu của bạn 100%:</span>
+            Mọi linh kiện mà bạn <b>đã tự ghi mô tả</b> hoặc <b>đã gắn link pinout</b> trước đây sẽ được <b>giữ nguyên tuyệt đối</b>, hệ thống chỉ tìm và bù đắp vào những ô còn trống.
+          </div>
+        </div>
+
+        <!-- Thống kê trạng thái kho -->
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          <div class="bg-slate-800/70 border border-slate-700 rounded-xl p-2 text-center">
+            <p class="text-[11px] text-slate-400">Tổng LK</p>
+            <p id="batchStatTotal" class="text-base sm:text-lg font-bold text-white font-mono">0</p>
+          </div>
+          <div class="bg-slate-800/70 border border-slate-700 rounded-xl p-2 text-center">
+            <p class="text-[11px] text-slate-400">Thiếu mô tả</p>
+            <p id="batchStatMissingDesc" class="text-base sm:text-lg font-bold text-amber-400 font-mono">0</p>
+          </div>
+          <div class="bg-slate-800/70 border border-slate-700 rounded-xl p-2 text-center">
+            <p class="text-[11px] text-slate-400">Thiếu Pinout</p>
+            <p id="batchStatMissingPinout" class="text-base sm:text-lg font-bold text-sky-400 font-mono">0</p>
+          </div>
+          <div class="bg-slate-800/70 border border-slate-700 rounded-xl p-2 text-center">
+            <p class="text-[11px] text-slate-400">Thiếu PDF</p>
+            <p id="batchStatMissingDatasheet" class="text-base sm:text-lg font-bold text-cyan-400 font-mono">0</p>
+          </div>
+          <div class="bg-slate-800/70 border border-slate-700 rounded-xl p-2 text-center col-span-2 sm:col-span-1">
+            <p class="text-[11px] text-slate-400">Chưa 4 Shop</p>
+            <p id="batchStatMissingBuy" class="text-base sm:text-lg font-bold text-rose-400 font-mono">0</p>
+          </div>
+        </div>
+
+        <!-- Tùy chọn quét -->
+        <div class="bg-slate-800/50 border border-slate-700/80 rounded-xl p-3 flex flex-col gap-2">
+          <span class="text-xs font-semibold text-slate-300 uppercase">Tùy chọn tự động bổ sung:</span>
+          <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+            <input type="checkbox" id="batchOptDesc" checked class="w-4 h-4 rounded bg-slate-900 border-slate-700 text-emerald-600 focus:ring-0">
+            <span>Tự tìm <b>Chức năng ngắn gọn</b> (Mô tả IC qua từ điển & Wikipedia)</span>
+          </label>
+          <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+            <input type="checkbox" id="batchOptPinout" checked class="w-4 h-4 rounded bg-slate-900 border-slate-700 text-emerald-600 focus:ring-0">
+            <span>Tự tìm <b>Ảnh sơ đồ chân (Pinout)</b> (Ảnh khớp đúng mã IC, không rác)</span>
+          </label>
+          <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+            <input type="checkbox" id="batchOptDatasheet" checked class="w-4 h-4 rounded bg-slate-900 border-slate-700 text-sky-500 focus:ring-0">
+            <span>Tự tìm <b>Datasheet PDF chính hãng</b> (TI, Espressif, Nexperia, ST, LCSC)</span>
+          </label>
+          <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+            <input type="checkbox" id="batchOptPkg" checked class="w-4 h-4 rounded bg-slate-900 border-slate-700 text-emerald-600 focus:ring-0">
+            <span>Tự bù <b>Kiểu chân</b> (DIP-14, DIP-16, TO-220...) nếu đang trống</span>
+          </label>
+          <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+            <input type="checkbox" id="batchOptBuy" checked class="w-4 h-4 rounded bg-slate-900 border-slate-700 text-emerald-600 focus:ring-0">
+            <span>Tự tìm <b>Link đặt mua 4 Shop & Giá</b> (Tuyết Nga, HShop, Caka, Shopee đúng kiểu chân)</span>
+          </label>
+          <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+            <input type="checkbox" id="batchOptSubCat" checked class="w-4 h-4 rounded bg-slate-900 border-slate-700 text-indigo-500 focus:ring-0">
+            <span>Tự động phân loại sâu <b>Sub-catalog Logic IC</b> (Cổng logic, Flip-Flop, Counter, MUX, ALU...)</span>
+          </label>
+        </div>
+
+        <!-- Khung hiển thị tiến trình quét (ẩn lúc đầu) -->
+        <div id="batchProgressWrapper" class="hidden bg-slate-950/80 border border-slate-800 rounded-xl p-3 flex flex-col gap-2.5">
+          <div class="flex items-center justify-between text-xs">
+            <span id="batchCurrentItem" class="font-medium text-amber-300 flex items-center gap-1.5">
+              <i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i> Đang chuẩn bị quét...
+            </span>
+            <span id="batchPercentText" class="font-mono text-slate-400">0%</span>
+          </div>
+          <!-- Thanh % -->
+          <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+            <div id="batchProgressBar" class="h-full bg-gradient-to-r from-amber-500 to-emerald-500 transition-all duration-200" style="width: 0%"></div>
+          </div>
+          <!-- Log thời gian thực -->
+          <div id="batchLogBox" class="bg-slate-900 border border-slate-800/80 rounded-lg p-2 max-h-40 overflow-y-auto font-mono text-[11px] text-slate-300 flex flex-col gap-1"></div>
+        </div>
+
+        <div class="flex items-center justify-between pt-2 border-t border-slate-800">
+          <p id="batchSummaryNotice" class="text-[11px] text-slate-400"></p>
+          <div class="flex items-center gap-2 ml-auto">
+            <button type="button" onclick="closeBatchEnrichModal()" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs">
+              Đóng
+            </button>
+            <button type="button" id="btnStartBatch" onclick="toggleBatchEnrich()" class="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition flex items-center gap-1.5 shadow-lg shadow-amber-950/30">
+              <i data-lucide="play" class="w-4 h-4 fill-slate-950"></i> Bắt đầu Quét Kho
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 8: SO SÁNH GIÁ & ĐẶT MUA 4 SHOP ================= -->
+  <div id="buyModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+      <!-- Header -->
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800 bg-slate-950/40">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center shrink-0">
+            <i data-lucide="shopping-bag" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h3 id="buyModalPartName" class="font-bold text-base text-white tracking-wide">74LS04</h3>
+              <span id="buyModalPackageBadge" class="text-xs px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-mono">DIP-14</span>
+            </div>
+            <p id="buyModalPartDesc" class="text-xs text-slate-400 truncate max-w-xs sm:max-w-md">6 cổng đảo NOT (Hex Inverter)</p>
+          </div>
+        </div>
+        <button onclick="closeBuyModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Body -->
+      <div class="p-4 flex flex-col gap-3.5 overflow-y-auto text-sm">
+        <!-- Banner thông tin kho & lưu ý chân linh kiện -->
+        <div class="bg-slate-800/60 border border-slate-700/80 rounded-xl p-3 flex items-center justify-between text-xs">
+          <div class="flex items-center gap-2">
+            <span class="text-slate-400">Kho hiện tại:</span>
+            <span id="buyModalStockQty" class="font-bold text-emerald-400 font-mono">0</span>
+            <span class="text-slate-500">•</span>
+            <span id="buyModalInUseQty" class="text-sky-400">Cắm mạch: 0</span>
+          </div>
+          <div id="buyModalPkgNotice" class="text-[11px] text-amber-300 font-medium flex items-center gap-1">
+            <i data-lucide="check-check" class="w-3.5 h-3.5"></i>
+            <span>Đã lọc đúng kiểu chân</span>
+          </div>
+        </div>
+
+        <!-- Banner link chính đã lưu (nếu có) -->
+        <div id="buyModalPrimaryLinkBox" class="hidden bg-emerald-950/35 border border-emerald-500/35 rounded-xl p-3 flex flex-col gap-1.5 text-xs"></div>
+
+        <!-- Danh sách 4 Shop so sánh giá -->
+        <div class="flex flex-col gap-2.5" id="buyModalShopsList">
+          <!-- Rendered dynamically -->
+        </div>
+
+        <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5 text-[11px] text-slate-400 flex items-center justify-between">
+          <span class="flex items-center gap-1.5">
+            <i data-lucide="info" class="w-3.5 h-3.5 text-sky-400"></i>
+            <span>Bấm vào nút từng shop để mở trang sản phẩm đặt mua trực tiếp</span>
+          </span>
+          <button type="button" onclick="refreshBuyModalOnline()" id="btnRefreshBuyModal" class="text-sky-400 hover:text-sky-300 font-medium flex items-center gap-1 ml-2 shrink-0">
+            <i data-lucide="refresh-cw" class="w-3 h-3"></i> Quét lại giá
+          </button>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="flex items-center justify-between px-4 py-3 border-t border-slate-800 bg-slate-950/40 text-xs">
+        <span class="text-slate-500 text-[11px]">Hỗ trợ 4 shop: Tuyết Nga, HShop, Caka & Shopee</span>
+        <button type="button" onclick="closeBuyModal()" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium transition">
+          Đóng
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 9: BẢNG BOM & GOM ĐỒ DỰ ÁN ================= -->
+  <div id="bomModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-3xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+      <!-- Header -->
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800 bg-slate-950/40">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-400 flex items-center justify-center shrink-0">
+            <i data-lucide="clipboard-list" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h3 id="bomModalProjectName" class="font-bold text-base text-white tracking-wide">Tên Dự Án</h3>
+              <span id="bomModalStatusBadge" class="text-xs px-2 py-0.5 rounded-full font-medium">Trạng thái</span>
+            </div>
+            <p id="bomModalProjectNote" class="text-xs text-slate-400">Bảng kê linh kiện (Bill of Materials), kiểm tra tồn kho & gom đồ lên mạch</p>
+          </div>
+        </div>
+        <button onclick="closeBomModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Body -->
+      <div class="p-4 flex flex-col gap-3.5 overflow-y-auto text-sm">
+        <!-- Thống kê nhanh BoM -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div class="bg-slate-800/60 border border-slate-700 rounded-xl p-2.5 text-center">
+            <p class="text-[11px] text-slate-400">Tổng loại linh kiện</p>
+            <p id="bomStatTotalTypes" class="text-lg font-bold text-white font-mono">0</p>
+          </div>
+          <div class="bg-slate-800/60 border border-slate-700 rounded-xl p-2.5 text-center">
+            <p class="text-[11px] text-slate-400">Đang cắm trên mạch</p>
+            <p id="bomStatInUse" class="text-lg font-bold text-sky-400 font-mono">0</p>
+          </div>
+          <div class="bg-slate-800/60 border border-slate-700 rounded-xl p-2.5 text-center">
+            <p class="text-[11px] text-slate-400">Sẵn có trong hộp</p>
+            <p id="bomStatInBox" class="text-lg font-bold text-emerald-400 font-mono">0</p>
+          </div>
+          <div class="bg-slate-800/60 border border-slate-700 rounded-xl p-2.5 text-center">
+            <p class="text-[11px] text-slate-400">Còn thiếu cần mua</p>
+            <p id="bomStatMissing" class="text-lg font-bold text-amber-400 font-mono">0</p>
+          </div>
+        </div>
+
+        <!-- 1-Click Action Bar -->
+        <div class="bg-slate-800/40 border border-slate-700/80 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2.5">
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="kitAllProjectParts()" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-medium text-xs transition flex items-center gap-1.5 shadow-sm" title="Chuyển toàn bộ số linh kiện có sẵn trong hộp sang cắm trên mạch">
+              <i data-lucide="zap" class="w-3.5 h-3.5"></i> Gom tất cả lên mạch
+            </button>
+            <button type="button" onclick="returnAllProjectPartsFromBom()" class="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 font-medium text-xs transition flex items-center gap-1.5" title="Tháo mạch: Cất toàn bộ linh kiện của dự án này trả về đúng các ô trong hộp">
+              <i data-lucide="package-check" class="w-3.5 h-3.5"></i> Rút hết về hộp
+            </button>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="copyBomText()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs transition flex items-center gap-1" title="Sao chép danh sách BoM ra Clipboard">
+              <i data-lucide="copy" class="w-3.5 h-3.5"></i> Copy BoM
+            </button>
+            <button type="button" onclick="exportBomCSV()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs transition flex items-center gap-1" title="Tải file Excel / CSV bảng BoM">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i> Xuất CSV
+            </button>
+            <button type="button" onclick="printBomTable()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs transition flex items-center gap-1" title="In bảng BoM ra giấy">
+              <i data-lucide="printer" class="w-3.5 h-3.5"></i> In BoM
+            </button>
+          </div>
+        </div>
+
+        <!-- Bảng danh sách BoM -->
+        <div class="border border-slate-800 rounded-xl overflow-hidden bg-slate-950/40">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-800/80 text-slate-300 uppercase text-[10px] tracking-wider border-b border-slate-700">
+              <tr>
+                <th class="py-2.5 px-3">Linh kiện</th>
+                <th class="py-2.5 px-2">Vị trí cất</th>
+                <th class="py-2.5 px-2 text-center">Đang cắm</th>
+                <th class="py-2.5 px-2 text-center">Trong hộp</th>
+                <th class="py-2.5 px-2 text-center">Trạng thái</th>
+                <th class="py-2.5 px-3 text-right">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="bomTableBody" class="divide-y divide-slate-800/60 font-sans">
+              <!-- Rendered dynamically -->
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Thêm linh kiện vào dự án này (Từ kho hoặc Tự gõ linh kiện ngoài chưa có) -->
+        <div class="bg-slate-800/50 border border-slate-700/60 rounded-xl p-3 text-xs flex flex-col gap-2.5">
+          <div class="flex items-center justify-between border-b border-slate-700/60 pb-2">
+            <span class="text-slate-300 font-semibold flex items-center gap-1.5">
+              <i data-lucide="plus-circle" class="w-4 h-4 text-sky-400"></i> Thêm linh kiện vào BoM dự án:
+            </span>
+            <div class="flex items-center bg-slate-900 rounded-lg p-0.5 border border-slate-700">
+              <button type="button" id="tabBomAddFromStock" onclick="switchBomAddTab('stock')" class="px-2.5 py-1 rounded-md text-[11px] font-medium transition bg-sky-600 text-white">
+                📦 Chọn từ kho
+              </button>
+              <button type="button" id="tabBomAddCustom" onclick="switchBomAddTab('custom')" class="px-2.5 py-1 rounded-md text-[11px] font-medium transition text-slate-400 hover:text-white">
+                ✍️ Gõ linh kiện ngoài (Chưa có)
+              </button>
+            </div>
+          </div>
+
+          <!-- Tab 1: Chọn từ kho có sẵn -->
+          <div id="bomAddStockPanel" class="flex flex-wrap items-center gap-2">
+            <select id="bomAddPartSelect" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 text-xs flex-1 min-w-[220px] focus:outline-none focus:border-sky-500">
+              <!-- Rendered dynamically -->
+            </select>
+            <button type="button" onclick="addSelectedPartToBom()" class="px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-medium text-xs transition flex items-center gap-1.5 shrink-0 shadow-sm">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i> Thêm vào BoM
+            </button>
+          </div>
+
+          <!-- Tab 2: Tự gõ linh kiện ngoài chưa có trong kho -->
+          <div id="bomAddCustomPanel" class="hidden flex flex-col gap-2">
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <div class="sm:col-span-5">
+                <input id="bomCustomPartName" type="text" placeholder="Tên IC / Linh kiện (VD: 74HC165, ESP32-S3, Relay 5V)..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500 font-mono">
+              </div>
+              <div class="sm:col-span-3">
+                <input id="bomCustomPartPkg" type="text" placeholder="Kiểu chân (DIP-16, SMD...)" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500">
+              </div>
+              <div class="sm:col-span-2">
+                <input id="bomCustomPartQty" type="number" min="1" value="1" placeholder="Số lượng cần" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-500 font-mono" title="Số lượng cần dùng cho mạch này">
+              </div>
+              <div class="sm:col-span-2">
+                <button type="button" onclick="addCustomPartToBom()" class="w-full h-full py-2 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-medium text-xs transition flex items-center justify-center gap-1 shrink-0 shadow-sm">
+                  <i data-lucide="plus" class="w-3.5 h-3.5"></i> Thêm LK
+                </button>
+              </div>
+            </div>
+            <p class="text-[11px] text-slate-400 italic">
+              💡 Linh kiện ngoài sẽ được đánh dấu <b>"Chưa có trong kho"</b> để bạn theo dõi cần mua bao nhiêu con, và có sẵn nút so sánh giá 4 Shop để đặt mua ngay.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="flex items-center justify-between px-4 py-3 border-t border-slate-800 bg-slate-950/40 text-xs">
+        <span class="text-slate-500 text-[11px]" id="bomFooterNote">Tự động so khớp với tồn kho thực tế</span>
+        <button type="button" onclick="closeBomModal()" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium transition">
+          Đóng
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 10: TRA CỨU IC THAY THẾ TƯƠNG ĐƯƠNG ================= -->
+  <div id="replaceModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+      <!-- Header -->
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800 bg-slate-950/40">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
+            <i data-lucide="git-compare" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h3 id="replaceModalTitle" class="font-bold text-base text-white tracking-wide">IC Thay Thế Tương Đương</h3>
+              <span id="replaceModalTargetChip" class="text-xs px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-mono">74LS04</span>
+            </div>
+            <p id="replaceModalSubtitle" class="text-xs text-slate-400">Danh sách IC cắm thay thế trực tiếp (Drop-in Replacement) & đối chiếu kho</p>
+          </div>
+        </div>
+        <button onclick="closeReplaceModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Body -->
+      <div class="p-4 flex flex-col gap-3.5 overflow-y-auto text-sm">
+        <!-- Banner trạng thái tồn kho của chip gốc -->
+        <div id="replaceModalOrigBanner" class="bg-slate-800/60 border border-slate-700/80 rounded-xl p-3 flex items-center justify-between text-xs">
+          <!-- Filled dynamically -->
+        </div>
+
+        <!-- Danh sách các IC tương đương -->
+        <div>
+          <span class="text-xs font-semibold text-slate-300 uppercase block mb-2">Các mã IC thay thế tương thích chân (Pin-to-Pin):</span>
+          <div id="replaceModalList" class="flex flex-col gap-2.5">
+            <!-- Rendered dynamically -->
+          </div>
+        </div>
+
+        <!-- Mẹo kỹ thuật chọn họ IC logic -->
+        <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-[11px] text-slate-400 flex flex-col gap-1.5">
+          <p class="font-bold text-amber-300 flex items-center gap-1.5">
+            <i data-lucide="lightbulb" class="w-3.5 h-3.5"></i> Mẹo kỹ thuật khi thay thế IC họ 74:
+          </p>
+          <ul class="list-disc list-inside space-y-0.5 leading-relaxed pl-1 text-slate-300">
+            <li><b>74HCTxx</b>: Hoàn hảo nhất để thay cho <b>74LSxx</b> vì ngõ vào nhận chuẩn TTL 5V và tốc độ tương đương.</li>
+            <li><b>74HCxx</b>: Tương thích điện áp rộng (2V - 6V), tiêu thụ dòng siêu nhỏ nhưng khi nối tiếp với 74LS nên lưu ý điện áp mức cao.</li>
+            <li><b>74ALS / 74F</b>: Tốc độ cao hơn, tải kéo mạnh hơn, thay thế tốt cho 74LS.</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="flex items-center justify-between px-4 py-3 border-t border-slate-800 bg-slate-950/40 text-xs">
+        <span class="text-slate-500 text-[11px]">Hỗ trợ tra cứu tự động họ 74, 4000, Op-Amp, Nguồn & Transistor</span>
+        <button type="button" onclick="closeReplaceModal()" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium transition">
+          Đóng
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL 11: BẢNG THÀNH TÍCH SƯU TẦM IC HỌ 74 ================= -->
+  <div id="achievement74Modal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-5xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[94vh]">
+      <!-- Header -->
+      <div class="flex items-center justify-between px-4 py-3.5 border-b border-slate-800 bg-slate-950/50">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500/20 to-indigo-500/20 border border-indigo-500/30 text-amber-400 flex items-center justify-center shrink-0 shadow-inner">
+            <i data-lucide="award" class="w-5 h-5 text-amber-300"></i>
+          </div>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h3 class="font-bold text-base text-white tracking-wide">Bảng Thành Tích Sưu Tầm IC Họ 74 (74HC & 74LS)</h3>
+              <span id="achievementRankBadge" class="text-xs px-2.5 py-0.5 rounded-full font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1">
+                <i data-lucide="sparkles" class="w-3 h-3 text-amber-400"></i>
+                <span id="achievementRankText">Thợ Mạch Số TTL</span>
+              </span>
+            </div>
+            <p class="text-xs text-slate-400 mt-0.5">Showcase toàn bộ các mã IC 74 kinh điển chia theo chức năng • Ô sáng đèn khi bạn đã sở hữu</p>
+          </div>
+        </div>
+        <button onclick="close74AchievementModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Body -->
+      <div class="p-4 flex flex-col gap-3.5 overflow-y-auto text-sm">
+        <!-- Dashboard Tiến Độ Sưu Tầm -->
+        <div class="bg-gradient-to-r from-slate-950 via-slate-900 to-indigo-950/40 border border-slate-700/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg">
+          <div class="flex-1">
+            <div class="flex items-center justify-between text-xs mb-1.5">
+              <span class="text-slate-400 flex items-center gap-1.5 font-medium">
+                <i data-lucide="compass" class="w-3.5 h-3.5 text-indigo-400"></i>
+                Tiến độ mở khóa IC Họ 74:
+              </span>
+              <span id="achievementProgressPercent" class="font-bold font-mono text-emerald-400 text-sm">0%</span>
+            </div>
+            <div class="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden p-0.5 border border-slate-700">
+              <div id="achievementProgressBar" class="bg-gradient-to-r from-emerald-500 to-cyan-400 h-full rounded-full transition-all duration-500" style="width: 0%"></div>
+            </div>
+            <p class="text-[11px] text-slate-400 mt-1.5 flex items-center gap-2">
+              <span>Đã sưu tầm: <b id="achievementOwnedCount" class="text-emerald-300">0</b> / <span id="achievementTotalCatalogCount">68</span> mã chuẩn</span>
+              <span>•</span>
+              <span>Tổng số lượng trong Lab: <b id="achievementTotalQuantity" class="text-sky-300">0</b> con</span>
+            </p>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0 border-t sm:border-t-0 sm:border-l border-slate-800 pt-3 sm:pt-0 sm:pl-4">
+            <div class="text-center px-3">
+              <span class="text-[10px] text-slate-400 block uppercase">Đèn Sáng</span>
+              <span id="achievementStatLit" class="text-base font-bold font-mono text-emerald-400">0</span>
+            </div>
+            <div class="text-center px-3 border-l border-slate-800">
+              <span class="text-[10px] text-slate-400 block uppercase">Đèn Tắt</span>
+              <span id="achievementStatDimmed" class="text-base font-bold font-mono text-slate-500">0</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Filter Tabs trong Modal Thành Tích -->
+        <div class="flex flex-col gap-2">
+          <!-- Hàng 1: Lọc trạng thái Đã có / Chưa có + Tìm kiếm nhanh -->
+          <div class="flex items-center gap-1.5 flex-wrap text-xs">
+            <span class="text-slate-400 text-[11px] mr-1">Bộ lọc:</span>
+            <button type="button" onclick="set74AchievementStatusFilter('all')" id="achievFilterBtn_all" class="px-3 py-1 rounded-lg text-xs font-medium transition bg-indigo-600 text-white shadow-sm">
+              Tất cả (597)
+            </button>
+            <button type="button" onclick="set74AchievementStatusFilter('owned')" id="achievFilterBtn_owned" class="px-3 py-1 rounded-lg text-xs font-medium transition bg-slate-800 text-emerald-300 hover:bg-slate-700 border border-emerald-500/30">
+              🟢 Đã có trong kho (<span id="achievBadgeOwned">0</span>)
+            </button>
+            <button type="button" onclick="set74AchievementStatusFilter('missing')" id="achievFilterBtn_missing" class="px-3 py-1 rounded-lg text-xs font-medium transition bg-slate-800 text-slate-400 hover:bg-slate-700 border border-slate-700">
+              ⚪ Chưa có (<span id="achievBadgeMissing">0</span>)
+            </button>
+            <div class="sm:ml-auto w-full sm:w-56 relative mt-1 sm:mt-0">
+              <input type="text" id="achievSearchInput" oninput="set74AchievementSearch(this.value)" placeholder="Tìm mã 74 (VD: 595, nand)..." class="w-full bg-slate-950 border border-slate-700/80 rounded-lg pl-7 pr-3 py-1 text-xs text-slate-200 focus:outline-none focus:border-indigo-400 font-mono">
+              <i data-lucide="search" class="w-3.5 h-3.5 text-slate-500 absolute left-2 top-1.5"></i>
+            </div>
+          </div>
+
+          <!-- Hàng 2: Lọc theo 8 Phân Loại Chức Năng (Sub-catalogs) -->
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1 border-t border-slate-800/80 text-xs" id="achievSubCatFilterBar">
+            <!-- Rendered dynamically -->
+          </div>
+        </div>
+
+        <!-- Grid Danh Sách IC 74xx -->
+        <div id="achievement74Grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+          <!-- Rendered dynamically -->
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="flex items-center justify-between px-4 py-3 border-t border-slate-800 bg-slate-950/50 text-xs">
+        <span class="text-slate-500 text-[11px]">Tự động đối chiếu theo thời gian thực với toàn bộ kho linh kiện của bạn</span>
+        <button type="button" onclick="close74AchievementModal()" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium transition">
+          Đóng
+        </button>
+      </div>
+    </div>
+  </div>
+
+
+
+  <!-- ================= MODAL 12: TỪ ĐIỂN & DATABASE MÔ TẢ LINH KIỆN ================= -->
+
+  <div id="knowledgeModal" class="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 hidden flex items-center justify-center p-2 sm:p-4">
+
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-5xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[94vh]">
+
+      <!-- Header cố định -->
+
+      <div class="flex items-center justify-between px-4 py-3.5 border-b border-slate-800 bg-slate-950/70 shrink-0">
+
+        <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
+
+          <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-cyan-500/20 border border-cyan-500/30 text-cyan-400 flex items-center justify-center shrink-0 shadow-inner">
+
+            <i data-lucide="book-open" class="w-5 h-5 text-cyan-300"></i>
+
+          </div>
+
+          <div class="min-w-0">
+
+            <div class="flex items-center gap-2 flex-wrap">
+
+              <h3 class="font-bold text-base sm:text-lg text-white tracking-wide truncate">Database & Từ Điển Mô Tả Linh Kiện</h3>
+
+              <span id="kdbTotalCountBadge" class="text-xs px-2.5 py-0.5 rounded-full font-mono font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 shrink-0">0 linh kiện</span>
+
+            </div>
+
+            <p class="text-xs text-slate-400 mt-0.5 truncate">Tra cứu mô tả có sẵn • Tự do thêm & chỉnh sửa mô tả cho các linh kiện bạn tìm được</p>
+
+          </div>
+
+        </div>
+
+        <button onclick="closeKnowledgeModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white transition shrink-0 ml-2">
+
+          <i data-lucide="x" class="w-5 h-5"></i>
+
+        </button>
+
+      </div>
+
+
+
+      <!-- Body cuộn mượt mà -->
+
+      <div class="p-3 sm:p-4 flex flex-col gap-3.5 overflow-y-auto text-sm flex-1">
+
+        
+
+        <!-- PHẦN 1: FORM TỰ THÊM TAY / CHỈNH SỬA MÔ TẢ LINH KIỆN -->
+
+        <div id="kdbFormBox" class="bg-slate-800/80 border border-cyan-500/30 rounded-2xl p-3 sm:p-4 flex flex-col gap-3 shadow-lg">
+
+          <div class="flex items-center justify-between gap-2 border-b border-slate-700/70 pb-2">
+
+            <h4 id="kdbFormTitle" class="font-bold text-xs sm:text-sm text-cyan-300 flex items-center gap-1.5">
+
+              <i data-lucide="plus-circle" class="w-4 h-4 text-cyan-400"></i> Thêm mô tả linh kiện mới vào Database
+
+            </h4>
+
+            <div class="flex items-center gap-2">
+
+              <button type="button" onclick="fetchAiForKnowledgeForm()" id="btnKdbAiSuggest" class="text-[11px] font-medium text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 px-2.5 py-1 rounded-lg flex items-center gap-1 transition" title="Dùng AI (Luna 6.0) để tóm tắt và điền nhanh thông tin vào form">
+
+                <i data-lucide="sparkles" class="w-3.5 h-3.5 text-emerald-400"></i> AI Gợi ý nhanh
+
+              </button>
+
+              <button type="button" onclick="cancelEditKnowledgeItem()" id="kdbFormCancelBtn" class="hidden text-[11px] font-medium text-slate-400 hover:text-white bg-slate-800 px-2 py-1 rounded-lg transition">
+
+                Hủy sửa
+
+              </button>
+
+            </div>
+
+          </div>
+
+
+
+          <form id="kdbAddForm" onsubmit="saveKnowledgeForm(event)" class="flex flex-col gap-2.5">
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+
+              <!-- Mã / Tên linh kiện -->
+
+              <div>
+
+                <label class="text-[11px] font-semibold text-slate-300 block mb-1">
+
+                  Mã / Tên linh kiện <span class="text-rose-400">*</span>:
+
+                </label>
+
+                <input id="kdbFormName" type="text" required placeholder="VD: CH340G, ESP32-CAM, INA219..."
+
+                  class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-cyan-300 font-mono font-medium focus:border-cyan-400 focus:outline-none">
+
+              </div>
+
+
+
+              <!-- Kiểu chân / Đóng gói -->
+
+              <div>
+
+                <label class="text-[11px] font-semibold text-slate-300 block mb-1">
+
+                  Kiểu chân / Package:
+
+                </label>
+
+                <input id="kdbFormPkg" type="text" placeholder="VD: SOP-16, DIP-8, TO-220, Module..."
+
+                  class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-400 focus:outline-none">
+
+              </div>
+
+
+
+              <!-- Phân loại danh mục -->
+
+              <div>
+
+                <label class="text-[11px] font-semibold text-slate-300 block mb-1">
+
+                  Nhóm phân loại:
+
+                </label>
+
+                <select id="kdbFormCat" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:border-cyan-400 focus:outline-none">
+
+                </select>
+
+              </div>
+
+            </div>
+
+
+
+            <!-- Mô tả chức năng tiếng Việt -->
+
+            <div>
+
+              <label class="text-[11px] font-semibold text-slate-300 block mb-1">
+
+                Mô tả chức năng tiếng Việt <span class="text-rose-400">*</span>:
+
+              </label>
+
+              <textarea id="kdbFormDesc" required rows="2" placeholder="VD: IC chuyển đổi USB sang UART / COM ảo tốc độ cao, hỗ trợ chuẩn 3.3V/5V..."
+
+                class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-400 focus:outline-none"></textarea>
+
+            </div>
+
+
+
+            <!-- Link sơ đồ chân & Nhóm phụ -->
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+
+              <div>
+
+                <label class="text-[11px] text-slate-400 block mb-1">
+
+                  Link ảnh sơ đồ chân (Pinout URL - tùy chọn):
+
+                </label>
+
+                <input id="kdbFormPinout" type="url" placeholder="https://... hoặc dán link ảnh Wikipedia/Datasheet"
+
+                  class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-400 focus:outline-none">
+
+              </div>
+
+              <div>
+
+                <label class="text-[11px] text-slate-400 block mb-1">
+
+                  Nhóm chức năng sâu / Ghi chú (tùy chọn):
+
+                </label>
+
+                <input id="kdbFormSubCat" type="text" placeholder="VD: Cổng Logic, Bộ đệm, Giao tiếp I2C/UART..."
+
+                  class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:border-cyan-400 focus:outline-none">
+
+              </div>
+
+            </div>
+
+
+
+            <div class="flex items-center justify-between pt-1 gap-2 flex-wrap">
+
+              <span class="text-[11px] text-slate-400 flex items-center gap-1">
+
+                <i data-lucide="zap" class="w-3.5 h-3.5 text-amber-400"></i>
+
+                Lưu xong sẽ tự động có hiệu lực ngay trong kho và tra cứu 0ms!
+
+              </span>
+
+              <button type="submit" id="kdbFormSubmitBtn" class="ml-auto bg-cyan-600 hover:bg-cyan-500 text-white font-medium px-4 py-2 rounded-lg text-xs transition flex items-center gap-1.5 shadow-md shadow-cyan-900/30">
+
+                <i data-lucide="save" class="w-3.5 h-3.5"></i> Lưu vào Database
+
+              </button>
+
+            </div>
+
+          </form>
+
+        </div>
+
+
+
+        <!-- PHẦN 2: THANH TÌM KIẾM & BỘ LỌC DATABASE -->
+
+        <div class="flex flex-col gap-2.5 bg-slate-950/60 p-3 rounded-xl border border-slate-800">
+
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+
+            <!-- Ô tìm kiếm trực tiếp -->
+
+            <div class="relative flex-1">
+
+              <input type="text" id="kdbSearchInput" oninput="setKnowledgeSearch(this.value)" placeholder="Tìm mã linh kiện, chức năng, kiểu chân (VD: 358, nand, usb, esp, diode)..."
+
+                class="w-full bg-slate-900 border border-slate-700 rounded-lg pl-8 pr-8 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-400 focus:outline-none font-mono">
+
+              <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-2.5 top-2.5"></i>
+
+              <button type="button" onclick="clearKnowledgeSearch()" class="absolute right-2.5 top-2.5 text-slate-500 hover:text-slate-300" title="Xóa tìm kiếm">
+
+                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+
+              </button>
+
+            </div>
+
+
+
+            <!-- Dropdown lọc danh mục -->
+
+            <div class="sm:w-56 shrink-0">
+
+              <select id="kdbCatFilterSelect" onchange="setKnowledgeCategoryFilter(this.value)" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-200 focus:border-cyan-400 focus:outline-none">
+
+                <option value="all">Tất cả danh mục</option>
+
+              </select>
+
+            </div>
+
+          </div>
+
+
+
+          <!-- Các nút Tab lọc nguồn -->
+
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
+
+            <button type="button" onclick="setKnowledgeSourceFilter('all')" id="kdbTabBtn_all" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-600 text-white shadow-sm transition shrink-0">
+
+              Tất cả
+
+            </button>
+
+            <button type="button" onclick="setKnowledgeSourceFilter('custom')" id="kdbTabBtn_custom" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-amber-300 hover:bg-slate-700 border border-amber-500/30 transition shrink-0">
+
+              ⭐ Tự thêm & Cache (<span id="kdbCustomCountBadge">0</span>)
+
+            </button>
+
+            <button type="button" onclick="setKnowledgeSourceFilter('analog')" id="kdbTabBtn_analog" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-700 transition shrink-0">
+
+              Analog & Op-Amp / Nguồn
+
+            </button>
+
+            <button type="button" onclick="setKnowledgeSourceFilter('logic74')" id="kdbTabBtn_logic74" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-700 transition shrink-0">
+
+              Logic IC Họ 74
+
+            </button>
+
+          </div>
+
+
+
+          <!-- Dòng trạng thái kết quả -->
+
+          <div id="kdbFilterStatusText" class="text-[11px] text-slate-400 px-0.5"></div>
+
+        </div>
+
+
+
+        <!-- PHẦN 3: DANH SÁCH LINH KIỆN ĐƯỢC RENDER -->
+
+        <div id="kdbListContainer" class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+
+          <!-- Rendered dynamically -->
+
+        </div>
+
+
+
+        <!-- Hộp rỗng khi không có kết quả -->
+
+        <div id="kdbEmptyState" class="hidden flex flex-col items-center justify-center p-8 bg-slate-950/40 border border-dashed border-slate-800 rounded-2xl text-center">
+
+          <div class="w-12 h-12 rounded-full bg-slate-800 flex items-center justify-center text-slate-500 mb-2">
+
+            <i data-lucide="help-circle" class="w-6 h-6"></i>
+
+          </div>
+
+          <h4 class="font-bold text-sm text-slate-200 mb-1">Chưa có linh kiện nào khớp với từ khóa <span id="kdbEmptyQueryText" class="text-cyan-400 font-mono"></span></h4>
+
+          <p class="text-xs text-slate-400 max-w-md mb-3">Bạn có thể tự thêm mô tả cho linh kiện này vào database ngay bây giờ bằng form phía trên!</p>
+
+          <button type="button" onclick="const nameInput = document.getElementById('kdbFormName'); if(nameInput) { nameInput.value = knowledgeSearchQuery; nameInput.focus(); } const formBox = document.getElementById('kdbFormBox'); if(formBox) formBox.scrollIntoView({behavior:'smooth'});" class="px-3.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-medium flex items-center gap-1.5 transition">
+
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i> Thêm mã này vào Database ngay
+
+          </button>
+
+        </div>
+
+
+
+        <!-- Nút Tải thêm -->
+
+        <div class="text-center pt-2">
+
+          <button type="button" id="kdbLoadMoreBtn" onclick="loadMoreKnowledge()" class="hidden px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-xs font-medium transition inline-flex items-center gap-1.5">
+
+            <i data-lucide="arrow-down" class="w-3.5 h-3.5"></i> Xem thêm 40 linh kiện nữa
+
+          </button>
+
+        </div>
+
+      </div>
+
+
+
+      <!-- Footer cố định -->
+
+      <div class="flex items-center justify-between px-4 py-3 border-t border-slate-800 bg-slate-950/70 text-xs shrink-0 flex-wrap gap-2">
+
+        <div class="flex items-center gap-2">
+
+          <button type="button" onclick="exportAiCacheToFile()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 flex items-center gap-1.5 transition" title="Tải file ai_cache.js về máy tính để sao lưu hoặc chia sẻ">
+
+            <i data-lucide="download" class="w-3.5 h-3.5 text-emerald-400"></i> Xuất file ai_cache.js
+
+          </button>
+
+          <label class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 flex items-center gap-1.5 cursor-pointer transition" title="Nhập danh sách mô tả từ file JSON / ai_cache.js">
+
+            <i data-lucide="upload" class="w-3.5 h-3.5 text-sky-400"></i> Nhập file
+
+            <input type="file" accept=".json,.js" onchange="importKnowledgeCache(event)" class="hidden">
+
+          </label>
+
+        </div>
+
+        <button type="button" onclick="closeKnowledgeModal()" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium transition">
+
+          Đóng
+
+        </button>
+
+      </div>
+
+    </div>
+
+  </div>
+
+
+
+  <!-- ================= MODAL 12: QUẢN LÝ TÀI KHOẢN & BẢO MẬT KHO RIÊNG ================= -->
+  <div id="accountModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800 bg-slate-950/50">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
+            <i data-lucide="shield-check" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <h3 id="accountModalName" class="font-bold text-base text-white">Tài khoản</h3>
+              <span id="accountModalRoleBadge" class="text-[10px] px-2 py-0.5 rounded-full">Vai trò</span>
+            </div>
+            <p id="accountModalId" class="text-[11px] text-slate-400 font-mono">ID: --</p>
+          </div>
+        </div>
+        <button onclick="closeAccountModal()" class="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-4 flex flex-col gap-3.5 overflow-y-auto text-sm">
+        <div class="bg-slate-800/70 border border-emerald-500/30 rounded-xl p-3 flex flex-col gap-1">
+          <span class="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+            <i data-lucide="lock" class="w-3.5 h-3.5"></i> Dữ liệu đang mã hóa AES-256-CTR + HMAC-SHA256
+          </span>
+          <p id="accountSecretsStatus" class="text-[11px] text-slate-300"></p>
+        </div>
+
+        <!-- Đổi mật khẩu -->
+        <form onsubmit="handleChangePassword(event)" class="bg-slate-800/60 border border-slate-700 rounded-xl p-3 flex flex-col gap-2">
+          <span class="text-xs font-semibold text-white flex items-center gap-1.5">
+            <i data-lucide="key-round" class="w-3.5 h-3.5 text-amber-400"></i> Đổi mật khẩu &amp; tạo khóa mã hóa mới
+          </span>
+          <input id="accOldPass" type="password" required placeholder="Mật khẩu hiện tại" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input id="accNewPass" type="password" required placeholder="Mật khẩu mới (>= 6 ký tự)" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none">
+            <input id="accConfirmPass" type="password" required placeholder="Nhập lại mật khẩu mới" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none">
+          </div>
+          <div id="accountPassMsg" class="hidden"></div>
+          <button type="submit" class="py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs transition">
+            Đổi Mật Khẩu &amp; Mã Hóa Lại Kho
+          </button>
+        </form>
+
+        <!-- Dọn dữ liệu plaintext cũ (Chỉ Chủ Kho thấy) -->
+        <div id="accountOwnerLegacyBox" class="hidden bg-cyan-950/30 border border-cyan-500/30 rounded-xl p-3 flex flex-col gap-2">
+          <span class="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
+            <i data-lucide="shield-alert" class="w-3.5 h-3.5"></i> Dọn bản kho chưa mã hóa cũ (Chỉ Chủ kho)
+          </span>
+          <p id="accountLegacyStatus" class="text-[11px] text-slate-300 leading-relaxed"></p>
+          <button id="btnPurgeLegacyCloud" type="button" onclick="purgeLegacyPlaintextCloud()" class="hidden py-2 px-3 rounded-lg bg-rose-600/80 hover:bg-rose-500 text-white font-semibold text-xs transition">
+            Xóa bản không mã hóa cũ trên Cloud
+          </button>
+        </div>
+
+        <div class="flex gap-2 pt-1">
+          <button type="button" onclick="exportJSON()" class="flex-1 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium flex items-center justify-center gap-1.5 transition">
+            <i data-lucide="download" class="w-3.5 h-3.5 text-emerald-400"></i> Xuất Backup .JSON
+          </button>
+          <button type="button" onclick="handleAuthLogout(false)" class="flex-1 py-2 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/40 text-xs font-semibold flex items-center justify-center gap-1.5 transition">
+            <i data-lucide="log-out" class="w-3.5 h-3.5"></i> Đăng xuất &amp; Khóa kho
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast thông báo nhỏ góc dưới -->
+
+  <div id="kdbToast" class="hidden"></div>
+
+
+
+  <!-- Core modules (nạp ngay khi mở trang; các workspace nặng nạp lười qua js/lazy_loader.js) -->
+  <script src="js/ai_cache.js?v=61"></script>
+  <script src="js/data.js?v=61"></script>
+  <script src="js/auth.js?v=61"></script>
+  <script src="js/cloud.js?v=61"></script>
+  <script src="js/ai.js?v=61"></script>
+  <script src="js/pinout.js?v=61"></script>
+  <script src="js/boxes.js?v=61"></script>
+  <script src="js/projects.js?v=61"></script>
+  <script src="js/lazy_loader.js?v=61"></script>
+  <script src="js/app.js?v=61"></script>
+  <script>
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>

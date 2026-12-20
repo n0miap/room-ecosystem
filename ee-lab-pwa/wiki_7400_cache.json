@@ -1,0 +1,3157 @@
+{
+  "7400": {
+    "desc": "4 cổng NAND 2 ngõ vào",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT00.pdf"
+  },
+  "741G00": {
+    "desc": "1 cổng NAND 2 ngõ vào",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT1G00.pdf"
+  },
+  "7401": {
+    "desc": "4 cổng NAND 2 ngõ vào, ngõ ra cực thu hở",
+    "count": "4",
+    "datasheet": ""
+  },
+  "741G01": {
+    "desc": "1 cổng NAND 2 ngõ vào, ngõ ra cực máng hở (open-drain)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7402": {
+    "desc": "4 cổng NOR 2 ngõ vào",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT02.pdf"
+  },
+  "741G02": {
+    "desc": "1 cổng NOR 2 ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7403": {
+    "desc": "4 cổng NAND 2 ngõ vào, ngõ ra cực thu hở",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT03_CNV.pdf"
+  },
+  "741G03": {
+    "desc": "1 cổng NAND 2 ngõ vào, ngõ ra cực máng hở (open-drain)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7404": {
+    "desc": "6 cổng đảo NOT",
+    "count": "6",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT04.pdf"
+  },
+  "741G04": {
+    "desc": "1 cổng đảo NOT",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7405": {
+    "desc": "6 cổng đảo NOT, ngõ ra cực thu hở",
+    "count": "6",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC05.pdf"
+  },
+  "741G05": {
+    "desc": "1 cổng đảo NOT, ngõ ra cực máng hở (open-drain)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7406": {
+    "desc": "6 bộ đệm đảo / mạch lái, ngõ ra cực thu hở chịu áp 30V",
+    "count": "6",
+    "datasheet": ""
+  },
+  "741G06": {
+    "desc": "1 bộ đệm đảo / mạch lái, ngõ ra cực máng hở (open-drain)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7407": {
+    "desc": "6 bộ đệm / mạch lái, ngõ ra cực thu hở chịu áp 30V",
+    "count": "6",
+    "datasheet": ""
+  },
+  "741G07": {
+    "desc": "1 bộ đệm không đảo / mạch lái, ngõ ra cực máng hở (open-drain)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7408": {
+    "desc": "4 cổng AND 2 ngõ vào",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT08.pdf"
+  },
+  "741G08": {
+    "desc": "1 cổng AND 2 ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7409": {
+    "desc": "4 cổng AND 2 ngõ vào, ngõ ra cực thu hở",
+    "count": "4",
+    "datasheet": ""
+  },
+  "741G09": {
+    "desc": "1 cổng AND 2 ngõ vào, ngõ ra cực máng hở (open-drain)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7410": {
+    "desc": "3 cổng NAND 3 ngõ vào",
+    "count": "3",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT10_CNV.pdf"
+  },
+  "7411": {
+    "desc": "3 cổng AND 3 ngõ vào",
+    "count": "3",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT11.pdf"
+  },
+  "7412": {
+    "desc": "3 cổng NAND 3 ngõ vào, ngõ ra cực thu hở",
+    "count": "3",
+    "datasheet": ""
+  },
+  "7413": {
+    "desc": "2 cổng NAND 4 ngõ vào kích Schmitt Trigger",
+    "count": "2",
+    "datasheet": ""
+  },
+  "7414": {
+    "desc": "6 cổng đảo Schmitt Trigger",
+    "count": "6",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT14.pdf"
+  },
+  "741G14": {
+    "desc": "1 cổng đảo Schmitt Trigger",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7415": {
+    "desc": "3 cổng AND 3 ngõ vào, ngõ ra cực thu hở",
+    "count": "3",
+    "datasheet": ""
+  },
+  "7416": {
+    "desc": "6 bộ đệm đảo / mạch lái, ngõ ra cực thu hở chịu áp 15V",
+    "count": "6",
+    "datasheet": ""
+  },
+  "7417": {
+    "desc": "6 bộ đệm / mạch lái, ngõ ra cực thu hở chịu áp 15V",
+    "count": "6",
+    "datasheet": ""
+  },
+  "741G17": {
+    "desc": "1 bộ đệm không đảo Schmitt Trigger",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7418": {
+    "desc": "2 cổng NAND 4 ngõ vào kích Schmitt Trigger",
+    "count": "2",
+    "datasheet": ""
+  },
+  "7419": {
+    "desc": "6 cổng đảo Schmitt Trigger",
+    "count": "6",
+    "datasheet": ""
+  },
+  "7420": {
+    "desc": "2 cổng NAND 4 ngõ vào",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT20.pdf"
+  },
+  "7421": {
+    "desc": "2 cổng AND 4 ngõ vào",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC21.pdf"
+  },
+  "7422": {
+    "desc": "2 cổng NAND 4 ngõ vào, ngõ ra cực thu hở",
+    "count": "2",
+    "datasheet": ""
+  },
+  "7423": {
+    "desc": "2 cổng NOR 4 ngõ vào mở rộng được, có chân Strobe",
+    "count": "2",
+    "datasheet": ""
+  },
+  "7424": {
+    "desc": "4 cổng NAND 2 ngõ vào có ngõ vào thu đường truyền kích Schmitt Trigger",
+    "count": "4",
+    "datasheet": ""
+  },
+  "7425": {
+    "desc": "2 cổng NOR 4 ngõ vào, có chân Strobe",
+    "count": "2",
+    "datasheet": ""
+  },
+  "7426": {
+    "desc": "4 cổng NAND 2 ngõ vào, ngõ ra cực thu hở chịu áp 15V",
+    "count": "4",
+    "datasheet": ""
+  },
+  "7427": {
+    "desc": "3 cổng NOR 3 ngõ vào",
+    "count": "3",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT27.pdf"
+  },
+  "741G27": {
+    "desc": "1 cổng NOR 3 ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7428": {
+    "desc": "4 bộ đệm NOR 2 ngõ vào",
+    "count": "4",
+    "datasheet": ""
+  },
+  "7430": {
+    "desc": "1 cổng NAND 8 ngõ vào",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT30.pdf"
+  },
+  "7431": {
+    "desc": "6 phần tử tạo trễ",
+    "count": "6",
+    "datasheet": ""
+  },
+  "7432": {
+    "desc": "4 cổng OR 2 ngõ vào",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT32.pdf"
+  },
+  "741G32": {
+    "desc": "1 cổng OR 2 ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7433": {
+    "desc": "4 bộ đệm NOR 2 ngõ vào, ngõ ra cực thu hở",
+    "count": "4",
+    "datasheet": ""
+  },
+  "7434": {
+    "desc": "6 bộ đệm không đảo",
+    "count": "6",
+    "datasheet": ""
+  },
+  "7435": {
+    "desc": "6 bộ đệm không đảo, ngõ ra cực thu hở",
+    "count": "6",
+    "datasheet": ""
+  },
+  "7436": {
+    "desc": "4 cổng NOR 2 ngõ vào (sơ đồ chân khác 7402)",
+    "count": "4",
+    "datasheet": ""
+  },
+  "7437": {
+    "desc": "4 bộ đệm NAND 2 ngõ vào",
+    "count": "4",
+    "datasheet": ""
+  },
+  "7438": {
+    "desc": "4 bộ đệm NAND 2 ngõ vào, ngõ ra cực thu hở",
+    "count": "4",
+    "datasheet": ""
+  },
+  "7439": {
+    "desc": "4 bộ đệm NAND 2 ngõ vào cực thu hở (đảo chân vào/ra, chức năng giống 7438)",
+    "count": "4",
+    "datasheet": ""
+  },
+  "7440": {
+    "desc": "2 bộ đệm NAND 4 ngõ vào",
+    "count": "2",
+    "datasheet": ""
+  },
+  "7441": {
+    "desc": "Bộ giải mã BCD sang thập phân / lái đèn Nixie",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7442": {
+    "desc": "Bộ giải mã BCD sang thập phân",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT42_CNV.pdf"
+  },
+  "7443": {
+    "desc": "Bộ giải mã mã quá-3 (Excess-3) sang thập phân",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7444": {
+    "desc": "Bộ giải mã mã Excess-3 Gray sang thập phân",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7445": {
+    "desc": "Bộ giải mã / lái BCD sang thập phân",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7446": {
+    "desc": "Bộ giải mã/lái hiển thị LED 7 đoạn BCD ngõ ra cực thu hở chịu áp 30V",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7447": {
+    "desc": "Bộ giải mã/lái LED 7 đoạn BCD ngõ ra cực thu hở chịu áp 15V",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7448": {
+    "desc": "Bộ giải mã/lái LED 7 đoạn BCD có điện trở kéo lên (Pull-up) nội",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7449": {
+    "desc": "Bộ giải mã / lái LED 7 đoạn BCD, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7450": {
+    "desc": "2 cổng AND-OR-NOT 2-nhánh 2 ngõ vào (1 cổng mở rộng được)",
+    "count": "2",
+    "datasheet": ""
+  },
+  "7451": {
+    "desc": "2 cổng AND-OR-NOT 2-nhánh 2 ngõ vào",
+    "count": "2",
+    "datasheet": ""
+  },
+  "7452": {
+    "desc": "Cổng AND-OR 4-nhánh 2 ngõ vào (mở rộng được)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7453": {
+    "desc": "Cổng AND-OR-NOT 4-nhánh 2 ngõ vào (mở rộng được)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7454": {
+    "desc": "Cổng logic AND-OR-NOT 3-2-2-3 ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7455": {
+    "desc": "Cổng AND-OR-NOT 2-nhánh 4 ngõ vào (bản 74H mở rộng được)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7456": {
+    "desc": "Bộ chia tần số 50:1",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7457": {
+    "desc": "Bộ chia tần số 60:1",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7458": {
+    "desc": "Cổng logic kết hợp AND-OR 2 và 3 ngõ vào",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC58_CNV.pdf"
+  },
+  "7459": {
+    "desc": "Cổng logic kết hợp AND-OR-NOT 2 và 3 ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7460": {
+    "desc": "2 mạch mở rộng 4 ngõ vào",
+    "count": "2",
+    "datasheet": ""
+  },
+  "7461": {
+    "desc": "3 mạch mở rộng 3 ngõ vào",
+    "count": "3",
+    "datasheet": ""
+  },
+  "7462": {
+    "desc": "Cổng mở rộng AND-OR 3-2-2-3 ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7463": {
+    "desc": "6 cổng giao tiếp cảm biến dòng điện",
+    "count": "6",
+    "datasheet": ""
+  },
+  "7464": {
+    "desc": "Cổng logic AND-OR-NOT 4-2-3-2 ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7465": {
+    "desc": "Cổng AND-OR-NOT 4-2-3-2 ngõ vào, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7468": {
+    "desc": "2 bộ đếm thập phân (BCD) 4-bit",
+    "count": "2",
+    "datasheet": ""
+  },
+  "7469": {
+    "desc": "2 bộ đếm nhị phân 4-bit",
+    "count": "2",
+    "datasheet": ""
+  },
+  "7470": {
+    "desc": "Flip-Flop J-K kích cạnh lên cổng AND có Preset và Clear",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74H71": {
+    "desc": "Flip-Flop J-K master-slave cổng AND-OR có Preset",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74L71": {
+    "desc": "Flip-Flop R-S master-slave cổng AND có Preset và Clear",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7472": {
+    "desc": "Flip-Flop J-K master-slave cổng AND có Preset và Clear",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7473": {
+    "desc": "2 Flip-Flop J-K, có chân xóa Clear",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC73.pdf"
+  },
+  "7474": {
+    "desc": "2 Flip-Flop kiểu D kích cạnh lên, có Preset và Clear",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT74.pdf"
+  },
+  "7475": {
+    "desc": "Bộ chốt lưỡng ổn 4-bit",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC75.pdf"
+  },
+  "7476": {
+    "desc": "2 Flip-Flop J-K, có Preset và Clear",
+    "count": "2",
+    "datasheet": ""
+  },
+  "7477": {
+    "desc": "Bộ chốt lưỡng ổn 4-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74H78": {
+    "desc": "2 Flip-Flop J-K kích xung dương có Preset, Clock chung và Clear chung",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74L78": {
+    "desc": "2 Flip-Flop J-K kích xung dương có Preset, Clock chung và Clear chung",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74LS78": {
+    "desc": "2 Flip-Flop J-K kích cạnh xuống có Preset, Clock chung và Clear chung",
+    "count": "2",
+    "datasheet": ""
+  },
+  "7479": {
+    "desc": "2 Flip-Flop kiểu D",
+    "count": "2",
+    "datasheet": ""
+  },
+  "741G79": {
+    "desc": "1 Flip-Flop kiểu D kích cạnh lên, ngõ ra không đảo",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7480": {
+    "desc": "Bộ cộng đầy đủ có cổng điều khiển",
+    "count": "1",
+    "datasheet": ""
+  },
+  "741G80": {
+    "desc": "1 Flip-Flop kiểu D kích cạnh lên, ngõ ra đảo",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7481": {
+    "desc": "Bộ nhớ RAM 16-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7482": {
+    "desc": "Bộ cộng đầy đủ nhị phân 2-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7483": {
+    "desc": "Bộ cộng đầy đủ nhị phân 4-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7484": {
+    "desc": "Bộ nhớ RAM 16-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7485": {
+    "desc": "Bộ so sánh độ lớn 4-bit",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT85_CNV.pdf"
+  },
+  "7486": {
+    "desc": "4 cổng XOR 2 ngõ vào",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT86.pdf"
+  },
+  "741G86": {
+    "desc": "1 cổng XOR 2 ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7487": {
+    "desc": "Phần tử 4-bit xuất thật / bù / mức 0 / mức 1",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7488": {
+    "desc": "Bộ nhớ chỉ đọc (ROM) 256-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7489": {
+    "desc": "Bộ nhớ RAM 64-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7490": {
+    "desc": "Bộ đếm thập phân (tách riêng khối chia 2 và chia 5)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7491": {
+    "desc": "Thanh ghi dịch 8-bit vào nối tiếp, ra nối tiếp, ngõ vào có cổng điều khiển",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7492": {
+    "desc": "Bộ đếm chia 12 (tách riêng khối chia 2 và chia 6)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7493": {
+    "desc": "Bộ đếm nhị phân 4-bit (tách riêng khối chia 2 và chia 8)",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT93_CNV.pdf"
+  },
+  "7494": {
+    "desc": "Thanh ghi dịch 4-bit có 2 ngõ vào đặt trước bất đồng bộ",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7495": {
+    "desc": "Thanh ghi dịch 4-bit vào song song, ra song song, có ngõ vào nối tiếp",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7496": {
+    "desc": "Thanh ghi dịch 5-bit vào song song / ra song song, đặt trước bất đồng bộ",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7497": {
+    "desc": "Bộ nhân tần số xung nhị phân 6-bit đồng bộ",
+    "count": "1",
+    "datasheet": ""
+  },
+  "741G97": {
+    "desc": "Cổng logic đa chức năng cấu hình được",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7498": {
+    "desc": "Bộ chọn dữ liệu / thanh ghi lưu trữ 4-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7499": {
+    "desc": "Thanh ghi dịch đa năng 2 chiều 4-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74100": {
+    "desc": "2 bộ chốt lưỡng ổn 4-bit",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74101": {
+    "desc": "Flip-Flop J-K kích cạnh xuống cổng AND-OR có Preset",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74102": {
+    "desc": "Flip-Flop J-K kích cạnh xuống cổng AND có Preset và Clear",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74103": {
+    "desc": "2 Flip-Flop J-K kích cạnh xuống, có chân xóa Clear",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74104": {
+    "desc": "Flip-Flop J-K master-slave",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74105": {
+    "desc": "Flip-Flop J-K master-slave",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74106": {
+    "desc": "2 Flip-Flop J-K kích cạnh xuống, có Preset và Clear",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74107": {
+    "desc": "2 Flip-Flop J-K, có chân xóa Clear",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT107.pdf"
+  },
+  "74107a": {
+    "desc": "2 Flip-Flop J-K kích cạnh xuống, có chân xóa Clear",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74108": {
+    "desc": "2 Flip-Flop J-K kích cạnh xuống có Preset, Clear chung và Clock chung",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74109": {
+    "desc": "2 Flip-Flop J-Not-K kích cạnh lên có Clear và Preset",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT109_CNV.pdf"
+  },
+  "74110": {
+    "desc": "Flip-Flop J-K master-slave cổng AND có khóa dữ liệu",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74111": {
+    "desc": "2 Flip-Flop J-K master-slave có khóa dữ liệu",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74112": {
+    "desc": "2 Flip-Flop J-K kích cạnh xuống, có Clear và Preset",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT112_CNV.pdf"
+  },
+  "74113": {
+    "desc": "2 Flip-Flop J-K kích cạnh xuống, có chân đặt trước Preset",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74114": {
+    "desc": "2 Flip-Flop J-K kích cạnh xuống có Preset, Clock chung và Clear chung",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74116": {
+    "desc": "2 bộ chốt 4-bit, có chân xóa Clear",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74118": {
+    "desc": "6 bộ chốt Set/Reset (SR)",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74119": {
+    "desc": "6 bộ chốt Set/Reset (SR)",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74120": {
+    "desc": "Bộ đồng bộ hóa / lái xung kép",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74121": {
+    "desc": "Mạch đa hài đơn ổn",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74122": {
+    "desc": "Mạch đa hài đơn ổn kích lại được, có chân xóa Clear",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT123.pdf"
+  },
+  "74123": {
+    "desc": "2 mạch đa hài đơn ổn kích lại được, có chân xóa Clear",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT123.pdf"
+  },
+  "741G123": {
+    "desc": "1 mạch đơn ổn kích lại được có chân xóa Clear",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74124": {
+    "desc": "2 bộ dao động điều khiển bằng điện áp (VCO)",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74125": {
+    "desc": "4 bộ đệm bus ngõ ra 3 trạng thái, cho phép mức thấp",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT125.pdf"
+  },
+  "741G125": {
+    "desc": "Bộ đệm / lái đường truyền, ngõ ra 3 trạng thái kích hoạt mức thấp",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74126": {
+    "desc": "4 bộ đệm bus ngõ ra 3 trạng thái, cho phép mức cao",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT126_CNV.pdf"
+  },
+  "741G126": {
+    "desc": "Bộ đệm / lái đường truyền, ngõ ra 3 trạng thái kích hoạt mức cao",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74128": {
+    "desc": "4 mạch lái đường truyền NOR 2 ngõ vào",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74130": {
+    "desc": "4 cổng đệm AND 2 ngõ vào, ngõ ra cực thu hở chịu áp 30V",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74131": {
+    "desc": "4 cổng đệm AND 2 ngõ vào, ngõ ra cực thu hở chịu áp 15V",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74132": {
+    "desc": "4 cổng NAND 2 ngõ vào kích Schmitt Trigger",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT132.pdf"
+  },
+  "74133": {
+    "desc": "1 cổng NAND 13 ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74134": {
+    "desc": "1 cổng NAND 12 ngõ vào, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74135": {
+    "desc": "4 cổng logic XOR/NOR",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74136": {
+    "desc": "4 cổng XOR 2 ngõ vào, ngõ ra cực thu hở",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74137": {
+    "desc": "Bộ giải mã / tách kênh 3-sang-8, có chốt địa chỉ",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC137.pdf"
+  },
+  "74138": {
+    "desc": "Bộ giải mã / tách kênh 3-sang-8",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT138.pdf"
+  },
+  "74139": {
+    "desc": "2 bộ giải mã / tách kênh 2-sang-4",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT139_CNV.pdf"
+  },
+  "74140": {
+    "desc": "2 mạch lái đường truyền NAND 4 ngõ vào",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74141": {
+    "desc": "Bộ giải mã/lái BCD sang thập phân cho đèn chỉ thị catốt lạnh / đèn Nixie",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74142": {
+    "desc": "Bộ đếm thập phân / chốt / giải mã / lái đèn Nixie",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74143": {
+    "desc": "Bộ đếm thập phân / chốt / giải mã / lái LED 7 đoạn dòng hằng 15mA",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74144": {
+    "desc": "Bộ đếm thập phân / chốt / giải mã / lái LED 7 đoạn, ngõ ra cực thu hở 15V",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74145": {
+    "desc": "Bộ giải mã / lái BCD sang thập phân",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74147": {
+    "desc": "Bộ mã hóa ưu tiên 10-sang-4",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT147_CNV.pdf"
+  },
+  "74148": {
+    "desc": "Bộ mã hóa ưu tiên 8-sang-3",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74150": {
+    "desc": "Bộ chọn dữ liệu / dồn kênh (MUX) 16-sang-1",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74151": {
+    "desc": "Bộ chọn dữ liệu / dồn kênh (MUX) 8-sang-1",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT151.pdf"
+  },
+  "74152": {
+    "desc": "Bộ chọn dữ liệu / dồn kênh (MUX) 8-sang-1",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74153": {
+    "desc": "2 bộ chọn dữ liệu / dồn kênh (MUX) 4-sang-1",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT153_CNV.pdf"
+  },
+  "74154": {
+    "desc": "Bộ giải mã / tách kênh 4-sang-16",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT154.pdf"
+  },
+  "74155": {
+    "desc": "2 bộ giải mã / tách kênh 2-sang-4",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74156": {
+    "desc": "2 bộ giải mã / tách kênh 2-sang-4, ngõ ra cực thu hở",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74157": {
+    "desc": "4 bộ chọn dữ liệu / dồn kênh (MUX) 2-sang-1, không đảo",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT157.pdf"
+  },
+  "74158": {
+    "desc": "4 bộ chọn dữ liệu / dồn kênh (MUX) 2-sang-1, đảo",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC158.pdf"
+  },
+  "74159": {
+    "desc": "Bộ giải mã / tách kênh 4-sang-16, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74160": {
+    "desc": "Bộ đếm thập phân (BCD) 4-bit đồng bộ, xóa bất đồng bộ",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT160_CNV.pdf"
+  },
+  "74161": {
+    "desc": "Bộ đếm nhị phân 4-bit đồng bộ, xóa bất đồng bộ",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT161_CNV.pdf"
+  },
+  "74162": {
+    "desc": "Bộ đếm thập phân (BCD) 4-bit đồng bộ, xóa đồng bộ",
+    "count": "1",
+    "datasheet": "http://www.datasheetcatalog.org/datasheet/philips/74HC162.pdf"
+  },
+  "74163": {
+    "desc": "Bộ đếm nhị phân 4-bit đồng bộ, xóa đồng bộ",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT163.pdf"
+  },
+  "74164": {
+    "desc": "Thanh ghi dịch nối tiếp ra song song 8-bit, xóa bất đồng bộ",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT164.pdf"
+  },
+  "74165": {
+    "desc": "Thanh ghi dịch nối tiếp 8-bit, nạp song song, có ngõ ra bù",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT165.pdf"
+  },
+  "74166": {
+    "desc": "Thanh ghi dịch 8-bit nạp song song",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT166.pdf"
+  },
+  "74167": {
+    "desc": "Bộ nhân tần số xung thập phân đồng bộ",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74168": {
+    "desc": "Bộ đếm thập phân (BCD) lên/xuống 4-bit đồng bộ",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74169": {
+    "desc": "Bộ đếm nhị phân lên/xuống 4-bit đồng bộ",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74170": {
+    "desc": "Tập thanh ghi 4x4, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74171": {
+    "desc": "4 Flip-Flop kiểu D, có chân xóa Clear",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74172": {
+    "desc": "Tập thanh ghi đa cổng 16-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74173": {
+    "desc": "4 Flip-Flop kiểu D, ngõ ra 3 trạng thái",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT173_CNV.pdf"
+  },
+  "74174": {
+    "desc": "6 Flip-Flop kiểu D, xóa (Clear) chung",
+    "count": "6",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT174_CNV.pdf"
+  },
+  "74175": {
+    "desc": "4 Flip-Flop kiểu D kích cạnh có ngõ ra bù và xóa bất đồng bộ",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT175.pdf"
+  },
+  "74176": {
+    "desc": "Bộ đếm thập phân (nhị-ngũ phân)/chốt đặt trước được",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74177": {
+    "desc": "Bộ đếm nhị phân/chốt đặt trước được",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74178": {
+    "desc": "Thanh ghi dịch 4-bit truy cập song song",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74179": {
+    "desc": "Thanh ghi dịch 4-bit truy cập song song, xóa bất đồng bộ và ngõ ra bù Qd",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74180": {
+    "desc": "Bộ tạo / kiểm tra bit chẵn lẻ 9-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74181": {
+    "desc": "Khối số học logic (ALU) và tạo hàm 4-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74182": {
+    "desc": "Bộ tạo bit nhớ truyền nhanh (Look-Ahead Carry)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74183": {
+    "desc": "Bộ cộng đầy đủ lưu bit nhớ kép (Carry-Save)",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74184": {
+    "desc": "Bộ chuyển đổi BCD sang nhị phân",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74185": {
+    "desc": "Bộ chuyển đổi nhị phân 6-bit sang BCD",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74186": {
+    "desc": "Bộ nhớ chỉ đọc (ROM) 512-bit (64x8), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74187": {
+    "desc": "Bộ nhớ chỉ đọc (ROM) 1024-bit (256x4), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74188": {
+    "desc": "Bộ nhớ chỉ đọc lập trình được (PROM) 256-bit (32x8), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74189": {
+    "desc": "Bộ nhớ RAM 64-bit (16x4), ngõ ra đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://ltodi.est.ips.pt/lab-dee-et/datasheets/TTL/74189.pdf"
+  },
+  "74190": {
+    "desc": "Bộ đếm thập phân (BCD) lên/xuống đồng bộ",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74191": {
+    "desc": "Bộ đếm nhị phân lên/xuống đồng bộ",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT191_CNV.pdf"
+  },
+  "74192": {
+    "desc": "Bộ đếm thập phân (BCD) lên/xuống đồng bộ, có chân xóa Clear",
+    "count": "1",
+    "datasheet": "http://www.ti.com/lit/ds/symlink/cd54hc192.pdf"
+  },
+  "74193": {
+    "desc": "Bộ đếm nhị phân 4-bit lên/xuống đồng bộ, có chân xóa Clear",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT193.pdf"
+  },
+  "74194": {
+    "desc": "Thanh ghi dịch đa năng 2 chiều 4-bit",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT194_CNV.pdf"
+  },
+  "74195": {
+    "desc": "Thanh ghi dịch 4-bit truy cập song song",
+    "count": "1",
+    "datasheet": "http://www.ti.com.cn/cn/lit/ds/symlink/cd74hc195.pdf"
+  },
+  "74196": {
+    "desc": "Bộ đếm thập phân/chốt đặt trước được",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74197": {
+    "desc": "Bộ đếm nhị phân/chốt đặt trước được",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74198": {
+    "desc": "Thanh ghi dịch đa năng 2 chiều 8-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74199": {
+    "desc": "Thanh ghi dịch đa năng 2 chiều 8-bit có ngõ vào nối tiếp J-Not-K",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74200": {
+    "desc": "Bộ nhớ RAM 256-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74201": {
+    "desc": "Bộ nhớ RAM 256-bit (256x1), ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74206": {
+    "desc": "Bộ nhớ RAM 256-bit, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74209": {
+    "desc": "Bộ nhớ RAM 1024-bit (1024x1), ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74210": {
+    "desc": "Bộ đệm 8-bit",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74219": {
+    "desc": "Bộ nhớ RAM 64-bit (16x4), ngõ ra không đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74221": {
+    "desc": "2 mạch đa hài đơn ổn ngõ vào kích Schmitt Trigger",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT221_CNV.pdf"
+  },
+  "74222": {
+    "desc": "Bộ nhớ đệm FIFO đồng bộ 16x4, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74224": {
+    "desc": "Bộ nhớ đệm FIFO đồng bộ 16x4, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74225": {
+    "desc": "Bộ nhớ đệm FIFO bất đồng bộ 16x5",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74226": {
+    "desc": "Bộ thu phát bus 4-bit song song có chốt, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74227": {
+    "desc": "Bộ nhớ đệm FIFO 64-bit (16x4)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74228": {
+    "desc": "Bộ nhớ đệm FIFO 64-bit (16x4), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74230": {
+    "desc": "Bộ đệm/lái 8-bit ngõ ra 3 trạng thái, ngõ vào thuận và bù",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74231": {
+    "desc": "Bộ đệm và lái đường truyền 8-bit ngõ ra 3 trạng thái, ngõ vào cho phép bù G và /G",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74232": {
+    "desc": "4 cổng NOR kích Schmitt Trigger",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74237": {
+    "desc": "Bộ giải mã / tách kênh 3-sang-8 có chốt địa chỉ, ngõ ra tích cực mức cao",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC237.pdf"
+  },
+  "74238": {
+    "desc": "Bộ giải mã / tách kênh 3-sang-8, ngõ ra tích cực mức cao",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT238.pdf"
+  },
+  "74239": {
+    "desc": "2 bộ giải mã / tách kênh 2-sang-4, ngõ ra tích cực mức cao",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74240": {
+    "desc": "Bộ đệm 8-bit, ngõ ra đảo 3 trạng thái",
+    "count": "8",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT240.pdf"
+  },
+  "74241": {
+    "desc": "Bộ đệm 8-bit, ngõ ra không đảo 3 trạng thái",
+    "count": "8",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT241_CNV.pdf"
+  },
+  "74242": {
+    "desc": "Bộ thu phát bus 4-bit, ngõ ra đảo 3 trạng thái",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74243": {
+    "desc": "Bộ thu phát bus 4-bit, ngõ ra không đảo 3 trạng thái",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC243.pdf"
+  },
+  "74244": {
+    "desc": "Bộ đệm 8-bit, ngõ ra không đảo 3 trạng thái",
+    "count": "8",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT244.pdf"
+  },
+  "74245": {
+    "desc": "Bộ thu phát bus 8-bit, ngõ ra không đảo 3 trạng thái",
+    "count": "8",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT245.pdf"
+  },
+  "74246": {
+    "desc": "Bộ giải mã/lái LED 7 đoạn BCD ngõ ra cực thu hở chịu áp 30V",
+    "count": "1",
+    "datasheet": "http://www.ralphselectronics.com/ProductImages/SEMI-SN74247N.PDF"
+  },
+  "74247": {
+    "desc": "Bộ giải mã/lái LED 7 đoạn BCD ngõ ra cực thu hở chịu áp 15V",
+    "count": "1",
+    "datasheet": "http://www.ralphselectronics.com/ProductImages/SEMI-SN74247N.PDF"
+  },
+  "74248": {
+    "desc": "Bộ giải mã/lái LED 7 đoạn BCD có điện trở kéo lên (Pull-up) nội",
+    "count": "1",
+    "datasheet": "http://www.ralphselectronics.com/ProductImages/SEMI-SN74247N.PDF"
+  },
+  "74249": {
+    "desc": "Bộ giải mã / lái LED 7 đoạn BCD, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74250": {
+    "desc": "Bộ chọn dữ liệu / dồn kênh (MUX) 1-sang-16",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74251": {
+    "desc": "Bộ chọn dữ liệu / dồn kênh (MUX) 8-sang-1, ngõ ra bù 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT251_CNV.pdf"
+  },
+  "74253": {
+    "desc": "2 bộ chọn dữ liệu / dồn kênh (MUX) 4-sang-1, ngõ ra 3 trạng thái",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT253.pdf"
+  },
+  "74255": {
+    "desc": "2 bộ chốt định địa chỉ 4-bit",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74256": {
+    "desc": "2 bộ chốt định địa chỉ 4-bit",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74257": {
+    "desc": "4 bộ chọn dữ liệu / dồn kênh (MUX) 2-sang-1, ngõ ra không đảo 3 trạng thái",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT257.pdf"
+  },
+  "74258": {
+    "desc": "4 bộ chọn dữ liệu / dồn kênh (MUX) 2-sang-1, ngõ ra đảo 3 trạng thái",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC258.pdf"
+  },
+  "74259": {
+    "desc": "Bộ chốt định địa chỉ 8-bit",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT259.pdf"
+  },
+  "74260": {
+    "desc": "2 cổng NOR 5 ngõ vào",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74261": {
+    "desc": "Bộ nhân nhị phân song song 2-bit x 4-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74264": {
+    "desc": "Bộ tạo bit nhớ truyền nhanh (Look-Ahead Carry)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74265": {
+    "desc": "4 phần tử ngõ ra bù",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74266": {
+    "desc": "4 cổng XNOR 2 ngõ vào, ngõ ra cực thu hở",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74268": {
+    "desc": "6 chốt dữ liệu kiểu D ngõ ra 3 trạng thái, điều khiển và cho phép chung",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74270": {
+    "desc": "Bộ nhớ chỉ đọc (ROM) 2048-bit (512x4), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74271": {
+    "desc": "Bộ nhớ chỉ đọc (ROM) 2048-bit (256x8), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74273": {
+    "desc": "Thanh ghi 8-bit, có chân Reset",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT273.pdf"
+  },
+  "74274": {
+    "desc": "Bộ nhân nhị phân 4-bit x 4-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74275": {
+    "desc": "Mạch cây Wallace 7-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74276": {
+    "desc": "4 Flip-Flop J-Not-K kích cạnh có clock riêng, Preset và Clear chung",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74278": {
+    "desc": "Thanh ghi ưu tiên 4-bit ghép tầng có ngõ vào dữ liệu chốt",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74279": {
+    "desc": "4 bộ chốt Set/Reset (SR)",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74280": {
+    "desc": "Bộ tạo / kiểm tra bit chẵn lẻ 9-bit",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT280_CNV.pdf"
+  },
+  "74281": {
+    "desc": "Bộ tích lũy nhị phân song song 4-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74282": {
+    "desc": "Bộ tạo bit nhớ truyền nhanh có chọn ngõ vào nhớ",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74283": {
+    "desc": "Bộ cộng đầy đủ nhị phân 4-bit",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC283.pdf"
+  },
+  "74284": {
+    "desc": "Bộ nhân nhị phân song song 4-bit x 4-bit (4 bit thấp của tích)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74285": {
+    "desc": "Bộ nhân nhị phân song song 4-bit x 4-bit (4 bit cao của tích)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74286": {
+    "desc": "Bộ tạo/kiểm tra bit chẵn lẻ 9-bit kèm cổng I/O đệm bus",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74287": {
+    "desc": "Bộ nhớ chỉ đọc lập trình được (PROM) 1024-bit (256x4), ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74288": {
+    "desc": "Bộ nhớ chỉ đọc lập trình được (PROM) 256-bit (32x8), ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74289": {
+    "desc": "Bộ nhớ RAM 64-bit (16x4), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74290": {
+    "desc": "Bộ đếm thập phân (tách riêng khối chia 2 và chia 5)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74291": {
+    "desc": "Thanh ghi dịch đa năng 4-bit / bộ đếm nhị phân lên/xuống đồng bộ",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74292": {
+    "desc": "Bộ chia tần / định thời số lập trình được",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74293": {
+    "desc": "Bộ đếm nhị phân 4-bit (tách riêng khối chia 2 và chia 8)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74294": {
+    "desc": "Bộ chia tần / định thời số lập trình được",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74295": {
+    "desc": "Thanh ghi 2 chiều 4-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74297": {
+    "desc": "Bộ lọc vòng khóa pha (PLL) kỹ thuật số",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74298": {
+    "desc": "4 bộ dồn kênh (MUX) 2 ngõ vào có thanh ghi lưu trữ",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74299": {
+    "desc": "Thanh ghi dịch / lưu trữ đa năng 2 chiều 8-bit ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT299.pdf"
+  },
+  "74301": {
+    "desc": "Bộ nhớ RAM 256-bit (256x1), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74309": {
+    "desc": "Bộ nhớ RAM 1024-bit (1024x1), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74310": {
+    "desc": "Bộ đệm 8-bit ngõ vào kích Schmitt Trigger",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74314": {
+    "desc": "Bộ nhớ RAM 1024-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74319": {
+    "desc": "Bộ nhớ RAM 64-bit (16x4), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74320": {
+    "desc": "Bộ dao động điều khiển bằng thạch anh",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74321": {
+    "desc": "Bộ dao động thạch anh có ngõ ra chia tần F/2 và F/4",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74322": {
+    "desc": "Thanh ghi dịch 8-bit mở rộng dấu, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74323": {
+    "desc": "Thanh ghi dịch / lưu trữ đa năng 2 chiều 8-bit ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74324": {
+    "desc": "Bộ dao động điều khiển điện áp (VCO) hoặc điều khiển thạch anh",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74340": {
+    "desc": "Bộ đệm 8-bit ngõ vào Schmitt Trigger, ngõ ra đảo 3 trạng thái",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74341": {
+    "desc": "Bộ đệm 8-bit ngõ vào Schmitt Trigger, ngõ ra không đảo 3 trạng thái",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74344": {
+    "desc": "Bộ đệm 8-bit ngõ vào Schmitt Trigger, ngõ ra không đảo 3 trạng thái",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74347": {
+    "desc": "Bộ giải mã/lái LED 7 đoạn BCD ngõ ra cực thu hở (bản áp thấp của 7447)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74348": {
+    "desc": "Bộ mã hóa ưu tiên 8-sang-3, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74350": {
+    "desc": "Bộ dịch bit 4-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74351": {
+    "desc": "2 bộ chọn dữ liệu / dồn kênh 8-sang-1 ngõ ra 3 trạng thái và 4 ngõ vào chung",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74352": {
+    "desc": "2 bộ chọn dữ liệu / dồn kênh (MUX) 4-sang-1, ngõ ra đảo",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74353": {
+    "desc": "2 bộ chọn dữ liệu / dồn kênh (MUX) 4-sang-1, ngõ ra đảo 3 trạng thái",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74354": {
+    "desc": "Bộ chọn dữ liệu / dồn kênh 8-sang-1 kèm chốt trong suốt, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74355": {
+    "desc": "Bộ chọn dữ liệu / dồn kênh 8-sang-1 có thanh ghi trong suốt, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74356": {
+    "desc": "Bộ chọn dữ liệu / dồn kênh 8-sang-1 kèm thanh ghi kích cạnh, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74357": {
+    "desc": "Bộ chọn dữ liệu / dồn kênh 8-sang-1 kèm thanh ghi kích cạnh, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74361": {
+    "desc": "Bộ tạo xung định thời chức năng cho bộ nhớ từ bọt (bubble memory)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74362": {
+    "desc": "Bộ tạo / lái xung clock 4 pha",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74363": {
+    "desc": "Bộ chốt D 8-bit 3 trạng thái",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74365": {
+    "desc": "6 bộ đệm, ngõ ra không đảo 3 trạng thái",
+    "count": "6",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT365.pdf"
+  },
+  "74366": {
+    "desc": "6 bộ đệm, ngõ ra đảo 3 trạng thái",
+    "count": "6",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT366.pdf"
+  },
+  "74367": {
+    "desc": "6 bộ đệm, ngõ ra không đảo 3 trạng thái",
+    "count": "6",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT367_CNV.pdf"
+  },
+  "74368": {
+    "desc": "6 bộ đệm, ngõ ra đảo 3 trạng thái",
+    "count": "6",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT368_CNV.pdf"
+  },
+  "74370": {
+    "desc": "Bộ nhớ chỉ đọc (ROM) 2048-bit (512x4), ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74371": {
+    "desc": "Bộ nhớ chỉ đọc (ROM) 2048-bit (256x8), ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74373": {
+    "desc": "Bộ chốt trong suốt 8-bit, ngõ ra 3 trạng thái",
+    "count": "8",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT373.pdf"
+  },
+  "741G373": {
+    "desc": "1 bộ chốt trong suốt, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74374": {
+    "desc": "Thanh ghi 8-bit, ngõ ra 3 trạng thái",
+    "count": "8",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT374_CNV.pdf"
+  },
+  "741G374": {
+    "desc": "1 Flip-Flop kiểu D, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74375": {
+    "desc": "4 bộ chốt lưỡng ổn",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74376": {
+    "desc": "4 Flip-Flop J-Not-K có Clock chung và Clear chung",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74377": {
+    "desc": "Thanh ghi 8-bit, chân cho phép Clock (Clock Enable)",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT377.pdf"
+  },
+  "74378": {
+    "desc": "Thanh ghi 6-bit, chân cho phép Clock (Clock Enable)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74379": {
+    "desc": "Thanh ghi 4-bit, chân Clock Enable và ngõ ra bù",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74380": {
+    "desc": "Thanh ghi đa chức năng 8-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74381": {
+    "desc": "Khối số học logic (ALU) / tạo hàm 4-bit có ngõ ra Generate và Propagate",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74382": {
+    "desc": "Khối số học logic (ALU) / tạo hàm 4-bit có ngõ ra nhớ gợn và tràn số",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74384": {
+    "desc": "Bộ nhân bù hai 8-bit x 1-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74385": {
+    "desc": "4 bộ cộng/trừ 4-bit",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74386": {
+    "desc": "4 cổng XOR 2 ngõ vào",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74387": {
+    "desc": "Bộ nhớ chỉ đọc lập trình được (PROM) 1024-bit (256x4), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74388": {
+    "desc": "Thanh ghi 4-bit có ngõ ra tiêu chuẩn và ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74390": {
+    "desc": "2 bộ đếm thập phân (BCD) 4-bit",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT390_CNV.pdf"
+  },
+  "74393": {
+    "desc": "2 bộ đếm nhị phân 4-bit",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT393.pdf"
+  },
+  "74395": {
+    "desc": "Thanh ghi dịch đa năng 4-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74396": {
+    "desc": "Thanh ghi lưu trữ 8-bit truy cập song song",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74398": {
+    "desc": "4 bộ dồn kênh (MUX) 2 ngõ vào có lưu trữ và ngõ ra bù",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74399": {
+    "desc": "4 bộ dồn kênh (MUX) 2 ngõ vào có thanh ghi lưu trữ",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74405": {
+    "desc": "Bộ giải mã 1-sang-8 (tương đương Intel 8205, mã UCY74S405)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74408": {
+    "desc": "Mạng kiểm tra chẵn lẻ 8-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74412": {
+    "desc": "Chốt 8-bit có đệm đa chế độ, ngõ ra 3 trạng thái và chân xóa Clear",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74422": {
+    "desc": "Mạch đơn ổn kích lại được (monostable) 2 ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74423": {
+    "desc": "2 mạch đa hài đơn ổn kích lại được",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT423.pdf"
+  },
+  "74424": {
+    "desc": "Bộ tạo / lái xung clock 2 pha",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74425": {
+    "desc": "4 cổng logic ngõ ra 3 trạng thái, chân cho phép tích cực mức thấp",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74426": {
+    "desc": "4 cổng logic ngõ ra 3 trạng thái, chân cho phép tích cực mức cao",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74428": {
+    "desc": "IC điều khiển hệ thống cho CPU 8080A",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74436": {
+    "desc": "Mạch lái đường truyền / bộ nhớ giao tiếp MOS có trở giảm chấn ngõ ra",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74437": {
+    "desc": "Mạch lái đường truyền / lái bộ nhớ giao tiếp RAM MOS",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74438": {
+    "desc": "IC điều khiển hệ thống cho CPU 8080A",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74440": {
+    "desc": "Bộ thu phát bus 3 hướng 4-bit, ngõ ra không đảo cực thu hở",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74441": {
+    "desc": "Bộ thu phát bus 3 hướng 4-bit, ngõ ra đảo cực thu hở",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74442": {
+    "desc": "Bộ thu phát bus 3 hướng 4-bit, ngõ ra không đảo 3 trạng thái",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74443": {
+    "desc": "Bộ thu phát bus 3 hướng 4-bit, ngõ ra đảo 3 trạng thái",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74444": {
+    "desc": "Bộ thu phát bus 3 hướng 4-bit ngõ ra 3 trạng thái đảo và không đảo",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74445": {
+    "desc": "Bộ giải mã / lái BCD sang thập phân",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74446": {
+    "desc": "4 bộ thu phát bus có chân điều khiển hướng",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74447": {
+    "desc": "Bộ giải mã/lái LED 7 đoạn BCD (bản áp thấp của 74247)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74448": {
+    "desc": "Bộ thu phát bus 3 hướng 4-bit ngõ ra cực thu hở đảo và không đảo",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74449": {
+    "desc": "4 bộ thu phát bus có chân điều khiển hướng, ngõ ra thuận",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74450": {
+    "desc": "Bộ chọn dữ liệu / dồn kênh (MUX) 16-sang-1, ngõ ra bù",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74451": {
+    "desc": "2 bộ chọn dữ liệu / dồn kênh (MUX) 8-sang-1",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74452": {
+    "desc": "2 bộ đếm thập phân (BCD), đồng bộ",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74453": {
+    "desc": "4 bộ chọn dữ liệu / dồn kênh (MUX) 4-sang-1",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74454": {
+    "desc": "2 bộ đếm thập phân lên/xuống đồng bộ có ngõ vào đặt trước",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74455": {
+    "desc": "2 bộ đếm nhị phân lên/xuống đồng bộ có ngõ vào đặt trước",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74456": {
+    "desc": "Bộ cộng số thập phân mã nhị phân tự nhiên (NBCD)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74460": {
+    "desc": "Công tắc chuyển mạch truyền bus",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74461": {
+    "desc": "Bộ đếm nhị phân 8-bit đặt trước được, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74462": {
+    "desc": "Bộ phát liên kết cáp quang",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74463": {
+    "desc": "Bộ thu liên kết cáp quang",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74465": {
+    "desc": "Bộ đệm 8-bit, ngõ ra thuận 3 trạng thái",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74466": {
+    "desc": "Bộ đệm 8-bit, ngõ ra đảo 3 trạng thái",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74467": {
+    "desc": "Bộ đệm 8-bit, ngõ ra thuận 3 trạng thái",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74468": {
+    "desc": "Bộ đệm 8-bit, ngõ ra đảo 3 trạng thái",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74469": {
+    "desc": "Bộ đếm lên/xuống đồng bộ 8-bit có nạp song song và giữ trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74470": {
+    "desc": "Bộ nhớ chỉ đọc lập trình được (PROM) 2048-bit (256x8), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74471": {
+    "desc": "Bộ nhớ chỉ đọc lập trình được (PROM) 2048-bit (256x8), ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74472": {
+    "desc": "Bộ nhớ chỉ đọc lập trình được (PROM), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74473": {
+    "desc": "Bộ nhớ chỉ đọc lập trình được (PROM), ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74474": {
+    "desc": "Bộ nhớ chỉ đọc lập trình được (PROM), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74475": {
+    "desc": "Bộ nhớ chỉ đọc lập trình được (PROM), ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74481": {
+    "desc": "Phần tử xử lý lát cắt (bit-slice) 4-bit ghép tầng được",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74482": {
+    "desc": "Phần tử điều khiển lát cắt 4-bit mở rộng được",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74484": {
+    "desc": "Bộ chuyển đổi BCD sang nhị phân",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74485": {
+    "desc": "Bộ chuyển đổi nhị phân sang BCD",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74490": {
+    "desc": "2 bộ đếm thập phân (BCD)",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74491": {
+    "desc": "Bộ đếm nhị phân 10-bit lên/xuống, có Preset giới hạn và ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74498": {
+    "desc": "Thanh ghi dịch 2 chiều 8-bit, có ngõ vào song song và ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74508": {
+    "desc": "Bộ nhân/chia 8-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74518": {
+    "desc": "Bộ so sánh 8-bit ngõ ra cực thu hở, có trở kéo lên ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74519": {
+    "desc": "Bộ so sánh 8-bit, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74520": {
+    "desc": "Bộ so sánh 8-bit ngõ ra đẩy kéo (totem-pole) đảo, có trở kéo lên ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74521": {
+    "desc": "Bộ so sánh 8-bit ngõ ra đẩy kéo (totem-pole) đảo",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74522": {
+    "desc": "Bộ so sánh 8-bit ngõ ra cực thu hở đảo, có trở kéo lên ở ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74526": {
+    "desc": "Bộ so sánh đồng nhất lập trình bằng cầu chì 16-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74527": {
+    "desc": "Bộ so sánh đồng nhất lập trình cầu chì 8-bit + bộ so sánh 4-bit thông thường",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74528": {
+    "desc": "Bộ so sánh đồng nhất lập trình bằng cầu chì 12-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74531": {
+    "desc": "Chốt trong suốt 8-bit ngõ ra 3 trạng thái dòng 32mA",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74532": {
+    "desc": "Thanh ghi 8-bit ngõ ra 3 trạng thái dòng 32mA",
+    "count": "8",
+    "datasheet": ""
+  },
+  "74533": {
+    "desc": "Bộ chốt trong suốt 8-bit, ngõ ra đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74534": {
+    "desc": "Thanh ghi 8-bit, ngõ ra đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HCT534.pdf"
+  },
+  "74535": {
+    "desc": "Bộ chốt trong suốt 8-bit, ngõ ra đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74536": {
+    "desc": "Thanh ghi 8-bit ngõ ra đảo 3 trạng thái dòng 32mA",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74537": {
+    "desc": "Bộ giải mã BCD sang thập phân, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74538": {
+    "desc": "Bộ giải mã 1-sang-8, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74539": {
+    "desc": "2 bộ giải mã 1-sang-4, ngõ ra 3 trạng thái",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74540": {
+    "desc": "Bộ đệm 8-bit đảo, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT540_CNV.pdf"
+  },
+  "74541": {
+    "desc": "Bộ đệm 8-bit không đảo, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT541.pdf"
+  },
+  "74544": {
+    "desc": "Bộ thu phát bus có thanh ghi, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74558": {
+    "desc": "Bộ nhân 8-bit x 8-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74560": {
+    "desc": "Bộ đếm thập phân (BCD) 4-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74561": {
+    "desc": "Bộ đếm nhị phân 4-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74563": {
+    "desc": "Bộ chốt trong suốt kiểu D 8-bit, ngõ ra đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT563_CNV.pdf"
+  },
+  "74564": {
+    "desc": "Thanh ghi kiểu D kích cạnh 8-bit, ngõ ra đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC564.pdf"
+  },
+  "74568": {
+    "desc": "Bộ đếm thập phân (BCD) lên/xuống, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74569": {
+    "desc": "Bộ đếm nhị phân lên/xuống, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74573": {
+    "desc": "Bộ chốt trong suốt kiểu D 8-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT573.pdf"
+  },
+  "74574": {
+    "desc": "Flip-Flop kiểu D kích cạnh 8-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT574.pdf"
+  },
+  "74575": {
+    "desc": "8 Flip-Flop kiểu D, xóa đồng bộ, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74576": {
+    "desc": "8 Flip-Flop kiểu D, ngõ ra đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74577": {
+    "desc": "8 Flip-Flop kiểu D, xóa đồng bộ, ngõ ra đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74580": {
+    "desc": "Bộ thu phát bus / chốt 8-bit, ngõ ra đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74589": {
+    "desc": "Thanh ghi dịch 8-bit, có chốt ngõ vào, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74590": {
+    "desc": "Bộ đếm nhị phân 8-bit, có thanh ghi ngõ ra và ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC590.pdf"
+  },
+  "74591": {
+    "desc": "Bộ đếm nhị phân 8-bit, có thanh ghi ngõ ra, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74592": {
+    "desc": "Bộ đếm nhị phân 8-bit, có thanh ghi ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74593": {
+    "desc": "Bộ đếm nhị phân 8-bit, có thanh ghi ngõ vào và ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74594": {
+    "desc": "Thanh ghi dịch 8-bit, có chốt ngõ ra",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT594.pdf"
+  },
+  "74595": {
+    "desc": "Thanh ghi dịch 8-bit, có chốt ngõ ra, ngõ ra song song 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT595.pdf"
+  },
+  "74596": {
+    "desc": "Thanh ghi dịch 8-bit, có chốt ngõ ra, ngõ ra song song cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74597": {
+    "desc": "Thanh ghi dịch 8-bit, có chốt ngõ vào",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT597.pdf"
+  },
+  "74598": {
+    "desc": "Thanh ghi dịch 8-bit, có chốt ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74599": {
+    "desc": "Thanh ghi dịch 8-bit, có chốt ngõ ra, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74600": {
+    "desc": "Bộ điều khiển làm tươi DRAM (chế độ trong suốt và burst) cho DRAM 4K/16K",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74601": {
+    "desc": "Bộ điều khiển làm tươi DRAM (chế độ trong suốt và burst) cho DRAM 64K",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74602": {
+    "desc": "Bộ điều khiển làm tươi DRAM (chế độ cycle steal và burst) cho DRAM 4K/16K",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74603": {
+    "desc": "Bộ điều khiển làm tươi DRAM (chế độ cycle steal và burst) cho DRAM 64K",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74604": {
+    "desc": "Bộ dồn kênh 8x2 ngõ vào có chốt, tốc độ cao, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74605": {
+    "desc": "Bộ chốt tốc độ cao, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74606": {
+    "desc": "Bộ dồn kênh 8x2 ngõ vào có chốt, chống nhiễu xung (glitch-free), ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74607": {
+    "desc": "Bộ dồn kênh 8x2 ngõ vào có chốt, chống nhiễu xung (glitch-free), ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74608": {
+    "desc": "Bộ điều khiển chu kỳ bộ nhớ",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74610": {
+    "desc": "Bộ ánh xạ địa chỉ bộ nhớ có chốt, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74611": {
+    "desc": "Bộ ánh xạ địa chỉ bộ nhớ có chốt, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74612": {
+    "desc": "Bộ ánh xạ địa chỉ bộ nhớ, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74613": {
+    "desc": "Bộ ánh xạ địa chỉ bộ nhớ, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74618": {
+    "desc": "Cổng NAND kích Schmitt Trigger ngõ ra đẩy kéo (totem-pole)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74619": {
+    "desc": "Cổng đảo Schmitt Trigger ngõ ra đẩy kéo (totem-pole)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74620": {
+    "desc": "Bộ thu phát bus 8-bit, đảo, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74621": {
+    "desc": "Bộ thu phát bus 8-bit, không đảo, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74622": {
+    "desc": "Bộ thu phát bus 8-bit, đảo, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74623": {
+    "desc": "Bộ thu phát bus 8-bit, không đảo, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74624": {
+    "desc": "Bộ dao động VCO có chân cho phép, chỉnh dải tần và ngõ ra 2 pha",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74625": {
+    "desc": "2 bộ dao động điều khiển điện áp (VCO) có ngõ ra 2 pha",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74626": {
+    "desc": "2 bộ dao động điều khiển điện áp (VCO) có chân cho phép, ngõ ra 2 pha",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74627": {
+    "desc": "2 bộ dao động điều khiển bằng điện áp (VCO)",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74628": {
+    "desc": "Bộ dao động VCO có chân cho phép, chỉnh dải, bù nhiệt ngoài và ngõ ra 2 pha",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74629": {
+    "desc": "2 bộ dao động điều khiển bằng điện áp (VCO) có chân cho phép và chỉnh dải tần",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74630": {
+    "desc": "Bộ phát hiện và sửa lỗi (EDAC) 16-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74631": {
+    "desc": "Bộ phát hiện và sửa lỗi (EDAC) 16-bit, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74632": {
+    "desc": "Mạch phát hiện và sửa lỗi song song 32-bit, ngõ ra 3 trạng thái, ghi theo byte",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74633": {
+    "desc": "Mạch phát hiện và sửa lỗi song song 32-bit, ngõ ra cực thu hở, ghi theo byte",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74634": {
+    "desc": "Mạch phát hiện và sửa lỗi song song 32-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74635": {
+    "desc": "Mạch phát hiện và sửa lỗi song song 32-bit, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74638": {
+    "desc": "Bộ thu phát bus 8-bit, ngõ ra đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74639": {
+    "desc": "Bộ thu phát bus 8-bit, ngõ ra không đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74640": {
+    "desc": "Bộ thu phát bus 8-bit, ngõ ra đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT640_CNV.pdf"
+  },
+  "74641": {
+    "desc": "Bộ thu phát bus 8-bit, ngõ ra không đảo cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74642": {
+    "desc": "Bộ thu phát bus 8-bit, ngõ ra đảo cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74643": {
+    "desc": "Bộ thu phát bus 8-bit ngõ ra 3 trạng thái kết hợp đảo và không đảo",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74644": {
+    "desc": "Bộ thu phát bus 8-bit ngõ ra cực thu hở kết hợp đảo và không đảo",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74645": {
+    "desc": "Bộ thu phát bus 8-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74646": {
+    "desc": "Bộ thu phát bus / chốt / dồn kênh 8-bit, ngõ ra không đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74647": {
+    "desc": "Bộ thu phát bus / chốt / dồn kênh 8-bit, ngõ ra không đảo cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74648": {
+    "desc": "Bộ thu phát bus / chốt / dồn kênh 8-bit, ngõ ra đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74649": {
+    "desc": "Bộ thu phát bus / chốt / dồn kênh 8-bit, ngõ ra đảo cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74651": {
+    "desc": "Bộ thu phát bus / thanh ghi 8-bit, ngõ ra đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74652": {
+    "desc": "Bộ thu phát bus / thanh ghi 8-bit, ngõ ra không đảo 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT652_CNV.pdf"
+  },
+  "74653": {
+    "desc": "Bộ thu phát bus / thanh ghi 8-bit, ngõ ra đảo 3 trạng thái và cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74654": {
+    "desc": "Bộ thu phát bus / thanh ghi 8-bit, ngõ ra không đảo 3 trạng thái và cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74658": {
+    "desc": "Bộ thu phát bus 8-bit có bit chẵn lẻ, ngõ ra đảo",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74659": {
+    "desc": "Bộ thu phát bus 8-bit có bit chẵn lẻ, ngõ ra không đảo",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74664": {
+    "desc": "Bộ thu phát bus 8-bit có bit chẵn lẻ, ngõ ra đảo",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74665": {
+    "desc": "Bộ thu phát bus 8-bit có bit chẵn lẻ, ngõ ra không đảo",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74668": {
+    "desc": "Bộ đếm thập phân (BCD) 4-bit lên/xuống đồng bộ",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74669": {
+    "desc": "Bộ đếm nhị phân 4-bit lên/xuống đồng bộ",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74670": {
+    "desc": "Tập thanh ghi 4x4, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT670_CNV.pdf"
+  },
+  "74671": {
+    "desc": "Thanh ghi dịch 2 chiều / chốt / dồn kênh 4-bit ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74672": {
+    "desc": "Thanh ghi dịch 2 chiều / chốt / dồn kênh 4-bit ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74673": {
+    "desc": "Thanh ghi dịch 16-bit vào nối tiếp ra nối tiếp (SISO), có thanh ghi lưu trữ ngõ ra, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74674": {
+    "desc": "Thanh ghi dịch 16-bit vào song song ra nối tiếp (PISO), ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74677": {
+    "desc": "Bộ so sánh địa chỉ 16-bit, có chân cho phép (Enable)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74678": {
+    "desc": "Bộ so sánh địa chỉ 16-bit, có mạch chốt",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74679": {
+    "desc": "Bộ so sánh địa chỉ 12-bit, có mạch chốt",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74680": {
+    "desc": "Bộ so sánh địa chỉ 12-bit, có chân cho phép (Enable)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74681": {
+    "desc": "Bộ tích lũy nhị phân song song 4-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74682": {
+    "desc": "Bộ so sánh độ lớn 8-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74683": {
+    "desc": "Bộ so sánh độ lớn 8-bit, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74684": {
+    "desc": "Bộ so sánh độ lớn 8-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74685": {
+    "desc": "Bộ so sánh độ lớn 8-bit, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74686": {
+    "desc": "Bộ so sánh độ lớn 8-bit, có chân cho phép (Enable)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74687": {
+    "desc": "Bộ so sánh độ lớn 8-bit, có chân cho phép (Enable)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74688": {
+    "desc": "Bộ so sánh đẳng thức (bằng nhau) 8-bit",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT688_CNV.pdf"
+  },
+  "74689": {
+    "desc": "Bộ so sánh độ lớn 8-bit, ngõ ra cực thu hở",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74690": {
+    "desc": "Bộ đếm thập phân / chốt / dồn kênh 4-bit xóa bất đồng bộ, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74691": {
+    "desc": "Bộ đếm nhị phân / chốt / dồn kênh 4-bit xóa bất đồng bộ, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74692": {
+    "desc": "Bộ đếm thập phân / chốt / dồn kênh 4-bit xóa đồng bộ, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74693": {
+    "desc": "Bộ đếm nhị phân / chốt / dồn kênh 4-bit xóa đồng bộ, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74694": {
+    "desc": "Bộ đếm thập phân / chốt / dồn kênh 4-bit xóa đồng bộ và bất đồng bộ, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74695": {
+    "desc": "Bộ đếm nhị phân / chốt / dồn kênh 4-bit xóa đồng bộ và bất đồng bộ, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74696": {
+    "desc": "Bộ đếm thập phân / thanh ghi / dồn kênh 4-bit xóa bất đồng bộ, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74697": {
+    "desc": "Bộ đếm nhị phân / thanh ghi / dồn kênh 4-bit xóa bất đồng bộ, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74698": {
+    "desc": "Bộ đếm thập phân / thanh ghi / dồn kênh 4-bit xóa đồng bộ, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74699": {
+    "desc": "Bộ đếm nhị phân / thanh ghi / dồn kênh 4-bit xóa đồng bộ, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74716": {
+    "desc": "Bộ đếm thập phân lập trình được",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74718": {
+    "desc": "Bộ đếm nhị phân lập trình được",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74724": {
+    "desc": "Mạch đa hài điều khiển bằng điện áp",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74740": {
+    "desc": "Bộ đệm / lái đường truyền 8-bit, đảo, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74741": {
+    "desc": "Bộ đệm/lái đường truyền 8-bit không đảo ngõ ra 3 trạng thái, chân cho phép hỗn hợp",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74744": {
+    "desc": "Bộ đệm / lái đường truyền 8-bit, không đảo, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74748": {
+    "desc": "Bộ mã hóa ưu tiên 8-sang-3",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74779": {
+    "desc": "Bộ đếm nhị phân 2 chiều 8-bit (3 trạng thái)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74783": {
+    "desc": "Bộ dồn kênh địa chỉ đồng bộ",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74790": {
+    "desc": "Mạch phát hiện và sửa lỗi (EDAC)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74794": {
+    "desc": "Thanh ghi 8-bit, có khả năng đọc lại (readback)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74795": {
+    "desc": "Bộ đệm 8-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74796": {
+    "desc": "Bộ đệm 8-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74797": {
+    "desc": "Bộ đệm 8-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74798": {
+    "desc": "Bộ đệm 8-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74804": {
+    "desc": "6 mạch lái NAND 2 ngõ vào",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74805": {
+    "desc": "6 mạch lái NOR 2 ngõ vào",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74808": {
+    "desc": "6 mạch lái AND 2 ngõ vào",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74822": {
+    "desc": "Flip-Flop giao tiếp bus 10-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74832": {
+    "desc": "6 mạch lái OR 2 ngõ vào",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74848": {
+    "desc": "Bộ mã hóa ưu tiên 8-sang-3, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74857": {
+    "desc": "6 bộ chọn dữ liệu / dồn kênh (MUX) 2-sang-1, ngõ ra 3 trạng thái",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74873": {
+    "desc": "Bộ chốt trong suốt 8-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74874": {
+    "desc": "8 Flip-Flop kiểu D",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74876": {
+    "desc": "8 Flip-Flop kiểu D, ngõ ra đảo",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74878": {
+    "desc": "2 Flip-Flop kiểu D 4-bit xóa đồng bộ, ngõ ra không đảo 3 trạng thái",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74879": {
+    "desc": "2 Flip-Flop kiểu D 4-bit xóa đồng bộ, ngõ ra đảo 3 trạng thái",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74880": {
+    "desc": "Bộ chốt trong suốt 8-bit, ngõ ra đảo",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74881": {
+    "desc": "Khối số học logic (ALU)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74882": {
+    "desc": "Bộ tạo bit nhớ truyền nhanh 32-bit (Look-Ahead Carry)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74888": {
+    "desc": "Bộ xử lý lát cắt (bit-slice) 8-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74901": {
+    "desc": "6 bộ đệm đảo TTL",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74902": {
+    "desc": "6 bộ đệm không đảo TTL",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74903": {
+    "desc": "6 bộ đệm đảo CMOS",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74904": {
+    "desc": "6 bộ đệm không đảo CMOS",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74905": {
+    "desc": "Thanh ghi xấp xỉ liên tiếp (SAR) 12-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74906": {
+    "desc": "6 bộ đệm kênh N cực máng hở (open-drain)",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74907": {
+    "desc": "6 bộ đệm kênh P cực máng hở (open-drain)",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74908": {
+    "desc": "Bộ lái relay CMOS kép chịu áp 30V",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74909": {
+    "desc": "Bộ so sánh điện áp 4 kênh",
+    "count": "4",
+    "datasheet": ""
+  },
+  "74910": {
+    "desc": "Bộ nhớ RAM tĩnh CMOS (SRAM) 256x1",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74911": {
+    "desc": "Bộ điều khiển hiển thị 4 chữ số mở rộng được",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74912": {
+    "desc": "Bộ điều khiển và lái hiển thị BCD 6 chữ số",
+    "count": "1",
+    "datasheet": "http://pdf.datasheetcatalog.com/datasheet/nationalsemiconductor/DS005916.PDF"
+  },
+  "74914": {
+    "desc": "6 cổng Schmitt Trigger mở rộng dải điện áp ngõ vào",
+    "count": "6",
+    "datasheet": ""
+  },
+  "74915": {
+    "desc": "Bộ giải mã LED 7 đoạn sang BCD",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74917": {
+    "desc": "Bộ điều khiển và lái hiển thị Hex 6 chữ số",
+    "count": "1",
+    "datasheet": "https://www.logre.eu/mediawiki/images/d/d5/MM74C912_C917_NationalSemiconductor.pdf"
+  },
+  "74918": {
+    "desc": "Bộ lái relay CMOS kép chịu áp 30V",
+    "count": "2",
+    "datasheet": ""
+  },
+  "74920": {
+    "desc": "Bộ nhớ RAM tĩnh CMOS (SRAM) 256x4",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74921": {
+    "desc": "Bộ nhớ RAM tĩnh CMOS (SRAM) 256x4",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74922": {
+    "desc": "Bộ mã hóa bàn phím 16 phím",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74923": {
+    "desc": "Bộ mã hóa bàn phím 20 phím",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74925": {
+    "desc": "Bộ đếm / mạch lái hiển thị 4 chữ số",
+    "count": "1",
+    "datasheet": "https://www.fairchildsemi.com/datasheets/MM/MM74C926.pdf"
+  },
+  "74926": {
+    "desc": "Bộ đếm thập phân / lái hiển thị 4 chữ số có nhớ và chốt (đến 9999)",
+    "count": "1",
+    "datasheet": "https://www.fairchildsemi.com/datasheets/MM/MM74C926.pdf"
+  },
+  "74927": {
+    "desc": "Bộ đếm định thời / lái hiển thị 4 chữ số (đếm tới 9599, đo thời gian)",
+    "count": "1",
+    "datasheet": "http://skory.z-net.hu/alkatresz/74c926_.pdf"
+  },
+  "74928": {
+    "desc": "Bộ đếm / điều khiển hiển thị 4 chữ số (đếm tới 1999)",
+    "count": "1",
+    "datasheet": "http://skory.z-net.hu/alkatresz/74c926_.pdf"
+  },
+  "74929": {
+    "desc": "Bộ nhớ RAM tĩnh CMOS (SRAM) 1024x1",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74930": {
+    "desc": "Bộ nhớ RAM tĩnh CMOS (SRAM) 1024x1",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74932": {
+    "desc": "Bộ so sánh pha",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74933": {
+    "desc": "Bộ so sánh bus địa chỉ",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74934": {
+    "desc": "Bộ chuyển đổi ADC (=ADC0829, xem datasheet hãng NSC)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74935": {
+    "desc": "IC hỗ trợ vôn kế số (DVM) 3.5 chữ số cho LED 7 đoạn quét đa hợp",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74936": {
+    "desc": "IC hỗ trợ vôn kế số (DVM) 3.75 chữ số cho LED 7 đoạn quét đa hợp",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74937": {
+    "desc": "Bộ chuyển đổi ADC (=ADC3511, xem datasheet hãng NSC)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74938": {
+    "desc": "Bộ chuyển đổi ADC (=ADC3711, xem datasheet hãng NSC)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74941": {
+    "desc": "Bộ đệm thu/phát và lái đường truyền bus 8-bit",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74945": {
+    "desc": "Bộ đếm lên/xuống 4 chữ số kèm giải mã và mạch lái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74947": {
+    "desc": "Bộ đếm lên/xuống 4 chữ số kèm giải mã và mạch lái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74948": {
+    "desc": "Bộ chuyển đổi ADC 8-bit 16 kênh (=ADC0816, xem datasheet hãng NSC)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "74949": {
+    "desc": "Bộ chuyển đổi ADC 8-bit 8 kênh (=ADC0808, xem datasheet hãng NSC)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "741005": {
+    "desc": "6 bộ đệm đảo, ngõ ra cực thu hở",
+    "count": "6",
+    "datasheet": ""
+  },
+  "741035": {
+    "desc": "6 bộ đệm không đảo, ngõ ra cực thu hở",
+    "count": "6",
+    "datasheet": ""
+  },
+  "742960": {
+    "desc": "Mạch phát hiện và sửa lỗi (EDAC)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "742961": {
+    "desc": "Bộ đệm bus sửa lỗi EDAC, ngõ ra đảo",
+    "count": "1",
+    "datasheet": ""
+  },
+  "742962": {
+    "desc": "Bộ đệm bus sửa lỗi EDAC, ngõ ra không đảo",
+    "count": "1",
+    "datasheet": ""
+  },
+  "742968": {
+    "desc": "Bộ điều khiển bộ nhớ động (DRAM)",
+    "count": "1",
+    "datasheet": ""
+  },
+  "742969": {
+    "desc": "Bộ điều khiển định thời bộ nhớ dùng kèm mạch sửa lỗi EDAC",
+    "count": "1",
+    "datasheet": ""
+  },
+  "742970": {
+    "desc": "Bộ điều khiển định thời bộ nhớ không dùng EDAC",
+    "count": "1",
+    "datasheet": ""
+  },
+  "741G3208": {
+    "desc": "1 cổng OR-AND 3 ngõ vào",
+    "count": "1",
+    "datasheet": ""
+  },
+  "744002": {
+    "desc": "2 cổng NOR 4 ngõ vào",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4002.pdf"
+  },
+  "744015": {
+    "desc": "2 thanh ghi dịch 4-bit",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4015_CNV.pdf"
+  },
+  "744016": {
+    "desc": "4 công tắc song công (Bilateral Switch)",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4016_CNV.pdf"
+  },
+  "744017": {
+    "desc": "Bộ đếm Johnson 5 tầng chia 10",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4017.pdf"
+  },
+  "744020": {
+    "desc": "Bộ đếm nhị phân 14 tầng",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4020.pdf"
+  },
+  "744024": {
+    "desc": "Bộ đếm nhị phân gợn 7 tầng",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC4024.pdf"
+  },
+  "744028": {
+    "desc": "Bộ giải mã BCD sang thập phân",
+    "count": "1",
+    "datasheet": ""
+  },
+  "744040": {
+    "desc": "Bộ đếm nhị phân gợn 12 tầng",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4040.pdf"
+  },
+  "744046": {
+    "desc": "Vòng khóa pha (PLL) và bộ dao động VCO",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4046A_CNV.pdf"
+  },
+  "744049": {
+    "desc": "6 bộ đệm đảo",
+    "count": "6",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC4049.pdf"
+  },
+  "744050": {
+    "desc": "6 bộ đệm / chuyển mức logic (không đảo)",
+    "count": "6",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC4050_CNV.pdf"
+  },
+  "744051": {
+    "desc": "Bộ dồn/tách kênh analog CMOS tốc độ cao 8 kênh",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4051.pdf"
+  },
+  "744052": {
+    "desc": "2 bộ dồn/tách kênh Analog 4 kênh",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4052.pdf"
+  },
+  "744053": {
+    "desc": "3 bộ dồn/tách kênh Analog 2 kênh",
+    "count": "3",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4053.pdf"
+  },
+  "744059": {
+    "desc": "Bộ đếm chia N lập trình được",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4059_CNV.pdf"
+  },
+  "744060": {
+    "desc": "Bộ đếm nhị phân gợn 14 tầng, tích hợp bộ dao động",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4060.pdf"
+  },
+  "744066": {
+    "desc": "4 công tắc song công (Bilateral Switch)",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4066.pdf"
+  },
+  "744067": {
+    "desc": "Bộ dồn/tách kênh Analog 16 kênh",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4067.pdf"
+  },
+  "744075": {
+    "desc": "3 cổng OR 3 ngõ vào",
+    "count": "3",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4075_CNV.pdf"
+  },
+  "744078": {
+    "desc": "1 cổng OR/NOR 8 ngõ vào",
+    "count": "1",
+    "datasheet": "http://www.ti.com/lit/ds/symlink/sn74hc4078a.pdf"
+  },
+  "744094": {
+    "desc": "Thanh ghi dịch / chốt 8-bit 3 trạng thái",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4094.pdf"
+  },
+  "744316": {
+    "desc": "4 công tắc Analog",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4316_CNV.pdf"
+  },
+  "744351": {
+    "desc": "Bộ dồn/tách kênh Analog 8 kênh, có mạch chốt",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4351_CNV.pdf"
+  },
+  "744353": {
+    "desc": "3 bộ dồn/tách kênh Analog 2 kênh, có mạch chốt",
+    "count": "3",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4353_CNV.pdf"
+  },
+  "744511": {
+    "desc": "Bộ giải mã BCD sang LED 7 đoạn",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4511_CNV.pdf"
+  },
+  "744514": {
+    "desc": "Bộ giải mã / tách kênh 4-sang-16 có chốt ngõ vào",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4514_CNV.pdf"
+  },
+  "744520": {
+    "desc": "2 bộ đếm nhị phân 4-bit đồng bộ",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4520_CNV.pdf"
+  },
+  "744538": {
+    "desc": "2 mạch đa hài đơn ổn chính xác cao kích lại được",
+    "count": "2",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT4538.pdf"
+  },
+  "747007": {
+    "desc": "6 bộ đệm",
+    "count": "6",
+    "datasheet": ""
+  },
+  "747014": {
+    "desc": "6 bộ đệm không đảo Schmitt Trigger",
+    "count": "6",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC7014.pdf"
+  },
+  "747266": {
+    "desc": "4 cổng XNOR 2 ngõ vào",
+    "count": "4",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC7266_CNV.pdf"
+  },
+  "7411244": {
+    "desc": "Bộ đệm / mạch lái 8-bit, ngõ ra 3 trạng thái",
+    "count": "6",
+    "datasheet": "http://www.ti.com/lit/ds/symlink/74ac11244.pdf"
+  },
+  "7429841": {
+    "desc": "Bộ chốt kiểu D giao tiếp bus 10-bit, ngõ ra 3 trạng thái",
+    "count": "1",
+    "datasheet": ""
+  },
+  "7440103": {
+    "desc": "Bộ đếm xuống đồng bộ 8-bit đặt trước được",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC40103.pdf"
+  },
+  "7440105": {
+    "desc": "Thanh ghi đệm FIFO 4-bit x 16 từ",
+    "count": "1",
+    "datasheet": "http://www.nxp.com/documents/data_sheet/74HC_HCT40105_CNV.pdf"
+  }
+}

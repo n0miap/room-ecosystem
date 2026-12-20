@@ -1,0 +1,12 @@
+{
+  "name": "ee-lab-bedlight-pwa",
+  "version": "3.1.0",
+  "private": true,
+  "description": "EE Lab Inventory & Smart Bedlight PWA",
+  "scripts": {
+    "build:css": "npx -y tailwindcss@3 -c tailwind.config.cjs -i scripts/tailwind-input.css -o css/tailwind.min.css --minify",
+    "build:worker": "node scripts/build-worker.mjs",
+    "bump:cache": "node scripts/bump-cache.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}
