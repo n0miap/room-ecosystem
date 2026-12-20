@@ -1,0 +1,1135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aerial 3D Hologram Workstation — Phase 0 Simulator (ESP32-S31)</title>
+<style>
+  :root {
+    --bg: #050910;
+    --panel: #0b1320;
+    --border: #17344f;
+    --accent: #00e5ff;
+    --text: #d7f2ff;
+    --muted: #789bb5;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 30% 20%, #0b1829 0%, var(--bg) 65%);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .header {
+    max-width: 1220px;
+    margin: 0 auto 14px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 10px;
+  }
+  .title { font-size: 18px; font-weight: 700; letter-spacing: 0.5px; color: var(--accent); }
+  .subtitle { font-size: 12px; color: var(--muted); }
+  .layout {
+    max-width: 1220px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: minmax(480px, 1fr) 360px;
+    gap: 16px;
+  }
+  @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+  .stage-card, .ctrl-card {
+    background: rgba(11, 19, 32, 0.92);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+  }
+  .canvas-wrap {
+    position: relative;
+    background: #000;
+    border: 1px solid #1b4b6e;
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 10px;
+    transition: box-shadow 0.25s ease;
+  }
+  .canvas-wrap.airr-glow {
+    box-shadow: 0 0 38px rgba(0, 229, 255, 0.24), inset 0 0 28px rgba(0, 229, 255, 0.14);
+    background: radial-gradient(circle at 50% 45%, #031520 0%, #000000 72%);
+  }
+  canvas#holoCanvas {
+    width: 100%;
+    max-width: 720px;
+    aspect-ratio: 480 / 272;
+    image-rendering: pixelated;
+    cursor: crosshair;
+    display: block;
+    background: #000;
+  }
+  .drop-overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 229, 255, 0.14);
+    border: 2px dashed var(--accent);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    color: var(--accent);
+    pointer-events: none;
+  }
+  .canvas-wrap.dragover .drop-overlay { display: flex; }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  button {
+    background: #10243a;
+    color: var(--text);
+    border: 1px solid #235078;
+    border-radius: 7px;
+    padding: 7px 11px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button.active { background: rgba(0, 229, 255, 0.18); border-color: var(--accent); color: #fff; }
+  .section { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid rgba(23, 52, 79, 0.7); }
+  .section:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom: none; }
+  .section h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.9px; color: var(--accent); }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; font-size: 12px; }
+  input[type=range] { flex: 1; accent-color: var(--accent); }
+  .tof-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 3px;
+    background: #040810;
+    padding: 6px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    user-select: none;
+  }
+  .tof-cell {
+    aspect-ratio: 1;
+    border-radius: 3px;
+    background: #0a1422;
+    font-size: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255,255,255,0.65);
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    font-size: 11px;
+  }
+  .stat-box { background: #07101b; border: 1px solid #163049; border-radius: 6px; padding: 6px 8px; }
+  .stat-val { font-weight: 700; color: var(--accent); font-size: 13px; }
+  .hint { font-size: 11px; color: var(--muted); line-height: 1.45; }
+</style>
+</head>
+<body>
+<div class="header">
+  <div>
+    <div class="title">AERIAL 3D HOLOGRAM WORKSTATION — PHASE 0 SIMULATOR</div>
+    <div class="subtitle">Mirrors ESP32-S31 480x272 Tiled Strip Z-Buffer (8x 480x34), 4 Shaders, Exploded-View, VL53L5CX 8x8 ToF &amp; Air-Touch 3D UI</div>
+  </div>
+  <div class="toolbar" style="margin-top:0">
+    <button id="btnAudio" class="active">SFX: ON (ES8311 Sim)</button>
+    <button id="btnAirr">AIRR Optical Preview: OFF</button>
+    <button id="btnHud" class="active">HUD: ON</button>
+  </div>
+</div>
+
+<div class="layout">
+  <div class="stage-card">
+    <div id="dropZone" class="canvas-wrap">
+      <canvas id="holoCanvas" width="480" height="272"></canvas>
+      <div class="drop-overlay">DROP .OBJ MODEL TO LOAD &amp; EXPORT .H3D</div>
+    </div>
+    <div class="toolbar">
+      <button data-style="0">1. Wireframe X-Ray</button>
+      <button data-style="1" class="active">2. Flat + Rim</button>
+      <button data-style="2">3. Gouraud</button>
+      <button data-style="3">4. Point Cloud</button>
+      <button id="btnModel">Model: Geodesic Core</button>
+      <button id="btnPalette">Palette: Jarvis Cyan</button>
+      <button id="btnExplode">Explode: 0%</button>
+    </div>
+    <p class="hint" style="margin:10px 0 0">
+      <b>Controls:</b> Move cursor over the hologram canvas to simulate your hand in the <b>VL53L5CX 8x8</b> focal zone.
+      Hold <b>Left Mouse</b> or press <b>Space</b> (or scroll wheel) to push finger along <b>Z</b> and poke the floating
+      <b>STYLE / EXPLODE / MODEL / COLOR</b> Air-Touch buttons. Drag &amp; drop any multi-group <code>.obj</code> file onto the canvas!
+    </p>
+  </div>
+
+  <div class="ctrl-card">
+    <div class="section">
+      <h3>Pipeline Telemetry</h3>
+      <div class="stats">
+        <div class="stat-box"><div>FPS</div><div class="stat-val" id="stFps">60.0</div></div>
+        <div class="stat-box"><div>Visible Tris</div><div class="stat-val" id="stTris">0</div></div>
+        <div class="stat-box"><div>Strip RAM</div><div class="stat-val">96 KB</div></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h3>VL53L5CX 8x8 ToF Depth Simulator</h3>
+      <div class="row">
+        <span>Hand Active</span>
+        <button id="btnHand" class="active">Tracking ON</button>
+      </div>
+      <div class="row">
+        <span>Z Depth (mm)</span>
+        <input id="rngZ" type="range" min="60" max="295" value="195">
+        <span id="lblZ">195</span>
+      </div>
+      <div class="row">
+        <span>Exploded-View</span>
+        <input id="rngExplode" type="range" min="0" max="100" value="0">
+        <span id="lblExplode">0%</span>
+      </div>
+      <div id="tofGrid" class="tof-grid" title="Live synthetic 8x8 VL53L5CX depth zones"></div>
+    </div>
+
+    <div class="section">
+      <h3>Custom .OBJ &rarr; .H3D Asset Tool</h3>
+      <div class="row">
+        <input id="fileInput" type="file" accept=".obj,.h3d" style="font-size:11px;max-width:210px">
+        <button id="btnExportH3d">Export .H3D</button>
+      </div>
+      <div id="meshMeta" class="hint">Built-in mesh ready (CRC32 verified export available).</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const W = 480, H = 272, STRIP_COUNT = 8, STRIP_H = 34;
+  const H3D_MAGIC = 0x31443348;
+
+  const STYLES = ['WIRE X-RAY', 'FLAT+RIM', 'GOURAUD', 'POINT CLOUD'];
+  const PALETTES = [
+    { name: 'JARVIS CYAN',   pri: [24, 185, 255], rim: [185, 252, 255], core: [6, 55, 95],   hud: [0, 225, 255] },
+    { name: 'IRON AMBER',    pri: [255, 145, 24], rim: [255, 244, 175], core: [85, 32, 4],   hud: [255, 175, 45] },
+    { name: 'EMERALD',       pri: [24, 225, 115], rim: [195, 255, 220], core: [6, 70, 36],   hud: [45, 255, 145] },
+    { name: 'PLASMA',        pri: [190, 75, 255], rim: [245, 200, 255], core: [58, 12, 96],  hud: [215, 115, 255] }
+  ];
+
+  // --- WebAudio Sci-Fi SFX (simulating onboard ES8311 + NS4150B 3W speaker) ---
+  let audioCtx = null;
+  let audioEnabled = true;
+  function playSfx(kind) {
+    if (!audioEnabled) return;
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC();
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const t = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    if (kind === 'click') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1180, t);
+      osc.frequency.exponentialRampToValueAtTime(420, t + 0.065);
+      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+      osc.start(t); osc.stop(t + 0.075);
+    } else if (kind === 'hover') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(760, t);
+      gain.gain.setValueAtTime(0.04, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
+      osc.start(t); osc.stop(t + 0.04);
+    } else if (kind === 'explode') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(220, t);
+      osc.frequency.exponentialRampToValueAtTime(640, t + 0.18);
+      gain.gain.setValueAtTime(0.09, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.20);
+      osc.start(t); osc.stop(t + 0.21);
+    }
+  }
+
+  // --- RGB565 Helpers ---
+  function pack565(r, g, b) {
+    return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+  }
+  function unpack565(c) {
+    const r5 = (c >> 11) & 0x1F, g6 = (c >> 5) & 0x3F, b5 = c & 0x1F;
+    return [(r5 << 3) | (r5 >> 2), (g6 << 2) | (g6 >> 4), (b5 << 3) | (b5 >> 2)];
+  }
+  function lerp565(c0, c1, t) {
+    const u = Math.max(0, Math.min(1, t)), iu = 1 - u;
+    const a = unpack565(c0), b = unpack565(c1);
+    return pack565(a[0] * iu + b[0] * u, a[1] * iu + b[1] * u, a[2] * iu + b[2] * u);
+  }
+  function addSat565(a, b) {
+    const r = Math.min(31, ((a >> 11) & 0x1F) + ((b >> 11) & 0x1F));
+    const g = Math.min(63, ((a >> 5) & 0x3F) + ((b >> 5) & 0x3F));
+    const bl = Math.min(31, (a & 0x1F) + (b & 0x1F));
+    return (r << 11) | (g << 5) | bl;
+  }
+  function scale565(c, f) {
+    const k = Math.max(0, Math.min(1.5, f));
+    const r = Math.min(31, (((c >> 11) & 0x1F) * k) | 0);
+    const g = Math.min(63, (((c >> 5) & 0x3F) * k) | 0);
+    const b = Math.min(31, ((c & 0x1F) * k) | 0);
+    return (r << 11) | (g << 5) | b;
+  }
+
+  // --- Built-in Multi-Part Mesh Builders ---
+  function norm3(x, y, z) {
+    const l = Math.hypot(x, y, z) || 1;
+    return [x / l, y / l, z / l];
+  }
+  function makeBuilder(name) {
+    const groups = [], verts = [], tris = [];
+    const addGroup = (ex, ey, ez, accent565) => { groups.push({ ex, ey, ez, accent565 }); return groups.length - 1; };
+    const addV = (x, y, z, nx, ny, nz, g) => {
+      const n = norm3(nx, ny, nz);
+      verts.push({ x, y, z, nx: n[0], ny: n[1], nz: n[2], g });
+      return verts.length - 1;
+    };
+    const addT = (a, b, c, g) => tris.push({ a, b, c, g });
+    const addQ = (a, b, c, d, g) => { addT(a, b, c, g); addT(a, c, d, g); };
+    return { name, groups, verts, tris, addGroup, addV, addT, addQ };
+  }
+
+  function buildGeodesicCore() {
+    const m = makeBuilder('GEODESIC CORE');
+    const gCore = m.addGroup(0, 0, -0.55, pack565(255, 220, 80));
+    const gShell = m.addGroup(0, 0.35, 0.35, pack565(0, 230, 255));
+    const gR1 = m.addGroup(-0.65, 0, 0, pack565(120, 240, 255));
+    const gR2 = m.addGroup(0.65, 0, 0, pack565(120, 240, 255));
+
+    // Octahedron
+    const r = 0.34;
+    const pts = [[0,r,0],[0,-r,0],[r,0,0],[-r,0,0],[0,0,r],[0,0,-r]];
+    const faces = [[0,4,2],[0,2,5],[0,5,3],[0,3,4],[1,2,4],[1,5,2],[1,3,5],[1,4,3]];
+    for (const [ia, ib, ic] of faces) {
+      const p0 = pts[ia], p1 = pts[ib], p2 = pts[ic];
+      const e1 = [p1[0]-p0[0], p1[1]-p0[1], p1[2]-p0[2]];
+      const e2 = [p2[0]-p0[0], p2[1]-p0[1], p2[2]-p0[2]];
+      const nx = e1[1]*e2[2] - e1[2]*e2[1], ny = e1[2]*e2[0] - e1[0]*e2[2], nz = e1[0]*e2[1] - e1[1]*e2[0];
+      m.addT(m.addV(p0[0],p0[1],p0[2],nx,ny,nz,gCore), m.addV(p1[0],p1[1],p1[2],nx,ny,nz,gCore), m.addV(p2[0],p2[1],p2[2],nx,ny,nz,gCore), gCore);
+    }
+
+    // UV Sphere shell
+    const st = 8, sl = 12, sr = 0.56, base = m.verts.length;
+    for (let i = 0; i <= st; i++) {
+      const phi = (i / st) * Math.PI, sp = Math.sin(phi), cp = Math.cos(phi);
+      for (let j = 0; j <= sl; j++) {
+        const th = (j / sl) * Math.PI * 2;
+        const nx = sp * Math.cos(th), ny = cp, nz = sp * Math.sin(th);
+        m.addV(nx * sr, ny * sr, nz * sr, nx, ny, nz, gShell);
+      }
+    }
+    for (let i = 0; i < st; i++) {
+      for (let j = 0; j < sl; j++) {
+        const a = base + i * (sl + 1) + j, b = a + 1, c = a + sl + 2, d = a + sl + 1;
+        if (i !== 0) m.addT(a, b, c, gShell);
+        if (i !== st - 1) m.addT(a, c, d, gShell);
+      }
+    }
+
+    // Two tilted gimbal torus rings
+    function addRing(maj, minr, seg, tseg, rx, ry, g) {
+      const b0 = m.verts.length;
+      const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry);
+      const rot = (x, y, z) => {
+        const y1 = y * cx - z * sx, z1 = y * sx + z * cx;
+        return [x * cy + z1 * sy, y1, -x * sy + z1 * cy];
+      };
+      for (let i = 0; i <= seg; i++) {
+        const u = (i / seg) * Math.PI * 2, cu = Math.cos(u), su = Math.sin(u);
+        for (let j = 0; j <= tseg; j++) {
+          const v = (j / tseg) * Math.PI * 2, cv = Math.cos(v), sv = Math.sin(v);
+          const rr = maj + minr * cv;
+          const p = rot(rr * cu, rr * su, minr * sv);
+          const n = rot(cv * cu, cv * su, sv);
+          m.addV(p[0], p[1], p[2], n[0], n[1], n[2], g);
+        }
+      }
+      for (let i = 0; i < seg; i++) {
+        for (let j = 0; j < tseg; j++) {
+          const a = b0 + i * (tseg + 1) + j, b = a + 1, c = a + tseg + 2, d = a + tseg + 1;
+          m.addQ(a, b, c, d, g);
+        }
+      }
+    }
+    addRing(0.82, 0.045, 20, 6, 0.45, 0.0, gR1);
+    addRing(0.96, 0.038, 20, 6, -0.5, 0.95, gR2);
+    return m;
+  }
+
+  function buildPlanetaryGearbox() {
+    const m = makeBuilder('PLANET GEARBOX');
+    const gSun = m.addGroup(0, 0, -0.75, pack565(255, 195, 50));
+    const gPla = m.addGroup(0, 0, 0, pack565(65, 225, 255));
+    const gRing = m.addGroup(0, 0, 0.45, pack565(40, 165, 255));
+    const gFlange = m.addGroup(0, 0, 0.95, pack565(175, 245, 255));
+
+    function addGear(cx, cy, cz, ri, ro, ht, teeth, g) {
+      const segs = teeth * 2;
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2, a1 = ((i + 1) / segs) * Math.PI * 2;
+        const r0 = (i % 2 === 0) ? ro : ri;
+        const rNext = ((i + 1) % 2 === 0) ? ro : ri;
+        const p0f = [cx + r0 * Math.cos(a0), cy + r0 * Math.sin(a0), cz + ht];
+        const p1f = [cx + r0 * Math.cos(a1), cy + r0 * Math.sin(a1), cz + ht];
+        const p0b = [p0f[0], p0f[1], cz - ht], p1b = [p1f[0], p1f[1], cz - ht];
+        m.addT(m.addV(cx,cy,cz+ht,0,0,1,g), m.addV(p0f[0],p0f[1],p0f[2],0,0,1,g), m.addV(p1f[0],p1f[1],p1f[2],0,0,1,g), g);
+        m.addT(m.addV(cx,cy,cz-ht,0,0,-1,g), m.addV(p1b[0],p1b[1],p1b[2],0,0,-1,g), m.addV(p0b[0],p0b[1],p0b[2],0,0,-1,g), g);
+        const am = 0.5 * (a0 + a1), nx = Math.cos(am), ny = Math.sin(am);
+        m.addQ(m.addV(p0f[0],p0f[1],p0f[2],nx,ny,0,g), m.addV(p0b[0],p0b[1],p0b[2],nx,ny,0,g),
+               m.addV(p1b[0],p1b[1],p1b[2],nx,ny,0,g), m.addV(p1f[0],p1f[1],p1f[2],nx,ny,0,g), g);
+        if (Math.abs(rNext - r0) > 1e-4) {
+          const pnf = [cx + rNext * Math.cos(a1), cy + rNext * Math.sin(a1), cz + ht];
+          const pnb = [pnf[0], pnf[1], cz - ht];
+          const tx = -Math.sin(a1), ty = Math.cos(a1);
+          m.addQ(m.addV(p1f[0],p1f[1],p1f[2],tx,ty,0,g), m.addV(p1b[0],p1b[1],p1b[2],tx,ty,0,g),
+                 m.addV(pnb[0],pnb[1],pnb[2],tx,ty,0,g), m.addV(pnf[0],pnf[1],pnf[2],tx,ty,0,g), g);
+        }
+      }
+    }
+    function addFlange(cz, rin, rout, ht, segs, g) {
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2, a1 = ((i + 1) / segs) * Math.PI * 2;
+        const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+        const i0f = [rin*c0, rin*s0, cz+ht], i1f = [rin*c1, rin*s1, cz+ht];
+        const o0f = [rout*c0, rout*s0, cz+ht], o1f = [rout*c1, rout*s1, cz+ht];
+        const i0b = [i0f[0],i0f[1],cz-ht], i1b = [i1f[0],i1f[1],cz-ht];
+        const o0b = [o0f[0],o0f[1],cz-ht], o1b = [o1f[0],o1f[1],cz-ht];
+        m.addQ(m.addV(...i0f,0,0,1,g), m.addV(...o0f,0,0,1,g), m.addV(...o1f,0,0,1,g), m.addV(...i1f,0,0,1,g), g);
+        m.addQ(m.addV(...i1b,0,0,-1,g), m.addV(...o1b,0,0,-1,g), m.addV(...o0b,0,0,-1,g), m.addV(...i0b,0,0,-1,g), g);
+        const no = [0.5*(c0+c1), 0.5*(s0+s1), 0];
+        m.addQ(m.addV(...o0f,...no,g), m.addV(...o0b,...no,g), m.addV(...o1b,...no,g), m.addV(...o1f,...no,g), g);
+        m.addQ(m.addV(...i1f,-no[0],-no[1],0,g), m.addV(...i1b,-no[0],-no[1],0,g), m.addV(...i0b,-no[0],-no[1],0,g), m.addV(...i0f,-no[0],-no[1],0,g), g);
+      }
+    }
+    addGear(0, 0, 0, 0.21, 0.28, 0.14, 8, gSun);
+    for (let p = 0; p < 3; p++) {
+      const ang = (p * Math.PI * 2) / 3;
+      addGear(0.5 * Math.cos(ang), 0.5 * Math.sin(ang), 0, 0.15, 0.20, 0.12, 6, gPla);
+    }
+    addFlange(0, 0.76, 0.94, 0.14, 20, gRing);
+    addFlange(0.22, 0.20, 0.62, 0.05, 16, gFlange);
+    return m;
+  }
+
+  // --- Client-side .OBJ Parser & H3D1 Binary Exporter (CRC32 verified) ---
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[i] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32Bytes(u8) {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function parseObjText(name, text) {
+    const rawV = [], rawT = [], groupMap = new Map([['default', 0]]);
+    let curG = 0;
+    for (const lineRaw of text.split(/\r?\n/)) {
+      const line = lineRaw.trim();
+      if (!line || line.startsWith('#')) continue;
+      const parts = line.split(/\s+/);
+      if (parts[0] === 'v' && parts.length >= 4) {
+        rawV.push([parseFloat(parts[1]), parseFloat(parts[2]), parseFloat(parts[3])]);
+      } else if ((parts[0] === 'o' || parts[0] === 'g') && parts.length >= 2) {
+        const gname = parts.slice(1).join(' ');
+        if (!groupMap.has(gname)) {
+          groupMap.set(gname, Math.min(15, groupMap.size));
+        }
+        curG = groupMap.get(gname);
+      } else if (parts[0] === 'f' && parts.length >= 4) {
+        const idxs = [];
+        for (let i = 1; i < parts.length; i++) {
+          let vi = parseInt(parts[i].split('/')[0], 10);
+          if (Number.isNaN(vi)) continue;
+          vi = vi < 0 ? rawV.length + vi : vi - 1;
+          if (vi >= 0 && vi < rawV.length) idxs.push(vi);
+        }
+        for (let k = 1; k < idxs.length - 1; k++) {
+          if (rawT.length < 3072) rawT.push([idxs[0], idxs[k], idxs[k + 1], curG]);
+        }
+      }
+    }
+    if (!rawV.length || !rawT.length) return null;
+    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (const [x, y, z] of rawV) {
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    }
+    const cx = 0.5 * (minX + maxX), cy = 0.5 * (minY + maxY), cz = 0.5 * (minZ + maxZ);
+    let maxR = 1e-6;
+    for (const [x, y, z] of rawV) maxR = Math.max(maxR, Math.hypot(x - cx, y - cy, z - cz));
+    const normV = rawV.map(([x, y, z]) => [(x - cx) / maxR, (y - cy) / maxR, (z - cz) / maxR]);
+
+    const m = makeBuilder(name.slice(0, 18).toUpperCase());
+    const nGrp = Math.max(1, groupMap.size);
+    const accents = [pack565(0,255,255), pack565(255,200,70), pack565(80,255,150), pack565(215,120,255)];
+    for (let g = 0; g < nGrp; g++) m.addGroup(0, 0, 0, accents[g % accents.length]);
+
+    const pairMap = new Map();
+    const nAccum = [];
+    const gCent = Array.from({ length: nGrp }, () => [0, 0, 0, 0]);
+    for (const [a, b, c, g] of rawT) {
+      const mapped = [a, b, c].map((vi) => {
+        const key = `${vi}:${g}`;
+        if (!pairMap.has(key)) {
+          const p = normV[vi];
+          const idx = m.verts.length;
+          m.verts.push({ x: p[0], y: p[1], z: p[2], nx: 0, ny: 0, nz: 1, g });
+          nAccum.push([0, 0, 0]);
+          gCent[g][0] += p[0]; gCent[g][1] += p[1]; gCent[g][2] += p[2]; gCent[g][3]++;
+          pairMap.set(key, idx);
+        }
+        return pairMap.get(key);
+      });
+      m.addT(mapped[0], mapped[1], mapped[2], g);
+    }
+    for (const t of m.tris) {
+      const p0 = m.verts[t.a], p1 = m.verts[t.b], p2 = m.verts[t.c];
+      const e1 = [p1.x - p0.x, p1.y - p0.y, p1.z - p0.z], e2 = [p2.x - p0.x, p2.y - p0.y, p2.z - p0.z];
+      const nx = e1[1]*e2[2] - e1[2]*e2[1], ny = e1[2]*e2[0] - e1[0]*e2[2], nz = e1[0]*e2[1] - e1[1]*e2[0];
+      for (const vi of [t.a, t.b, t.c]) { nAccum[vi][0] += nx; nAccum[vi][1] += ny; nAccum[vi][2] += nz; }
+    }
+    for (let i = 0; i < m.verts.length; i++) {
+      const n = norm3(nAccum[i][0], nAccum[i][1], nAccum[i][2]);
+      m.verts[i].nx = n[0]; m.verts[i].ny = n[1]; m.verts[i].nz = n[2];
+    }
+    for (let g = 0; g < nGrp; g++) {
+      const cnt = Math.max(1, gCent[g][3]);
+      const ex = gCent[g][0] / cnt, ey = gCent[g][1] / cnt, ez = gCent[g][2] / cnt;
+      const mag = Math.hypot(ex, ey, ez);
+      if (mag > 1e-4) {
+        m.groups[g].ex = (ex / mag) * 0.65;
+        m.groups[g].ey = (ey / mag) * 0.65;
+        m.groups[g].ez = (ez / mag) * 0.65;
+      }
+    }
+    return m;
+  }
+
+  function exportMeshToH3d(mesh) {
+    const payloadSize = mesh.groups.length * 16 + mesh.verts.length * 28 + mesh.tris.length * 8;
+    const buf = new ArrayBuffer(16 + payloadSize);
+    const dv = new DataView(buf);
+    let off = 16;
+    for (const g of mesh.groups) {
+      dv.setFloat32(off, g.ex, true); dv.setFloat32(off + 4, g.ey, true); dv.setFloat32(off + 8, g.ez, true);
+      dv.setUint16(off + 12, g.accent565, true); dv.setUint16(off + 14, 0, true);
+      off += 16;
+    }
+    for (const v of mesh.verts) {
+      dv.setFloat32(off, v.x, true); dv.setFloat32(off + 4, v.y, true); dv.setFloat32(off + 8, v.z, true);
+      dv.setFloat32(off + 12, v.nx, true); dv.setFloat32(off + 16, v.ny, true); dv.setFloat32(off + 20, v.nz, true);
+      dv.setUint8(off + 24, v.g); dv.setUint8(off + 25, 0); dv.setUint8(off + 26, 0); dv.setUint8(off + 27, 0);
+      off += 28;
+    }
+    for (const t of mesh.tris) {
+      dv.setUint16(off, t.a, true); dv.setUint16(off + 2, t.b, true); dv.setUint16(off + 4, t.c, true);
+      dv.setUint8(off + 6, t.g); dv.setUint8(off + 7, 0);
+      off += 8;
+    }
+    const payloadBytes = new Uint8Array(buf, 16);
+    const crc = crc32Bytes(payloadBytes);
+    dv.setUint32(0, H3D_MAGIC, true);
+    dv.setUint16(4, 1, true);
+    dv.setUint16(6, mesh.verts.length, true);
+    dv.setUint16(8, mesh.tris.length, true);
+    dv.setUint8(10, mesh.groups.length);
+    dv.setUint8(11, 1);
+    dv.setUint32(12, crc, true);
+    return { blob: new Uint8Array(buf), crc };
+  }
+
+  // --- Compact 5x7 Font for Strip HUD ---
+  const FONT = {
+    ' ': [0,0,0,0,0,0,0], '.': [0,0,0,0,0,6,6], ':': [0,6,6,0,6,6,0], '-': [0,0,0,31,0,0,0],
+    '+': [0,4,4,31,4,4,0], '%': [25,26,2,4,8,11,19], '[': [14,8,8,8,8,8,14], ']': [14,2,2,2,2,2,14],
+    '0': [14,17,19,21,25,17,14], '1': [4,12,4,4,4,4,14], '2': [14,17,1,6,8,16,31],
+    '3': [31,2,4,6,1,17,14], '4': [2,6,10,18,31,2,2], '5': [31,16,30,1,1,17,14],
+    '6': [6,8,16,30,17,17,14], '7': [31,1,2,4,8,8,8], '8': [14,17,17,14,17,17,14], '9': [14,17,17,15,1,2,12],
+    'A': [14,17,17,31,17,17,17], 'B': [30,17,17,30,17,17,30], 'C': [14,17,16,16,16,17,14],
+    'D': [28,18,17,17,17,18,28], 'E': [31,16,16,30,16,16,31], 'F': [31,16,16,30,16,16,16],
+    'G': [14,17,16,23,17,17,15], 'H': [17,17,17,31,17,17,17], 'I': [14,4,4,4,4,4,14],
+    'J': [7,2,2,2,2,18,12], 'K': [17,18,20,24,20,18,17], 'L': [16,16,16,16,16,16,31],
+    'M': [17,27,21,21,17,17,17], 'N': [17,25,21,19,17,17,17], 'O': [14,17,17,17,17,17,14],
+    'P': [30,17,17,30,16,16,16], 'Q': [14,17,17,17,21,18,13], 'R': [30,17,17,30,20,18,17],
+    'S': [15,16,16,14,1,1,30], 'T': [31,4,4,4,4,4,4], 'U': [17,17,17,17,17,17,14],
+    'V': [17,17,17,17,17,10,4], 'W': [17,17,17,21,21,27,17], 'X': [17,17,10,4,10,17,17],
+    'Y': [17,17,10,4,4,4,4], 'Z': [31,1,2,4,8,16,31]
+  };
+
+  // --- Runtime State ---
+  const meshes = [buildGeodesicCore(), buildPlanetaryGearbox()];
+  let modelIdx = 0, styleIdx = 1, palIdx = 0;
+  let airrPreview = false, hudOn = true, handTracking = true;
+  let yaw = 0.45, pitch = 0.25, velYaw = 0.35, velPitch = 0.0;
+  let scale = 1.0, scaleTarget = 1.0, explode = 0.0, explodeTarget = 0.0;
+  let simX = 0.5, simY = 0.5, simZmm = 195;
+  let handX = 0.5, handY = 0.5, handZ = 0.42, prevHandX = 0.5, prevHandY = 0.5, hadHand = false;
+  let hoveredIdx = -1, pressedLatched = false, lastClickMs = 0;
+
+  const btns = [
+    { x: 27,  y: 236, w: 96, h: 24, label: 'STYLE',   hovered: false, active: false },
+    { x: 137, y: 236, w: 96, h: 24, label: 'EXPLODE', hovered: false, active: false },
+    { x: 247, y: 236, w: 96, h: 24, label: 'MODEL',   hovered: false, active: false },
+    { x: 357, y: 236, w: 96, h: 24, label: 'COLOR',   hovered: false, active: false }
+  ];
+
+  // Strip buffers mirroring ESP32-S31 internal SRAM (480x34)
+  const stripColor = new Uint16Array(W * STRIP_H);
+  const stripZ = new Uint16Array(W * STRIP_H);
+
+  const canvas = document.getElementById('holoCanvas');
+  const ctx = canvas.getContext('2d');
+  const imgData = ctx.createImageData(W, H);
+
+  // Build 8x8 ToF Heatmap DOM
+  const tofGridEl = document.getElementById('tofGrid');
+  const tofCells = [];
+  for (let i = 0; i < 64; i++) {
+    const div = document.createElement('div');
+    div.className = 'tof-cell';
+    tofGridEl.appendChild(div);
+    tofCells.push(div);
+  }
+
+  function stepTofAndInteraction(dt, nowMs) {
+    const gx = Math.max(0, Math.min(7, Math.floor(simX * 8)));
+    const gy = Math.max(0, Math.min(7, Math.floor(simY * 8)));
+    let sumW = 0, sumX = 0, sumY = 0, sumZ = 0, valid = 0;
+
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const idx = r * 8 + c;
+        const dist = (handTracking && Math.abs(r - gy) <= 1 && Math.abs(c - gx) <= 1) ? simZmm : 450;
+        const ok = dist >= 50 && dist <= 300;
+        const cell = tofCells[idx];
+        if (ok) {
+          const w = 1 / (dist * dist);
+          sumW += w;
+          sumX += w * ((c + 0.5) / 8);
+          sumY += w * ((r + 0.5) / 8);
+          sumZ += w * dist;
+          valid++;
+          const norm = Math.max(0, Math.min(1, (300 - dist) / 250));
+          cell.style.background = `rgba(0, ${Math.round(110 + norm * 145)}, ${Math.round(160 + norm * 95)}, ${0.4 + 0.6 * norm})`;
+          cell.textContent = Math.round(dist);
+        } else {
+          cell.style.background = '#09121e';
+          cell.textContent = '';
+        }
+      }
+    }
+
+    const handPresent = valid > 0 && sumW > 0;
+    if (handPresent) {
+      const rx = sumX / sumW, ry = sumY / sumW, rz = sumZ / sumW;
+      const rzNorm = Math.max(0, Math.min(1, (300 - rz) / 250));
+      if (!hadHand) {
+        handX = rx; handY = ry; handZ = rzNorm;
+        prevHandX = rx; prevHandY = ry; hadHand = true;
+      } else {
+        handX += 0.35 * (rx - handX);
+        handY += 0.35 * (ry - handY);
+        handZ += 0.35 * (rzNorm - handZ);
+        const dx = handX - prevHandX, dy = handY - prevHandY;
+        prevHandX = handX; prevHandY = handY;
+        if (handY < 0.80) {
+          velYaw = Math.max(-6, Math.min(6, (dx * 16) / Math.max(0.015, dt)));
+          velPitch = Math.max(-4, Math.min(4, (dy * 10) / Math.max(0.015, dt)));
+          scaleTarget = 0.72 + 0.65 * handZ;
+        }
+      }
+    } else {
+      hadHand = false;
+    }
+
+    yaw += velYaw * dt;
+    pitch = Math.max(-1.25, Math.min(1.25, pitch + velPitch * dt));
+    const damp = Math.exp(-3.8 * dt);
+    if (!handPresent) {
+      velYaw = 0.32 + (velYaw - 0.32) * damp;
+      velPitch *= damp;
+    } else {
+      velYaw *= Math.exp(-5 * dt);
+      velPitch *= Math.exp(-5 * dt);
+    }
+    const sm = 1 - Math.exp(-8 * dt);
+    scale += sm * (scaleTarget - scale);
+    explode += sm * (explodeTarget - explode);
+
+    // Air-Touch 3D buttons
+    let newHover = -1;
+    if (handPresent) {
+      const px = handX * (W - 1), py = handY * (H - 1);
+      for (let i = 0; i < 4; i++) {
+        const b = btns[i];
+        if (px >= b.x && px < b.x + b.w && py >= b.y && py < b.y + b.h) { newHover = i; break; }
+      }
+    }
+    for (let i = 0; i < 4; i++) btns[i].hovered = (i === newHover);
+    if (newHover >= 0 && newHover !== hoveredIdx) playSfx('hover');
+    hoveredIdx = newHover;
+
+    if (!handPresent || handZ < 0.52) {
+      pressedLatched = false;
+    } else if (newHover >= 0 && !pressedLatched && handZ >= 0.68 && (nowMs - lastClickMs >= 180)) {
+      pressedLatched = true;
+      lastClickMs = nowMs;
+      if (newHover === 0) setStyle((styleIdx + 1) % 4);
+      if (newHover === 1) toggleExplode();
+      if (newHover === 2) cycleModel();
+      if (newHover === 3) cyclePalette();
+      playSfx(newHover === 1 ? 'explode' : 'click');
+    }
+    return handPresent;
+  }
+
+  // --- 8-Strip Tiled Z-Buffer Renderer ---
+  function renderFrame(fpsVal, handPresent) {
+    const mesh = meshes[modelIdx];
+    const pal = PALETTES[palIdx];
+    const pri565 = pack565(...pal.pri);
+    const rim565 = pack565(...pal.rim);
+    const core565 = pack565(...pal.core);
+    const hud565 = pack565(...pal.hud);
+
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const cx = Math.cos(pitch), sx = Math.sin(pitch);
+    const aspect = W / H, fovF = 1 / Math.tan(0.78 * 0.5), zn = 0.4, zf = 20.0;
+    const p10 = zf / (zf - zn), p11 = -(zf * zn) / (zf - zn);
+    const lx = -0.45, ly = 0.65, lz = -0.60;
+    const ll = Math.hypot(lx, ly, lz);
+    const ldx = lx / ll, ldy = ly / ll, ldz = lz / ll;
+
+    const projV = new Array(mesh.verts.length);
+    for (let i = 0; i < mesh.verts.length; i++) {
+      const v = mesh.verts[i];
+      let vx = v.x, vy = v.y, vz = v.z;
+      if (explode > 0.001 && v.g < mesh.groups.length) {
+        const grp = mesh.groups[v.g];
+        vx += grp.ex * explode; vy += grp.ey * explode; vz += grp.ez * explode;
+      }
+      vx *= scale; vy *= scale; vz *= scale;
+      // Rotate X then Y
+      const y1 = vy * cx - vz * sx, z1 = vy * sx + vz * cx;
+      const x2 = vx * cy + z1 * sy, z2 = -vx * sy + z1 * cy;
+      const wx = x2, wy = y1 - 0.05, wz = z2 + 2.75;
+      if (wz <= 0.1) { projV[i] = { ok: false }; continue; }
+      const ndcx = (wx * (fovF / aspect)) / wz;
+      const ndcy = (wy * fovF) / wz;
+      const ndcz = (wz * p10 + p11) / wz;
+
+      // Rotate normal
+      const ny1 = v.ny * cx - v.nz * sx, nz1 = v.ny * sx + v.nz * cx;
+      const nx2 = v.nx * cy + nz1 * sy, nz2 = -v.nx * sy + nz1 * cy;
+      const nl = Math.hypot(nx2, ny1, nz2) || 1;
+      const wnx = nx2 / nl, wny = ny1 / nl, wnz = nz2 / nl;
+      const ndl = Math.max(0, wnx * ldx + wny * ldy + wnz * ldz);
+      const rim = Math.pow(1 - Math.min(1, Math.abs(wnz)), 2.2);
+
+      projV[i] = {
+        ok: true,
+        sx: (ndcx * 0.5 + 0.5) * (W - 1),
+        sy: (0.5 - ndcy * 0.5) * (H - 1),
+        z: Math.max(0, Math.min(65534, ndcz * 65534)),
+        lum: 0.18 + 0.72 * ndl,
+        rim
+      };
+    }
+
+    const buckets = Array.from({ length: STRIP_COUNT }, () => []);
+    const screenTris = [];
+    const cull = (styleIdx === 1 || styleIdx === 2);
+
+    for (let t = 0; t < mesh.tris.length; t++) {
+      const tr = mesh.tris[t];
+      const p0 = projV[tr.a], p1 = projV[tr.b], p2 = projV[tr.c];
+      if (!p0.ok || !p1.ok || !p2.ok) continue;
+      const area2 = (p1.sx - p0.sx) * (p2.sy - p0.sy) - (p1.sy - p0.sy) * (p2.sx - p0.sx);
+      if (cull && area2 >= 0) continue;
+      const minX = Math.min(p0.sx, p1.sx, p2.sx), maxX = Math.max(p0.sx, p1.sx, p2.sx);
+      const minY = Math.min(p0.sy, p1.sy, p2.sy), maxY = Math.max(p0.sy, p1.sy, p2.sy);
+      if (maxX < 0 || minX >= W || maxY < 0 || minY >= H) continue;
+
+      const grpBase = tr.g < mesh.groups.length ? lerp565(pri565, mesh.groups[tr.g].accent565, 0.35) : pri565;
+      const shadeV = (pv) => lerp565(lerp565(core565, grpBase, pv.lum), rim565, pv.rim * 0.72);
+      const c0 = shadeV(p0), c1 = shadeV(p1), c2 = shadeV(p2);
+
+      // Face normal flat color
+      const va = mesh.verts[tr.a], vb = mesh.verts[tr.b], vc = mesh.verts[tr.c];
+      const e1 = [vb.x - va.x, vb.y - va.y, vb.z - va.z], e2 = [vc.x - va.x, vc.y - va.y, vc.z - va.z];
+      const fnx = e1[1]*e2[2] - e1[2]*e2[1], fny = e1[2]*e2[0] - e1[0]*e2[2], fnz = e1[0]*e2[1] - e1[1]*e2[0];
+      const fy1 = fny * cx - fnz * sx, fz1 = fny * sx + fnz * cx;
+      const fx2 = fnx * cy + fz1 * sy, fz2 = -fnx * sy + fz1 * cy;
+      const fl = Math.hypot(fx2, fy1, fz2) || 1;
+      const wfx = fx2 / fl, wfy = fy1 / fl, wfz = fz2 / fl;
+      const fndl = Math.max(0, wfx * ldx + wfy * ldy + wfz * ldz);
+      const frim = Math.pow(1 - Math.min(1, Math.abs(wfz)), 2.2);
+      const flat565 = lerp565(lerp565(core565, grpBase, 0.16 + 0.78 * fndl), rim565, frim * 0.75);
+      const wire565 = lerp565(grpBase, rim565, 0.35);
+
+      const stIdx = screenTris.length;
+      screenTris.push({ p0, p1, p2, c0, c1, c2, flat565, wire565 });
+      const s0 = Math.max(0, Math.min(STRIP_COUNT - 1, Math.floor(minY / STRIP_H)));
+      const s1 = Math.max(0, Math.min(STRIP_COUNT - 1, Math.floor(Math.ceil(maxY) / STRIP_H)));
+      for (let s = s0; s <= s1; s++) buckets[s].push(stIdx);
+    }
+
+    document.getElementById('stTris').textContent = screenTris.length;
+
+    const lineStrip = (y0, x0, py0, z0, x1, py1, z1, col, add) => {
+      const y1 = y0 + STRIP_H - 1;
+      let ix0 = x0 | 0, iy0 = py0 | 0, ix1 = x1 | 0, iy1 = py1 | 0;
+      if (Math.max(iy0, iy1) < y0 || Math.min(iy0, iy1) > y1) return;
+      let dx = Math.abs(ix1 - ix0), sx_ = ix0 < ix1 ? 1 : -1;
+      let dy = -Math.abs(iy1 - iy0), sy_ = iy0 < iy1 ? 1 : -1;
+      let err = dx + dy;
+      for (;;) {
+        if (ix0 >= 0 && ix0 < W && iy0 >= y0 && iy0 <= y1) {
+          const idx = (iy0 - y0) * W + ix0;
+          if (add) stripColor[idx] = addSat565(stripColor[idx], col);
+          else if (z0 <= stripZ[idx]) { stripZ[idx] = z0; stripColor[idx] = col; }
+        }
+        if (ix0 === ix1 && iy0 === iy1) break;
+        const e2 = 2 * err;
+        if (e2 >= dy) { err += dy; ix0 += sx_; }
+        if (e2 <= dx) { err += dx; iy0 += sy_; }
+      }
+    };
+
+    const drawHudText = (y0, x, y, txt, col) => {
+      if (y + 7 < y0 || y >= y0 + STRIP_H) return;
+      let cxp = x;
+      for (const ch of txt.toUpperCase()) {
+        const g = FONT[ch] || FONT[' '];
+        for (let ry = 0; ry < 7; ry++) {
+          const py = y + ry;
+          if (py < y0 || py >= y0 + STRIP_H) continue;
+          const row = g[ry];
+          for (let rx = 0; rx < 5; rx++) {
+            if (row & (16 >> rx)) {
+              const px = cxp + rx;
+              if (px >= 0 && px < W) stripColor[(py - y0) * W + px] = col;
+            }
+          }
+        }
+        cxp += 6;
+      }
+    };
+
+    const out = imgData.data;
+    for (let st = 0; st < STRIP_COUNT; st++) {
+      stripColor.fill(0);
+      stripZ.fill(0xFFFF);
+      const y0 = st * STRIP_H, y1 = y0 + STRIP_H - 1;
+
+      if (styleIdx === 3) {
+        for (let i = 0; i < projV.length; i++) {
+          const pv = projV[i];
+          if (!pv.ok) continue;
+          const px = Math.round(pv.sx), py = Math.round(pv.sy);
+          if (py < y0 - 1 || py > y1 + 1 || px < 0 || px >= W) continue;
+          const col = lerp565(rim565, pri565, pv.z / 65534);
+          for (let dy = 0; dy <= 1; dy++) {
+            for (let dx = 0; dx <= 1; dx++) {
+              const x = px + dx, y = py + dy;
+              if (x >= 0 && x < W && y >= y0 && y <= y1) {
+                const idx = (y - y0) * W + x;
+                if (pv.z <= stripZ[idx]) {
+                  stripZ[idx] = pv.z;
+                  stripColor[idx] = (dx === 0 && dy === 0) ? col : scale565(col, 0.55);
+                }
+              }
+            }
+          }
+        }
+      } else {
+        const b = buckets[st];
+        for (let bi = 0; bi < b.length; bi++) {
+          const tri = screenTris[b[bi]];
+          if (styleIdx === 0) {
+            const wc = scale565(tri.wire565, 0.65);
+            lineStrip(y0, tri.p0.sx, tri.p0.sy, tri.p0.z, tri.p1.sx, tri.p1.sy, tri.p1.z, wc, true);
+            lineStrip(y0, tri.p1.sx, tri.p1.sy, tri.p1.z, tri.p2.sx, tri.p2.sy, tri.p2.z, wc, true);
+            lineStrip(y0, tri.p2.sx, tri.p2.sy, tri.p2.z, tri.p0.sx, tri.p0.sy, tri.p0.z, wc, true);
+            continue;
+          }
+          const rgb0 = unpack565(tri.c0), rgb1 = unpack565(tri.c1), rgb2 = unpack565(tri.c2);
+          const ev = [
+            { x: tri.p0.sx, y: tri.p0.sy, z: tri.p0.z, r: rgb0[0], g: rgb0[1], b: rgb0[2] },
+            { x: tri.p1.sx, y: tri.p1.sy, z: tri.p1.z, r: rgb1[0], g: rgb1[1], b: rgb1[2] },
+            { x: tri.p2.sx, y: tri.p2.sy, z: tri.p2.z, r: rgb2[0], g: rgb2[1], b: rgb2[2] }
+          ].sort((u, v) => u.y - v.y);
+          const ys = Math.max(y0, Math.ceil(ev[0].y)), ye = Math.min(y1, Math.floor(ev[2].y));
+          const dyTot = ev[2].y - ev[0].y;
+          if (ys > ye || dyTot < 0.5) continue;
+
+          for (let y = ys; y <= ye; y++) {
+            const tL = Math.max(0, Math.min(1, (y - ev[0].y) / dyTot));
+            let xa = ev[0].x + (ev[2].x - ev[0].x) * tL, za = ev[0].z + (ev[2].z - ev[0].z) * tL;
+            const lower = y >= ev[1].y;
+            const sA = lower ? ev[1] : ev[0], sB = lower ? ev[2] : ev[1];
+            const tS = Math.max(0, Math.min(1, (y - sA.y) / Math.max(0.001, sB.y - sA.y)));
+            let xb = sA.x + (sB.x - sA.x) * tS, zb = sA.z + (sB.z - sA.z) * tS;
+            const rowOff = (y - y0) * W;
+
+            if (styleIdx === 1) {
+              if (xa > xb) { [xa, xb] = [xb, xa]; [za, zb] = [zb, za]; }
+              let ix0 = Math.ceil(xa), ix1 = Math.floor(xb);
+              if (ix1 < 0 || ix0 >= W || ix0 > ix1) continue;
+              const dz = (zb - za) / Math.max(1, xb - xa);
+              if (ix0 < 0) ix0 = 0; if (ix1 >= W) ix1 = W - 1;
+              let z = za + (ix0 - xa) * dz;
+              for (let x = ix0; x <= ix1; x++) {
+                if (z < stripZ[rowOff + x]) { stripZ[rowOff + x] = z; stripColor[rowOff + x] = tri.flat565; }
+                z += dz;
+              }
+            } else {
+              let ra = ev[0].r + (ev[2].r - ev[0].r) * tL, ga = ev[0].g + (ev[2].g - ev[0].g) * tL, ba = ev[0].b + (ev[2].b - ev[0].b) * tL;
+              let rb = sA.r + (sB.r - sA.r) * tS, gb = sA.g + (sB.g - sA.g) * tS, bb = sA.b + (sB.b - sA.b) * tS;
+              if (xa > xb) { [xa, xb] = [xb, xa]; [za, zb] = [zb, za]; [ra, rb] = [rb, ra]; [ga, gb] = [gb, ga]; [ba, bb] = [bb, ba]; }
+              let ix0 = Math.ceil(xa), ix1 = Math.floor(xb);
+              if (ix1 < 0 || ix0 >= W || ix0 > ix1) continue;
+              const inv = 1 / Math.max(1, xb - xa);
+              const dz = (zb - za) * inv, dr = (rb - ra) * inv, dg = (gb - ga) * inv, db = (bb - ba) * inv;
+              if (ix0 < 0) ix0 = 0; if (ix1 >= W) ix1 = W - 1;
+              const dx0 = ix0 - xa;
+              let z = za + dx0 * dz, r = ra + dx0 * dr, g = ga + dx0 * dg, bl = ba + dx0 * db;
+              for (let x = ix0; x <= ix1; x++) {
+                if (z < stripZ[rowOff + x]) {
+                  stripZ[rowOff + x] = z;
+                  stripColor[rowOff + x] = pack565(r, g, bl);
+                }
+                z += dz; r += dr; g += dg; bl += db;
+              }
+            }
+          }
+        }
+      }
+
+      if (hudOn) {
+        const dimHud = scale565(hud565, 0.35);
+        // Radar circle
+        const cxR = W / 2, cyR = H / 2, rad = 114;
+        for (let py = y0; py <= y1; py++) {
+          const dy = py - cyR;
+          if (Math.abs(dy) <= rad) {
+            const dx = Math.round(Math.sqrt(rad * rad - dy * dy));
+            if (cxR - dx >= 0) stripColor[(py - y0) * W + (cxR - dx)] = addSat565(stripColor[(py - y0) * W + (cxR - dx)], dimHud);
+            if (cxR + dx < W) stripColor[(py - y0) * W + (cxR + dx)] = addSat565(stripColor[(py - y0) * W + (cxR + dx)], dimHud);
+          }
+        }
+        drawHudText(y0, 14, 12, `${mesh.name} [${STYLES[styleIdx]}]`, rim565);
+        drawHudText(y0, W - 186, 12, `FPS:${fpsVal.toFixed(1)} TRI:${screenTris.length} EXP:${Math.round(explode*100)}%`, hud565);
+        for (const btn of btns) {
+          const fill = btn.active ? scale565(hud565, 0.42) : (btn.hovered ? scale565(hud565, 0.22) : scale565(hud565, 0.08));
+          const py0 = Math.max(y0, btn.y), py1 = Math.min(y1, btn.y + btn.h - 1);
+          for (let py = py0; py <= py1; py++) {
+            for (let px = btn.x; px < btn.x + btn.w; px++) {
+              const border = (py === btn.y || py === btn.y + btn.h - 1 || px === btn.x || px === btn.x + btn.w - 1);
+              const idx = (py - y0) * W + px;
+              stripColor[idx] = border ? (btn.hovered || btn.active ? rim565 : hud565) : addSat565(stripColor[idx], fill);
+            }
+          }
+          drawHudText(y0, btn.x + 8, btn.y + 8, btn.label, btn.hovered || btn.active ? rim565 : hud565);
+        }
+        if (handPresent) {
+          const cxC = Math.round(handX * (W - 1)), cyC = Math.round(handY * (H - 1));
+          const cr = Math.max(4, Math.round(16 - handZ * 11));
+          const cCol = handZ >= 0.68 ? pack565(255, 255, 140) : rim565;
+          for (let a = 0; a < 24; a++) {
+            const ang = (a / 24) * Math.PI * 2;
+            const px = Math.round(cxC + cr * Math.cos(ang)), py = Math.round(cyC + cr * Math.sin(ang));
+            if (px >= 0 && px < W && py >= y0 && py <= y1) stripColor[(py - y0) * W + px] = cCol;
+          }
+        }
+      }
+
+      // Copy strip to ImageData (with optional AIRR X mirror flip)
+      for (let ly = 0; ly < STRIP_H; ly++) {
+        const dstRow = (y0 + ly) * W;
+        for (let x = 0; x < W; x++) {
+          const sxPos = airrPreview ? (W - 1 - x) : x;
+          const [r, g, b] = unpack565(stripColor[ly * W + sxPos]);
+          const o = (dstRow + x) * 4;
+          out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = 255;
+        }
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  // --- UI Helpers ---
+  function setStyle(i) {
+    styleIdx = i;
+    document.querySelectorAll('[data-style]').forEach((b, idx) => b.classList.toggle('active', idx === i));
+  }
+  function toggleExplode() {
+    explodeTarget = explodeTarget > 0.4 ? 0.0 : 0.85;
+    const pct = Math.round(explodeTarget * 100);
+    btns[1].active = pct > 0;
+    document.getElementById('rngExplode').value = pct;
+    document.getElementById('lblExplode').textContent = `${pct}%`;
+    document.getElementById('btnExplode').textContent = `Explode: ${pct}%`;
+    document.getElementById('btnExplode').classList.toggle('active', pct > 0);
+  }
+  function cycleModel() {
+    modelIdx = (modelIdx + 1) % meshes.length;
+    document.getElementById('btnModel').textContent = `Model: ${meshes[modelIdx].name}`;
+  }
+  function cyclePalette() {
+    palIdx = (palIdx + 1) % PALETTES.length;
+    document.getElementById('btnPalette').textContent = `Palette: ${PALETTES[palIdx].name}`;
+  }
+
+  document.querySelectorAll('[data-style]').forEach((b) => {
+    b.addEventListener('click', () => { setStyle(Number(b.dataset.style)); playSfx('click'); });
+  });
+  document.getElementById('btnModel').addEventListener('click', () => { cycleModel(); playSfx('click'); });
+  document.getElementById('btnPalette').addEventListener('click', () => { cyclePalette(); playSfx('click'); });
+  document.getElementById('btnExplode').addEventListener('click', () => { toggleExplode(); playSfx('explode'); });
+  document.getElementById('btnAudio').addEventListener('click', (e) => {
+    audioEnabled = !audioEnabled;
+    e.target.textContent = `SFX: ${audioEnabled ? 'ON (ES8311 Sim)' : 'OFF'}`;
+    e.target.classList.toggle('active', audioEnabled);
+  });
+  document.getElementById('btnAirr').addEventListener('click', (e) => {
+    airrPreview = !airrPreview;
+    e.target.textContent = `AIRR Optical Preview: ${airrPreview ? 'ON (Mirrored)' : 'OFF'}`;
+    e.target.classList.toggle('active', airrPreview);
+    document.getElementById('dropZone').classList.toggle('airr-glow', airrPreview);
+  });
+  document.getElementById('btnHud').addEventListener('click', (e) => {
+    hudOn = !hudOn;
+    e.target.textContent = `HUD: ${hudOn ? 'ON' : 'OFF'}`;
+    e.target.classList.toggle('active', hudOn);
+  });
+  document.getElementById('btnHand').addEventListener('click', (e) => {
+    handTracking = !handTracking;
+    e.target.textContent = handTracking ? 'Tracking ON' : 'Tracking OFF';
+    e.target.classList.toggle('active', handTracking);
+  });
+
+  const rngZ = document.getElementById('rngZ');
+  rngZ.addEventListener('input', () => {
+    simZmm = Number(rngZ.value);
+    document.getElementById('lblZ').textContent = simZmm;
+  });
+  const rngExplode = document.getElementById('rngExplode');
+  rngExplode.addEventListener('input', () => {
+    const pct = Number(rngExplode.value);
+    explodeTarget = pct / 100;
+    btns[1].active = pct > 0;
+    document.getElementById('lblExplode').textContent = `${pct}%`;
+    document.getElementById('btnExplode').textContent = `Explode: ${pct}%`;
+  });
+
+  canvas.addEventListener('mousemove', (e) => {
+    const r = canvas.getBoundingClientRect();
+    let nx = (e.clientX - r.left) / r.width;
+    if (airrPreview) nx = 1 - nx;
+    simX = Math.max(0, Math.min(1, nx));
+    simY = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+  });
+  canvas.addEventListener('mousedown', () => { simZmm = 90; rngZ.value = 90; document.getElementById('lblZ').textContent = '90'; });
+  window.addEventListener('mouseup', () => { simZmm = 195; rngZ.value = 195; document.getElementById('lblZ').textContent = '195'; });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    simZmm = Math.max(60, Math.min(295, simZmm + (e.deltaY > 0 ? 15 : -15)));
+    rngZ.value = simZmm;
+    document.getElementById('lblZ').textContent = Math.round(simZmm);
+  }, { passive: false });
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') { e.preventDefault(); simZmm = 90; rngZ.value = 90; document.getElementById('lblZ').textContent = '90'; }
+    if (e.key >= '1' && e.key <= '4') setStyle(Number(e.key) - 1);
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'Space') { simZmm = 195; rngZ.value = 195; document.getElementById('lblZ').textContent = '195'; }
+  });
+
+  // Drag & Drop .OBJ
+  function loadObjFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const m = parseObjText(file.name.replace(/\.obj$/i, ''), String(reader.result));
+      if (!m) { document.getElementById('meshMeta').textContent = 'Invalid or empty .OBJ file.'; return; }
+      meshes.push(m);
+      modelIdx = meshes.length - 1;
+      document.getElementById('btnModel').textContent = `Model: ${m.name}`;
+      document.getElementById('meshMeta').textContent = `Loaded ${m.name}: ${m.verts.length} verts, ${m.tris.length} tris, ${m.groups.length} groups`;
+      playSfx('explode');
+    };
+    reader.readAsText(file);
+  }
+  const dropZone = document.getElementById('dropZone');
+  dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+  dropZone.addEventListener('drop', (e) => {
+    e.preventDefault(); dropZone.classList.remove('dragover');
+    if (e.dataTransfer.files[0]) loadObjFile(e.dataTransfer.files[0]);
+  });
+  document.getElementById('fileInput').addEventListener('change', (e) => {
+    if (e.target.files[0]) loadObjFile(e.target.files[0]);
+  });
+  document.getElementById('btnExportH3d').addEventListener('click', () => {
+    const m = meshes[modelIdx];
+    const { blob, crc } = exportMeshToH3d(m);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
+    a.download = `${m.name.toLowerCase().replace(/\s+/g, '_')}.h3d`;
+    a.click();
+    document.getElementById('meshMeta').textContent = `Exported ${a.download} (${blob.length} bytes, CRC32=0x${crc.toString(16).toUpperCase()})`;
+    playSfx('click');
+  });
+
+  // Main 60 FPS loop
+  let lastT = performance.now(), fpsSmooth = 60.0;
+  function tick(now) {
+    const dt = Math.max(0.001, Math.min(0.05, (now - lastT) / 1000));
+    lastT = now;
+    fpsSmooth = fpsSmooth * 0.9 + (1 / dt) * 0.1;
+    document.getElementById('stFps').textContent = fpsSmooth.toFixed(1);
+    const handPresent = stepTofAndInteraction(dt, now);
+    renderFrame(fpsSmooth, handPresent);
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
