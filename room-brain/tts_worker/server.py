@@ -18,7 +18,7 @@ import uuid
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -50,6 +50,7 @@ TTS_FORCE_CPU = os.getenv("TTS_FORCE_CPU", "").strip() in ("1", "true", "yes")
 PRESET_FILE = Path(os.getenv("ANNA_PRESET_PATH", str(TTS_DIR / "anna_preset.json")))
 CACHE_DIR = Path(os.getenv("TTS_CACHE_DIR", str(TTS_DIR / "outputs" / "tts_cache")))
 TUNER_HTML_PATH = TTS_DIR / "tuner_ui.html"
+FAVICON_PATH = TTS_DIR.parent / "data" / "anna_hub.ico"
 ALLOWED_ORIGINS = [
     "https://n0miap.github.io",
     "http://localhost:8000",
@@ -63,7 +64,7 @@ ALLOWED_ORIGINS = [
 
 @dataclass
 class VoiceTuningPreset:
-    model_name: str = "anna_yanami_v2_spinv2"
+    model_name: str = "anna_yanami_v2_cv"
     epoch: Optional[int] = 250
     base_voice: str = "f5_anna_calm"
     speed: float = 1.0
@@ -190,10 +191,17 @@ class VieNeuRvcEngine:
         self._f5_worker: Optional[F5TtsPersistentWorker] = None
         self._rvc_worker: Optional[RvcPersistentWorker] = None
         self._lock = Lock()
+        self._warm_lock = Lock()
         self._warmed = False
+        self._warming = False
 
-    def warmup_async(self, preset_path: Path) -> None:
-        """Pre-load VieNeu + RVC + FAISS index in background so first request never times out."""
+    def warmup_async(self, preset_path: Path) -> bool:
+        """Pre-load VieNeu + RVC + FAISS index in background on demand (non-blocking)."""
+        with self._warm_lock:
+            if self._warmed or self._warming:
+                return False
+            self._warming = True
+
         def _job() -> None:
             t0 = time.perf_counter()
             try:
@@ -227,8 +235,11 @@ class VieNeuRvcEngine:
                 print(f"[TTS] Warmup complete in {time.perf_counter() - t0:.2f}s (model={preset.model_name} e{preset.epoch})", flush=True)
             except Exception as exc:
                 print(f"[TTS] Warmup warning: {exc}", flush=True)
+            finally:
+                self._warming = False
 
         Thread(target=_job, daemon=True).start()
+        return True
 
     def _get_f5_worker(self) -> F5TtsPersistentWorker:
         if self._f5_worker is None:
@@ -398,6 +409,7 @@ class VieNeuRvcEngine:
                 t_rvc = time.perf_counter() - t_rvc0
 
             apply_clarity_eq(raw_rvc, tmp_eq, eq_preset=params["eq_preset"])
+            self._warmed = True
             elapsed = time.perf_counter() - t0
             print(f"[TTS] {params['base_voice']} base={t_base:.2f}s rvc={t_rvc:.2f}s total={elapsed:.2f}s", flush=True)
             metrics = analyze_wav_metrics(tmp_eq)
@@ -515,6 +527,7 @@ class VieNeuRvcEngine:
                 )
 
             apply_clarity_eq(raw_rvc, tmp_eq, eq_preset=chosen_eq)
+            self._warmed = True
             elapsed = time.perf_counter() - t0
             metrics = analyze_wav_metrics(tmp_eq)
             rubric = evaluate_rubric(metrics, profile="butler")
@@ -594,6 +607,7 @@ class VieNeuRvcEngine:
                     "embedder_model": embedder,
                 }
             )
+        self._warmed = True
         elapsed = time.perf_counter() - t0
         return out_pcm, {
             "elapsed": elapsed,
@@ -623,16 +637,20 @@ def create_tts_app(
     def _get_discord_engine():
         with discord_lock:
             if discord_holder["engine"] is None:
-                from discord_audio_engine import DiscordVoiceEngine, SoundboardStore, load_discord_config
+                from discord_audio_engine import CONFIG_PATH, DiscordVoiceEngine, SoundboardStore, load_discord_config
 
                 cfg = load_discord_config()
                 sb = SoundboardStore()
-                discord_holder["engine"] = DiscordVoiceEngine(cfg, sb)
+                discord_holder["engine"] = DiscordVoiceEngine(cfg, sb, config_path=CONFIG_PATH)
             return discord_holder["engine"]
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI):
-        if active_backend == "vieneu_rvc" and not os.getenv("TTS_SKIP_WARMUP", "").strip() in ("1", "true"):
+        # Lazy / On-Demand Warmup by default so idle startup uses minimal RAM/VRAM.
+        # Opt in to eager startup warmup via TTS_EAGER_WARMUP=1.
+        eager = os.getenv("TTS_EAGER_WARMUP", "").strip().lower() in ("1", "true", "yes")
+        skip = os.getenv("TTS_SKIP_WARMUP", "").strip().lower() in ("1", "true", "yes")
+        if active_backend == "vieneu_rvc" and eager and not skip:
             engine.warmup_async(preset_path)
         try:
             yield
@@ -670,32 +688,75 @@ def create_tts_app(
 
     app.include_router(create_discord_router(_get_discord_engine, verify_optional_bearer))
 
+    gpu_lock = Lock()
+    gpu_cache: dict[str, Any] = {"probed": False, "info": {"cuda": False, "device": "lazy"}}
+
+    def _probe_gpu_lightweight() -> dict[str, Any]:
+        # Avoid eagerly importing torch (~600MB-1GB RAM) during idle /health polls.
+        if "torch" in sys.modules:
+            try:
+                torch_mod = sys.modules["torch"]
+                if torch_mod.cuda.is_available():
+                    info = {
+                        "cuda": True,
+                        "device": torch_mod.cuda.get_device_name(0),
+                        "capability": list(torch_mod.cuda.get_device_capability(0)),
+                    }
+                    with gpu_lock:
+                        gpu_cache["probed"] = True
+                        gpu_cache["info"] = info
+                    return info
+            except Exception:
+                pass
+        with gpu_lock:
+            if gpu_cache["probed"]:
+                return dict(gpu_cache["info"])
+            info: dict[str, Any] = {"cuda": False, "device": "cpu"}
+            try:
+                res = subprocess.run(
+                    ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+                    capture_output=True,
+                    text=True,
+                    timeout=1.5,
+                    creationflags=0x08000000 if os.name == "nt" else 0,
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    info = {"cuda": True, "device": res.stdout.strip().splitlines()[0].strip()}
+            except Exception:
+                pass
+            gpu_cache["info"] = info
+            gpu_cache["probed"] = True
+            return dict(gpu_cache["info"])
+
     @app.get("/health")
     def health():
-        gpu_info: dict[str, Any] = {"cuda": False, "device": "cpu"}
-        try:
-            import torch  # type: ignore
-
-            if torch.cuda.is_available():
-                gpu_info = {
-                    "cuda": True,
-                    "device": torch.cuda.get_device_name(0),
-                    "capability": list(torch.cuda.get_device_capability(0)),
-                }
-        except ImportError:
-            pass
         preset = load_preset(preset_path)
         cache_count = len(list(cache_dir.glob("*.wav"))) if cache_dir.is_dir() else 0
         return {
             "status": "ok",
             "backend": active_backend,
             "warm": engine._warmed,
+            "warming": engine._warming,
+            "lazy_warmup": True,
             "preset": asdict(preset),
             "preset_sig": preset_fingerprint(preset),
             "models": list_available_models(),
             "cache_clips": cache_count,
-            "gpu": gpu_info,
+            "gpu": _probe_gpu_lightweight(),
         }
+
+    @app.post("/warmup", dependencies=[Depends(verify_optional_bearer)])
+    def trigger_warmup():
+        if active_backend != "vieneu_rvc":
+            return {"ok": True, "started": False, "warm": True, "backend": active_backend}
+        started = engine.warmup_async(preset_path)
+        return {"ok": True, "started": started, "warm": engine._warmed, "warming": engine._warming}
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def tts_favicon():
+        if FAVICON_PATH.is_file():
+            return FileResponse(path=str(FAVICON_PATH), media_type="image/x-icon")
+        return Response(status_code=204)
 
     @app.get("/tuner", response_class=HTMLResponse)
     def tuner_page():
@@ -720,7 +781,7 @@ def create_tts_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         new_preset = VoiceTuningPreset(
-            model_name=req.model_name or "anna_yanami_v2_spinv2",
+            model_name=req.model_name or "anna_yanami_v2_cv",
             epoch=req.epoch,
             base_voice=req.base_voice,
             speed=req.speed,

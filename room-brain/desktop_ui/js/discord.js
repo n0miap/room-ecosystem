@@ -11,6 +11,7 @@ const dState = {
   config: {},
   status: {},
   devices: [],
+  includeAllDrivers: false,
   soundboard: [],
   models: [],
 };
@@ -58,9 +59,9 @@ function renderSkeleton(root) {
     `    <button class="btn" id="dcBtnPanic" style="padding:12px;border-color:var(--red);color:var(--red);">🛑 Panic Stop</button>` +
     `  </div>` +
     `  <canvas id="dcVuCanvas" class="vu-canvas" width="780" height="32"></canvas>` +
-    `  <div style="display:flex;justify-content:space-between;margin-top:6px;" class="small muted">` +
-    `    <span id="dcStatusMsg">Sẵn sàng — chạy ngầm khi ẩn xuống khay hệ thống</span>` +
-    `    <span id="dcSensText">Auto Sensitivity</span>` +
+    `  <div class="dc-status-bar small muted">` +
+    `    <span id="dcStatusMsg" class="dc-status-msg">Sẵn sàng — chạy ngầm khi ẩn xuống khay hệ thống</span>` +
+    `    <span id="dcSensText" class="dc-sens-text">Auto Sensitivity</span>` +
     `  </div>` +
     `</div>` +
     `<div class="grid-2">` +
@@ -70,7 +71,10 @@ function renderSkeleton(root) {
     `      <label class="small muted">Micro đầu vào:<select class="select" id="dcMicSel" style="width:100%;margin-top:3px;"></select></label>` +
     `      <label class="small muted">Đầu ra Discord (VB-Cable Input):<select class="select" id="dcOutSel" style="width:100%;margin-top:3px;"></select></label>` +
     `      <label class="small muted">Tai nghe Monitor:<select class="select" id="dcMonSel" style="width:100%;margin-top:3px;"></select></label>` +
-    `      <div style="display:flex;gap:8px;align-items:center;">` +
+    `      <label class="small muted" style="display:flex;align-items:center;gap:6px;cursor:pointer;">` +
+    `        <input type="checkbox" id="dcShowAllDrivers" /> Hiện tất cả driver (WDM-KS / MME)` +
+    `      </label>` +
+    `      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">` +
     `        <button class="btn btn-xs" id="dcTestTone">🔔 Beep thử Monitor</button>` +
     `        <button class="btn btn-xs" id="dcRestartStreams">↻ Khởi động lại Stream</button>` +
     `      </div>` +
@@ -141,6 +145,9 @@ function bindDiscordEvents() {
     try {
       const r = await ttsFetch("/discord/mode", { method: "POST", body: JSON.stringify({ action }) });
       if (r.status) applyDiscordStatus(r.status);
+      if (r.ok === false) {
+        showUiToast(r.error || r.status?.status_message || "Không mở được thiết bị âm thanh.", true);
+      }
     } catch (err) {
       showUiToast(`Discord mode lỗi: ${err.message}`, true);
     }
@@ -163,10 +170,27 @@ function bindDiscordEvents() {
   });
 
   document.getElementById("dcRefreshDevs")?.addEventListener("click", async () => {
-    const r = await ttsFetch("/discord/devices/refresh", { method: "POST" });
-    dState.devices = r.devices || [];
-    populateDevices();
-    showUiToast(`Đã quét ${dState.devices.length} thiết bị âm thanh.`);
+    try {
+      const qs = dState.includeAllDrivers ? "?all_drivers=true" : "?all_drivers=false";
+      const r = await ttsFetch(`/discord/devices/refresh${qs}`, { method: "POST" });
+      dState.devices = r.devices || [];
+      populateDevices();
+      showUiToast(`Đã quét ${dState.devices.length} thiết bị âm thanh.`);
+    } catch (err) {
+      showUiToast(`Lỗi quét thiết bị: ${err.message}`, true);
+    }
+  });
+
+  document.getElementById("dcShowAllDrivers")?.addEventListener("change", async (e) => {
+    dState.includeAllDrivers = Boolean(e.target.checked);
+    try {
+      const qs = dState.includeAllDrivers ? "?all_drivers=true" : "?all_drivers=false";
+      const r = await ttsFetch(`/discord/devices${qs}`);
+      dState.devices = r.devices || [];
+      populateDevices();
+    } catch (err) {
+      showUiToast(`Lỗi tải danh sách driver: ${err.message}`, true);
+    }
   });
 
   ["dcMicSel", "dcOutSel", "dcMonSel"].forEach((id) => {
@@ -194,13 +218,13 @@ function bindDiscordEvents() {
   });
 
   document.getElementById("dcSaveHotkeys")?.addEventListener("click", async () => {
-    await patchDiscordConfig({
+    const ok = await patchDiscordConfig({
       hotkey_ptt: document.getElementById("hkPtt").value.trim().toLowerCase(),
       hotkey_live: document.getElementById("hkLive").value.trim().toLowerCase(),
       hotkey_monitor: document.getElementById("hkMon").value.trim().toLowerCase(),
       hotkey_panic: document.getElementById("hkPanic").value.trim().toLowerCase(),
     });
-    showUiToast("Đã lưu phím tắt Discord Voice!");
+    if (ok) showUiToast("Đã lưu phím tắt Discord Voice!");
   });
 
   document.getElementById("dcSendTts")?.addEventListener("click", async () => {
@@ -208,13 +232,21 @@ function bindDiscordEvents() {
     if (!text) return;
     const language = document.getElementById("dcTtsLang").value;
     const speed = Number(document.getElementById("dcTtsSpeed").value) || 1.05;
-    await ttsFetch("/discord/tts", { method: "POST", body: JSON.stringify({ text, language, speed }) });
-    showUiToast("Đang phát TTS vào Discord...");
+    try {
+      await ttsFetch("/discord/tts", { method: "POST", body: JSON.stringify({ text, language, speed }) });
+      showUiToast("Đang phát TTS vào Discord...");
+    } catch (err) {
+      showUiToast(`Lỗi phát TTS Discord: ${err.message}`, true);
+    }
   });
 
   document.getElementById("dcPrecache")?.addEventListener("click", async () => {
-    await ttsFetch("/discord/soundboard/precache", { method: "POST" });
-    showUiToast("Đang pre-cache toàn bộ Soundboard...");
+    try {
+      await ttsFetch("/discord/soundboard/precache", { method: "POST" });
+      showUiToast("Đang pre-cache toàn bộ Soundboard...");
+    } catch (err) {
+      showUiToast(`Lỗi pre-cache Soundboard: ${err.message}`, true);
+    }
   });
 
   document.getElementById("dcSbAdd")?.addEventListener("click", async () => {
@@ -222,29 +254,37 @@ function bindDiscordEvents() {
     const text = document.getElementById("dcSbText").value.trim();
     const language = document.getElementById("dcSbLang").value;
     if (!text) return;
-    const r = await ttsFetch("/discord/soundboard/text", {
-      method: "POST",
-      body: JSON.stringify({ label: label || text.slice(0, 22), text, language, pregenerate: true }),
-    });
-    dState.soundboard = r.items || [];
-    document.getElementById("dcSbLabel").value = "";
-    document.getElementById("dcSbText").value = "";
-    renderSoundboard();
+    try {
+      const r = await ttsFetch("/discord/soundboard/text", {
+        method: "POST",
+        body: JSON.stringify({ label: label || text.slice(0, 22), text, language, pregenerate: true }),
+      });
+      dState.soundboard = r.items || [];
+      document.getElementById("dcSbLabel").value = "";
+      document.getElementById("dcSbText").value = "";
+      renderSoundboard();
+    } catch (err) {
+      showUiToast(`Lỗi thêm nút Soundboard: ${err.message}`, true);
+    }
   });
 
   const fileIn = document.getElementById("dcFileUpload");
   document.getElementById("dcPickAudio")?.addEventListener("click", async () => {
     if (window.pywebview?.api?.pick_audio_file) {
-      const picked = await window.pywebview.api.pick_audio_file();
-      if (!picked) return;
-      const label = document.getElementById("dcSbLabel").value.trim() || picked.filename.replace(/\.[^.]+$/, "");
-      const r = await ttsFetch("/discord/soundboard/upload", {
-        method: "POST",
-        body: JSON.stringify({ label, filename: picked.filename, data_b64: picked.data_b64, run_rvc: false }),
-      });
-      dState.soundboard = r.items || [];
-      renderSoundboard();
-      showUiToast(`Đã thêm Soundboard: ${label}`);
+      try {
+        const picked = await window.pywebview.api.pick_audio_file();
+        if (!picked) return;
+        const label = document.getElementById("dcSbLabel").value.trim() || picked.filename.replace(/\.[^.]+$/, "");
+        const r = await ttsFetch("/discord/soundboard/upload", {
+          method: "POST",
+          body: JSON.stringify({ label, filename: picked.filename, data_b64: picked.data_b64, run_rvc: false }),
+        });
+        dState.soundboard = r.items || [];
+        renderSoundboard();
+        showUiToast(`Đã thêm Soundboard: ${label}`);
+      } catch (err) {
+        showUiToast(`Lỗi import audio: ${err.message}`, true);
+      }
       return;
     }
     fileIn?.click();
@@ -254,15 +294,19 @@ function bindDiscordEvents() {
     if (!f) return;
     const reader = new FileReader();
     reader.onload = async () => {
-      const b64 = String(reader.result || "").split(",")[1] || "";
-      const label = document.getElementById("dcSbLabel").value.trim() || f.name.replace(/\.[^.]+$/, "");
-      const r = await ttsFetch("/discord/soundboard/upload", {
-        method: "POST",
-        body: JSON.stringify({ label, filename: f.name, data_b64: b64, run_rvc: false }),
-      });
-      dState.soundboard = r.items || [];
-      renderSoundboard();
-      showUiToast(`Đã thêm Soundboard: ${label}`);
+      try {
+        const b64 = String(reader.result || "").split(",")[1] || "";
+        const label = document.getElementById("dcSbLabel").value.trim() || f.name.replace(/\.[^.]+$/, "");
+        const r = await ttsFetch("/discord/soundboard/upload", {
+          method: "POST",
+          body: JSON.stringify({ label, filename: f.name, data_b64: b64, run_rvc: false }),
+        });
+        dState.soundboard = r.items || [];
+        renderSoundboard();
+        showUiToast(`Đã thêm Soundboard: ${label}`);
+      } catch (err) {
+        showUiToast(`Lỗi upload Soundboard: ${err.message}`, true);
+      }
     };
     reader.readAsDataURL(f);
     fileIn.value = "";
@@ -277,22 +321,30 @@ async function patchDiscordConfig(patch) {
       renderConfigControls();
     }
     if (r.status) applyDiscordStatus(r.status);
+    return true;
   } catch (err) {
     showUiToast(`Lỗi lưu config Discord: ${err.message}`, true);
+    return false;
   }
 }
 
 async function refreshAllDiscord() {
   try {
+    const qs = dState.includeAllDrivers ? "?all_drivers=true" : "?all_drivers=false";
     const [st, cfg, dev, sb] = await Promise.all([
       ttsFetch("/discord/status"),
       ttsFetch("/discord/config"),
-      ttsFetch("/discord/devices"),
+      ttsFetch(`/discord/devices${qs}`),
       ttsFetch("/discord/soundboard"),
     ]);
     dState.status = st.status || {};
     dState.config = cfg.config || {};
     dState.devices = dev.devices || [];
+    if (typeof dev.include_all_drivers === "boolean") {
+      dState.includeAllDrivers = dev.include_all_drivers;
+      const cb = document.getElementById("dcShowAllDrivers");
+      if (cb) cb.checked = dState.includeAllDrivers;
+    }
     dState.soundboard = sb.items || [];
     populateDevices();
     renderConfigControls();
@@ -324,12 +376,12 @@ function renderConfigControls() {
   const host = document.getElementById("dcSliders");
   if (!host) return;
   const specs = [
-    ["live_delay_ms", "Độ trễ / Cửa sổ Live (ms)", 280, 900, 10, (v) => `${v}ms`],
-    ["pitch", "Pitch (semitones)", -12, 16, 1, (v) => `${v > 0 ? "+" : ""}${v}`],
+    ["live_delay_ms", "Độ trễ / Cửa sổ Live (ms)", 280, 900, 10, (v) => `${Math.round(Number(v))}ms`],
+    ["pitch", "Pitch (semitones)", -12, 16, 1, (v) => `${Number(v) > 0 ? "+" : ""}${Math.round(Number(v))}`],
     ["index_rate", "Index Rate", 0, 1, 0.05, (v) => Number(v).toFixed(2)],
     ["protect", "Protect", 0, 0.5, 0.05, (v) => Number(v).toFixed(2)],
-    ["mic_gain_db", "Mic Gain (dB)", 0, 18, 1, (v) => `+${v} dB`],
-    ["gate_db", "Noise Gate thủ công (dB)", -65, -20, 1, (v) => `${v} dB`],
+    ["mic_gain_db", "Mic Gain (dB)", 0, 18, 0.5, (v) => `+${Number(v).toFixed(1)} dB`],
+    ["gate_db", "Noise Gate thủ công (dB)", -65, -20, 0.5, (v) => `${Number(v).toFixed(1)} dB`],
   ];
   host.innerHTML = specs
     .map(
@@ -402,15 +454,23 @@ function renderSoundboard() {
   grid.querySelectorAll("[data-play]").forEach((tile) => {
     tile.addEventListener("click", async (e) => {
       if (e.target.closest("[data-del-sb]")) return;
-      await ttsFetch(`/discord/soundboard/${encodeURIComponent(tile.dataset.play)}/play`, { method: "POST" });
+      try {
+        await ttsFetch(`/discord/soundboard/${encodeURIComponent(tile.dataset.play)}/play`, { method: "POST" });
+      } catch (err) {
+        showUiToast(`Lỗi phát Soundboard: ${err.message}`, true);
+      }
     });
   });
   grid.querySelectorAll("[data-del-sb]").forEach((btn) => {
     btn.addEventListener("click", async (e) => {
       e.stopPropagation();
-      const r = await ttsFetch(`/discord/soundboard/${encodeURIComponent(btn.dataset.delSb)}`, { method: "DELETE" });
-      dState.soundboard = r.items || [];
-      renderSoundboard();
+      try {
+        const r = await ttsFetch(`/discord/soundboard/${encodeURIComponent(btn.dataset.delSb)}`, { method: "DELETE" });
+        dState.soundboard = r.items || [];
+        renderSoundboard();
+      } catch (err) {
+        showUiToast(`Lỗi xóa Soundboard: ${err.message}`, true);
+      }
     });
   });
 }

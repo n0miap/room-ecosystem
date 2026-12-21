@@ -25,6 +25,36 @@ def is_quiet_hours_active(hour: int, sleep_state: str, start_hour: int = 23, end
     return False
 
 
+def evaluate_audio_mute_state(
+    hour: int,
+    sleep_state: str,
+    start_hour: int = 23,
+    end_hour: int = 7,
+    *,
+    ignore_clock_quiet_hours: bool = False,
+    manual_quiet_mode: bool = False,
+    emergency_override: bool = False,
+) -> tuple[bool, str]:
+    """Return (is_muted, reason) for TTS playback.
+
+    Desktop PC audio passes ``ignore_clock_quiet_hours=True`` so night hours do not
+    silently mute PC speakers/headphones unless Bedlight reports PRE_SLEEP/SLEEPING
+    or the user explicitly toggles manual quiet mode.
+    """
+    if emergency_override:
+        return False, ""
+    if str(sleep_state or "").strip().upper() in SLEEP_LOCKED_STATES:
+        return True, "sleep_state"
+    if manual_quiet_mode:
+        return True, "manual_quiet_mode"
+    if not ignore_clock_quiet_hours:
+        h = hour % 24
+        in_clock = (h >= start_hour or h < end_hour) if start_hour > end_hour else (start_hour <= h < end_hour if start_hour < end_hour else False)
+        if in_clock:
+            return True, "clock_quiet_hours"
+    return False, ""
+
+
 def parse_local_intent(utterance: str) -> Optional[LocalIntent]:
     """Deterministic <0.5s local control before falling back to cloud LLM."""
     text = re.sub(r"\s+", " ", (utterance or "").strip().lower())

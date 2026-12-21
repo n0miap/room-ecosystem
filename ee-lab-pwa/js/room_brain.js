@@ -2711,4 +2711,38 @@ function rbDeleteCustomBomItem(bomId) {
   renderRoomBrainWorkspace();
 }
 
+function rbInitEmbeddedDesktopAuthBridge() {
+  if (typeof window === 'undefined' || !window.addEventListener) return;
+  if (window.self === window.top) return;
+  const loopbackRe = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i;
+  window.addEventListener('message', (event) => {
+    if (!event || !event.data || typeof event.data !== 'object') return;
+    if (event.source !== window.parent) return;
+    if (!loopbackRe.test(String(event.origin || ''))) return;
+    if (event.data.type !== 'anna-pwa-auth') return;
+    const tok = String(event.data.token || '').trim();
+    if (tok) {
+      rbSetToken(tok);
+      const tokEl = typeof document !== 'undefined' ? document.getElementById('rbCfgToken') : null;
+      if (tokEl && !tokEl.value) tokEl.value = tok;
+    }
+    const bUrl = String(event.data.brainUrl || '').trim().replace(/\/+$/, '');
+    if (bUrl && loopbackRe.test(bUrl)) {
+      const st = rbGetState();
+      if (st && st.config && (!st.config.brainUrl || st.config.brainUrl === 'http://localhost:8080' || st.config.brainUrl === 'http://127.0.0.1:8080')) {
+        st.config.brainUrl = bUrl;
+      }
+    }
+  });
+  try {
+    const refOrigin = (typeof document !== 'undefined' && document.referrer)
+      ? new URL(document.referrer).origin
+      : (window.location ? window.location.origin : '');
+    if (refOrigin && loopbackRe.test(refOrigin)) {
+      window.parent.postMessage({ type: 'anna-pwa-request-auth' }, refOrigin);
+    }
+  } catch (_) {}
+}
+
+rbInitEmbeddedDesktopAuthBridge();
 rbUpdateHeaderBadge();

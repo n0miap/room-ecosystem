@@ -44,7 +44,7 @@
             <div class="sidebar-top">
               <div class="sidebar-actions">
                 <button class="btn btn-primary" id="btnNewSession" style="flex:1;">+ Chat mới</button>
-                <button class="btn" id="btnIncognitoSession" title="Phiên Ẩn danh (không lưu lịch sử / memory)">🕶</button>
+                <button class="btn" id="btnIncognitoSession" title="Bật/Tắt Phiên Ẩn danh (không lưu lịch sử / memory)">🕶</button>
               </div>
               <input class="input" id="sessionSearchInput" placeholder="Tìm phiên & nội dung..." />
             </div>
@@ -57,7 +57,7 @@
               <div class="chat-header-left">
                 <button class="btn btn-ghost btn-sm" id="btnToggleSidebar" title="Ẩn/Hiện danh sách phiên">☰</button>
                 <span class="chat-title-text" id="activeSessionTitle">Anna Studio</span>
-                <span class="pill purple" id="incognitoPill" style="display:none;">🕶 Ẩn danh</span>
+                <button type="button" class="pill purple pill-btn" id="incognitoPill" style="display:none;" title="Bấm để thoát Phiên Ẩn danh">🕶 Ẩn danh · ✕ Thoát</button>
               </div>
               <div class="chat-header-right">
                 <span class="pill" id="roomTelemetryPill" title="Cảm biến phòng">Phòng: --</span>
@@ -106,6 +106,7 @@
                       <button class="seg-btn" data-model="smart">Smart</button>
                     </div>
                     <button class="btn btn-xs" id="btnTtsToggle" title="Bật/Tắt đọc TTS cho phiên này">🔊 TTS: BẬT</button>
+                    <button class="btn btn-xs" id="btnQuietModeToggle" title="Giờ yên tĩnh thủ công (tắt tự phát giọng Anna, vẫn bấm 🔊 Phát từng tin được)">🌙 Yên tĩnh: TẮT</button>
                   </div>
                   <div class="small muted" id="composerStatus">Enter gửi · Shift+Enter xuống dòng</div>
                 </div>
@@ -166,6 +167,17 @@
         <button class="btn btn-xs" id="btnCloseSettings">✕</button>
       </div>
       <div id="settingsModalBody"></div>
+    </div>
+  </div>
+
+  <!-- Reusable In-App Dialog Modal (replaces native prompt/confirm) -->
+  <div class="modal-backdrop" id="appDialogModal" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width:460px;">
+      <div class="card-title">
+        <span id="appDialogTitle">Xác nhận</span>
+        <button class="btn btn-xs" id="appDialogClose" type="button">✕</button>
+      </div>
+      <div id="appDialogBody"></div>
     </div>
   </div>
 

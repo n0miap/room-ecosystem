@@ -10,11 +10,16 @@ import {
   authHeaders,
   brainFetch,
   fetchAuthorizedAudioBlobUrl,
+  showConfirmModal,
+  showPromptModal,
   showUiToast,
   streamSsePost,
 } from "./api.js";
 import { openArtifact } from "./artifact.js";
 import { escapeHtml, renderMarkdown } from "./markdown.js";
+
+const LS_QUIET_MODE_KEY = "anna_desktop_quiet_mode_v1";
+const VALID_SPEAK_PRESETS = new Set(["playful", "butler", "night", "tease", "alert"]);
 
 const SLASH_COMMANDS = [
   { cmd: "/den 50", desc: "Chỉnh độ sáng đèn giường 0–100% (hoặc /den bat, /den tat)" },
@@ -23,14 +28,30 @@ const SLASH_COMMANDS = [
   { cmd: "/lab ", desc: "Tra cứu kho linh kiện, BOM & dự án EE Lab" },
   { cmd: "/pc ", desc: "Xem CPU/RAM/GPU RTX 5050 & git status workspace" },
   { cmd: "/sleep ", desc: "Tóm tắt lịch sử giấc ngủ Bedlight gần nhất" },
-  { cmd: "/incognito", desc: "Mở nhanh phiên Ẩn danh (không lưu lịch sử/memory)" },
+  { cmd: "/incognito", desc: "Bật / Thoát nhanh phiên Ẩn danh (không lưu lịch sử/memory)" },
 ];
+
+function loadSavedQuietMode() {
+  try {
+    return localStorage.getItem(LS_QUIET_MODE_KEY) === "1";
+  } catch (_) {
+    return false;
+  }
+}
+
+function saveQuietMode(val) {
+  try {
+    localStorage.setItem(LS_QUIET_MODE_KEY, val ? "1" : "0");
+  } catch (_) {}
+}
 
 const chatState = {
   sessions: [],
   activeSession: null,
+  lastNormalSessionId: null,
   turns: [],
   incognitoTurns: [],
+  turnAudioMeta: new Map(),
   forcedContext: new Set(),
   attachments: [],
   streaming: false,
@@ -38,11 +59,14 @@ const chatState = {
   language: "vi",
   modelMode: "auto",
   ttsEnabled: true,
+  quietMode: loadSavedQuietMode(),
   searchQuery: "",
   recording: false,
   mediaRecorder: null,
   audioChunks: [],
   activeAudioEl: null,
+  activeAudioCleanup: null,
+  audioPlaySeq: 0,
   onApprovalsChanged: null,
 };
 
@@ -63,7 +87,8 @@ function bindChatEvents() {
   });
 
   document.getElementById("btnNewSession")?.addEventListener("click", () => createNewSession(false));
-  document.getElementById("btnIncognitoSession")?.addEventListener("click", () => createNewSession(true));
+  document.getElementById("btnIncognitoSession")?.addEventListener("click", () => toggleIncognitoMode());
+  document.getElementById("incognitoPill")?.addEventListener("click", () => exitIncognitoMode());
   document.getElementById("btnBranchSession")?.addEventListener("click", branchCurrentSession);
 
   let searchTimer = null;
@@ -112,6 +137,16 @@ function bindChatEvents() {
     chatState.ttsEnabled = !chatState.ttsEnabled;
     syncComposerToggles();
     persistSessionPrefs();
+  });
+  document.getElementById("btnQuietModeToggle")?.addEventListener("click", () => {
+    chatState.quietMode = !chatState.quietMode;
+    saveQuietMode(chatState.quietMode);
+    syncComposerToggles();
+    showUiToast(
+      chatState.quietMode
+        ? "🌙 Đã bật Giờ yên tĩnh — Anna sẽ không tự phát loa (vẫn bấm 🔊 Phát từng tin được)."
+        : "🔊 Đã tắt Giờ yên tĩnh — Anna có thể tự phát giọng trên PC."
+    );
   });
 
   // Composer input & slash popup
@@ -215,7 +250,7 @@ function updateSlashPopup(val) {
       hideSlashPopup();
       if (cmd === "/incognito") {
         document.getElementById("chatInput").value = "";
-        createNewSession(true);
+        toggleIncognitoMode();
         return;
       }
       const input = document.getElementById("chatInput");
@@ -242,6 +277,11 @@ function syncComposerToggles() {
   if (ttsBtn) {
     ttsBtn.textContent = chatState.ttsEnabled ? "🔊 TTS: BẬT" : "🔇 TTS: TẮT";
     ttsBtn.classList.toggle("btn-primary", chatState.ttsEnabled);
+  }
+  const quietBtn = document.getElementById("btnQuietModeToggle");
+  if (quietBtn) {
+    quietBtn.textContent = chatState.quietMode ? "🌙 Yên tĩnh: BẬT" : "🌙 Yên tĩnh: TẮT";
+    quietBtn.classList.toggle("btn-quiet-active", chatState.quietMode);
   }
 }
 
@@ -357,32 +397,87 @@ function renderSessionList(sessions, isSearch = false) {
         e.stopPropagation();
         const act = btn.dataset.act;
         const found = chatState.sessions.find((x) => x.id === sid);
-        if (act === "pin" && found) {
-          await brainFetch(`/api/sessions/${sid}`, { method: "PATCH", body: JSON.stringify({ pinned: !found.pinned }) });
-          await refreshSessions(false);
-        } else if (act === "rename" && found) {
-          const nxt = window.prompt("Đổi tên cuộc trò chuyện:", found.title);
-          if (nxt && nxt.trim()) {
-            await brainFetch(`/api/sessions/${sid}`, { method: "PATCH", body: JSON.stringify({ title: nxt.trim() }) });
-            if (chatState.activeSession?.id === sid) {
-              chatState.activeSession.title = nxt.trim();
-              document.getElementById("activeSessionTitle").textContent = nxt.trim();
-            }
+        try {
+          if (act === "pin" && found) {
+            await brainFetch(`/api/sessions/${sid}`, { method: "PATCH", body: JSON.stringify({ pinned: !found.pinned }) });
             await refreshSessions(false);
+          } else if (act === "rename" && found) {
+            const nxt = await showPromptModal({
+              title: "Đổi tên cuộc trò chuyện",
+              defaultValue: found.title,
+              placeholder: "Nhập tên phiên mới...",
+              confirmText: "Lưu tên",
+            });
+            if (nxt && nxt.trim()) {
+              await brainFetch(`/api/sessions/${sid}`, { method: "PATCH", body: JSON.stringify({ title: nxt.trim() }) });
+              if (chatState.activeSession?.id === sid) {
+                chatState.activeSession.title = nxt.trim();
+                document.getElementById("activeSessionTitle").textContent = nxt.trim();
+              }
+              await refreshSessions(false);
+            }
+          } else if (act === "delete") {
+            const ok = await showConfirmModal({
+              title: "Xóa phiên trò chuyện",
+              message: `Xóa toàn bộ lịch sử phiên "${found?.title || sid}"? Hành động này không thể hoàn tác.`,
+              confirmText: "Xóa phiên",
+              danger: true,
+            });
+            if (!ok) return;
+            await brainFetch(`/api/sessions/${sid}`, { method: "DELETE" });
+            if (chatState.lastNormalSessionId === sid) chatState.lastNormalSessionId = null;
+            const wasActive = chatState.activeSession?.id === sid;
+            await refreshSessions(wasActive);
           }
-        } else if (act === "delete") {
-          if (!window.confirm("Xóa toàn bộ lịch sử phiên này?")) return;
-          await brainFetch(`/api/sessions/${sid}`, { method: "DELETE" });
-          const wasActive = chatState.activeSession?.id === sid;
-          await refreshSessions(wasActive);
+        } catch (err) {
+          showUiToast(`Lỗi thao tác phiên: ${err.message}`, true);
         }
       });
     });
   });
 }
 
+export async function toggleIncognitoMode() {
+  if (chatState.streaming && chatState.abortCtrl) {
+    try {
+      chatState.abortCtrl.abort();
+    } catch (_) {}
+  }
+  if (chatState.activeSession?.incognito) {
+    await exitIncognitoMode();
+  } else {
+    if (chatState.activeSession && !chatState.activeSession.incognito) {
+      chatState.lastNormalSessionId = chatState.activeSession.id;
+    }
+    await createNewSession(true);
+  }
+}
+
+export async function exitIncognitoMode() {
+  if (!chatState.activeSession?.incognito) return;
+  if (chatState.streaming && chatState.abortCtrl) {
+    try {
+      chatState.abortCtrl.abort();
+    } catch (_) {}
+  }
+  chatState.incognitoTurns = [];
+  const target =
+    (chatState.lastNormalSessionId && chatState.sessions.find((s) => s.id === chatState.lastNormalSessionId)) ||
+    chatState.sessions[0] ||
+    null;
+  if (target) {
+    await selectSession(target);
+  } else {
+    await createNewSession(false);
+  }
+  showUiToast("Đã thoát Phiên Ẩn danh — lịch sử tạm đã được xóa.");
+}
+
 async function createNewSession(incognito = false) {
   try {
+    if (incognito && chatState.activeSession && !chatState.activeSession.incognito) {
+      chatState.lastNormalSessionId = chatState.activeSession.id;
+    }
     const res = await brainFetch("/api/sessions", {
       method: "POST",
       body: JSON.stringify({
@@ -399,8 +494,9 @@ async function createNewSession(incognito = false) {
       chatState.turns = [];
       chatState.incognitoTurns = [];
       updateSessionHeader();
+      renderSessionList(chatState.sessions);
       renderMessages();
-      showUiToast("Đã bật Phiên Ẩn danh — không lưu lịch sử & ký ức.");
+      showUiToast("Đã bật Phiên Ẩn danh — bấm lại 🕶 hoặc '✕ Thoát' để rời đi.");
     } else {
       await refreshSessions(false);
       await selectSession(sess);
@@ -411,7 +507,13 @@ async function createNewSession(incognito = false) {
 }
 
 async function selectSession(sess) {
+  if (chatState.activeSession?.incognito && !sess.incognito) {
+    chatState.incognitoTurns = [];
+  }
   chatState.activeSession = sess;
+  if (!sess.incognito && sess.id) {
+    chatState.lastNormalSessionId = sess.id;
+  }
   chatState.language = sess.language || "vi";
   chatState.modelMode = sess.model_mode || "auto";
   chatState.ttsEnabled = sess.tts_enabled !== false;
@@ -425,7 +527,10 @@ async function selectSession(sess) {
   }
   try {
     const res = await brainFetch(`/api/sessions/${sess.id}/turns?limit=200`);
-    chatState.turns = res.turns || [];
+    chatState.turns = (res.turns || []).map((t) => {
+      const extra = t.id ? chatState.turnAudioMeta.get(t.id) : null;
+      return extra ? { ...t, ...extra } : t;
+    });
     if (res.session) {
       chatState.activeSession = res.session;
       chatState.language = res.session.language || chatState.language;
@@ -458,10 +563,19 @@ async function branchCurrentSession() {
 
 function updateSessionHeader() {
   const s = chatState.activeSession;
+  const isIncog = Boolean(s?.incognito);
   const titleEl = document.getElementById("activeSessionTitle");
   const incogPill = document.getElementById("incognitoPill");
+  const incogBtn = document.getElementById("btnIncognitoSession");
   if (titleEl) titleEl.textContent = s?.title || "Anna Studio";
-  if (incogPill) incogPill.style.display = s?.incognito ? "inline-flex" : "none";
+  if (incogPill) incogPill.style.display = isIncog ? "inline-flex" : "none";
+  if (incogBtn) {
+    incogBtn.classList.toggle("btn-incog-active", isIncog);
+    incogBtn.setAttribute("aria-pressed", isIncog ? "true" : "false");
+    incogBtn.title = isIncog
+      ? "Đang ở Phiên Ẩn danh — bấm để thoát và quay về phiên thường"
+      : "Bật Phiên Ẩn danh (không lưu lịch sử / memory)";
+  }
 }
 
 function renderAttachmentsStrip() {
@@ -546,6 +660,67 @@ function renderMessages() {
   host.scrollTop = host.scrollHeight;
 }
 
+function describeAudioMuteReason(reason) {
+  if (reason === "sleep_state") return "😴 Tắt tiếng (Bedlight đang ngủ)";
+  if (reason === "manual_quiet_mode") return "🌙 Tắt tiếng (Giờ yên tĩnh)";
+  if (reason === "clock_quiet_hours") return "🌙 Tắt tiếng (Giờ đêm)";
+  if (reason === "tts_unavailable") return "⚠ TTS Worker chưa sẵn sàng";
+  if (reason === "tts_disabled") return "🔇 TTS đang tắt";
+  return "";
+}
+
+function resolveTurnAudioUrl(turn) {
+  if (turn.audio_url) return turn.audio_url;
+  if (turn.audio_cache_id) return `/api/voice/audio/${turn.audio_cache_id}.wav`;
+  return null;
+}
+
+async function speakOrPlayTurn(turn, btnEl = null) {
+  const existingUrl = resolveTurnAudioUrl(turn);
+  if (existingUrl) {
+    await playAudioUrl(existingUrl);
+    return;
+  }
+  const rawText = String(turn.speak_text || turn.text || "").split("---VIETSUB---")[0].trim();
+  if (!rawText) {
+    showUiToast("Không có nội dung để đọc.", true);
+    return;
+  }
+  const prevLabel = btnEl ? btnEl.textContent : "";
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "⏳ Đang tạo giọng...";
+  }
+  try {
+    const safePreset = VALID_SPEAK_PRESETS.has(turn.preset) ? turn.preset : "playful";
+    const res = await brainFetch("/api/voice/speak", {
+      method: "POST",
+      body: JSON.stringify({
+        text: rawText.slice(0, 1800),
+        language: turn.language === "ja" ? "ja" : chatState.language === "ja" ? "ja" : "vi",
+        preset: safePreset,
+      }),
+    });
+    if (res?.audio_url) {
+      turn.audio_url = res.audio_url;
+      if (turn.id) {
+        const prev = chatState.turnAudioMeta.get(turn.id) || {};
+        chatState.turnAudioMeta.set(turn.id, { ...prev, audio_url: res.audio_url });
+      }
+      await playAudioUrl(res.audio_url);
+    } else {
+      showUiToast("TTS Worker không trả về âm thanh.", true);
+    }
+  } catch (err) {
+    showUiToast(`Không phát được giọng Anna: ${err.message}`, true);
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = prevLabel || "🔊 Phát";
+    }
+  }
+}
+
 function buildMessageRow(turn, idx) {
   const row = document.createElement("div");
   row.className = `msg-row ${turn.role === "user" ? "user" : "assistant"}`;
@@ -569,6 +744,11 @@ function buildMessageRow(turn, idx) {
   if (turn.model_used) badges.push(`<span class="pill">${escapeHtml(turn.model_used)}</span>`);
   if (turn.route) badges.push(`<span class="pill cyan">${escapeHtml(turn.route)}</span>`);
   if (turn.action && turn.action !== "gemini.chat") badges.push(`<span class="pill rose">⚡ ${escapeHtml(turn.action)}</span>`);
+  const muteLabel = describeAudioMuteReason(turn.audio_muted_reason || (turn.audio_muted ? "manual_quiet_mode" : ""));
+  if (muteLabel) {
+    const cls = turn.audio_muted_reason === "tts_unavailable" ? "rose" : "amber";
+    badges.push(`<span class="pill ${cls}">${escapeHtml(muteLabel)}</span>`);
+  }
   if (turn.latency_ms) badges.push(`<span>${(turn.latency_ms / 1000).toFixed(2)}s</span>`);
   meta.innerHTML = badges.join("");
 
@@ -579,13 +759,16 @@ function buildMessageRow(turn, idx) {
     const editBtn = makeMiniBtn("✎ Sửa & gửi lại", () => startEditTurn(turn, idx));
     actions.appendChild(editBtn);
   } else {
-    if (turn.audio_url) {
-      actions.appendChild(makeMiniBtn("🔊 Nghe", () => playAudioUrl(turn.audio_url)));
-    }
+    const playBtn = makeMiniBtn("🔊 Phát", () => speakOrPlayTurn(turn, playBtn));
+    actions.appendChild(playBtn);
     actions.appendChild(
       makeMiniBtn("📋 Copy", async () => {
-        await navigator.clipboard.writeText(turn.text || "");
-        showUiToast("Đã copy câu trả lời.");
+        try {
+          await navigator.clipboard.writeText(turn.text || "");
+          showUiToast("Đã copy câu trả lời.");
+        } catch (err) {
+          showUiToast(`Không copy được: ${err.message}`, true);
+        }
       })
     );
     if (idx === (chatState.activeSession?.incognito ? chatState.incognitoTurns.length : chatState.turns.length) - 1) {
@@ -593,13 +776,23 @@ function buildMessageRow(turn, idx) {
     }
     actions.appendChild(
       makeMiniBtn("🧠 Lưu Memory", async () => {
-        const fact = window.prompt("Lưu điều này vào ký ức dài hạn của Anna:", (turn.text || "").slice(0, 140));
+        const fact = await showPromptModal({
+          title: "Lưu vào ký ức dài hạn của Anna",
+          defaultValue: (turn.text || "").slice(0, 140),
+          placeholder: "Nhập nội dung muốn Anna ghi nhớ...",
+          multiline: true,
+          confirmText: "Lưu Memory",
+        });
         if (fact && fact.trim().length >= 3) {
-          await brainFetch("/api/memories", {
-            method: "POST",
-            body: JSON.stringify({ fact: fact.trim(), category: "general", pinned: false }),
-          });
-          showUiToast("Đã lưu vào Memory!");
+          try {
+            await brainFetch("/api/memories", {
+              method: "POST",
+              body: JSON.stringify({ fact: fact.trim(), category: "general", pinned: false }),
+            });
+            showUiToast("Đã lưu vào Memory!");
+          } catch (err) {
+            showUiToast(`Lỗi lưu Memory: ${err.message}`, true);
+          }
         }
       })
     );
@@ -670,23 +863,63 @@ function makeMiniBtn(label, onClick) {
 }
 
 async function playAudioUrl(audioUrl) {
+  const seq = ++chatState.audioPlaySeq;
+  let blobUrl = null;
   try {
     if (chatState.activeAudioEl) {
       chatState.activeAudioEl.pause();
       chatState.activeAudioEl = null;
     }
-    const blobUrl = await fetchAuthorizedAudioBlobUrl(audioUrl);
+    if (typeof chatState.activeAudioCleanup === "function") {
+      chatState.activeAudioCleanup();
+      chatState.activeAudioCleanup = null;
+    }
+    blobUrl = await fetchAuthorizedAudioBlobUrl(audioUrl);
+    if (seq !== chatState.audioPlaySeq) {
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      return;
+    }
     const audio = new Audio(blobUrl);
     chatState.activeAudioEl = audio;
-    audio.onended = () => URL.revokeObjectURL(blobUrl);
+    const cleanup = () => {
+      if (blobUrl) {
+        URL.revokeObjectURL(blobUrl);
+        blobUrl = null;
+      }
+      if (chatState.activeAudioEl === audio) chatState.activeAudioEl = null;
+      if (chatState.activeAudioCleanup === cleanup) chatState.activeAudioCleanup = null;
+    };
+    chatState.activeAudioCleanup = cleanup;
+    audio.onended = cleanup;
+    audio.onerror = cleanup;
     await audio.play();
   } catch (err) {
-    showUiToast(`Không phát được âm thanh: ${err.message}`, true);
+    if (seq !== chatState.audioPlaySeq) {
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      return;
+    }
+    if (typeof chatState.activeAudioCleanup === "function") {
+      chatState.activeAudioCleanup();
+      chatState.activeAudioCleanup = null;
+    } else if (blobUrl) {
+      URL.revokeObjectURL(blobUrl);
+    }
+    if (err && err.name === "NotAllowedError") {
+      showUiToast("Trình duyệt chặn tự phát âm thanh — bấm nút 🔊 Phát trên tin nhắn để nghe.", true);
+    } else {
+      showUiToast(`Không phát được âm thanh: ${err?.message || err}`, true);
+    }
   }
 }
 
 async function startEditTurn(turn, idx = -1) {
-  const edited = window.prompt("Sửa tin nhắn và gửi lại từ điểm này:", turn.text || "");
+  const edited = await showPromptModal({
+    title: "Sửa tin nhắn & gửi lại từ điểm này",
+    defaultValue: turn.text || "",
+    placeholder: "Nhập nội dung tin nhắn...",
+    multiline: true,
+    confirmText: "Gửi lại",
+  });
   if (!edited || !edited.trim()) return;
   await sendCurrentMessage({ overrideText: edited.trim(), editFromTurnId: turn.id || null, editIndex: idx });
 }
@@ -712,7 +945,7 @@ async function sendCurrentMessage({ overrideText = null, editFromTurnId = null, 
 
   if (text === "/incognito") {
     if (input) input.value = "";
-    await createNewSession(true);
+    await toggleIncognitoMode();
     return;
   }
   if (!regenerate && !text && !chatState.attachments.length) return;
@@ -779,6 +1012,8 @@ async function sendCurrentMessage({ overrideText = null, editFromTurnId = null, 
         forced_context: Array.from(chatState.forcedContext),
         attachments: atts,
         tts_enabled: chatState.ttsEnabled,
+        ignore_clock_quiet_hours: !chatState.quietMode,
+        quiet_mode: chatState.quietMode,
         model_mode: chatState.modelMode,
         language: chatState.language,
         incognito: isIncog,
@@ -806,19 +1041,39 @@ async function sendCurrentMessage({ overrideText = null, editFromTurnId = null, 
     );
 
     if (doneData) {
+      const stillOnSession = chatState.activeSession?.id === sess.id;
       if (isIncog) {
-        chatState.incognitoTurns.push({
-          role: "assistant",
-          text: doneData.reply_text || accText,
-          action: doneData.action || "",
-          model_used: doneData.model_used || "",
-          route: doneData.route || "",
-          latency_ms: doneData.latency_ms || 0,
-          audio_url: doneData.audio_url || null,
-        });
-        renderMessages();
+        if (stillOnSession) {
+          chatState.incognitoTurns.push({
+            role: "assistant",
+            text: doneData.reply_text || accText,
+            speak_text: doneData.speak_text || doneData.reply_text || accText,
+            action: doneData.action || "",
+            model_used: doneData.model_used || "",
+            route: doneData.route || "",
+            preset: doneData.preset || "playful",
+            language: doneData.language || chatState.language,
+            latency_ms: doneData.latency_ms || 0,
+            audio_url: doneData.audio_url || null,
+            audio_muted: Boolean(doneData.audio_muted),
+            audio_muted_reason: doneData.audio_muted_reason || "",
+          });
+          renderMessages();
+        }
       } else {
-        await selectSession(sess);
+        if (doneData.assistant_turn_id) {
+          chatState.turnAudioMeta.set(doneData.assistant_turn_id, {
+            audio_url: doneData.audio_url || null,
+            audio_muted: Boolean(doneData.audio_muted),
+            audio_muted_reason: doneData.audio_muted_reason || "",
+            speak_text: doneData.speak_text || doneData.reply_text || "",
+            preset: doneData.preset || "playful",
+            language: doneData.language || chatState.language,
+          });
+        }
+        if (stillOnSession) {
+          await selectSession(sess);
+        }
         await refreshSessions(false);
       }
       if (doneData.remembered_fact) {
@@ -826,6 +1081,8 @@ async function sendCurrentMessage({ overrideText = null, editFromTurnId = null, 
       }
       if (doneData.audio_url && chatState.ttsEnabled && !doneData.audio_muted) {
         playAudioUrl(doneData.audio_url);
+      } else if (chatState.ttsEnabled && doneData.audio_muted_reason === "tts_unavailable") {
+        showUiToast("TTS Worker (:8090) chưa sẵn sàng — bấm 🔊 Phát trên tin nhắn để thử lại.", true);
       }
       if (doneData.pending_approval && chatState.onApprovalsChanged) {
         chatState.onApprovalsChanged();

@@ -28,7 +28,7 @@ from .context_hub import (
     parse_user_profile_md,
 )
 from .device_bridge import BedlightClient, fetch_tts_preset_sig, request_tts_wav, stream_wav_to_fft_udp
-from .intent_router import is_quiet_hours_active, localize_intent_reply, parse_local_intent
+from .intent_router import evaluate_audio_mute_state, is_quiet_hours_active, localize_intent_reply, parse_local_intent
 from .llm_anna import (
     ANNA_SYSTEM_PROMPT,
     ask_gemini_anna_bilingual,
@@ -77,6 +77,7 @@ _CO2_ALERT_COOLDOWN_SEC = 1800.0
 _LATE_ALERT_COOLDOWN_SEC = 3600.0
 _DEFAULT_PERSONA_PATH = Path(__file__).resolve().parents[1] / "anna_persona.md"
 _DEFAULT_PROFILE_EXAMPLE_PATH = Path(__file__).resolve().parents[1] / "user_profile.example.md"
+_FAVICON_PATH = Path(__file__).resolve().parents[2] / "data" / "anna_hub.ico"
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost", "testclient"})
 _DESKTOP_FOCUS_ROUTES = frozenset({"chat", "control", "discord", "tuner", "lab", "avatar"})
 _DESKTOP_LOCK_PORT = 48089
@@ -100,6 +101,14 @@ class VoiceCommandRequest(BaseModel):
     speak: bool = True
     language: Literal["vi", "ja"] = "vi"
     model_mode: Literal["auto", "fast", "smart"] = "auto"
+    ignore_clock_quiet_hours: bool = False
+    quiet_mode: bool = False
+
+
+class VoiceSpeakRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=2000)
+    language: Literal["vi", "ja"] = "vi"
+    preset: Literal["playful", "butler", "night", "tease", "alert"] = "butler"
 
 
 class TelemetryUpdate(BaseModel):
@@ -164,6 +173,8 @@ class StudioStreamRequest(BaseModel):
     incognito_history: list[dict[str, Any]] = Field(default_factory=list)
     emergency_override: bool = False
     hour_override: Optional[int] = Field(default=None, ge=0, le=23)
+    ignore_clock_quiet_hours: bool = False
+    quiet_mode: bool = False
 
 
 class MarkdownUpdateRequest(BaseModel):
@@ -722,11 +733,14 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
 
             room_ctx = _merged_room_context(force_poll=("room" in forced_tags))
             hour = req.hour_override if req.hour_override is not None else datetime.now().hour
-            quiet_locked = (not req.emergency_override) and is_quiet_hours_active(
+            quiet_locked, mute_reason = evaluate_audio_mute_state(
                 hour=hour,
                 sleep_state=str(room_ctx.get("sleep_state") or "AWAKE"),
                 start_hour=config.quiet_hours_start,
                 end_hour=config.quiet_hours_end,
+                ignore_clock_quiet_hours=bool(req.ignore_clock_quiet_hours),
+                manual_quiet_mode=bool(req.quiet_mode),
+                emergency_override=bool(req.emergency_override),
             )
 
             _att_parts, att_meta = sanitize_attachments_for_gemini(req.attachments)
@@ -884,7 +898,15 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                     speak=speak,
                     quiet_locked=quiet_locked,
                 )
-                if audio_url or quiet_locked:
+                if not speak:
+                    audio_muted_reason = "tts_disabled"
+                elif quiet_locked:
+                    audio_muted_reason = mute_reason
+                elif not audio_url and speak_text.strip():
+                    audio_muted_reason = "tts_unavailable"
+                else:
+                    audio_muted_reason = ""
+                if audio_url or quiet_locked or audio_muted_reason == "tts_unavailable":
                     yield _sse_pack(
                         "audio",
                         {
@@ -892,6 +914,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                             "cache_key": cache_id,
                             "cache_hit": cache_hit,
                             "audio_muted": quiet_locked,
+                            "audio_muted_reason": audio_muted_reason,
                         },
                     )
 
@@ -958,6 +981,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                         "remembered_fact": remembered_fact,
                         "preset": preset,
                         "audio_muted": quiet_locked,
+                        "audio_muted_reason": audio_muted_reason,
                         "cache_hit": cache_hit,
                         "cache_key": cache_id,
                         "audio_url": audio_url,
@@ -1445,11 +1469,14 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
     def handle_voice_text(req: VoiceCommandRequest) -> dict[str, Any]:
         room_ctx = _merged_room_context(force_poll=False)
         hour = req.hour_override if req.hour_override is not None else datetime.now().hour
-        quiet_locked = (not req.emergency_override) and is_quiet_hours_active(
+        quiet_locked, mute_reason = evaluate_audio_mute_state(
             hour=hour,
             sleep_state=str(room_ctx.get("sleep_state") or "AWAKE"),
             start_hour=config.quiet_hours_start,
             end_hour=config.quiet_hours_end,
+            ignore_clock_quiet_hours=bool(req.ignore_clock_quiet_hours),
+            manual_quiet_mode=bool(req.quiet_mode),
+            emergency_override=bool(req.emergency_override),
         )
 
         lang = "ja" if req.language == "ja" else "vi"
@@ -1558,6 +1585,14 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             speak=req.speak,
             quiet_locked=quiet_locked,
         )
+        if not req.speak:
+            audio_muted_reason = "tts_disabled"
+        elif quiet_locked:
+            audio_muted_reason = mute_reason
+        elif not audio_url and speak_text.strip():
+            audio_muted_reason = "tts_unavailable"
+        else:
+            audio_muted_reason = ""
 
         return {
             "ok": True,
@@ -1575,11 +1610,42 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             "remembered_fact": remembered_fact,
             "preset": preset,
             "audio_muted": quiet_locked,
+            "audio_muted_reason": audio_muted_reason,
             "cache_hit": cache_hit,
             "cache_key": cache_id,
             "audio_url": audio_url,
             "room_context": room_ctx,
         }
+
+    @app.post("/api/voice/speak", dependencies=[Depends(verify_optional_bearer)])
+    async def speak_text_on_demand(req: VoiceSpeakRequest) -> dict[str, Any]:
+        """On-demand TTS synthesis for per-message Play button (bypasses quiet hours)."""
+        clean_text = req.text.strip()
+        if not clean_text:
+            raise HTTPException(status_code=400, detail="Text is required")
+        lang = "ja" if req.language == "ja" else "vi"
+        cache_id, cache_hit, audio_url = await run_in_threadpool(
+            _synthesize_or_fetch_audio,
+            clean_text,
+            req.preset,
+            lang,
+            True,
+            False,
+        )
+        if not audio_url:
+            raise HTTPException(status_code=503, detail="TTS Worker không phản hồi hoặc chưa sẵn sàng")
+        return {
+            "ok": True,
+            "audio_url": audio_url,
+            "cache_key": cache_id,
+            "cache_hit": cache_hit,
+        }
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def brain_favicon():
+        if _FAVICON_PATH.is_file():
+            return FileResponse(path=str(_FAVICON_PATH), media_type="image/x-icon")
+        return Response(status_code=204)
 
     @app.get("/api/voice/audio/{cache_id}.wav", dependencies=[Depends(verify_optional_bearer)])
     def get_cached_audio(cache_id: str):

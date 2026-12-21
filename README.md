@@ -137,9 +137,9 @@ flowchart TB
 
 ### 4. `room-brain/` — Anna Hub Desktop App, Server điều phối & TTS/Discord Worker
 
-- **Anna Hub Desktop App (Windows Tray + `pywebview`/WebView2):** Chạy ngầm ở khay hệ thống (`anna_tray.py` + `desktop_app.py`), bấm `X` ẩn xuống tray, gọi nhanh bằng phím tắt toàn cục (`Alt+Space`), thông báo Windows Toast khi có lệnh PC chờ duyệt / cảnh báo CO2, và tùy chọn **Desktop Pet Overlay** (`desktop_pet.py`) + **3D PMX Model Previewer** (`avatar_preview.html`).
-- **Hợp nhất không nhân bản mã nguồn:** Nhúng trực tiếp `ee-lab-pwa/` tại `/pwa/` cho máy tính (vẫn giữ nguyên GitHub Pages cho điện thoại), đi kèm giao diện **Anna Studio** (`/studio/`) hỗ trợ đa phiên chat SQLite (ghim/đổi tên/tìm kiếm/nhân nhánh/Ẩn danh), SSE streaming, Markdown/Code/LaTeX, Artifact pane, Edit & Regenerate, đính kèm ảnh/file (`Ctrl+V` / kéo thả), lệnh `/slash` & `@context`, và **Control Center** (Memories có ghim vĩnh viễn + Export/Import, sửa `anna_persona.md` & `user_profile.md` hot-reload, CRUD whitelist App/Script `shell=False`, Audit Log, thống kê Gemini Token & chi phí).
-- **TTS Worker & Discord Voice Changer Headless (`:8090`):** Chạy GPU RTX 5050 (`PyTorch cu128`), tích hợp sẵn `/tuner` và API `/discord/*` (`discord_api.py`) điều khiển `DiscordVoiceEngine` chạy ngầm ngay cả khi ẩn cửa sổ xuống tray.
+- **Anna Hub Desktop App (Windows Tray + `pywebview`/WebView2):** Chạy ngầm ở khay hệ thống (`anna_tray.py` + `desktop_app.py`), bật sẵn WebView2 autoplay (`--autoplay-policy=no-user-gesture-required`), bấm `X` ẩn xuống tray và tự giải phóng WebGL/SSE, gọi nhanh bằng phím tắt toàn cục (`Alt+Space`), thông báo Windows Toast khi có lệnh PC chờ duyệt / cảnh báo CO2, và tùy chọn **Desktop Pet Overlay** (`desktop_pet.py`) + **3D PMX Model Previewer** (`avatar_preview.html`: morph theo tên chính xác, hiệu ứng ẩn đỏ má/mắt sao/mắt tim/mắt `><`, 6 preset hoạt ảnh + nạp `.vmd`, tự lọc morph thừa tiết kiệm RAM/VRAM).
+- **Hợp nhất không nhân bản mã nguồn:** Nhúng trực tiếp `ee-lab-pwa/` tại `/pwa/` cho máy tính (đồng bộ token an toàn qua `postMessage` loopback, giữ nguyên GitHub Pages cho điện thoại), đi kèm giao diện **Anna Studio** (`/studio/`) hỗ trợ đa phiên chat SQLite (ghim/đổi tên/tìm kiếm/nhân nhánh/bật-tắt Ẩn danh), nút **🌙 Giờ yên tĩnh** + phát TTS theo từng tin nhắn (`/api/voice/speak`), SSE streaming, Markdown/Code/LaTeX, Artifact pane, Edit & Regenerate, đính kèm ảnh/file (`Ctrl+V` / kéo thả), lệnh `/slash` & `@context`, và **Control Center** (Memories có ghim vĩnh viễn + Export/Import, sửa `anna_persona.md` & `user_profile.md` hot-reload, CRUD whitelist App/Script `shell=False`, Audit Log, thống kê Gemini Token & chi phí).
+- **TTS Worker & Discord Voice Changer Headless (`:8090`):** Chạy GPU RTX 5050 (`PyTorch cu128`) với **Lazy/On-Demand Warmup** tiết kiệm RAM khi chờ, điều phối PortAudio qua thread **COM-MTA** riêng (lọc driver `WDM-KS`/`MME` mặc định, nhận đúng `CABLE In 16ch`), tích hợp sẵn `/tuner` (đồng bộ token `postMessage`) và API `/discord/*` (`discord_api.py`).
 - **Bảo mật cục bộ:** `:8080` và `:8090` mặc định chỉ lắng nghe `127.0.0.1`; shell desktop nhận Bearer token qua `/api/desktop/bootstrap` giới hạn loopback + launch nonce (chặn proxy/Cloudflare Tunnel). Lệnh PC nhạy cảm (`pc.lock`, `pc.sleep`, `pc.shutdown_timer`, `pc.run_script`) luôn yêu cầu bấm **Duyệt** (TTL 60s, `shell=False`, không duyệt bằng giọng nói).
 
 ## Cấu trúc file
@@ -225,12 +225,12 @@ room-brain/
 ├── desktop_ui/                   # Giao diện Anna Studio, Control Center, Discord Voice, 3D PMX & Pet
 │   ├── index.html / avatar_preview.html / pet.html
 │   ├── css/studio.css
-│   └── js/{api,markdown,artifact,chat,control,discord,lab_frame,tuner_frame,app}.js
+│   └── js/{api,markdown,artifact,chat,control,discord,lab_frame,tuner_frame,pmx_morph_utils,app}.js
 ├── brain/                        # FastAPI server, intent router, SQLite đa phiên, SSE Gemini agent
 │   ├── user_profile.example.md   # Mẫu hồ sơ 2 tầng (copy → data/user_profile.md)
 │   └── app/{main,llm_anna,context_hub,pc_tools,device_bridge,intent_router,storage,config}.py
-├── tts_worker/                   # Worker TTS/RVC GPU (:8090), /tuner & Discord headless API (/discord/*)
-└── tests/                        # 65 unit & API test (sessions, SSE, studio, Discord API, PC tools, voice)
+├── tts_worker/                   # Worker TTS/RVC GPU (:8090, lazy warmup), /tuner & Discord COM-MTA API (/discord/*)
+└── tests/                        # 69 Python unittest + 2 Node.js UI/PMX test (sessions, SSE, studio, Discord, PMX, voice)
 
 aerial-hologram-s31/
 ├── CMakeLists.txt / sdkconfig.defaults # Cấu hình dự án ESP-IDF v6.1
@@ -263,8 +263,8 @@ aerial-hologram-s31/
 | :--- | :--- | :--- |
 | UDP `:12345` | Stream audio FFT (`256` mẫu `float`) | Gửi tới `<FFT_NODE_IP>` |
 | MQTT `:1883` / WS `:9001` | Broker `room-brain` | Mosquitto trong `docker-compose.yml` |
-| HTTP `:8080` | `room-brain` FastAPI | `/studio/`, `/pwa/`, `/api/sessions/*` (SSE), `/api/memories/*`, `/api/{persona,profile}`, `/api/pc/*`, `/api/usage/tokens`, `/api/desktop/bootstrap` |
-| HTTP `:8090` | `tts_worker` | Worker tổng hợp giọng nói GPU, `/tuner` và Discord Voice headless API (`/discord/*`) |
+| HTTP `:8080` | `room-brain` FastAPI | `/studio/`, `/pwa/`, `/api/sessions/*` (SSE), `/api/voice/speak`, `/api/memories/*`, `/api/{persona,profile}`, `/api/pc/*`, `/api/usage/tokens`, `/api/desktop/bootstrap` |
+| HTTP `:8090` | `tts_worker` | Worker tổng hợp giọng nói GPU (lazy warmup, `/warmup`), `/tuner` và Discord Voice headless API (`/discord/*`) |
 | `<firebase-rtdb>/ee_lab_v2/bedlight` | Đồng bộ trạng thái & lệnh từ xa | Xác thực qua Firebase Rules & `ee-lab-pwa/js/auth.js` |
 | `/logs/sleep.csv` & `/logs/sleep_sessions.csv` | Dữ liệu giấc ngủ / môi trường | Schema cố định **13 cột** và **10 cột** |
 | **Quiet Hours Lock** | Khóa loa ngoài khi ngủ | `room-brain` đồng bộ `SleepDetectState` (`PRE_SLEEP`, `SLEEPING`) từ `bedlight` |
@@ -449,9 +449,9 @@ flowchart TB
 
 ### 4. `room-brain/` — Anna Hub Desktop App, Local Orchestrator & TTS/Discord Worker
 
-- **Anna Hub Desktop App (Windows Tray + `pywebview`/WebView2):** Runs persistently in the system tray (`anna_tray.py` + `desktop_app.py`), hides to tray on close, summons globally via `Alt+Space`, shows Windows Toast alerts for pending PC approvals and CO2/offline alerts, and includes an optional transparent **Desktop Pet Overlay** (`desktop_pet.py`) + local **3D PMX Model Previewer** (`avatar_preview.html`).
-- **Zero-duplication Hybrid Shell:** Serves `ee-lab-pwa/` directly at `/pwa/` inside the desktop app while keeping GitHub Pages untouched for phones. Pairs it with **Anna Studio** (`/studio/`) featuring multi-session SQLite chat (pin/rename/search/branch/Incognito), real-time SSE streaming, offline Markdown/Code/LaTeX rendering, Artifact side pane, Edit & Regenerate, image/file attachments (`Ctrl+V` / drag-drop), `/slash` & `@context` chips, and a **Control Center** (pinned/categorized Memories with JSON Export/Import, hot-reload `anna_persona.md` & `user_profile.md` editors, `shell=False` App/Script whitelist CRUD, Audit Log, and Gemini token/cost charts).
-- **GPU TTS Worker & Headless Discord Voice Changer (`:8090`):** Tuned for RTX 5050 (`PyTorch cu128`) with embedded `/tuner` and `/discord/*` (`discord_api.py`) so live RVC, PTT, Soundboard, and global hotkeys keep running when the desktop window is hidden to tray.
+- **Anna Hub Desktop App (Windows Tray + `pywebview`/WebView2):** Runs persistently in the system tray (`anna_tray.py` + `desktop_app.py`) with WebView2 autoplay enabled (`--autoplay-policy=no-user-gesture-required`), hides to tray on close while releasing WebGL/SSE resources, summons globally via `Alt+Space`, shows Windows Toast alerts for pending PC approvals and CO2/offline alerts, and includes an optional transparent **Desktop Pet Overlay** (`desktop_pet.py`) + local **3D PMX Model Previewer** (`avatar_preview.html`: exact-name morph lookup, built-in blush/star/heart/`><` anime overlays, 6 procedural animation presets + `.vmd` loader, and vertex morph pruning for lower RAM/VRAM).
+- **Zero-duplication Hybrid Shell:** Serves `ee-lab-pwa/` directly at `/pwa/` inside the desktop app (loopback `postMessage` token sync; GitHub Pages untouched for phones). Pairs it with **Anna Studio** (`/studio/`) featuring multi-session SQLite chat (pin/rename/search/branch/toggleable Incognito), a **🌙 Quiet Mode** switch + per-message on-demand TTS (`/api/voice/speak`), real-time SSE streaming, offline Markdown/Code/LaTeX rendering, Artifact side pane, Edit & Regenerate, image/file attachments (`Ctrl+V` / drag-drop), `/slash` & `@context` chips, and a **Control Center** (pinned/categorized Memories with JSON Export/Import, hot-reload `anna_persona.md` & `user_profile.md` editors, `shell=False` App/Script whitelist CRUD, Audit Log, and Gemini token/cost charts).
+- **GPU TTS Worker & Headless Discord Voice Changer (`:8090`):** Tuned for RTX 5050 (`PyTorch cu128`) with **Lazy/On-Demand Warmup** to keep idle RAM low, dedicated **COM-MTA** PortAudio control thread (filtering noisy `WDM-KS`/`MME` devices by default and recognizing `CABLE In 16ch`), embedded `/tuner` (`postMessage` token sync), and `/discord/*` (`discord_api.py`).
 - **Local-only security:** `:8080` and `:8090` bind to `127.0.0.1` by default; `/api/desktop/bootstrap` requires loopback + per-launch nonce and rejects proxied/Cloudflare Tunnel headers. Sensitive PC actions (`pc.lock`, `pc.sleep`, `pc.shutdown_timer`, `pc.run_script`) always require an explicit **Approve** click (60s TTL, `shell=False`, never voice-approved).
 
 ## File Structure
@@ -537,12 +537,12 @@ room-brain/
 ├── desktop_ui/                   # Anna Studio, Control Center, Discord Voice, 3D PMX & Pet UI
 │   ├── index.html / avatar_preview.html / pet.html
 │   ├── css/studio.css
-│   └── js/{api,markdown,artifact,chat,control,discord,lab_frame,tuner_frame,app}.js
+│   └── js/{api,markdown,artifact,chat,control,discord,lab_frame,tuner_frame,pmx_morph_utils,app}.js
 ├── brain/                        # FastAPI server, intent router, multi-session SQLite, SSE Gemini agent
 │   ├── user_profile.example.md   # 2-tier profile template (copy → data/user_profile.md)
 │   └── app/{main,llm_anna,context_hub,pc_tools,device_bridge,intent_router,storage,config}.py
-├── tts_worker/                   # GPU TTS/RVC worker (:8090), /tuner & headless Discord API (/discord/*)
-└── tests/                        # 65 unit & API tests (sessions, SSE, studio, Discord API, PC tools, voice)
+├── tts_worker/                   # GPU TTS/RVC worker (:8090, lazy warmup), /tuner & COM-MTA Discord API (/discord/*)
+└── tests/                        # 69 Python unittests + 2 Node.js UI/PMX tests (sessions, SSE, studio, Discord, PMX, voice)
 
 aerial-hologram-s31/
 ├── CMakeLists.txt / sdkconfig.defaults # ESP-IDF v6.1 project config
@@ -575,8 +575,8 @@ aerial-hologram-s31/
 | :--- | :--- | :--- |
 | UDP `:12345` | Audio FFT stream (`256` `float` samples) | Sent to `<FFT_NODE_IP>` |
 | MQTT `:1883` / WS `:9001` | `room-brain` broker | Mosquitto via `docker-compose.yml` |
-| HTTP `:8080` | `room-brain` FastAPI | `/studio/`, `/pwa/`, `/api/sessions/*` (SSE), `/api/memories/*`, `/api/{persona,profile}`, `/api/pc/*`, `/api/usage/tokens`, `/api/desktop/bootstrap` |
-| HTTP `:8090` | `tts_worker` | Local GPU speech synthesis worker, `/tuner`, and headless Discord Voice API (`/discord/*`) |
+| HTTP `:8080` | `room-brain` FastAPI | `/studio/`, `/pwa/`, `/api/sessions/*` (SSE), `/api/voice/speak`, `/api/memories/*`, `/api/{persona,profile}`, `/api/pc/*`, `/api/usage/tokens`, `/api/desktop/bootstrap` |
+| HTTP `:8090` | `tts_worker` | Local GPU speech synthesis worker (lazy warmup, `/warmup`), `/tuner`, and headless Discord Voice API (`/discord/*`) |
 | `<firebase-rtdb>/ee_lab_v2/bedlight` | Remote state & command sync | Protected via Firebase Rules & `ee-lab-pwa/js/auth.js` |
 | `/logs/sleep.csv` & `/logs/sleep_sessions.csv` | Sleep & env logs | Fixed **13-column** and **10-column** schemas |
 | **Quiet Hours Lock** | Prevents loudspeaker output while sleeping | `room-brain` syncs `SleepDetectState` (`PRE_SLEEP`, `SLEEPING`) from `bedlight` |

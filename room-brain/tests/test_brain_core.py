@@ -4,7 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from brain.app.intent_router import is_quiet_hours_active, parse_local_intent
+from brain.app.intent_router import evaluate_audio_mute_state, is_quiet_hours_active, parse_local_intent
 from brain.app.storage import init_db, voice_cache_key
 
 
@@ -15,6 +15,32 @@ class BrainCoreTests(unittest.TestCase):
         self.assertTrue(is_quiet_hours_active(hour=23, sleep_state="AWAKE", start_hour=23, end_hour=7))
         self.assertTrue(is_quiet_hours_active(hour=6, sleep_state="AWAKE", start_hour=23, end_hour=7))
         self.assertFalse(is_quiet_hours_active(hour=14, sleep_state="AWAKE", start_hour=23, end_hour=7))
+
+        # Desktop PC bypasses night clock quiet hours when AWAKE, still mutes on SLEEPING / manual quiet
+        self.assertEqual(
+            evaluate_audio_mute_state(hour=2, sleep_state="AWAKE", ignore_clock_quiet_hours=True),
+            (False, ""),
+        )
+        self.assertEqual(
+            evaluate_audio_mute_state(hour=2, sleep_state="PRE_SLEEP", ignore_clock_quiet_hours=True),
+            (True, "sleep_state"),
+        )
+        self.assertEqual(
+            evaluate_audio_mute_state(hour=14, sleep_state="SLEEPING", ignore_clock_quiet_hours=True),
+            (True, "sleep_state"),
+        )
+        self.assertEqual(
+            evaluate_audio_mute_state(hour=14, sleep_state="AWAKE", ignore_clock_quiet_hours=True, manual_quiet_mode=True),
+            (True, "manual_quiet_mode"),
+        )
+        self.assertEqual(
+            evaluate_audio_mute_state(hour=2, sleep_state="AWAKE", ignore_clock_quiet_hours=False),
+            (True, "clock_quiet_hours"),
+        )
+        self.assertEqual(
+            evaluate_audio_mute_state(hour=2, sleep_state="SLEEPING", ignore_clock_quiet_hours=True, emergency_override=True),
+            (False, ""),
+        )
 
     def test_local_fast_intents(self):
         intent_on = parse_local_intent("Bật đèn lên giúp mình")

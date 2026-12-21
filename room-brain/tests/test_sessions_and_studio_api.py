@@ -881,6 +881,96 @@ class SessionsAndStudioApiTests(unittest.TestCase):
             finally:
                 u.DestroyWindow(wintypes.HWND(hwnd))
 
+    def test_desktop_quiet_hours_bypass_on_demand_speak_favicon_autoplay_and_hide_hook(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = BrainConfig(
+                sqlite_path=str(Path(tmp) / "brain.db"),
+                voice_cache_dir=str(Path(tmp) / "vcache"),
+                pc_tools_path=str(Path(tmp) / "pc_tools.json"),
+                inventory_snapshot_path=str(Path(tmp) / "inv.json"),
+                desktop_settings_path=str(Path(tmp) / "desktop_settings.json"),
+                bedlight_url="",
+                tts_worker_url="http://127.0.0.1:8090",
+                gemini_api_key="test-key",
+                room_brain_token="tok-audio",
+                fft_stream_enabled=False,
+            )
+            client = TestClient(create_app(cfg))
+            hdrs = {"Authorization": "Bearer tok-audio"}
+            fake_wav = b"RIFF0000WAVEfmt " + b"\x00" * 40
+
+            # 1. Desktop audio plays at 02:00 when AWAKE & ignore_clock_quiet_hours=True
+            with patch("brain.app.main.request_tts_wav", return_value=(fake_wav, {"X-Preset-Sig": "sig1"})), \
+                 patch("brain.app.main.fetch_tts_preset_sig", return_value="sig1"):
+                r_night = client.post(
+                    "/api/sessions/default/stream",
+                    headers=hdrs,
+                    json={"text": "/den 50", "tts_enabled": True, "ignore_clock_quiet_hours": True, "quiet_mode": False, "hour_override": 2},
+                )
+            self.assertEqual(r_night.status_code, 200)
+            done_night = dict(_parse_sse_events(r_night.text))["done"]
+            self.assertFalse(done_night["audio_muted"])
+            self.assertEqual(done_night["audio_muted_reason"], "")
+            self.assertTrue(str(done_night["audio_url"] or "").startswith("/api/voice/audio/"))
+
+            # 2. Manual quiet mode mutes with clear reason
+            r_qm = client.post(
+                "/api/sessions/default/stream",
+                headers=hdrs,
+                json={"text": "/den 40", "tts_enabled": True, "ignore_clock_quiet_hours": True, "quiet_mode": True, "hour_override": 14},
+            )
+            done_qm = dict(_parse_sse_events(r_qm.text))["done"]
+            self.assertTrue(done_qm["audio_muted"])
+            self.assertEqual(done_qm["audio_muted_reason"], "manual_quiet_mode")
+            self.assertIsNone(done_qm["audio_url"])
+
+            # 3. Bedlight SLEEPING still mutes even with ignore_clock_quiet_hours=True
+            client.post("/api/telemetry", headers=hdrs, json={"node_id": "bedlight", "sleep_state": "SLEEPING"})
+            r_slp = client.post(
+                "/api/sessions/default/stream",
+                headers=hdrs,
+                json={"text": "/den 30", "tts_enabled": True, "ignore_clock_quiet_hours": True, "quiet_mode": False, "hour_override": 14},
+            )
+            done_slp = dict(_parse_sse_events(r_slp.text))["done"]
+            self.assertTrue(done_slp["audio_muted"])
+            self.assertEqual(done_slp["audio_muted_reason"], "sleep_state")
+
+            # 4. On-demand /api/voice/speak bypasses quiet lock and returns audio_url (or 503 if TTS offline)
+            with patch("brain.app.main.request_tts_wav", return_value=(fake_wav, {"X-Preset-Sig": "sig1"})), \
+                 patch("brain.app.main.fetch_tts_preset_sig", return_value="sig1"):
+                r_sp = client.post("/api/voice/speak", headers=hdrs, json={"text": "Xin chào chủ nhân", "language": "vi"})
+            self.assertEqual(r_sp.status_code, 200)
+            self.assertTrue(r_sp.json()["audio_url"].startswith("/api/voice/audio/"))
+
+            with patch("brain.app.main.request_tts_wav", return_value=None):
+                r_sp_off = client.post("/api/voice/speak", headers=hdrs, json={"text": "Câu mới chưa cache", "language": "vi"})
+            self.assertEqual(r_sp_off.status_code, 503)
+
+            # 5. /favicon.ico returns 200 or 204 (never 404)
+            self.assertIn(client.get("/favicon.ico").status_code, (200, 204))
+
+            # 6. Default pc_tools.py PWA URL uses room-ecosystem (not stale vui-vui)
+            from brain.app.pc_tools import default_pc_tools_config
+
+            pc_defaults = default_pc_tools_config(Path(tmp) / "pc_def.json")
+            pwa_app = next(a for a in pc_defaults["apps"] if a["id"] == "pwa")
+            self.assertEqual(pwa_app["target"], "https://n0miap.github.io/room-ecosystem/")
+
+            # 7. WebView2 autoplay arg helper + hide() invokes annaOnWindowHidden
+            with patch.dict(os.environ, {"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": ""}, clear=False):
+                merged = desktop_app.ensure_webview2_autoplay_args()
+                self.assertIn("--autoplay-policy=no-user-gesture-required", merged)
+                merged2 = desktop_app.ensure_webview2_autoplay_args()
+                self.assertEqual(merged2.count("--autoplay-policy="), 1)
+
+            ctrl = desktop_app.AnnaDesktopWindowController(nonce="n-hide")
+            fake_win = MagicMock()
+            ctrl._window = fake_win
+            ctrl.hide()
+            fake_win.evaluate_js.assert_called_once()
+            self.assertIn("annaOnWindowHidden", fake_win.evaluate_js.call_args[0][0])
+            fake_win.hide.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

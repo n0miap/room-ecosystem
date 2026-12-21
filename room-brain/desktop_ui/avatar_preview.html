@@ -8,23 +8,42 @@
   <style>
     body { display: flex; height: 100vh; overflow: hidden; background: #090d16; }
     .pv-stage { flex: 1; position: relative; min-width: 0; background: radial-gradient(circle at 50% 35%, #18233a 0%, #090d16 75%); }
-    .pv-panel { width: 320px; border-left: 1px solid var(--border); background: var(--bg-elev); padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
-    .pv-overlay { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between; pointer-events: none; z-index: 5; }
+    .pv-stage.drag-over::after {
+      content: "Thả tệp .vmd để phát hoạt ảnh MMD";
+      position: absolute; inset: 16px; border: 2px dashed var(--cyan); border-radius: 14px;
+      background: rgba(11, 15, 25, 0.72); color: var(--cyan); font-weight: 700; font-size: 16px;
+      display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 12;
+    }
+    .pv-panel { width: 344px; border-left: 1px solid var(--border); background: var(--bg-elev); padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+    .pv-overlay { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; pointer-events: none; z-index: 5; flex-wrap: wrap; }
     .pv-overlay > * { pointer-events: auto; }
     canvas#threeCanvas { width: 100%; height: 100%; display: block; }
-    .slider-row { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+    .slider-row { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
     .slider-row input { width: 100%; }
+    .slider-hdr { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .chip-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+    .chip-btn {
+      padding: 4px 8px; border-radius: 7px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--text-dim); font-size: 11.5px; font-weight: 600;
+      cursor: pointer; transition: all 0.14s ease;
+    }
+    .chip-btn:hover { background: var(--surface-hover); color: var(--text); }
+    .chip-btn.active { background: var(--cyan-dim); border-color: rgba(56, 189, 248, 0.65); color: var(--cyan); }
+    .chip-btn.rose-active { background: var(--rose-dim); border-color: rgba(251, 113, 133, 0.7); color: var(--rose); }
+    .pv-card { padding: 10px 12px; }
+    .pv-card .card-title { margin-bottom: 8px; font-size: 13px; }
   </style>
 </head>
 <body>
-  <div class="pv-stage">
+  <div class="pv-stage" id="pvStage">
     <div class="pv-overlay">
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <span class="pill cyan">✨ Phase 4 · 3D PMX Inspector</span>
-        <span class="pill" id="pvStatus">Đang kiểm tra model PMX...</span>
+        <span class="pill cyan">✨ 3D PMX Studio</span>
+        <span class="pill" id="pvStatus">Đang nạp model PMX...</span>
       </div>
-      <div style="display:flex;gap:6px;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
         <button class="btn btn-xs" id="btnCamFace">Cận mặt</button>
+        <button class="btn btn-xs" id="btnCamBust">Nửa thân</button>
         <button class="btn btn-xs" id="btnCamFull">Toàn thân</button>
         <button class="btn btn-xs" id="btnAutoSpin">↻ Xoay</button>
       </div>
@@ -36,12 +55,96 @@
   <aside class="pv-panel">
     <div>
       <strong style="font-size:15px;">八奈見杏菜制服01.pmx</strong>
-      <div class="small muted">Đường dẫn cục bộ: <span class="mono-text">/api/avatar/...</span> (gitignored)</div>
+      <div class="small muted">Đồng phục hè 01 (model gốc chỉ có 1 trang phục)</div>
     </div>
 
-    <div class="card" style="padding:12px;">
-      <div class="card-title"><span>💡 Ánh sáng (Lighting)</span></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+    <!-- Animations & VMD -->
+    <div class="card pv-card">
+      <div class="card-title">
+        <span>🎬 Hoạt ảnh (Animation)</span>
+        <label class="small muted" style="display:flex;align-items:center;gap:4px;font-weight:500;cursor:pointer;">
+          <input type="checkbox" id="chkLookAt" checked /> Nhìn chuột
+        </label>
+      </div>
+      <div class="chip-grid" id="animPresets">
+        <button class="chip-btn active" data-anim="idle">🧘 Idle</button>
+        <button class="chip-btn" data-anim="wave">👋 Vẫy tay</button>
+        <button class="chip-btn" data-anim="nod">🙂 Gật đầu</button>
+        <button class="chip-btn" data-anim="happy">⭐ Vui vẻ</button>
+        <button class="chip-btn" data-anim="shy">😳 Ngại ngùng</button>
+        <button class="chip-btn" data-anim="pout">😤 Phồng má</button>
+        <button class="chip-btn" data-anim="talk">💬 Nói chuyện</button>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;margin-top:8px;flex-wrap:wrap;">
+        <button class="btn btn-xs" id="btnPickVmd">📁 Nạp file .vmd</button>
+        <button class="btn btn-xs" id="btnToggleVmd" style="display:none;">⏸ Tạm dừng VMD</button>
+        <button class="btn btn-xs btn-rose" id="btnClearVmd" style="display:none;">✕ Bỏ VMD</button>
+        <input type="file" id="vmdFileInput" accept=".vmd" style="display:none;" />
+      </div>
+      <div class="small muted" id="vmdStatus" style="margin-top:4px;font-size:11px;">Kéo thả file <code>.vmd</code> vào khung 3D để chạy motion MMD.</div>
+    </div>
+
+    <!-- Built-in Anime Overlays -->
+    <div class="card pv-card">
+      <div class="card-title">
+        <span>✨ Hiệu ứng Anime ẩn (Overlays)</span>
+        <button class="btn btn-xs" id="btnResetAll">↺ Reset hết</button>
+      </div>
+      <div class="chip-grid" id="overlayChips">
+        <button class="chip-btn" data-overlay="blush">😳 Đỏ má (照れ)</button>
+        <button class="chip-btn" data-overlay="star_eye">⭐ Mắt sao (星目)</button>
+        <button class="chip-btn" data-overlay="heart_eye">💖 Mắt tim (はぁと)</button>
+        <button class="chip-btn" data-overlay="hau_eye">😣 Mắt &gt;&lt; (はぅ)</button>
+        <button class="chip-btn" data-overlay="hachume_eye">😲 Mắt tròn (はちゅ目)</button>
+        <button class="chip-btn" data-overlay="nagomi_eye">😌 Mắt cong (なごみ)</button>
+        <button class="chip-btn" data-overlay="edge_off">✏ Tắt viền (エッジOFF)</button>
+      </div>
+      <div class="slider-row" style="margin-top:8px;">
+        <div class="slider-hdr"><span>Độ đậm Đỏ má (照れ)</span><span class="muted" id="val_blush">0%</span></div>
+        <input type="range" min="0" max="1" step="0.05" value="0" data-morph="blush" id="sliderBlush" />
+      </div>
+    </div>
+
+    <!-- Expressions -->
+    <div class="card pv-card">
+      <div class="card-title"><span>🎭 Biểu cảm & Chi tiết mắt/răng</span></div>
+      <div class="chip-grid" id="exprChips">
+        <button class="chip-btn" data-expr="joy">😆 Hớn hở (喜)</button>
+        <button class="chip-btn" data-expr="fun">😊 Vui (楽)</button>
+        <button class="chip-btn" data-expr="angry">😠 Giận (怒)</button>
+        <button class="chip-btn" data-expr="sorrow">😢 Buồn (哀)</button>
+        <button class="chip-btn" data-expr="surprised">😮 Ngạc nhiên (驚)</button>
+        <button class="chip-btn" data-expr="jitome">😒 Liếc (じと目)</button>
+        <button class="chip-btn" data-expr="wink">😉 Nháy mắt (ウィンク)</button>
+        <button class="chip-btn" data-expr="bikkuri">😳 Giật mình (びっくり)</button>
+        <button class="chip-btn" data-expr="fang">🐱 Răng nanh (牙)</button>
+        <button class="chip-btn" data-expr="giza">🦈 Răng cá mập (ギザ歯)</button>
+        <button class="chip-btn" data-expr="no_highlight">🌑 Mất sáng mắt</button>
+        <button class="chip-btn" data-expr="pupil_small">🔍 Đồng tử nhỏ</button>
+        <button class="chip-btn" data-expr="pupil_big">🔎 Đồng tử to</button>
+      </div>
+    </div>
+
+    <!-- 7 Primary Morph Sliders -->
+    <div class="card pv-card">
+      <div class="card-title"><span>😊 Chớp mắt, Cười & Khẩu hình</span></div>
+      <div id="morphSliders" style="display:flex;flex-direction:column;gap:6px;">
+        <div class="slider-row"><div class="slider-hdr"><span>Chớp mắt (まばたき)</span><span class="muted" id="val_blink">0%</span></div><input type="range" min="0" max="1" step="0.02" value="0" data-morph="blink" /></div>
+        <div class="slider-row"><div class="slider-hdr"><span>Cười tít mắt (笑い)</span><span class="muted" id="val_smile">0%</span></div><input type="range" min="0" max="1" step="0.02" value="0" data-morph="smile" /></div>
+        <div class="slider-row"><div class="slider-hdr"><span>Miệng A (あ)</span><span class="muted" id="val_a">0%</span></div><input type="range" min="0" max="1" step="0.02" value="0" data-morph="a" /></div>
+        <div class="slider-row"><div class="slider-hdr"><span>Miệng I (い)</span><span class="muted" id="val_i">0%</span></div><input type="range" min="0" max="1" step="0.02" value="0" data-morph="i" /></div>
+        <div class="slider-row"><div class="slider-hdr"><span>Miệng U (う)</span><span class="muted" id="val_u">0%</span></div><input type="range" min="0" max="1" step="0.02" value="0" data-morph="u" /></div>
+        <div class="slider-row"><div class="slider-hdr"><span>Miệng E (え)</span><span class="muted" id="val_e">0%</span></div><input type="range" min="0" max="1" step="0.02" value="0" data-morph="e" /></div>
+        <div class="slider-row"><div class="slider-hdr"><span>Miệng O (お)</span><span class="muted" id="val_o">0%</span></div><input type="range" min="0" max="1" step="0.02" value="0" data-morph="o" /></div>
+      </div>
+    </div>
+
+    <!-- Head & Lighting -->
+    <div class="card pv-card">
+      <div class="card-title"><span>🎯 Đầu & 💡 Ánh sáng</span></div>
+      <div class="slider-row"><span>Trái / Phải (Head Yaw)</span><input type="range" min="-0.55" max="0.55" step="0.02" value="0" id="headYaw" /></div>
+      <div class="slider-row" style="margin-bottom:8px;"><span>Ngẩng / Cúi (Head Pitch)</span><input type="range" min="-0.35" max="0.35" step="0.02" value="0" id="headPitch" /></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
         <button class="btn btn-xs" data-light="studio">Studio</button>
         <button class="btn btn-xs" data-light="warm">Warm Room</button>
         <button class="btn btn-xs" data-light="rim">Anime Rim</button>
@@ -49,27 +152,9 @@
       </div>
     </div>
 
-    <div class="card" style="padding:12px;">
-      <div class="card-title"><span>😊 Biểu cảm & Khẩu hình (Morphs)</span><button class="btn btn-xs" id="btnResetMorphs">Reset</button></div>
-      <div id="morphSliders" style="display:flex;flex-direction:column;gap:8px;">
-        <div class="slider-row"><span>Chớp mắt (Blink / まばたき)</span><input type="range" min="0" max="1" step="0.02" value="0" data-morph="blink" /></div>
-        <div class="slider-row"><span>Cười (Smile / 笑い)</span><input type="range" min="0" max="1" step="0.02" value="0" data-morph="smile" /></div>
-        <div class="slider-row"><span>Miệng A (あ)</span><input type="range" min="0" max="1" step="0.02" value="0" data-morph="a" /></div>
-        <div class="slider-row"><span>Miệng I (い)</span><input type="range" min="0" max="1" step="0.02" value="0" data-morph="i" /></div>
-        <div class="slider-row"><span>Miệng U (う)</span><input type="range" min="0" max="1" step="0.02" value="0" data-morph="u" /></div>
-        <div class="slider-row"><span>Miệng E (え)</span><input type="range" min="0" max="1" step="0.02" value="0" data-morph="e" /></div>
-        <div class="slider-row"><span>Miệng O (お)</span><input type="range" min="0" max="1" step="0.02" value="0" data-morph="o" /></div>
-      </div>
-    </div>
-
-    <div class="card" style="padding:12px;">
-      <div class="card-title"><span>🎯 Xoay đầu (Head Bone)</span></div>
-      <div class="slider-row"><span>Trái / Phải (Yaw)</span><input type="range" min="-0.55" max="0.55" step="0.02" value="0" id="headYaw" /></div>
-      <div class="slider-row"><span>Ngẩng / Cúi (Pitch)</span><input type="range" min="-0.35" max="0.35" step="0.02" value="0" id="headPitch" /></div>
-    </div>
-
-    <div class="card" style="padding:12px;">
-      <div class="card-title"><span>ℹ Thông tin PMX</span></div>
+    <!-- PMX Info -->
+    <div class="card pv-card">
+      <div class="card-title"><span>ℹ Thông tin PMX & RAM/VRAM</span></div>
       <div class="small muted" id="pmxMeta">Đang đọc header nhị phân PMX...</div>
     </div>
   </aside>
@@ -84,77 +169,112 @@
   </script>
 
   <script type="module">
+    import {
+      collectBoneMorphIndices,
+      collectUsedVertexMorphNames,
+      evaluateMorphState,
+      parsePmxMetadata,
+      pruneGeometryMorphTargets,
+    } from "./js/pmx_morph_utils.js";
+
     const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     const MODEL_REL = "八奈見杏菜制服01/八奈見杏菜制服01.pmx";
     const MODEL_URL = "/api/avatar/" + MODEL_REL.split("/").map(encodeURIComponent).join("/");
     const statusEl = document.getElementById("pvStatus");
     const metaEl = document.getElementById("pmxMeta");
     const fallbackEl = document.getElementById("pvFallback");
+    const stageEl = document.getElementById("pvStage");
 
-    // 1. Always inspect local PMX binary header directly (works 100% offline!)
-    async function inspectPmxHeader() {
+    const EYE_OVERLAY_EXCLUSIVE = ["star_eye", "heart_eye", "hau_eye", "hachume_eye", "nagomi_eye"];
+    const MAIN_EXPR_EXCLUSIVE = ["joy", "fun", "angry", "sorrow", "surprised"];
+    const PUPIL_EXCLUSIVE = ["pupil_small", "pupil_big"];
+
+    let pmxMeta = null;
+    let disposed = false;
+    let cleanupFns = [];
+
+    function registerCleanup(fn) {
+      cleanupFns.push(fn);
+    }
+
+    function disposeAvatarViewer() {
+      if (disposed) return;
+      disposed = true;
+      for (const fn of cleanupFns.splice(0)) {
+        try { fn(); } catch (_) {}
+      }
+    }
+
+    window.annaDisposeAvatar = disposeAvatarViewer;
+    window.addEventListener("message", (ev) => {
+      if (ev.origin !== window.location.origin) return;
+      if (ev.data && ev.data.type === "anna-avatar-dispose") {
+        disposeAvatarViewer();
+      }
+    });
+    window.addEventListener("pagehide", disposeAvatarViewer);
+    window.addEventListener("beforeunload", disposeAvatarViewer);
+
+    async function fetchPmxOnce() {
       try {
         const resp = await fetch(MODEL_URL);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const buf = await resp.arrayBuffer();
-        const dv = new DataView(buf);
-        const sig = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
-        const ver = dv.getFloat32(4, true);
-        const enc = dv.getUint8(9) === 1 ? "utf-8" : "utf-16le";
-        const dec = new TextDecoder(enc);
-        let off = 9 + dv.getUint8(8);
-        const readStr = () => {
-          const len = dv.getInt32(off, true);
-          off += 4;
-          const s = dec.decode(new Uint8Array(buf, off, Math.max(0, len)));
-          off += Math.max(0, len);
-          return s;
-        };
-        const nameJp = readStr();
-        const nameEn = readStr();
+        pmxMeta = parsePmxMetadata(buf);
+        const typeCounts = pmxMeta.morphs.reduce((acc, m) => {
+          acc[m.type] = (acc[m.type] || 0) + 1;
+          return acc;
+        }, {});
         metaEl.innerHTML =
-          `<div>Chữ ký: <strong>${esc(sig)} v${ver.toFixed(1)}</strong> · ${(buf.byteLength / (1024 * 1024)).toFixed(2)} MB</div>` +
-          `<div>Tên JP: <strong>${esc(nameJp || "Anna Yanami")}</strong></div>` +
-          (nameEn ? `<div>Tên EN: ${esc(nameEn)}</div>` : "");
-        return true;
+          `<div><strong>${esc(pmxMeta.signature)} v${pmxMeta.version.toFixed(1)}</strong> · ${(pmxMeta.byteLength / (1024 * 1024)).toFixed(2)} MB</div>` +
+          `<div>${pmxMeta.vertexCount.toLocaleString()} verts · ${pmxMeta.faceCount.toLocaleString()} faces · ${pmxMeta.bones.length} bones</div>` +
+          `<div>${pmxMeta.materials.length} materials · ${pmxMeta.morphs.length} morphs (${typeCounts.vertex || 0}V/${typeCounts.group || 0}G/${typeCounts.material || 0}M/${typeCounts.bone || 0}B)</div>`;
+        return buf;
       } catch (err) {
         statusEl.textContent = "Không tìm thấy file PMX";
         metaEl.textContent = `Lỗi đọc PMX: ${err.message}`;
-        return false;
+        return null;
       }
     }
 
-    const MORPH_ALIASES = {
-      blink: ["まばたき", "blink", "ウィンク", "eye_close"],
-      smile: ["笑い", "にこり", "smile", "happy", "なごみ"],
-      a: ["あ", "a", "aa"],
-      i: ["い", "i", "ih"],
-      u: ["う", "u", "ou"],
-      e: ["え", "e", "eh"],
-      o: ["お", "o", "oh"],
-    };
-
     async function bootThree() {
-      const ok = await inspectPmxHeader();
-      if (!ok) return;
+      const pmxBuf = await fetchPmxOnce();
+      if (!pmxBuf || disposed) return;
+
       try {
-        statusEl.textContent = "Đang tải Three.js MMDLoader...";
+        statusEl.textContent = "Đang nạp Three.js MMDLoader...";
         const THREE = await import("three");
         const { OrbitControls } = await import("three/addons/controls/OrbitControls.js");
         const { MMDLoader } = await import("three/addons/loaders/MMDLoader.js");
+        const { MMDAnimationHelper } = await import("three/addons/animation/MMDAnimationHelper.js");
+        const { OutlineEffect } = await import("three/addons/effects/OutlineEffect.js");
+
+        if (disposed) return;
+
+        // Avoid double PMX network fetch: seed Three's FileLoader cache with the ArrayBuffer we already fetched.
+        THREE.Cache.enabled = true;
+        THREE.Cache.add(MODEL_URL, pmxBuf);
 
         const canvas = document.getElementById("threeCanvas");
-        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: "default" });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
         renderer.outputColorSpace = THREE.SRGBColorSpace;
+        const outlineEffect = new OutlineEffect(renderer, { defaultThickness: 0.0022, defaultColor: [0.1, 0.1, 0.16], defaultAlpha: 0.75 });
 
         const scene = new THREE.Scene();
         const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 200);
-        camera.position.set(0, 14.5, 16);
+        camera.position.set(0, 14.2, 16.5);
 
         const controls = new OrbitControls(camera, canvas);
-        controls.target.set(0, 13.5, 0);
+        controls.target.set(0, 13.0, 0);
         controls.enableDamping = true;
+        controls.dampingFactor = 0.08;
+
+        let isOrbiting = false;
+        const onCtrlStart = () => { isOrbiting = true; };
+        const onCtrlEnd = () => { isOrbiting = false; };
+        controls.addEventListener("start", onCtrlStart);
+        controls.addEventListener("end", onCtrlEnd);
 
         const hemi = new THREE.HemisphereLight(0xeef6ff, 0x1e293b, 1.35);
         scene.add(hemi);
@@ -166,8 +286,8 @@
         scene.add(rim);
 
         const resize = () => {
-          const w = canvas.parentElement.clientWidth || 640;
-          const h = canvas.parentElement.clientHeight || 480;
+          const w = canvas.parentElement?.clientWidth || 640;
+          const h = canvas.parentElement?.clientHeight || 480;
           renderer.setSize(w, h, false);
           camera.aspect = w / h;
           camera.updateProjectionMatrix();
@@ -176,34 +296,409 @@
         window.addEventListener("resize", resize);
 
         let loadedMesh = null;
-        let headBone = null;
         let autoSpin = false;
+        let lookAtEnabled = true;
+        let activeAnim = "idle";
+        let animElapsed = 0;
+        let edgeOff = false;
+
+        // VMD animation state
+        let vmdHelper = null;
+        let vmdPlaying = false;
+        let vmdActive = false;
+
+        // Pointer tracking for cursor look-at
+        const pointer = { nx: 0, ny: 0, smoothX: 0, smoothY: 0 };
+        const onPointerMove = (e) => {
+          const rect = canvas.getBoundingClientRect();
+          if (!rect.width || !rect.height) return;
+          pointer.nx = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1));
+          pointer.ny = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height) * 2 - 1));
+        };
+        const onPointerLeave = () => { pointer.nx = 0; pointer.ny = 0; };
+        canvas.addEventListener("pointermove", onPointerMove);
+        canvas.addEventListener("pointerleave", onPointerLeave);
+
+        // User-controlled morph weights (sliders + overlays + expressions)
+        const userMorphs = Object.create(null);
+        const animMorphs = Object.create(null);
+        const bonesByName = Object.create(null);
+        const restBonePos = new Map();
+        const restBoneQuat = new Map();
+        const restBoneRot = new Map();
+        let activeBoneMorphIndices = [];
+        const tmpMorphQuat = new THREE.Quaternion();
+        let meshMaterials = [];
+        let restMatTransparent = [];
+
+        // Auto-blink state
+        let nextBlinkAt = 2.6 + Math.random() * 2.4;
+        let blinkTimer = -1;
+
+        const applyCombinedMorphs = () => {
+          if (!loadedMesh || !pmxMeta) return;
+          const merged = Object.create(null);
+          for (const [k, v] of Object.entries(userMorphs)) {
+            if (v > 0) merged[k] = v;
+          }
+          for (const [k, v] of Object.entries(animMorphs)) {
+            if (v > 0) merged[k] = Math.max(merged[k] || 0, v);
+          }
+
+          const state = evaluateMorphState(pmxMeta, merged);
+          edgeOff = state.edgeOff;
+
+          const dict = loadedMesh.morphTargetDictionary || {};
+          const inf = loadedMesh.morphTargetInfluences || [];
+          for (let i = 0; i < inf.length; i++) inf[i] = 0;
+          for (const [vName, w] of Object.entries(state.vertexWeights)) {
+            const idx = dict[vName];
+            if (idx !== undefined) inf[idx] = w;
+          }
+
+          for (let i = 0; i < meshMaterials.length; i++) {
+            const mat = meshMaterials[i];
+            if (!mat) continue;
+            const alpha = state.materialAlphas[i] ?? 1.0;
+            const metaMat = pmxMeta.materials[i];
+            const baseAlpha = metaMat?.diffuseAlpha ?? 1.0;
+            const matHasEdge = Boolean(metaMat?.hasEdge);
+            mat.opacity = alpha;
+            if (baseAlpha < 0.05) {
+              // Overlay materials (blush, star/heart/hau/hachume/nagomi eyes)
+              mat.transparent = true;
+              mat.depthWrite = false;
+              mat.polygonOffset = true;
+              mat.polygonOffsetFactor = -1;
+              mat.visible = alpha > 0.01;
+            } else {
+              mat.visible = alpha > 0.02;
+              mat.transparent = alpha < 0.99 ? true : Boolean(restMatTransparent[i]);
+            }
+            if (mat.userData?.outlineParameters) {
+              // Preserve PMX per-material hasEdge so transparent overlays/eyes/mouth never get stray black outlines.
+              mat.userData.outlineParameters.visible = matHasEdge && !edgeOff && mat.visible;
+            }
+          }
+
+          // Apply bone morph translation + quaternion offsets (PMX left-handed -> Three.js Z-mirrored right-handed)
+          const bones = loadedMesh.skeleton?.bones || [];
+          for (const bIdx of activeBoneMorphIndices) {
+            const b = bones[bIdx];
+            const restP = restBonePos.get(bIdx);
+            const restQ = restBoneQuat.get(bIdx);
+            if (!b || !restP || !restQ) continue;
+            const delta = state.boneDeltas.get(bIdx);
+            if (delta) {
+              b.position.set(restP.x + delta.tx, restP.y + delta.ty, restP.z - delta.tz);
+              tmpMorphQuat.set(-delta.qx, -delta.qy, delta.qz, delta.qw);
+              b.quaternion.copy(restQ).multiply(tmpMorphQuat);
+            } else {
+              b.position.copy(restP);
+              b.quaternion.copy(restQ);
+            }
+          }
+        };
+
+        const setBoneRot = (name, rx, ry, rz, dt, speed = 8.5) => {
+          const b = bonesByName[name];
+          if (!b) return;
+          const rest = restBoneRot.get(name);
+          const tx = (rest ? rest.x : 0) + rx;
+          const ty = (rest ? rest.y : 0) + ry;
+          const tz = (rest ? rest.z : 0) + rz;
+          const alpha = 1 - Math.exp(-speed * Math.max(0.001, dt));
+          b.rotation.x += (tx - b.rotation.x) * alpha;
+          b.rotation.y += (ty - b.rotation.y) * alpha;
+          b.rotation.z += (tz - b.rotation.z) * alpha;
+        };
+
+        const updateProceduralAnimation = (dt) => {
+          if (!loadedMesh || vmdActive) return;
+          animElapsed += dt;
+          const t = animElapsed;
+
+          for (const k of Object.keys(animMorphs)) delete animMorphs[k];
+
+          // Smooth pointer tracking
+          const targetPx = lookAtEnabled ? pointer.nx : 0;
+          const targetPy = lookAtEnabled ? pointer.ny : 0;
+          pointer.smoothX += (targetPx - pointer.smoothX) * Math.min(1, dt * 6);
+          pointer.smoothY += (targetPy - pointer.smoothY) * Math.min(1, dt * 6);
+
+          const manualYaw = Number(document.getElementById("headYaw")?.value || 0);
+          const manualPitch = Number(document.getElementById("headPitch")?.value || 0);
+
+          // Auto-blink unless eyes are manually closed or stylized eye overlay is active
+          const suppressBlink =
+            (userMorphs.blink || 0) > 0.1 ||
+            (userMorphs.smile || 0) > 0.25 ||
+            (userMorphs.wink || 0) > 0.25 ||
+            (userMorphs.hau_eye || 0) > 0.2 ||
+            (userMorphs.nagomi_eye || 0) > 0.2 ||
+            activeAnim === "pout";
+          if (!suppressBlink) {
+            if (blinkTimer >= 0) {
+              blinkTimer += dt;
+              const dur = 0.16;
+              if (blinkTimer >= dur) {
+                blinkTimer = -1;
+                nextBlinkAt = t + 2.8 + Math.random() * 2.8;
+              } else {
+                const phase = blinkTimer / dur;
+                animMorphs.blink = Math.sin(phase * Math.PI);
+              }
+            } else if (t >= nextBlinkAt) {
+              blinkTimer = 0;
+            }
+          }
+
+          // Base natural idle pose (lower arms naturally from A-pose + breathing + gentle sway)
+          const breath = Math.sin(t * 2.1);
+          const sway = Math.sin(t * 0.9);
+          let upperX = breath * 0.018;
+          let upperY = sway * 0.025;
+          let upperZ = sway * 0.014;
+          let neckY = pointer.smoothX * 0.12;
+          let neckX = pointer.smoothY * 0.08;
+          let headY = manualYaw + pointer.smoothX * 0.22 + Math.sin(t * 0.7) * 0.025;
+          let headX = manualPitch + pointer.smoothY * 0.14 + breath * 0.015;
+          let headZ = Math.sin(t * 0.55) * 0.02;
+
+          // Natural relaxed arms in Three.js right-handed space:
+          // Left arm (左腕, +X/-Y rest ~-35deg) lowers with NEGATIVE Z; Right arm (右腕, -X/-Y rest ~-145deg) lowers with POSITIVE Z.
+          let lArmX = -0.04, lArmY = 0.05, lArmZ = -0.58 - breath * 0.018;
+          let lElbowX = 0.0, lElbowY = -0.14, lElbowZ = -0.06;
+          let rArmX = -0.04, rArmY = -0.05, rArmZ = 0.58 + breath * 0.018;
+          let rElbowX = 0.0, rElbowY = 0.14, rElbowZ = 0.06;
+
+          // Preset overrides (all bone Z/X/Y signs verified against PMX skeleton geometry)
+          if (activeAnim === "wave") {
+            const wv = Math.sin(t * 7.2);
+            rArmX = -0.25;
+            rArmY = -0.10;
+            rArmZ = -1.15; // raise right arm up above shoulder (-145deg - 66deg = +149deg)
+            rElbowX = -0.08;
+            rElbowY = 0.25;
+            rElbowZ = -0.95 + wv * 0.34; // forearm raised & waving side-to-side
+            headZ -= 0.08 + wv * 0.03;
+            upperZ += 0.04;
+            animMorphs.nikkori = 0.85;
+            animMorphs.smile = 0.35;
+          } else if (activeAnim === "nod") {
+            const cycle = t % 2.4;
+            const nodWave = cycle < 1.1 ? Math.sin(cycle * Math.PI * 3.6) * 0.22 : 0;
+            headX += Math.max(-0.04, nodWave);
+            upperX += Math.max(0, nodWave * 0.25);
+            animMorphs.nikkori = 0.7;
+          } else if (activeAnim === "happy") {
+            const bounce = Math.abs(Math.sin(t * 4.2));
+            upperX -= bounce * 0.05;
+            headZ += Math.sin(t * 4.2) * 0.09;
+            lArmX = -0.15; lArmZ = 0.22 + bounce * 0.14; lElbowY = -0.45; lElbowZ = 0.48;
+            rArmX = -0.15; rArmZ = -0.22 - bounce * 0.14; rElbowY = 0.45; rElbowZ = -0.48;
+            animMorphs.star_eye = 1.0;
+            animMorphs.joy = 0.85;
+            animMorphs.blush = 0.45;
+          } else if (activeAnim === "shy") {
+            headX += 0.16;
+            headY -= 0.18 + Math.sin(t * 1.1) * 0.05;
+            headZ += 0.12;
+            lArmX = -0.22; lArmZ = -0.72; lElbowY = -0.55; lElbowZ = 0.18;
+            rArmX = -0.22; rArmZ = 0.72; rElbowY = 0.55; rElbowZ = -0.18;
+            animMorphs.blush = 0.95;
+            animMorphs.sorrow = 0.25;
+            animMorphs.nikkori = 0.35;
+          } else if (activeAnim === "pout") {
+            headY += 0.24;
+            headX -= 0.05;
+            headZ -= 0.1;
+            upperY += 0.1;
+            lArmX = -0.12; lArmZ = -0.38; lElbowY = -0.85; lElbowZ = 0.35;
+            rArmX = -0.12; rArmZ = 0.38; rElbowY = 0.85; rElbowZ = -0.35;
+            animMorphs.jitome = 0.85;
+            animMorphs.pout_mouth = 0.75;
+            animMorphs.pout_u = 0.45;
+            animMorphs.blush = 0.4;
+          } else if (activeAnim === "talk") {
+            const syl = Math.floor(t * 5.2) % 6;
+            const env = 0.5 + 0.5 * Math.sin(t * 5.2 * Math.PI * 2);
+            const vowels = ["a", "i", "o", "u", "e", "a"];
+            const curV = vowels[syl];
+            animMorphs[curV] = Math.max(0.08, env * 0.75);
+            headX += Math.sin(t * 3.1) * 0.05;
+            headY += Math.sin(t * 1.9) * 0.08;
+            rArmX = -0.25; rArmZ = 0.38; rElbowY = 0.72; rElbowZ = -0.34 + Math.sin(t * 3.6) * 0.14;
+            lArmX = -0.12; lArmZ = -0.54; lElbowY = -0.30; lElbowZ = -0.05;
+          }
+
+          setBoneRot("上半身", upperX, upperY, upperZ, dt, 7.5);
+          setBoneRot("上半身2", upperX * 0.8, upperY * 0.5, upperZ * 0.5, dt, 7.5);
+          setBoneRot("首", neckX, neckY, 0, dt, 9.0);
+          setBoneRot("頭", headX, headY, headZ, dt, 10.0);
+          setBoneRot("左腕", lArmX, lArmY, lArmZ, dt, 7.5);
+          setBoneRot("左ひじ", lElbowX, lElbowY, lElbowZ, dt, 7.5);
+          setBoneRot("右腕", rArmX, rArmY, rArmZ, dt, 7.5);
+          setBoneRot("右ひじ", rElbowX, rElbowY, rElbowZ, dt, 7.5);
+
+          // Rotate 左目/右目 directly because PMX 両目 grant isn't evaluated outside MMDAnimationHelper
+          const eyePitch = pointer.smoothY * 0.10;
+          const eyeYaw = pointer.smoothX * 0.14;
+          setBoneRot("左目", eyePitch, eyeYaw, 0, dt, 12.0);
+          setBoneRot("右目", eyePitch, eyeYaw, 0, dt, 12.0);
+          setBoneRot("両目", eyePitch, eyeYaw, 0, dt, 12.0);
+
+          applyCombinedMorphs();
+        };
 
         const loader = new MMDLoader();
-        statusEl.textContent = "Đang nạp 八奈見杏菜制服01.pmx...";
+        statusEl.textContent = "Đang dựng 3D 八奈見杏菜制服01.pmx...";
         loader.load(
           MODEL_URL,
           (mesh) => {
+            THREE.Cache.remove(MODEL_URL);
+            if (disposed) return;
+
+            // Prune unused vertex morphs (~65-80% morph RAM/VRAM reduction)
+            const keepVertexSet = collectUsedVertexMorphNames(pmxMeta);
+            const pruneInfo = pruneGeometryMorphTargets(mesh, keepVertexSet);
+
             loadedMesh = mesh;
-            scene.add(mesh);
-            if (mesh.skeleton && mesh.skeleton.bones) {
-              headBone = mesh.skeleton.bones.find((b) => b.name === "頭" || b.name.toLowerCase().includes("head")) || null;
+            meshMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            restMatTransparent = meshMaterials.map((m) => Boolean(m?.transparent));
+            // Ensure hidden overlay materials start hidden cleanly
+            for (let i = 0; i < meshMaterials.length; i++) {
+              const baseAlpha = pmxMeta.materials[i]?.diffuseAlpha ?? 1.0;
+              if (baseAlpha < 0.05 && meshMaterials[i]) {
+                meshMaterials[i].visible = false;
+                meshMaterials[i].transparent = true;
+                meshMaterials[i].depthWrite = false;
+              }
             }
-            const morphCount = Object.keys(mesh.morphTargetDictionary || {}).length;
-            statusEl.textContent = `Đã nạp 3D PMX (${morphCount} morphs)`;
+
+            if (mesh.skeleton?.bones) {
+              mesh.skeleton.bones.forEach((b, idx) => {
+                bonesByName[b.name] = b;
+                restBonePos.set(idx, b.position.clone());
+                restBoneQuat.set(idx, b.quaternion.clone());
+                restBoneRot.set(b.name, b.rotation.clone());
+              });
+            }
+            activeBoneMorphIndices = Array.from(collectBoneMorphIndices(pmxMeta));
+
+            scene.add(mesh);
+            applyCombinedMorphs();
+
+            statusEl.textContent = `Sẵn sàng · ${pruneInfo.kept}/${pruneInfo.total} morphs`;
             statusEl.className = "pill emerald";
+            metaEl.innerHTML +=
+              `<div style="color:var(--emerald);margin-top:4px;">Đã lọc morph RAM/VRAM: giữ ${pruneInfo.kept}/${pruneInfo.total} vertex morphs (-${pruneInfo.removed} thừa) · DPR ≤ 1.25 · 30fps idle</div>`;
           },
           (xhr) => {
             if (xhr.total) statusEl.textContent = `Đang nạp PMX... ${Math.round((xhr.loaded / xhr.total) * 100)}%`;
           },
           (err) => {
+            THREE.Cache.remove(MODEL_URL);
             statusEl.textContent = "Lỗi dựng 3D MMDLoader";
             showFallbackTextures(String(err?.message || err));
           }
         );
 
+        // VMD loader (file picker + drag-and-drop)
+        const vmdStatusEl = document.getElementById("vmdStatus");
+        const btnToggleVmd = document.getElementById("btnToggleVmd");
+        const btnClearVmd = document.getElementById("btnClearVmd");
+        const vmdFileIn = document.getElementById("vmdFileInput");
+
+        const clearVmd = () => {
+          if (vmdHelper && loadedMesh) {
+            try { vmdHelper.remove(loadedMesh); } catch (_) {}
+          }
+          vmdHelper = null;
+          vmdActive = false;
+          vmdPlaying = false;
+          // Restore rest positions, quaternions, and rotations before resuming procedural animation
+          const bones = loadedMesh?.skeleton?.bones || [];
+          for (let idx = 0; idx < bones.length; idx++) {
+            const b = bones[idx];
+            if (!b) continue;
+            const rp = restBonePos.get(idx);
+            const rq = restBoneQuat.get(idx);
+            if (rp) b.position.copy(rp);
+            if (rq) b.quaternion.copy(rq);
+          }
+          for (const [bName, rot] of restBoneRot.entries()) {
+            const b = bonesByName[bName];
+            if (b) b.rotation.copy(rot);
+          }
+          applyCombinedMorphs();
+          if (btnToggleVmd) btnToggleVmd.style.display = "none";
+          if (btnClearVmd) btnClearVmd.style.display = "none";
+          if (vmdStatusEl) vmdStatusEl.textContent = "Đã quay về hoạt ảnh tích hợp. Kéo thả .vmd bất kỳ lúc nào.";
+        };
+
+        const loadVmdFile = (file) => {
+          if (!loadedMesh || !file) return;
+          if (!file.name.toLowerCase().endsWith(".vmd")) {
+            if (vmdStatusEl) vmdStatusEl.textContent = "⚠ Vui lòng chọn tệp định dạng .vmd";
+            return;
+          }
+          clearVmd();
+          const blobUrl = URL.createObjectURL(file);
+          if (vmdStatusEl) vmdStatusEl.textContent = `Đang nạp ${file.name}...`;
+          loader.loadAnimation(
+            blobUrl,
+            loadedMesh,
+            (clip) => {
+              URL.revokeObjectURL(blobUrl);
+              if (disposed || !loadedMesh) return;
+              vmdHelper = new MMDAnimationHelper({ afterglow: 0.0 });
+              vmdHelper.add(loadedMesh, { animation: clip, physics: false });
+              vmdActive = true;
+              vmdPlaying = true;
+              if (btnToggleVmd) {
+                btnToggleVmd.style.display = "inline-flex";
+                btnToggleVmd.textContent = "⏸ Tạm dừng VMD";
+              }
+              if (btnClearVmd) btnClearVmd.style.display = "inline-flex";
+              if (vmdStatusEl) vmdStatusEl.textContent = `▶ Đang chạy VMD: ${file.name} (${clip.duration.toFixed(1)}s)`;
+            },
+            undefined,
+            (err) => {
+              URL.revokeObjectURL(blobUrl);
+              if (vmdStatusEl) vmdStatusEl.textContent = `⚠ Lỗi đọc .vmd: ${err?.message || err}`;
+            }
+          );
+        };
+
+        document.getElementById("btnPickVmd")?.addEventListener("click", () => vmdFileIn?.click());
+        vmdFileIn?.addEventListener("change", () => {
+          const f = vmdFileIn.files?.[0];
+          if (f) loadVmdFile(f);
+          vmdFileIn.value = "";
+        });
+        btnToggleVmd?.addEventListener("click", () => {
+          if (!vmdActive) return;
+          vmdPlaying = !vmdPlaying;
+          btnToggleVmd.textContent = vmdPlaying ? "⏸ Tạm dừng VMD" : "▶ Tiếp tục VMD";
+        });
+        btnClearVmd?.addEventListener("click", clearVmd);
+
+        stageEl?.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          stageEl.classList.add("drag-over");
+        });
+        stageEl?.addEventListener("dragleave", () => stageEl.classList.remove("drag-over"));
+        stageEl?.addEventListener("drop", (e) => {
+          e.preventDefault();
+          stageEl.classList.remove("drag-over");
+          const f = e.dataTransfer?.files?.[0];
+          if (f) loadVmdFile(f);
+        });
+
+        // UI Controls
         const applyLightPreset = (name) => {
-          if (name === "warm") { hemi.color.setHex(0xffe4c4); dir.color.setHex(0xffd2a1); dir.intensity = 1.6; rim.color.setHex(0xfb7185); }
+          if (name === "warm") { hemi.color.setHex(0xffe4c4); dir.color.setHex(0xffd2a1); dir.intensity = 1.6; rim.color.setHex(0xfb7185); rim.intensity = 0.65; }
           else if (name === "rim") { hemi.color.setHex(0xcbd5e1); dir.color.setHex(0xffffff); dir.intensity = 1.1; rim.color.setHex(0x38bdf8); rim.intensity = 1.5; }
           else if (name === "night") { hemi.color.setHex(0x334155); dir.color.setHex(0x93c5fd); dir.intensity = 0.9; rim.color.setHex(0xfb7185); rim.intensity = 0.9; }
           else { hemi.color.setHex(0xeef6ff); dir.color.setHex(0xffffff); dir.intensity = 1.45; rim.color.setHex(0x38bdf8); rim.intensity = 0.55; }
@@ -211,51 +706,188 @@
         document.querySelectorAll("[data-light]").forEach((b) => b.addEventListener("click", () => applyLightPreset(b.dataset.light)));
 
         document.getElementById("btnCamFace")?.addEventListener("click", () => {
-          camera.position.set(0, 15.2, 8.2);
-          controls.target.set(0, 14.8, 0);
+          camera.position.set(0, 15.1, 7.6);
+          controls.target.set(0, 14.7, 0);
+        });
+        document.getElementById("btnCamBust")?.addEventListener("click", () => {
+          camera.position.set(0, 14.0, 14.5);
+          controls.target.set(0, 13.0, 0);
         });
         document.getElementById("btnCamFull")?.addEventListener("click", () => {
-          camera.position.set(0, 11.0, 26.0);
-          controls.target.set(0, 10.0, 0);
+          camera.position.set(0, 10.5, 27.0);
+          controls.target.set(0, 9.8, 0);
         });
-        document.getElementById("btnAutoSpin")?.addEventListener("click", () => { autoSpin = !autoSpin; });
+        document.getElementById("btnAutoSpin")?.addEventListener("click", (e) => {
+          autoSpin = !autoSpin;
+          e.currentTarget.classList.toggle("btn-primary", autoSpin);
+        });
+        document.getElementById("chkLookAt")?.addEventListener("change", (e) => {
+          lookAtEnabled = Boolean(e.target.checked);
+        });
 
-        const applyMorph = (key, val) => {
-          if (!loadedMesh || !loadedMesh.morphTargetDictionary || !loadedMesh.morphTargetInfluences) return;
-          const aliases = MORPH_ALIASES[key] || [key];
-          for (const name of Object.keys(loadedMesh.morphTargetDictionary)) {
-            const low = name.toLowerCase();
-            if (aliases.some((a) => low === a.toLowerCase() || low.includes(a.toLowerCase()))) {
-              loadedMesh.morphTargetInfluences[loadedMesh.morphTargetDictionary[name]] = Number(val);
-              return;
-            }
-          }
-        };
-        document.querySelectorAll("[data-morph]").forEach((sl) => {
-          sl.addEventListener("input", () => applyMorph(sl.dataset.morph, sl.value));
+        // Animation Preset Buttons
+        document.querySelectorAll("#animPresets [data-anim]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            if (vmdActive) clearVmd();
+            activeAnim = btn.dataset.anim;
+            animElapsed = 0;
+            document.querySelectorAll("#animPresets [data-anim]").forEach((b) => b.classList.toggle("active", b === btn));
+          });
         });
-        document.getElementById("btnResetMorphs")?.addEventListener("click", () => {
-          document.querySelectorAll("[data-morph]").forEach((sl) => { sl.value = "0"; applyMorph(sl.dataset.morph, 0); });
+
+        const syncChipHighlights = () => {
+          document.querySelectorAll("[data-overlay]").forEach((b) => {
+            const on = (userMorphs[b.dataset.overlay] || 0) >= 0.5;
+            b.classList.toggle("rose-active", on);
+          });
+          document.querySelectorAll("[data-expr]").forEach((b) => {
+            const on = (userMorphs[b.dataset.expr] || 0) >= 0.5;
+            b.classList.toggle("active", on);
+          });
+          const blushSl = document.getElementById("sliderBlush");
+          if (blushSl) blushSl.value = String(userMorphs.blush || 0);
+          const blushLbl = document.getElementById("val_blush");
+          if (blushLbl) blushLbl.textContent = `${Math.round((userMorphs.blush || 0) * 100)}%`;
+        };
+
+        // Overlay Toggle Chips
+        document.querySelectorAll("[data-overlay]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const k = btn.dataset.overlay;
+            const next = (userMorphs[k] || 0) >= 0.5 ? 0 : 1;
+            if (next > 0 && EYE_OVERLAY_EXCLUSIVE.includes(k)) {
+              EYE_OVERLAY_EXCLUSIVE.forEach((other) => { if (other !== k) userMorphs[other] = 0; });
+            }
+            userMorphs[k] = next;
+            syncChipHighlights();
+            applyCombinedMorphs();
+          });
+        });
+
+        // Expression Toggle Chips
+        document.querySelectorAll("[data-expr]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const k = btn.dataset.expr;
+            const next = (userMorphs[k] || 0) >= 0.5 ? 0 : 1;
+            if (next > 0 && MAIN_EXPR_EXCLUSIVE.includes(k)) {
+              MAIN_EXPR_EXCLUSIVE.forEach((other) => { if (other !== k) userMorphs[other] = 0; });
+            }
+            if (next > 0 && PUPIL_EXCLUSIVE.includes(k)) {
+              PUPIL_EXCLUSIVE.forEach((other) => { if (other !== k) userMorphs[other] = 0; });
+            }
+            userMorphs[k] = next;
+            syncChipHighlights();
+            applyCombinedMorphs();
+          });
+        });
+
+        // Morph Sliders (7 primary + blush)
+        document.querySelectorAll("[data-morph]").forEach((sl) => {
+          sl.addEventListener("input", () => {
+            const k = sl.dataset.morph;
+            const val = Number(sl.value);
+            userMorphs[k] = val;
+            const lbl = document.getElementById(`val_${k}`);
+            if (lbl) lbl.textContent = `${Math.round(val * 100)}%`;
+            if (k === "blush") syncChipHighlights();
+            applyCombinedMorphs();
+          });
+        });
+
+        document.getElementById("btnResetAll")?.addEventListener("click", () => {
+          for (const k of Object.keys(userMorphs)) delete userMorphs[k];
+          document.querySelectorAll("[data-morph]").forEach((sl) => {
+            sl.value = "0";
+            const lbl = document.getElementById(`val_${sl.dataset.morph}`);
+            if (lbl) lbl.textContent = "0%";
+          });
           document.getElementById("headYaw").value = "0";
           document.getElementById("headPitch").value = "0";
-          if (headBone) headBone.rotation.set(0, 0, 0);
+          if (vmdActive) clearVmd();
+          activeAnim = "idle";
+          document.querySelectorAll("#animPresets [data-anim]").forEach((b) => b.classList.toggle("active", b.dataset.anim === "idle"));
+          syncChipHighlights();
+          applyCombinedMorphs();
         });
 
-        const updateHead = () => {
-          if (!headBone) return;
-          headBone.rotation.y = Number(document.getElementById("headYaw").value);
-          headBone.rotation.x = Number(document.getElementById("headPitch").value);
-        };
-        document.getElementById("headYaw")?.addEventListener("input", updateHead);
-        document.getElementById("headPitch")?.addEventListener("input", updateHead);
+        // Render loop with visibility pause & 30 FPS idle throttling
+        let rafId = null;
+        let lastFrameTs = 0;
+        let lastUpdateTs = 0;
 
-        const animate = () => {
-          requestAnimationFrame(animate);
-          if (autoSpin && loadedMesh) loadedMesh.rotation.y += 0.008;
+        const animate = (now) => {
+          if (disposed) return;
+          if (document.hidden) {
+            rafId = null;
+            return;
+          }
+          rafId = requestAnimationFrame(animate);
+
+          const minFrameMs = isOrbiting || vmdActive ? 16 : 33; // ~60 FPS while orbiting/VMD, ~30 FPS idle
+          if (lastFrameTs && now - lastFrameTs < minFrameMs) return;
+          lastFrameTs = now;
+
+          const dt = lastUpdateTs ? Math.min(0.1, (now - lastUpdateTs) / 1000) : 0.033;
+          lastUpdateTs = now;
+
+          if (autoSpin && loadedMesh) loadedMesh.rotation.y += dt * 0.55;
+          if (vmdActive && vmdHelper && vmdPlaying) {
+            vmdHelper.update(dt);
+          } else {
+            updateProceduralAnimation(dt);
+          }
           controls.update();
-          renderer.render(scene, camera);
+
+          if (edgeOff) {
+            renderer.render(scene, camera);
+          } else {
+            outlineEffect.render(scene, camera);
+          }
         };
-        animate();
+
+        const onVisChange = () => {
+          if (disposed) return;
+          if (!document.hidden && rafId === null) {
+            lastFrameTs = 0;
+            lastUpdateTs = 0;
+            rafId = requestAnimationFrame(animate);
+          }
+        };
+        document.addEventListener("visibilitychange", onVisChange);
+        rafId = requestAnimationFrame(animate);
+
+        registerCleanup(() => {
+          if (rafId !== null) cancelAnimationFrame(rafId);
+          rafId = null;
+          document.removeEventListener("visibilitychange", onVisChange);
+          window.removeEventListener("resize", resize);
+          canvas.removeEventListener("pointermove", onPointerMove);
+          canvas.removeEventListener("pointerleave", onPointerLeave);
+          controls.removeEventListener("start", onCtrlStart);
+          controls.removeEventListener("end", onCtrlEnd);
+          controls.dispose();
+          if (vmdHelper && loadedMesh) {
+            try { vmdHelper.remove(loadedMesh); } catch (_) {}
+          }
+          if (loadedMesh) {
+            scene.remove(loadedMesh);
+            loadedMesh.geometry?.dispose?.();
+            const mats = Array.isArray(loadedMesh.material) ? loadedMesh.material : [loadedMesh.material];
+            for (const m of mats) {
+              if (!m) continue;
+              for (const key of ["map", "matcap", "gradientMap", "envMap", "alphaMap", "emissiveMap", "normalMap"]) {
+                m[key]?.dispose?.();
+              }
+              m.dispose?.();
+            }
+            loadedMesh = null;
+          }
+          THREE.Cache.clear();
+          renderer.dispose();
+          try {
+            renderer.getContext()?.getExtension("WEBGL_lose_context")?.loseContext();
+          } catch (_) {}
+        });
       } catch (err) {
         statusEl.textContent = "Chế độ Offline Inspector";
         showFallbackTextures("Không tải được Three.js CDN (offline hoặc bị chặn): " + String(err?.message || err));

@@ -284,6 +284,10 @@ export async function fetchAuthorizedAudioBlobUrl(audioPath) {
   return URL.createObjectURL(blob);
 }
 
+export function isTrustedLoopbackOrigin(origin) {
+  return /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(String(origin || "").trim());
+}
+
 export function showUiToast(message, isError = false) {
   const host = document.getElementById("toastHost");
   if (!host) return;
@@ -297,4 +301,220 @@ export function showUiToast(message, isError = false) {
     el.style.transition = "opacity 0.25s ease";
     setTimeout(() => el.remove(), 260);
   }, 3600);
+}
+
+let activeDialogCancel = null;
+
+/**
+ * Dark-themed in-app confirmation modal (replaces blocking native window.confirm).
+ */
+export function showConfirmModal({
+  title = "Xác nhận",
+  message = "",
+  confirmText = "Đồng ý",
+  cancelText = "Hủy",
+  danger = false,
+} = {}) {
+  const modal = document.getElementById("appDialogModal");
+  const titleEl = document.getElementById("appDialogTitle");
+  const bodyEl = document.getElementById("appDialogBody");
+  const closeBtn = document.getElementById("appDialogClose");
+  if (!modal || !titleEl || !bodyEl) {
+    return Promise.resolve(false);
+  }
+  if (typeof activeDialogCancel === "function") {
+    activeDialogCancel();
+  }
+  return new Promise((resolve) => {
+    titleEl.textContent = title;
+    bodyEl.innerHTML = "";
+
+    const msgP = document.createElement("p");
+    msgP.className = "small muted";
+    msgP.style.margin = "0 0 14px 0";
+    msgP.style.lineHeight = "1.55";
+    msgP.textContent = message;
+    bodyEl.appendChild(msgP);
+
+    const footer = document.createElement("div");
+    footer.style.cssText = "display:flex;justify-content:flex-end;gap:8px;";
+    const btnCancel = document.createElement("button");
+    btnCancel.type = "button";
+    btnCancel.className = "btn btn-sm";
+    btnCancel.textContent = cancelText;
+    const btnOk = document.createElement("button");
+    btnOk.type = "button";
+    btnOk.className = `btn btn-sm ${danger ? "btn-rose" : "btn-primary"}`;
+    btnOk.textContent = confirmText;
+    footer.appendChild(btnCancel);
+    footer.appendChild(btnOk);
+    bodyEl.appendChild(footer);
+
+    let done = false;
+    const finish = (val) => {
+      if (done) return;
+      done = true;
+      if (activeDialogCancel === cancelActive) activeDialogCancel = null;
+      modal.classList.remove("open");
+      window.removeEventListener("keydown", onKey);
+      modal.removeEventListener("click", onBackdrop);
+      if (closeBtn) closeBtn.onclick = null;
+      resolve(val);
+    };
+    const cancelActive = () => finish(false);
+    activeDialogCancel = cancelActive;
+    const onKey = (e) => {
+      if (e.key === "Escape") finish(false);
+      else if (e.key === "Enter") {
+        e.preventDefault();
+        if (document.activeElement === btnCancel || document.activeElement === closeBtn) {
+          finish(false);
+        } else {
+          finish(true);
+        }
+      }
+    };
+    const onBackdrop = (e) => {
+      if (e.target === modal) finish(false);
+    };
+    btnCancel.onclick = () => finish(false);
+    btnOk.onclick = () => finish(true);
+    if (closeBtn) closeBtn.onclick = () => finish(false);
+    modal.addEventListener("click", onBackdrop);
+    window.addEventListener("keydown", onKey);
+    modal.classList.add("open");
+    setTimeout(() => (danger ? btnCancel : btnOk).focus(), 10);
+  });
+}
+
+/**
+ * Dark-themed in-app text prompt modal (replaces blocking native window.prompt).
+ * When selectOptions is provided, resolves to { value, selectValue } (or null on cancel);
+ * otherwise resolves to string (or null on cancel).
+ */
+export function showPromptModal({
+  title = "Nhập thông tin",
+  message = "",
+  defaultValue = "",
+  placeholder = "",
+  multiline = false,
+  confirmText = "Lưu",
+  cancelText = "Hủy",
+  selectLabel = "",
+  selectOptions = null,
+  selectDefault = "",
+} = {}) {
+  const modal = document.getElementById("appDialogModal");
+  const titleEl = document.getElementById("appDialogTitle");
+  const bodyEl = document.getElementById("appDialogBody");
+  const closeBtn = document.getElementById("appDialogClose");
+  if (!modal || !titleEl || !bodyEl) {
+    return Promise.resolve(null);
+  }
+  if (typeof activeDialogCancel === "function") {
+    activeDialogCancel();
+  }
+  return new Promise((resolve) => {
+    titleEl.textContent = title;
+    bodyEl.innerHTML = "";
+
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "display:flex;flex-direction:column;gap:10px;";
+
+    if (message) {
+      const msgDiv = document.createElement("div");
+      msgDiv.className = "small muted";
+      msgDiv.textContent = message;
+      wrap.appendChild(msgDiv);
+    }
+
+    const field = document.createElement(multiline ? "textarea" : "input");
+    field.className = multiline ? "textarea" : "input";
+    field.style.width = "100%";
+    if (multiline) field.rows = 4;
+    else field.type = "text";
+    field.value = String(defaultValue ?? "");
+    field.placeholder = placeholder;
+    wrap.appendChild(field);
+
+    let selEl = null;
+    if (Array.isArray(selectOptions) && selectOptions.length > 0) {
+      const lbl = document.createElement("label");
+      lbl.className = "small muted";
+      lbl.textContent = selectLabel || "Chọn nhóm:";
+      selEl = document.createElement("select");
+      selEl.className = "select";
+      selEl.style.cssText = "width:100%;margin-top:4px;";
+      for (const optVal of selectOptions) {
+        const opt = document.createElement("option");
+        opt.value = String(optVal);
+        opt.textContent = String(optVal);
+        if (String(optVal) === String(selectDefault)) opt.selected = true;
+        selEl.appendChild(opt);
+      }
+      lbl.appendChild(selEl);
+      wrap.appendChild(lbl);
+    }
+
+    const footer = document.createElement("div");
+    footer.style.cssText = "display:flex;justify-content:flex-end;gap:8px;margin-top:4px;";
+    const btnCancel = document.createElement("button");
+    btnCancel.type = "button";
+    btnCancel.className = "btn btn-sm";
+    btnCancel.textContent = cancelText;
+    const btnOk = document.createElement("button");
+    btnOk.type = "button";
+    btnOk.className = "btn btn-sm btn-primary";
+    btnOk.textContent = confirmText;
+    footer.appendChild(btnCancel);
+    footer.appendChild(btnOk);
+    wrap.appendChild(footer);
+    bodyEl.appendChild(wrap);
+
+    let done = false;
+    const submit = () => {
+      if (selEl) {
+        finish({ value: field.value, selectValue: selEl.value });
+      } else {
+        finish(field.value);
+      }
+    };
+    const finish = (val) => {
+      if (done) return;
+      done = true;
+      if (activeDialogCancel === cancelActive) activeDialogCancel = null;
+      modal.classList.remove("open");
+      window.removeEventListener("keydown", onKey);
+      modal.removeEventListener("click", onBackdrop);
+      if (closeBtn) closeBtn.onclick = null;
+      resolve(val);
+    };
+    const cancelActive = () => finish(null);
+    activeDialogCancel = cancelActive;
+    const onKey = (e) => {
+      if (e.key === "Escape") finish(null);
+      else if (e.key === "Enter" && (!multiline || e.ctrlKey)) {
+        if (document.activeElement === btnCancel || document.activeElement === closeBtn) {
+          e.preventDefault();
+          finish(null);
+          return;
+        }
+        e.preventDefault();
+        submit();
+      }
+    };
+    const onBackdrop = (e) => {
+      if (e.target === modal) finish(null);
+    };
+    btnCancel.onclick = () => finish(null);
+    btnOk.onclick = submit;
+    if (closeBtn) closeBtn.onclick = () => finish(null);
+    modal.addEventListener("click", onBackdrop);
+    window.addEventListener("keydown", onKey);
+    modal.classList.add("open");
+    setTimeout(() => {
+      field.focus();
+      if (!multiline && typeof field.select === "function") field.select();
+    }, 10);
+  });
 }

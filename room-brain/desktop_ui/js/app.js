@@ -7,9 +7,9 @@ import { initArtifactPane } from "./artifact.js";
 import { focusChatInput, initChatStudio } from "./chat.js";
 import { mountControlCenter } from "./control.js";
 import { mountDiscordStudio, unmountDiscordMeter } from "./discord.js";
-import { mountLabFrame } from "./lab_frame.js";
+import { mountLabFrame, postLabAuthToken } from "./lab_frame.js";
 import { escapeHtml } from "./markdown.js";
-import { mountTunerFrame } from "./tuner_frame.js";
+import { mountTunerFrame, postTunerAuthToken } from "./tuner_frame.js";
 
 let currentRoute = "chat";
 let avatarMounted = false;
@@ -26,6 +26,14 @@ async function boot() {
   window.annaFocusChat = () => {
     navigateTo("chat");
     focusChatInput();
+  };
+  window.annaOnWindowHidden = () => {
+    unmountDiscordMeter();
+    unmountAvatarFrame();
+  };
+  window.annaOnWindowShown = () => {
+    if (currentRoute === "discord") mountDiscordStudio();
+    else if (currentRoute === "avatar") mountAvatarFrame();
   };
 
   await initChatStudio({ onApprovalsChanged: pollApprovalsAndHealth });
@@ -54,10 +62,37 @@ function bindNavigation() {
   });
 }
 
+function mountAvatarFrame() {
+  if (avatarMounted) return;
+  const frame = document.getElementById("avatarFrame");
+  if (!frame) return;
+  avatarMounted = true;
+  frame.src = `./avatar_preview.html`;
+}
+
+export function unmountAvatarFrame() {
+  const frame = document.getElementById("avatarFrame");
+  if (frame) {
+    try {
+      frame.contentWindow?.annaDisposeAvatar?.();
+    } catch (_) {}
+    try {
+      frame.contentWindow?.postMessage({ type: "anna-avatar-dispose" }, window.location.origin);
+    } catch (_) {}
+    if (frame.getAttribute("src") && frame.getAttribute("src") !== "about:blank") {
+      frame.src = "about:blank";
+    }
+  }
+  avatarMounted = false;
+}
+
 export function navigateTo(route) {
   const clean = ["chat", "control", "discord", "tuner", "lab", "avatar"].includes(route) ? route : "chat";
   if (currentRoute === "discord" && clean !== "discord") {
     unmountDiscordMeter();
+  }
+  if (currentRoute === "avatar" && clean !== "avatar") {
+    unmountAvatarFrame();
   }
   currentRoute = clean;
 
@@ -72,11 +107,7 @@ export function navigateTo(route) {
   else if (clean === "discord") mountDiscordStudio();
   else if (clean === "tuner") mountTunerFrame();
   else if (clean === "lab") mountLabFrame();
-  else if (clean === "avatar" && !avatarMounted) {
-    avatarMounted = true;
-    const frame = document.getElementById("avatarFrame");
-    if (frame) frame.src = `./avatar_preview.html`;
-  }
+  else if (clean === "avatar") mountAvatarFrame();
 }
 
 async function pollApprovalsAndHealth() {
@@ -231,6 +262,8 @@ async function openSettingsModal() {
       const saved = await brainFetch("/api/desktop/settings", { method: "POST", body: JSON.stringify(patch) });
       if (saved?.settings) apiState.settings = saved.settings;
       saveLocalEndpoints({ brainUrl: patch.brain_url, ttsUrl: patch.tts_url, pcAgentUrl: patch.pc_agent_url });
+      postTunerAuthToken();
+      postLabAuthToken();
       if (window.pywebview?.api) {
         await window.pywebview.api.toggle_autostart(document.getElementById("setAutostart").checked);
         await window.pywebview.api.set_global_hotkey(patch.global_hotkey);

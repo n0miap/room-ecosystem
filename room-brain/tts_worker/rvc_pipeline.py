@@ -264,7 +264,7 @@ asyncio.run(run_all(json.loads(sys.argv[1])))
 
 
 _WORKER_SERVER_SCRIPT = r"""
-import base64, json, math, os, sys, wave
+import base64, gc, json, math, os, sys, wave
 import faiss
 import numpy as np
 from scipy import signal
@@ -275,6 +275,39 @@ import core
 from rvc.infer.pipeline import AudioProcessor, ah, bh
 
 _INDEX_CACHE = {"path": "", "mtime": 0.0, "index": None, "big_npy": None}
+_RESIDENT_STATE = {"pth_path": ""}
+
+
+def _ensure_resident_model(vc_inst, pth_path: str, emb: str) -> None:
+    # Release previous checkpoint/embedder explicitly when switching so two stacks never stay resident
+    # and a failed reload can never leave loaded_model_key stale with net_g=None.
+    switched = False
+    if _RESIDENT_STATE["pth_path"] and _RESIDENT_STATE["pth_path"] != pth_path:
+        _INDEX_CACHE["path"] = ""
+        _INDEX_CACHE["mtime"] = 0.0
+        _INDEX_CACHE["index"] = None
+        _INDEX_CACHE["big_npy"] = None
+        for attr in ("net_g", "cpt", "vc", "tgt_sr", "n_spk", "loaded_model", "loaded_model_key", "model_path", "model_checksum"):
+            if hasattr(vc_inst, attr):
+                setattr(vc_inst, attr, None)
+        if hasattr(vc_inst, "onnx_decoder"):
+            vc_inst.onnx_decoder = False
+        _RESIDENT_STATE["pth_path"] = ""
+        switched = True
+    if getattr(vc_inst, "hubert_model", None) is not None and emb != getattr(vc_inst, "last_embedder_model", None):
+        vc_inst.hubert_model = None
+        if hasattr(vc_inst, "last_embedder_model"):
+            vc_inst.last_embedder_model = None
+        switched = True
+    if switched:
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    vc_inst.get_vc(pth_path, 0)
+    _RESIDENT_STATE["pth_path"] = pth_path
+    if not vc_inst.hubert_model or emb != vc_inst.last_embedder_model:
+        vc_inst.load_hubert(emb, None)
+        vc_inst.last_embedder_model = emb
 
 
 def _get_cached_index(index_path: str):
@@ -301,11 +334,7 @@ def _handle_stream_pcm(req: dict):
     if audio.size == 0:
         raise ValueError("Empty PCM chunk")
     vc_inst = core.import_voice_converter()
-    vc_inst.get_vc(str(req["pth_path"]), 0)
-    emb = str(req.get("embedder_model", "contentvec"))
-    if not vc_inst.hubert_model or emb != vc_inst.last_embedder_model:
-        vc_inst.load_hubert(emb, None)
-        vc_inst.last_embedder_model = emb
+    _ensure_resident_model(vc_inst, str(req["pth_path"]), str(req.get("embedder_model", "contentvec")))
 
     window = int(vc_inst.vc.window)
     rem = audio.shape[0] % window
@@ -423,11 +452,7 @@ def _handle_infer_file(req: dict):
     if audio.size == 0:
         raise ValueError("Empty input audio")
     vc_inst = core.import_voice_converter()
-    vc_inst.get_vc(str(req["pth_path"]), 0)
-    emb = str(req.get("embedder_model", "contentvec"))
-    if not vc_inst.hubert_model or emb != vc_inst.last_embedder_model:
-        vc_inst.load_hubert(emb, None)
-        vc_inst.last_embedder_model = emb
+    _ensure_resident_model(vc_inst, str(req["pth_path"]), str(req.get("embedder_model", "contentvec")))
 
     window = int(vc_inst.vc.window)
     orig_16k = audio

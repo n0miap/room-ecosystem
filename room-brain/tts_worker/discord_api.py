@@ -96,15 +96,27 @@ def create_discord_router(
         )
 
     @router.get("/devices", dependencies=[Depends(auth_dependency)])
-    async def discord_devices() -> dict[str, Any]:
+    async def discord_devices(all_drivers: Optional[bool] = Query(default=None)) -> dict[str, Any]:
         eng = get_engine()
-        info = await run_in_threadpool(eng.get_devices)
+        if all_drivers is not None:
+            try:
+                info = await run_in_threadpool(eng.get_devices, all_drivers)
+            except TypeError:
+                info = await run_in_threadpool(eng.get_devices)
+        else:
+            info = await run_in_threadpool(eng.get_devices)
         return {"ok": True, **info}
 
     @router.post("/devices/refresh", dependencies=[Depends(auth_dependency)])
-    async def discord_devices_refresh() -> dict[str, Any]:
+    async def discord_devices_refresh(all_drivers: Optional[bool] = Query(default=None)) -> dict[str, Any]:
         eng = get_engine()
-        info = await run_in_threadpool(eng.refresh_devices)
+        if all_drivers is not None:
+            try:
+                info = await run_in_threadpool(eng.refresh_devices, all_drivers)
+            except TypeError:
+                info = await run_in_threadpool(eng.refresh_devices)
+        else:
+            info = await run_in_threadpool(eng.refresh_devices)
         return {"ok": True, **info}
 
     @router.get("/config", dependencies=[Depends(auth_dependency)])
@@ -126,15 +138,29 @@ def create_discord_router(
         eng = get_engine()
         act = req.action
 
-        def _apply() -> None:
-            if act in ("live_on", "live_toggle", "ptt_start") and not eng.streams_active:
-                eng.start_streams()
+        def _apply() -> tuple[bool, str]:
+            turning_live_on = act == "live_on" or (act == "live_toggle" and not bool(getattr(eng.mode, "live_enabled", False)))
+            needs_streams = turning_live_on or act == "ptt_start"
+            has_stream_err = bool(getattr(eng, "_last_stream_error", ""))
+            missing_mic = hasattr(eng, "_in_stream") and getattr(eng, "_in_stream", None) is None
+            if needs_streams and (not eng.streams_active or has_stream_err or missing_mic):
+                started = eng.start_streams()
+                if started is False or not eng.streams_active:
+                    snap = eng.get_status_snapshot()
+                    return False, str(snap.get("status_message") or "Không mở được thiết bị âm thanh.")
+
             if act == "live_on":
-                eng.set_live(True)
+                res = eng.set_live(True)
+                if res is False or not bool(getattr(eng.mode, "live_enabled", False)):
+                    snap = eng.get_status_snapshot()
+                    return False, str(snap.get("status_message") or "Không thể bật Live Anna.")
             elif act == "live_off":
                 eng.set_live(False)
             elif act == "live_toggle":
-                eng.toggle_live()
+                res = eng.toggle_live()
+                if turning_live_on and (res is False or not bool(getattr(eng.mode, "live_enabled", False))):
+                    snap = eng.get_status_snapshot()
+                    return False, str(snap.get("status_message") or "Không thể bật Live Anna.")
             elif act == "monitor_on":
                 eng.set_monitor(True)
             elif act == "monitor_off":
@@ -149,24 +175,38 @@ def create_discord_router(
                 eng.panic_stop()
             elif act == "test_tone":
                 if not eng.streams_active:
-                    eng.start_streams()
+                    started = eng.start_streams()
+                    if started is False or not eng.streams_active:
+                        snap = eng.get_status_snapshot()
+                        return False, str(snap.get("status_message") or "Không mở được loa Monitor.")
                 eng.test_monitor_tone()
             elif act == "start_streams":
-                eng.start_streams()
+                started = eng.start_streams()
                 eng.start_hotkeys()
+                if started is False or not eng.streams_active:
+                    snap = eng.get_status_snapshot()
+                    return False, str(snap.get("status_message") or "Không mở được thiết bị âm thanh.")
             elif act == "stop_streams":
                 eng.panic_stop()
                 eng.stop_streams()
             elif act == "restart_streams":
+                eng.stop_streams()
                 eng.refresh_devices()
-                eng.start_streams()
+                started = eng.start_streams()
+                if started is False or not eng.streams_active:
+                    snap = eng.get_status_snapshot()
+                    return False, str(snap.get("status_message") or "Không mở được thiết bị âm thanh.")
             elif act == "hotkeys_on":
                 eng.start_hotkeys()
             elif act == "hotkeys_off":
                 eng.stop_hotkeys()
+            return True, ""
 
-        await run_in_threadpool(_apply)
-        return {"ok": True, "action": act, "status": eng.get_status_snapshot()}
+        ok, err_msg = await run_in_threadpool(_apply)
+        resp: dict[str, Any] = {"ok": ok, "action": act, "status": eng.get_status_snapshot()}
+        if err_msg:
+            resp["error"] = err_msg
+        return resp
 
     @router.post("/tts", dependencies=[Depends(auth_dependency)])
     async def discord_tts(req: DiscordTtsRequest) -> dict[str, Any]:

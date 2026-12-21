@@ -145,7 +145,7 @@ def default_pc_tools_config(config_path: str | Path) -> dict[str, Any]:
             _default_discord_app(),
             _default_chrome_app(),
             {"id": "youtube", "label": "YouTube", "kind": "url", "target": "https://www.youtube.com"},
-            {"id": "pwa", "label": "EE Lab PWA", "kind": "url", "target": "https://n0miap.github.io/vui-vui/"},
+            {"id": "pwa", "label": "EE Lab PWA", "kind": "url", "target": "https://n0miap.github.io/room-ecosystem/"},
             {"id": "tuner", "label": "Anna Voice Tuner", "kind": "url", "target": "http://127.0.0.1:8090/tuner"},
             {"id": "room_ecosystem", "label": "Thư mục Room Ecosystem", "kind": "folder", "target": r"C:\Projects\room-ecosystem"},
             {"id": "notes_folder", "label": "Thư mục Ghi chú (Notes)", "kind": "folder", "target": notes_dir},

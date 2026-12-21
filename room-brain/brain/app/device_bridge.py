@@ -169,7 +169,7 @@ def request_tts_wav(
     protect: Optional[float] = None,
     volume_envelope: Optional[float] = None,
     eq_preset: Optional[str] = None,
-    timeout: float = 60.0,
+    timeout: float = 90.0,
 ) -> tuple[bytes, dict[str, str]] | None:
     """Call TTS Worker POST /tts cleanly; returns (wav_bytes, meta_headers) or None if offline."""
     base = (tts_worker_url or "").rstrip("/")

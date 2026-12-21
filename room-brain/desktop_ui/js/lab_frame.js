@@ -1,13 +1,44 @@
 /**
  * Single-source embedded EE Lab & Bedlight PWA (/pwa/) — zero code duplication.
+ * Passes Bearer token securely via postMessage to validated loopback origin.
  */
-import { apiState } from "./api.js";
+import { apiState, isTrustedLoopbackOrigin } from "./api.js";
 import { escapeHtml } from "./markdown.js";
 
 let mounted = false;
+let msgListenerBound = false;
+
+function getLabTargetOrigin() {
+  try {
+    const origin = new URL(apiState.brainUrl).origin;
+    return isTrustedLoopbackOrigin(origin) ? origin : "";
+  } catch (_) {
+    return "";
+  }
+}
+
+export function postLabAuthToken() {
+  const iframe = document.getElementById("labPwaIframe");
+  const targetOrigin = getLabTargetOrigin();
+  if (!iframe || !iframe.contentWindow || !targetOrigin) return;
+  try {
+    iframe.contentWindow.postMessage(
+      {
+        type: "anna-pwa-auth",
+        token: apiState.token || "",
+        brainUrl: apiState.brainUrl || "",
+        ttsUrl: apiState.ttsUrl || "",
+      },
+      targetOrigin
+    );
+  } catch (_) {}
+}
 
 export function mountLabFrame() {
-  if (mounted) return;
+  if (mounted) {
+    postLabAuthToken();
+    return;
+  }
   const root = document.getElementById("labRoot");
   if (!root) return;
   mounted = true;
@@ -26,6 +57,22 @@ export function mountLabFrame() {
     `  </div>` +
     `</div>` +
     `<iframe class="full-iframe" id="labPwaIframe" src="${safeUrl}" allow="microphone; clipboard-read; clipboard-write" title="EE Lab & Bedlight PWA"></iframe>`;
+
+  const iframe = document.getElementById("labPwaIframe");
+  iframe?.addEventListener("load", () => postLabAuthToken());
+
+  if (!msgListenerBound) {
+    msgListenerBound = true;
+    window.addEventListener("message", (event) => {
+      const f = document.getElementById("labPwaIframe");
+      const targetOrigin = getLabTargetOrigin();
+      if (!f || !targetOrigin || event.source !== f.contentWindow) return;
+      if (event.origin !== targetOrigin) return;
+      if (event.data && event.data.type === "anna-pwa-request-auth") {
+        postLabAuthToken();
+      }
+    });
+  }
 
   document.getElementById("btnReloadPwa")?.addEventListener("click", () => {
     const f = document.getElementById("labPwaIframe");

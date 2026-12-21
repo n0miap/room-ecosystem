@@ -109,8 +109,9 @@
         </select>
       </div>
       <div>
-        <label>Bearer Token (nếu server đặt ROOM_BRAIN_TOKEN)</label>
+        <label>Bearer Token (tự đồng bộ từ Anna Hub khi nhúng)</label>
         <input id="token" type="password" placeholder="Để trống nếu local">
+        <div id="tokenSyncHint" class="sub" style="margin-top:3px;font-size:11px;"></div>
       </div>
     </div>
 
@@ -412,8 +413,10 @@
         const blob = await res.blob();
         if (LAST_URL) URL.revokeObjectURL(LAST_URL);
         LAST_URL = URL.createObjectURL(blob);
-        document.getElementById('player').src = LAST_URL;
+        const player = document.getElementById('player');
+        player.src = LAST_URL;
         document.getElementById('playerWrap').style.display = 'block';
+        player.play().catch(() => {});
 
         const pStatus = res.headers.get('X-Pretest-Status') || 'OK';
         const pScore = res.headers.get('X-Pretest-Score') || '--';
@@ -460,6 +463,32 @@
       } finally {
         btn.disabled = false;
       }
+    }
+
+    const TRUSTED_LOOPBACK_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i;
+
+    window.addEventListener('message', (event) => {
+      if (!event || !event.data || typeof event.data !== 'object') return;
+      if (event.source !== window.parent) return;
+      if (!TRUSTED_LOOPBACK_ORIGIN_RE.test(String(event.origin || ''))) return;
+      if (event.data.type === 'anna-tuner-auth' && typeof event.data.token === 'string') {
+        const tokInput = document.getElementById('token');
+        if (tokInput) tokInput.value = event.data.token.trim();
+        const hint = document.getElementById('tokenSyncHint');
+        if (hint && event.data.token.trim()) {
+          hint.textContent = '✓ Đã đồng bộ Bearer Token từ Anna Hub';
+          hint.style.color = '#34d399';
+        }
+      }
+    });
+
+    if (window.parent && window.parent !== window) {
+      try {
+        const refOrigin = document.referrer ? new URL(document.referrer).origin : '';
+        if (refOrigin && TRUSTED_LOOPBACK_ORIGIN_RE.test(refOrigin)) {
+          window.parent.postMessage({ type: 'anna-tuner-request-auth' }, refOrigin);
+        }
+      } catch (_) {}
     }
 
     loadOptions();

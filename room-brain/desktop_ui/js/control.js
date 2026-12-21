@@ -5,7 +5,7 @@
  * 3. PC Agent & Permissions (10 toggles, Apps/Scripts CRUD, Approvals, Audit Log)
  * 4. Context Hub & Gemini Token/Cost Dashboard
  */
-import { brainFetch, pcFetch, showUiToast } from "./api.js";
+import { brainFetch, pcFetch, showConfirmModal, showPromptModal, showUiToast } from "./api.js";
 import { escapeHtml } from "./markdown.js";
 
 const PERMISSION_META = [
@@ -150,23 +150,43 @@ async function renderMemoriesTab(body) {
       const mid = Number(row.dataset.mid);
       const item = memories.find((x) => x.id === mid);
       row.querySelector('[data-act="pin"]')?.addEventListener("click", async () => {
-        await brainFetch(`/api/memories/${mid}`, { method: "PATCH", body: JSON.stringify({ pinned: !item.pinned }) });
-        await renderMemoriesTab(body);
+        try {
+          await brainFetch(`/api/memories/${mid}`, { method: "PATCH", body: JSON.stringify({ pinned: !item.pinned }) });
+          await renderMemoriesTab(body);
+        } catch (err) {
+          showUiToast(`Lỗi ghim ký ức: ${err.message}`, true);
+        }
       });
       row.querySelector('[data-act="edit"]')?.addEventListener("click", async () => {
-        const nxtFact = window.prompt("Sửa nội dung ký ức:", item.fact);
-        if (!nxtFact || nxtFact.trim().length < 3) return;
-        const nxtCat = window.prompt(`Nhóm (${MEM_CATS.join(", ")}):`, item.category || "general") || item.category;
-        await brainFetch(`/api/memories/${mid}`, {
-          method: "PATCH",
-          body: JSON.stringify({ fact: nxtFact.trim(), category: nxtCat.trim() }),
+        const resModal = await showPromptModal({
+          title: "Sửa ký ức dài hạn",
+          defaultValue: item.fact,
+          placeholder: "Nội dung ký ức (tối thiểu 3 ký tự)...",
+          multiline: true,
+          confirmText: "Cập nhật",
+          selectLabel: "Nhóm ký ức:",
+          selectOptions: MEM_CATS,
+          selectDefault: item.category || "general",
         });
-        showUiToast("Đã cập nhật ký ức.");
-        await renderMemoriesTab(body);
+        if (!resModal || !resModal.value || resModal.value.trim().length < 3) return;
+        try {
+          await brainFetch(`/api/memories/${mid}`, {
+            method: "PATCH",
+            body: JSON.stringify({ fact: resModal.value.trim(), category: resModal.selectValue || item.category || "general" }),
+          });
+          showUiToast("Đã cập nhật ký ức.");
+          await renderMemoriesTab(body);
+        } catch (err) {
+          showUiToast(`Lỗi cập nhật ký ức: ${err.message}`, true);
+        }
       });
       row.querySelector('[data-act="del"]')?.addEventListener("click", async () => {
-        await brainFetch(`/api/memories/${mid}`, { method: "DELETE" });
-        await renderMemoriesTab(body);
+        try {
+          await brainFetch(`/api/memories/${mid}`, { method: "DELETE" });
+          await renderMemoriesTab(body);
+        } catch (err) {
+          showUiToast(`Lỗi xóa ký ức: ${err.message}`, true);
+        }
       });
     });
   };
@@ -183,19 +203,27 @@ async function renderMemoriesTab(body) {
       showUiToast("Nhập ít nhất 3 ký tự.", true);
       return;
     }
-    await brainFetch("/api/memories", { method: "POST", body: JSON.stringify({ fact, category, pinned }) });
-    showUiToast("Đã thêm ký ức mới!");
-    await renderMemoriesTab(body);
+    try {
+      await brainFetch("/api/memories", { method: "POST", body: JSON.stringify({ fact, category, pinned }) });
+      showUiToast("Đã thêm ký ức mới!");
+      await renderMemoriesTab(body);
+    } catch (err) {
+      showUiToast(`Lỗi thêm ký ức: ${err.message}`, true);
+    }
   });
 
   document.getElementById("btnMemExport")?.addEventListener("click", async () => {
-    const exp = await brainFetch("/api/memories/export");
-    const blob = new Blob([JSON.stringify(exp, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `anna_memories_${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    try {
+      const exp = await brainFetch("/api/memories/export");
+      const blob = new Blob([JSON.stringify(exp, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `anna_memories_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (err) {
+      showUiToast(`Lỗi Export JSON: ${err.message}`, true);
+    }
   });
 
   const impFile = document.getElementById("memImportFile");
@@ -260,28 +288,56 @@ async function renderPersonaProfileTab(body) {
   });
 
   document.getElementById("btnSavePersona")?.addEventListener("click", async () => {
-    const content = document.getElementById("personaEditor").value;
-    const r = await brainFetch("/api/persona", { method: "PUT", body: JSON.stringify({ content }) });
-    showUiToast(`Đã lưu anna_persona.md (~${r.est_tokens} tok) — có hiệu lực ngay!`);
+    try {
+      const content = document.getElementById("personaEditor").value;
+      const r = await brainFetch("/api/persona", { method: "PUT", body: JSON.stringify({ content }) });
+      showUiToast(`Đã lưu anna_persona.md (~${r.est_tokens} tok) — có hiệu lực ngay!`);
+    } catch (err) {
+      showUiToast(`Lỗi lưu Persona: ${err.message}`, true);
+    }
   });
   document.getElementById("btnResetPersona")?.addEventListener("click", async () => {
-    if (!window.confirm("Reset anna_persona.md về mặc định? (Bản cũ được sao lưu .bak)")) return;
-    await brainFetch("/api/persona/reset", { method: "POST" });
-    showUiToast("Đã reset Persona (đã sao lưu .bak).");
-    await renderPersonaProfileTab(body);
+    const ok = await showConfirmModal({
+      title: "Reset Nhân cách Anna",
+      message: "Reset anna_persona.md về mặc định? (Bản cũ sẽ được tự động sao lưu .bak)",
+      confirmText: "Reset mặc định",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await brainFetch("/api/persona/reset", { method: "POST" });
+      showUiToast("Đã reset Persona (đã sao lưu .bak).");
+      await renderPersonaProfileTab(body);
+    } catch (err) {
+      showUiToast(`Lỗi reset Persona: ${err.message}`, true);
+    }
   });
 
   document.getElementById("btnSaveProfile")?.addEventListener("click", async () => {
-    const content = document.getElementById("profileEditor").value;
-    const r = await brainFetch("/api/profile", { method: "PUT", body: JSON.stringify({ content }) });
-    showUiToast(`Đã lưu user_profile.md (Core ~${r.core_est_tokens} tok) — có hiệu lực ngay!`);
-    await renderPersonaProfileTab(body);
+    try {
+      const content = document.getElementById("profileEditor").value;
+      const r = await brainFetch("/api/profile", { method: "PUT", body: JSON.stringify({ content }) });
+      showUiToast(`Đã lưu user_profile.md (Core ~${r.core_est_tokens} tok) — có hiệu lực ngay!`);
+      await renderPersonaProfileTab(body);
+    } catch (err) {
+      showUiToast(`Lỗi lưu Profile: ${err.message}`, true);
+    }
   });
   document.getElementById("btnResetProfile")?.addEventListener("click", async () => {
-    if (!window.confirm("Reset user_profile.md về file mẫu? (Bản cũ được sao lưu .bak)")) return;
-    await brainFetch("/api/profile/reset", { method: "POST" });
-    showUiToast("Đã reset Profile.");
-    await renderPersonaProfileTab(body);
+    const ok = await showConfirmModal({
+      title: "Reset Hồ sơ người dùng",
+      message: "Reset user_profile.md về file mẫu? (Bản cũ sẽ được sao lưu .bak)",
+      confirmText: "Reset từ mẫu",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await brainFetch("/api/profile/reset", { method: "POST" });
+      showUiToast("Đã reset Profile.");
+      await renderPersonaProfileTab(body);
+    } catch (err) {
+      showUiToast(`Lỗi reset Profile: ${err.message}`, true);
+    }
   });
 }
 
@@ -394,26 +450,39 @@ async function renderPcAgentTab(body) {
 
   body.querySelectorAll("[data-perm]").forEach((cb) => {
     cb.addEventListener("change", async () => {
-      await pcFetch("/api/pc/permissions", {
-        method: "POST",
-        body: JSON.stringify({ permissions: { [cb.dataset.perm]: cb.checked } }),
-      });
-      showUiToast(`Đã cập nhật quyền ${cb.dataset.perm}.`);
+      try {
+        await pcFetch("/api/pc/permissions", {
+          method: "POST",
+          body: JSON.stringify({ permissions: { [cb.dataset.perm]: cb.checked } }),
+        });
+        showUiToast(`Đã cập nhật quyền ${cb.dataset.perm}.`);
+      } catch (err) {
+        cb.checked = !cb.checked;
+        showUiToast(`Lỗi cập nhật quyền: ${err.message}`, true);
+      }
     });
   });
 
   body.querySelectorAll("[data-approve]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const r = await pcFetch(`/api/pc/approvals/${btn.dataset.approve}/approve`, { method: "POST" });
-      showUiToast(r.ok ? `Đã thực thi ${r.action}!` : `Thất bại: ${r.result?.reason || ""}`, !r.ok);
-      await renderPcAgentTab(body);
+      try {
+        const r = await pcFetch(`/api/pc/approvals/${btn.dataset.approve}/approve`, { method: "POST" });
+        showUiToast(r.ok ? `Đã thực thi ${r.action}!` : `Thất bại: ${r.result?.reason || ""}`, !r.ok);
+        await renderPcAgentTab(body);
+      } catch (err) {
+        showUiToast(`Lỗi duyệt lệnh: ${err.message}`, true);
+      }
     });
   });
   body.querySelectorAll("[data-reject]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await pcFetch(`/api/pc/approvals/${btn.dataset.reject}/reject`, { method: "POST" });
-      showUiToast("Đã hủy lệnh chờ duyệt.");
-      await renderPcAgentTab(body);
+      try {
+        await pcFetch(`/api/pc/approvals/${btn.dataset.reject}/reject`, { method: "POST" });
+        showUiToast("Đã hủy lệnh chờ duyệt.");
+        await renderPcAgentTab(body);
+      } catch (err) {
+        showUiToast(`Lỗi hủy lệnh: ${err.message}`, true);
+      }
     });
   });
 
@@ -449,8 +518,12 @@ async function renderPcAgentTab(body) {
   });
   body.querySelectorAll("[data-del-app]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await pcFetch(`/api/pc/apps/${encodeURIComponent(btn.dataset.delApp)}`, { method: "DELETE" });
-      await renderPcAgentTab(body);
+      try {
+        await pcFetch(`/api/pc/apps/${encodeURIComponent(btn.dataset.delApp)}`, { method: "DELETE" });
+        await renderPcAgentTab(body);
+      } catch (err) {
+        showUiToast(`Lỗi xóa App: ${err.message}`, true);
+      }
     });
   });
 
@@ -486,8 +559,12 @@ async function renderPcAgentTab(body) {
   });
   body.querySelectorAll("[data-del-script]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await pcFetch(`/api/pc/scripts/${encodeURIComponent(btn.dataset.delScript)}`, { method: "DELETE" });
-      await renderPcAgentTab(body);
+      try {
+        await pcFetch(`/api/pc/scripts/${encodeURIComponent(btn.dataset.delScript)}`, { method: "DELETE" });
+        await renderPcAgentTab(body);
+      } catch (err) {
+        showUiToast(`Lỗi xóa Script: ${err.message}`, true);
+      }
     });
   });
 }

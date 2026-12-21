@@ -37,6 +37,18 @@ PET_IPC_PORT = 48090
 FOCUS_ROUTES = frozenset({"chat", "control", "discord", "tuner", "lab", "avatar"})
 
 
+def ensure_webview2_autoplay_args() -> str:
+    """Ensure WebView2 allows programmatic TTS audio playback after async SSE responses."""
+    flag = "--autoplay-policy=no-user-gesture-required"
+    cur = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").strip()
+    parts = cur.split() if cur else []
+    if not any(p.startswith("--autoplay-policy=") for p in parts):
+        parts.append(flag)
+    merged = " ".join(parts)
+    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = merged
+    return merged
+
+
 def _is_loopback_url(url: str) -> bool:
     try:
         host = (urlparse(str(url or "").strip()).hostname or "").strip().lower()
@@ -723,6 +735,7 @@ class AnnaDesktopWindowController:
                 except Exception:
                     pass
             self._visible = True
+            win.evaluate_js("window.annaOnWindowShown && window.annaOnWindowShown()")
             if route:
                 safe_route = re.sub(r"[^a-zA-Z0-9_/-]", "", str(route))
                 win.evaluate_js(f"window.annaNavigate && window.annaNavigate('{safe_route}')")
@@ -736,6 +749,10 @@ class AnnaDesktopWindowController:
         if win is None:
             return
         try:
+            try:
+                win.evaluate_js("window.annaOnWindowHidden && window.annaOnWindowHidden()")
+            except Exception:
+                pass
             win.hide()
             self._visible = False
         except Exception:
@@ -821,6 +838,7 @@ class AnnaDesktopWindowController:
             self.set_pet_enabled(True, persist=False)
 
         WEBVIEW_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+        ensure_webview2_autoplay_args()
         try:
             webview.start(
                 gui="edgechromium" if sys.platform == "win32" else None,

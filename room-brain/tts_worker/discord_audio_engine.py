@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import atexit
 from collections import deque
+from concurrent.futures import Future
+import ctypes
 from dataclasses import asdict, dataclass, field
 import io
 import json
@@ -12,6 +15,7 @@ from pathlib import Path
 import queue
 import re
 import shutil
+import sys
 import threading
 import time
 from typing import Any, Callable, Optional
@@ -304,61 +308,195 @@ def f32_to_wav_bytes(pcm: np.ndarray, sr: int = RVC_SR) -> bytes:
 
 
 # ---------------------------------------------------------------------------
+# Dedicated COM-MTA PortAudio Control Worker (Prevents PaErrorCode -9999 / WdmSyncIoctl)
+# ---------------------------------------------------------------------------
+
+_COINIT_MULTITHREADED = 0x0
+_S_OK = 0x00000000
+_S_FALSE = 0x00000001
+_RPC_E_CHANGED_MODE = -2147417850  # 0x80010106 signed 32-bit
+
+
+def _init_windows_com_mta() -> tuple[bool, int]:
+    """Initialize COM in MTA mode on the dedicated audio-control thread (safe on S_OK/S_FALSE/RPC_E_CHANGED_MODE)."""
+    if sys.platform != "win32":
+        return False, 0
+    try:
+        ole32 = ctypes.windll.ole32
+        ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        ole32.CoInitializeEx.restype = ctypes.c_long
+        hr = int(ole32.CoInitializeEx(None, _COINIT_MULTITHREADED))
+        if hr in (_S_OK, _S_FALSE):
+            return True, hr
+        if hr == _RPC_E_CHANGED_MODE:
+            return False, hr
+        return False, hr
+    except Exception:
+        return False, -1
+
+
+def _uninit_windows_com(should_uninit: bool) -> None:
+    if not should_uninit or sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.ole32.CoUninitialize()
+    except Exception:
+        pass
+
+
+class _ComMtaAudioWorker:
+    """Routes all PortAudio queries & stream start/stop calls through one COM-MTA thread."""
+
+    def __init__(self) -> None:
+        self._q: queue.Queue[Optional[tuple[Callable[..., Any], tuple[Any, ...], dict[str, Any], Future]]] = queue.Queue()
+        self._lock = threading.Lock()
+        self._thread: Optional[threading.Thread] = None
+        self._thread_id: Optional[int] = None
+        self._com_hr: Optional[int] = None
+
+    def _ensure_started(self) -> None:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            t = threading.Thread(target=self._loop, name="AnnaPortAudioMTA", daemon=True)
+            self._thread = t
+            t.start()
+
+    def _loop(self) -> None:
+        self._thread_id = threading.get_ident()
+        should_uninit, hr = _init_windows_com_mta()
+        self._com_hr = hr
+        try:
+            while True:
+                item = self._q.get()
+                if item is None:
+                    break
+                fn, args, kwargs, fut = item
+                if fut.set_running_or_notify_cancel():
+                    try:
+                        res = fn(*args, **kwargs)
+                    except BaseException as exc:
+                        fut.set_exception(exc)
+                    else:
+                        fut.set_result(res)
+        finally:
+            self._thread_id = None
+            _uninit_windows_com(should_uninit)
+
+    def run(self, fn: Callable[..., Any], *args: Any, timeout: float = 15.0, **kwargs: Any) -> Any:
+        if self._thread_id is not None and threading.get_ident() == self._thread_id:
+            return fn(*args, **kwargs)
+        self._ensure_started()
+        fut: Future = Future()
+        self._q.put((fn, args, kwargs, fut))
+        return fut.result(timeout=timeout)
+
+    def shutdown(self) -> None:
+        with self._lock:
+            t = self._thread
+            self._thread = None
+        if t is not None and t.is_alive():
+            self._q.put(None)
+            t.join(timeout=1.5)
+
+
+_AUDIO_WORKER = _ComMtaAudioWorker()
+atexit.register(_AUDIO_WORKER.shutdown)
+
+
+def _run_in_audio_thread(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    return _AUDIO_WORKER.run(fn, *args, **kwargs)
+
+
+# ---------------------------------------------------------------------------
 # Audio Device Discovery & Selection
 # ---------------------------------------------------------------------------
 
 def _is_cable_input(name: str) -> bool:
-    low = name.lower()
-    return "cable input" in low or ("vb-audio" in low and "input" in low)
+    low = str(name or "").lower()
+    if "cable input" in low or re.search(r"\bcable\s+in\b", low):
+        return True
+    return "vb-audio" in low and ("input" in low or (re.search(r"\bin\b", low) is not None and "out" not in low))
 
 
 def _is_cable_output(name: str) -> bool:
-    low = name.lower()
-    return "cable output" in low or ("vb-audio" in low and "output" in low)
+    low = str(name or "").lower()
+    if "cable output" in low or re.search(r"\bcable\s+out\b", low):
+        return True
+    return "vb-audio" in low and ("output" in low or re.search(r"\bout\b", low) is not None)
 
 
-def list_audio_devices() -> list[dict[str, Any]]:
-    """Query PortAudio devices deduplicated by preferring WASAPI -> DirectSound -> MME."""
-    import sounddevice as sd
+_CLEAN_WINDOWS_HOSTAPIS = frozenset({"windows wasapi", "windows directsound"})
+_NOISY_WINDOWS_HOSTAPIS = frozenset({"windows wdm-ks", "mme"})
 
-    hostapis = list(sd.query_hostapis())
-    raw_devices = list(sd.query_devices())
-    default_in, default_out = sd.default.device if isinstance(sd.default.device, (tuple, list)) else (-1, -1)
 
-    best_inputs: dict[str, dict[str, Any]] = {}
-    best_outputs: dict[str, dict[str, Any]] = {}
+def list_audio_devices(include_all_drivers: bool = False) -> list[dict[str, Any]]:
+    """Query PortAudio devices on the COM-MTA thread; filters noisy WDM-KS/MME by default."""
 
-    for idx, dev in enumerate(raw_devices):
-        api_idx = int(dev.get("hostapi", 0))
-        api_name = str(hostapis[api_idx]["name"]) if 0 <= api_idx < len(hostapis) else "Unknown"
-        prio = HOSTAPI_PRIORITY.get(api_name.lower(), 10)
-        name = str(dev.get("name", "")).strip()
-        if not name:
-            continue
-        norm_name = re.sub(r"\s+", " ", name.lower())
-        base_entry = {
-            "id": int(idx),
-            "name": name,
-            "hostapi": api_name,
-            "prio": prio,
-            "max_input_channels": int(dev.get("max_input_channels", 0)),
-            "max_output_channels": int(dev.get("max_output_channels", 0)),
-            "default_samplerate": float(dev.get("default_samplerate", 48000.0)),
-            "is_default_input": idx == default_in,
-            "is_default_output": idx == default_out,
-        }
-        if base_entry["max_input_channels"] > 0:
-            prev = best_inputs.get(norm_name)
-            if prev is None or prio < prev["prio"] or (prio == prev["prio"] and base_entry["is_default_input"]):
-                best_inputs[norm_name] = dict(base_entry, kind="input")
-        if base_entry["max_output_channels"] > 0:
-            prev = best_outputs.get(norm_name)
-            if prev is None or prio < prev["prio"] or (prio == prev["prio"] and base_entry["is_default_output"]):
-                best_outputs[norm_name] = dict(base_entry, kind="output")
+    def _query() -> list[dict[str, Any]]:
+        import sounddevice as sd
 
-    items = list(best_inputs.values()) + list(best_outputs.values())
-    items.sort(key=lambda d: (d["kind"], d["prio"], d["name"].lower()))
-    return items
+        hostapis = list(sd.query_hostapis())
+        raw_devices = list(sd.query_devices())
+        default_in, default_out = sd.default.device if isinstance(sd.default.device, (tuple, list)) else (-1, -1)
+
+        def _collect(allow_mme: bool, allow_wdmks: bool) -> list[dict[str, Any]]:
+            best_inputs: dict[str, dict[str, Any]] = {}
+            best_outputs: dict[str, dict[str, Any]] = {}
+
+            for idx, dev in enumerate(raw_devices):
+                api_idx = int(dev.get("hostapi", 0))
+                api_name = str(hostapis[api_idx]["name"]) if 0 <= api_idx < len(hostapis) else "Unknown"
+                api_low = api_name.lower()
+                if not allow_wdmks and api_low == "windows wdm-ks":
+                    continue
+                if not allow_mme and api_low == "mme":
+                    continue
+                prio = HOSTAPI_PRIORITY.get(api_low, 10)
+                name = str(dev.get("name", "")).strip()
+                if not name:
+                    continue
+                norm_name = re.sub(r"\s+", " ", name.lower())
+                base_entry = {
+                    "id": int(idx),
+                    "name": name,
+                    "hostapi": api_name,
+                    "prio": prio,
+                    "max_input_channels": int(dev.get("max_input_channels", 0)),
+                    "max_output_channels": int(dev.get("max_output_channels", 0)),
+                    "default_samplerate": float(dev.get("default_samplerate", 48000.0)),
+                    "is_default_input": idx == default_in,
+                    "is_default_output": idx == default_out,
+                }
+                if base_entry["max_input_channels"] > 0:
+                    prev = best_inputs.get(norm_name)
+                    if prev is None or prio < prev["prio"] or (prio == prev["prio"] and base_entry["is_default_input"]):
+                        best_inputs[norm_name] = dict(base_entry, kind="input")
+                if base_entry["max_output_channels"] > 0:
+                    prev = best_outputs.get(norm_name)
+                    if prev is None or prio < prev["prio"] or (prio == prev["prio"] and base_entry["is_default_output"]):
+                        best_outputs[norm_name] = dict(base_entry, kind="output")
+
+            items = list(best_inputs.values()) + list(best_outputs.values())
+            items.sort(key=lambda d: (d["kind"], d["prio"], d["name"].lower()))
+            return items
+
+        if include_all_drivers:
+            return _collect(allow_mme=True, allow_wdmks=True)
+        filtered = _collect(allow_mme=False, allow_wdmks=False)
+        has_in = any(d["kind"] == "input" for d in filtered)
+        has_out = any(d["kind"] == "output" for d in filtered)
+        if not has_in or not has_out:
+            # Graceful fallback to MME (still excluding unstable WDM-KS) if a host lacks WASAPI/DS for a direction
+            mme_fallback = _collect(allow_mme=True, allow_wdmks=False)
+            if not has_in:
+                filtered.extend(d for d in mme_fallback if d["kind"] == "input")
+            if not has_out:
+                filtered.extend(d for d in mme_fallback if d["kind"] == "output")
+            filtered.sort(key=lambda d: (d["kind"], d["prio"], d["name"].lower()))
+        return filtered
+
+    return _run_in_audio_thread(_query)
 
 
 def select_default_devices(devices: list[dict[str, Any]]) -> dict[str, Any]:
@@ -366,18 +504,21 @@ def select_default_devices(devices: list[dict[str, Any]]) -> dict[str, Any]:
     inputs = [d for d in devices if int(d.get("max_input_channels", 0)) > 0 and d.get("kind", "input") == "input"]
     outputs = [d for d in devices if int(d.get("max_output_channels", 0)) > 0 and d.get("kind", "output") == "output"]
 
-    # Discord output target MUST be VB-Audio "CABLE Input"
-    discord_dev = next((d for d in outputs if _is_cable_input(str(d.get("name", "")))), None)
+    # Discord output target MUST be VB-Audio "CABLE Input" (prefer primary CABLE Input over 16ch variant)
+    cable_outs = [d for d in outputs if _is_cable_input(str(d.get("name", "")))]
+    discord_dev = next((d for d in cable_outs if "cable input" in str(d.get("name", "")).lower()), None)
+    if discord_dev is None and cable_outs:
+        discord_dev = cable_outs[0]
     has_vbcable = discord_dev is not None
 
-    # Monitor output: prefer non-cable system default, else first non-cable output
-    non_cable_outs = [d for d in outputs if not _is_cable_input(str(d.get("name", "")))]
+    # Monitor output: prefer non-cable system default, else first non-cable output (exclude ALL VB-Cable variants!)
+    non_cable_outs = [d for d in outputs if not _is_cable_input(str(d.get("name", ""))) and "vb-audio" not in str(d.get("name", "")).lower()]
     monitor_dev = next((d for d in non_cable_outs if d.get("is_default_output")), None)
     if monitor_dev is None and non_cable_outs:
         monitor_dev = non_cable_outs[0]
 
     # Mic input: never pick "CABLE Output" as mic (causes feedback loop!)
-    non_cable_ins = [d for d in inputs if not _is_cable_output(str(d.get("name", "")))]
+    non_cable_ins = [d for d in inputs if not _is_cable_output(str(d.get("name", ""))) and "vb-audio" not in str(d.get("name", "")).lower()]
     mic_dev = next((d for d in non_cable_ins if d.get("is_default_input")), None)
     if mic_dev is None:
         mic_dev = next(
@@ -729,11 +870,15 @@ class DiscordVoiceEngine:
         soundboard: SoundboardStore,
         on_status: Optional[Callable[[str], None]] = None,
         on_soundboard_change: Optional[Callable[[], None]] = None,
+        config_path: Optional[Path] = None,
     ) -> None:
         self.cfg = config
+        self._config_path = config_path
         self.soundboard = soundboard
         self.on_status = on_status or (lambda _msg: None)
         self.on_soundboard_change = on_soundboard_change or (lambda: None)
+        self._include_all_drivers: bool = False
+        self._last_stream_error: str = ""
 
         self.mode = VoiceModeState()
         self.current_vu_db: float = -100.0
@@ -810,13 +955,16 @@ class DiscordVoiceEngine:
             or self._monitor_stream is not None
         )
 
-    def get_devices(self) -> dict[str, Any]:
+    def get_devices(self, include_all_drivers: Optional[bool] = None) -> dict[str, Any]:
+        if include_all_drivers is not None and bool(include_all_drivers) != self._include_all_drivers:
+            return self.refresh_devices(include_all_drivers=bool(include_all_drivers), reinit_portaudio=False)
         if not self._devices:
-            return self.refresh_devices()
+            return self.refresh_devices(reinit_portaudio=False)
         return {
             "devices": list(self._devices),
             "selected": dict(self._active_ids),
             "has_vbcable": self.has_vbcable,
+            "include_all_drivers": self._include_all_drivers,
         }
 
     def get_config_dict(self) -> dict[str, Any]:
@@ -866,7 +1014,7 @@ class DiscordVoiceEngine:
             "selected_devices": dict(self._active_ids),
         }
 
-    def update_config(self, patch: dict[str, Any], *, save_path: Path = CONFIG_PATH, restart_if_needed: bool = True) -> dict[str, Any]:
+    def update_config(self, patch: dict[str, Any], *, save_path: Optional[Path] = None, restart_if_needed: bool = True) -> dict[str, Any]:
         if not isinstance(patch, dict):
             return self.get_config_dict()
         device_keys = {"mic_in_name", "discord_out_name", "monitor_out_name"}
@@ -919,18 +1067,22 @@ class DiscordVoiceEngine:
                     setattr(self.cfg, k, hk)
             elif k in ("model_name", "f0_method", "eq_preset", "tts_lang"):
                 setattr(self.cfg, k, str(v).strip()[:64])
+        target_save_path = save_path if save_path is not None else (self._config_path or CONFIG_PATH)
         try:
-            save_discord_config(self.cfg, path=save_path)
+            save_discord_config(self.cfg, path=target_save_path)
         except OSError:
             pass
         if dev_changed:
+            was_active = self.streams_active
+            if restart_if_needed and was_active:
+                self.stop_streams()
             self.refresh_devices()
-            if restart_if_needed and self.streams_active:
+            if restart_if_needed and was_active:
                 self.start_streams()
         return self.get_config_dict()
 
     def save_config(self) -> None:
-        save_discord_config(self.cfg)
+        save_discord_config(self.cfg, path=self._config_path or CONFIG_PATH)
 
     def set_live(self, enabled: bool) -> bool:
         if bool(enabled) == bool(self.mode.live_enabled):
@@ -990,9 +1142,15 @@ class DiscordVoiceEngine:
                 return
             if k == self.cfg.hotkey_ptt.lower():
                 if not self._hk_ptt_held:
+                    if not self.streams_active or self._in_stream is None:
+                        if not self.start_streams():
+                            return
                     self._hk_ptt_held = True
                     self.start_ptt()
             elif k == self.cfg.hotkey_live.lower():
+                if not self.mode.live_enabled and (not self.streams_active or self._in_stream is None):
+                    if not self.start_streams():
+                        return
                 self.toggle_live()
             elif k == self.cfg.hotkey_monitor.lower():
                 self.toggle_monitor()
@@ -1031,8 +1189,30 @@ class DiscordVoiceEngine:
         self._cancel_gen += 1
         return self._cancel_gen
 
-    def refresh_devices(self) -> dict[str, Any]:
-        self._devices = list_audio_devices()
+    def refresh_devices(
+        self,
+        include_all_drivers: Optional[bool] = None,
+        *,
+        reinit_portaudio: bool = True,
+    ) -> dict[str, Any]:
+        if include_all_drivers is not None:
+            self._include_all_drivers = bool(include_all_drivers)
+
+        def _do_refresh() -> list[dict[str, Any]]:
+            if reinit_portaudio and not self.streams_active:
+                try:
+                    import sounddevice as sd
+
+                    term = getattr(sd, "_terminate", None)
+                    init = getattr(sd, "_initialize", None)
+                    if callable(term) and callable(init):
+                        term()
+                        init()
+                except Exception:
+                    pass
+            return list_audio_devices(include_all_drivers=self._include_all_drivers)
+
+        self._devices = _run_in_audio_thread(_do_refresh)
         auto = select_default_devices(self._devices)
         self.has_vbcable = bool(auto["has_vbcable"])
 
@@ -1062,9 +1242,10 @@ class DiscordVoiceEngine:
             "devices": self._devices,
             "selected": dict(self._active_ids),
             "has_vbcable": self.has_vbcable,
+            "include_all_drivers": self._include_all_drivers,
         }
 
-    def stop_streams(self) -> None:
+    def _stop_streams_on_audio_thread(self) -> None:
         for attr in ("_in_stream", "_discord_stream", "_monitor_stream"):
             st = getattr(self, attr, None)
             setattr(self, attr, None)
@@ -1077,6 +1258,9 @@ class DiscordVoiceEngine:
         self._discord_buf.clear()
         self._monitor_buf.clear()
         self.mode.set_clip_playing(False)
+
+    def stop_streams(self) -> None:
+        _run_in_audio_thread(self._stop_streams_on_audio_thread)
 
     def _open_output_stream(self, dev_id: Optional[int], ring: _Float32RingBuffer, vol_attr: str, label: str):
         import sounddevice as sd
@@ -1112,68 +1296,81 @@ class DiscordVoiceEngine:
         stream.start()
         return stream, ch
 
-    def start_streams(self) -> None:
-        import sounddevice as sd
+    def start_streams(self) -> bool:
+        def _do_start() -> bool:
+            import sounddevice as sd
 
-        self.stop_streams()
-        if not self._devices:
-            self.refresh_devices()
+            self._stop_streams_on_audio_thread()
+            if not self._devices:
+                self.refresh_devices(reinit_portaudio=False)
 
-        errors: list[str] = []
-        # Discord VB-Cable Output
-        disc_id = self._active_ids.get("discord_out_id")
-        if disc_id is not None:
-            try:
-                self._discord_stream, self._discord_ch = self._open_output_stream(
-                    disc_id, self._discord_buf, "discord_volume", "Discord"
-                )
-            except Exception as exc:
-                errors.append(f"Discord VB-Cable: {exc}")
-
-        # Monitor Headphones Output
-        mon_id = self._active_ids.get("monitor_out_id")
-        if mon_id is not None:
-            try:
-                self._monitor_stream, self._monitor_ch = self._open_output_stream(
-                    mon_id, self._monitor_buf, "monitor_volume", "Monitor"
-                )
-            except Exception as exc:
-                errors.append(f"Monitor: {exc}")
-
-        # Mic Input Stream (native 48kHz with fallback to device default_samplerate)
-        mic_id = self._active_ids.get("mic_in_id")
-        if mic_id is not None:
-            info = sd.query_devices(mic_id)
-            fallback_sr = int(round(float(info.get("default_samplerate", 48000.0))))
-            tried = [CAPTURE_SR] if fallback_sr == CAPTURE_SR else [CAPTURE_SR, fallback_sr]
-            last_err = None
-            for sr in tried:
+            errors: list[str] = []
+            # Discord VB-Cable Output
+            disc_id = self._active_ids.get("discord_out_id")
+            if disc_id is not None:
                 try:
-                    self.capture_sr = sr
-                    self._gate = HighPassNoiseGate(sample_rate=sr, gate_db=self.cfg.gate_db)
-                    in_stream = sd.InputStream(
-                        device=mic_id,
-                        samplerate=sr,
-                        blocksize=max(160, int(round(sr * 0.01))),
-                        channels=1,
-                        dtype="float32",
-                        callback=self._input_callback,
+                    self._discord_stream, self._discord_ch = self._open_output_stream(
+                        disc_id, self._discord_buf, "discord_volume", "Discord"
                     )
-                    in_stream.start()
-                    self._in_stream = in_stream
-                    last_err = None
-                    break
                 except Exception as exc:
-                    last_err = exc
-            if last_err is not None:
-                errors.append(f"Mic: {last_err}")
+                    errors.append(f"Discord VB-Cable: {exc}")
 
-        if errors:
-            self._emit_status("⚠ Lỗi mở thiết bị âm thanh: " + " | ".join(errors))
-        elif not self.has_vbcable:
-            self._emit_status("⚠ Chưa cài VB-Cable — âm thanh đang phát ra Monitor để bạn nghe thử.")
-        else:
-            self._emit_status(f"Sẵn sàng · Mic {self.capture_sr}Hz → VB-Cable + Monitor")
+            # Monitor Headphones Output
+            mon_id = self._active_ids.get("monitor_out_id")
+            if mon_id is not None:
+                try:
+                    self._monitor_stream, self._monitor_ch = self._open_output_stream(
+                        mon_id, self._monitor_buf, "monitor_volume", "Monitor"
+                    )
+                except Exception as exc:
+                    errors.append(f"Monitor: {exc}")
+
+            # Mic Input Stream (native 48kHz with fallback to device default_samplerate)
+            mic_id = self._active_ids.get("mic_in_id")
+            if mic_id is not None:
+                try:
+                    info = sd.query_devices(mic_id)
+                    fallback_sr = int(round(float(info.get("default_samplerate", 48000.0))))
+                    tried = [CAPTURE_SR] if fallback_sr == CAPTURE_SR else [CAPTURE_SR, fallback_sr]
+                    last_err = None
+                    for sr in tried:
+                        try:
+                            self.capture_sr = sr
+                            self._gate = HighPassNoiseGate(sample_rate=sr, gate_db=self.cfg.gate_db)
+                            in_stream = sd.InputStream(
+                                device=mic_id,
+                                samplerate=sr,
+                                blocksize=max(160, int(round(sr * 0.01))),
+                                channels=1,
+                                dtype="float32",
+                                callback=self._input_callback,
+                            )
+                            in_stream.start()
+                            self._in_stream = in_stream
+                            last_err = None
+                            break
+                        except Exception as exc:
+                            last_err = exc
+                    if last_err is not None:
+                        errors.append(f"Mic: {last_err}")
+                except Exception as exc:
+                    errors.append(f"Mic: {exc}")
+
+            if errors:
+                self._last_stream_error = " | ".join(errors)
+                self._emit_status("⚠ Lỗi mở thiết bị âm thanh: " + self._last_stream_error)
+            elif not self.streams_active:
+                self._last_stream_error = "Không tìm thấy thiết bị âm thanh hợp lệ."
+                self._emit_status("⚠ " + self._last_stream_error)
+            elif not self.has_vbcable:
+                self._last_stream_error = ""
+                self._emit_status("⚠ Chưa cài VB-Cable — âm thanh đang phát ra Monitor để bạn nghe thử.")
+            else:
+                self._last_stream_error = ""
+                self._emit_status(f"Sẵn sàng · Mic {self.capture_sr}Hz → VB-Cable + Monitor")
+            return bool(self.streams_active and not errors)
+
+        return bool(_run_in_audio_thread(_do_start))
 
     def _input_callback(self, indata, _frames, _time_info, _status) -> None:
         raw = indata[:, 0].copy()
@@ -1427,11 +1624,23 @@ class DiscordVoiceEngine:
         self.cfg.monitor_enabled = nxt
         if not nxt:
             self._monitor_buf.clear()
+        try:
+            self.save_config()
+        except OSError:
+            pass
         self._emit_status("🎧 Monitor tai nghe BẬT (nghe lại giọng Anna)" if nxt else "🎧 Monitor tai nghe TẮT")
         return nxt
 
     def toggle_live(self) -> bool:
         nxt = not self.mode.live_enabled
+        if nxt and (not self.streams_active or self._in_stream is None):
+            self.mode.set_live(False)
+            detail = self._last_stream_error or ("chưa mở được Micro đầu vào" if self.streams_active else "")
+            self._emit_status(
+                "⚠ Không thể bật Live Anna vì chưa mở được thiết bị âm thanh."
+                + (f" ({detail})" if detail else "")
+            )
+            return False
         with self._live_lock:
             self._live_accum.clear()
             self._live_accum_samples = 0

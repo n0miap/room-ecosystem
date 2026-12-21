@@ -381,6 +381,11 @@ def run_pet_overlay(
         threading.Thread(target=_style_later, daemon=True).start()
 
     win.events.shown += _on_shown
+    cur_wv = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").strip()
+    if "--autoplay-policy=" not in cur_wv:
+        os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
+            f"{cur_wv} --autoplay-policy=no-user-gesture-required".strip()
+        )
     try:
         webview.start(gui="edgechromium" if sys.platform == "win32" else None, private_mode=False)
     finally:

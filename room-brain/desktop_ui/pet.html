@@ -260,11 +260,12 @@
       replyEl.textContent = "Anna đang nghĩ...";
       let acc = "";
       let audioUrl = null;
+      let muteReason = "";
       try {
         await streamSsePost(
           apiState.brainUrl,
           "/api/sessions/default/stream",
-          { text, tts_enabled: true, model_mode: "auto", language: "vi" },
+          { text, tts_enabled: true, model_mode: "auto", language: "vi", ignore_clock_quiet_hours: true },
           (ev, data) => {
             if (ev === "delta") {
               acc += data.text || "";
@@ -272,6 +273,7 @@
             } else if (ev === "done") {
               replyEl.textContent = data.subtitle_text || data.reply_text || acc;
               audioUrl = data.audio_url || null;
+              muteReason = data.audio_muted_reason || "";
             }
           }
         );
@@ -285,9 +287,19 @@
           };
           audio.onended = cleanupAudio;
           audio.onerror = cleanupAudio;
-          audio.play().catch(cleanupAudio);
+          audio.play().catch((err) => {
+            cleanupAudio();
+            if (err && err.name === "NotAllowedError") {
+              replyEl.textContent += " (🔇 Trình duyệt chặn tự phát loa)";
+            }
+          });
         } else {
           applyPetVisualState("idle");
+          if (muteReason === "sleep_state") {
+            replyEl.textContent += " (😴 Bedlight đang ngủ)";
+          } else if (muteReason === "tts_unavailable") {
+            replyEl.textContent += " (⚠ TTS chưa sẵn sàng)";
+          }
         }
       } catch (err) {
         applyPetVisualState("idle");
