@@ -1,0 +1,886 @@
+from contextlib import closing
+import base64
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import socket
+import sqlite3
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import MagicMock, patch
+
+from fastapi.testclient import TestClient
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from brain.app.config import BrainConfig  # noqa: E402
+from brain.app.llm_anna import (  # noqa: E402
+    ask_gemini_anna_stream,
+    parse_slash_and_context_tags,
+    sanitize_attachments_for_gemini,
+    strip_markdown_for_tts,
+)
+from brain.app.main import create_app  # noqa: E402
+from brain.app.pc_tools import PcToolsManager  # noqa: E402
+from brain.app.storage import (  # noqa: E402
+    add_memory,
+    append_chat_turn,
+    branch_session,
+    create_session,
+    export_memories,
+    get_session_turns,
+    get_token_usage_summary,
+    import_memories,
+    init_db,
+    list_audit_log,
+    list_memories,
+    list_sessions,
+    record_token_usage,
+    search_sessions_and_turns,
+    update_memory,
+)
+import desktop_app  # noqa: E402
+import desktop_pet  # noqa: E402
+
+
+def _parse_sse_events(raw_text: str) -> list[tuple[str, dict]]:
+    events: list[tuple[str, dict]] = []
+    for block in raw_text.split("\n\n"):
+        block = block.strip()
+        if not block:
+            continue
+        ev = "message"
+        data_lines = []
+        for ln in block.splitlines():
+            if ln.startswith("event:"):
+                ev = ln[6:].strip()
+            elif ln.startswith("data:"):
+                data_lines.append(ln[5:].strip())
+        if data_lines:
+            try:
+                events.append((ev, json.loads("\n".join(data_lines))))
+            except ValueError:
+                pass
+    return events
+
+
+class SessionsAndStudioApiTests(unittest.TestCase):
+    def test_legacy_db_migration_preserves_all_rows_and_backfills_default_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "legacy.db")
+            with closing(sqlite3.connect(db)) as conn:
+                with conn:
+                    conn.execute(
+                        "CREATE TABLE chat_turns (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, action TEXT DEFAULT '')"
+                    )
+                    conn.execute(
+                        "CREATE TABLE memories (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, fact TEXT NOT NULL, source TEXT DEFAULT 'auto')"
+                    )
+                    conn.execute("INSERT INTO chat_turns (ts, role, text, action) VALUES ('2026-12-01T10:00:00', 'user', 'Xin chào cũ', '')")
+                    conn.execute("INSERT INTO chat_turns (ts, role, text, action) VALUES ('2026-12-01T10:00:02', 'assistant', 'Chào bạn cũ!', '')")
+                    conn.execute("INSERT INTO memories (ts, fact, source) VALUES ('2026-12-01T10:00:02', 'nomiap thích uống cà phê sữa', 'manual')")
+
+            init_db(db)
+            sessions = list_sessions(db)
+            self.assertEqual(len(sessions), 1)
+            self.assertEqual(sessions[0]["id"], "default")
+            self.assertEqual(sessions[0]["title"], "Lịch sử cũ")
+            self.assertEqual(sessions[0]["turn_count"], 2)
+
+            turns = get_session_turns(db, "default")
+            self.assertEqual([t["text"] for t in turns], ["Xin chào cũ", "Chào bạn cũ!"])
+
+            mems = list_memories(db)
+            self.assertEqual(len(mems), 1)
+            self.assertEqual(mems[0]["fact"], "nomiap thích uống cà phê sữa")
+            self.assertEqual(mems[0]["category"], "general")
+            self.assertFalse(mems[0]["pinned"])
+
+    def test_pinned_memories_survive_fifo_eviction_and_export_import_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "mem.db")
+            init_db(db)
+            p1 = add_memory(db, "nomiap là sinh viên Kỹ thuật Điện - Điện tử", source="manual", max_items=10, category="study", pinned=True)
+            p2 = add_memory(db, "Phòng dùng ESP32-S3 Bedlight + FFT", source="manual", max_items=10, category="room", pinned=True)
+            self.assertIsNotNone(p1)
+            self.assertIsNotNone(p2)
+
+            for i in range(25):
+                add_memory(db, f"Ghi nhớ tạm thời số {i:02d}", source="auto", max_items=10, category="general", pinned=False)
+
+            all_mems = list_memories(db, limit=100)
+            pinned_facts = {m["fact"] for m in all_mems if m["pinned"]}
+            unpinned_count = sum(1 for m in all_mems if not m["pinned"])
+            self.assertEqual(pinned_facts, {"nomiap là sinh viên Kỹ thuật Điện - Điện tử", "Phòng dùng ESP32-S3 Bedlight + FFT"})
+            self.assertEqual(unpinned_count, 10)
+
+            # Filter by category
+            study_mems = list_memories(db, category="study")
+            self.assertEqual(len(study_mems), 1)
+            self.assertEqual(study_mems[0]["id"], p1["id"])
+
+            # Update memory fact & pin
+            upd = update_memory(db, p2["id"], category="pc", pinned=True)
+            self.assertEqual(upd["category"], "pc")
+
+            # Export -> Import into fresh DB
+            exported = export_memories(db)
+            db2 = str(Path(tmp) / "mem_import.db")
+            imp1 = import_memories(db2, exported)
+            self.assertEqual(imp1["added"], len(exported))
+            imp2 = import_memories(db2, exported)
+            self.assertEqual(imp2["added"], 0)
+            self.assertEqual(imp2["skipped"], len(exported))
+
+    def test_multi_session_branch_search_and_token_usage_aggregation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "sess.db")
+            s1 = create_session(db, title="Mạch Op-Amp")
+            t1 = append_chat_turn(db, "user", "Thiết kế mạch khuếch đại đảo với MCP602", session_id=s1["id"])
+            t2 = append_chat_turn(db, "assistant", "Gain = -R2/R1", session_id=s1["id"], model_used="gemini-4-helium")
+            append_chat_turn(db, "user", "Câu hỏi sau không nằm trong nhánh", session_id=s1["id"])
+
+            br = branch_session(db, s1["id"], up_to_turn_id=t2, new_title="Nhánh MCP602")
+            self.assertIsNotNone(br)
+            self.assertEqual(br["turn_count"], 2)
+            br_turns = get_session_turns(db, br["id"])
+            self.assertEqual(len(br_turns), 2)
+            self.assertEqual(br_turns[0]["text"], "Thiết kế mạch khuếch đại đảo với MCP602")
+
+            hits = search_sessions_and_turns(db, "MCP602")
+            self.assertEqual(len(hits), 2)
+
+            record_token_usage(db, "gemini-3.5-flash-lite", "chat_stream", 1000, 500, 0)
+            record_token_usage(db, "gemini-4-helium", "chat_stream", 2000, 1000, 200)
+            summary = get_token_usage_summary(db, days=14)
+            self.assertEqual(summary["totals"]["calls"], 2)
+            self.assertEqual(summary["totals"]["prompt_tokens"], 3000)
+            self.assertEqual(summary["totals"]["output_tokens"], 1500)
+            self.assertGreater(summary["totals"]["est_cost_usd"], 0.0)
+            self.assertEqual(len(summary["by_model"]), 2)
+
+    def test_slash_context_parser_attachments_and_stream_meta_stripping(self):
+        p = parse_slash_and_context_tags("/den 45")
+        self.assertEqual(p["rewritten_intent_text"], "chỉnh đèn 45%")
+        self.assertIn("room", p["forced_tags"])
+
+        p2 = parse_slash_and_context_tags("@lab @pc kiểm tra giúp mình")
+        self.assertEqual(p2["forced_tags"], {"lab", "pc"})
+        self.assertEqual(p2["effective_text"], "kiểm tra giúp mình")
+
+        self.assertEqual(strip_markdown_for_tts("**Xin chào** `code` $$V=IR$$ ```py\nx=1\n```"), "Xin chào code")
+
+        png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\nFAKE").decode("ascii")
+        parts, meta = sanitize_attachments_for_gemini([
+            {"name": "circuit.png", "mime_type": "image/png", "data_b64": png_b64},
+            {"name": "bad.exe", "mime_type": "application/x-msdownload", "data_b64": png_b64},
+        ])
+        self.assertEqual(len(parts), 1)
+        self.assertEqual(meta[0]["name"], "circuit.png")
+
+        # Streaming SSE parser strips <ANNA_META> cleanly before yielding deltas
+        sse_lines = [
+            'data: {"candidates":[{"content":{"parts":[{"text":"Chào bạn! "}]}}]}\n'.encode("utf-8"),
+            'data: {"candidates":[{"content":{"parts":[{"text":"Đây là $V=IR$.\\n<ANNA_"}]}}]}\n'.encode("utf-8"),
+            'data: {"candidates":[{"content":{"parts":[{"text":"META>{\\"emotion\\":\\"tease\\",\\"action\\":{\\"name\\":\\"bedlight.power\\",\\"params\\":{\\"on\\":true}},\\"remember\\":\\"nomiap đang học mạch điện\\"}</ANNA_META>"}]}}],"usageMetadata":{"promptTokenCount":120,"candidatesTokenCount":45}}\n'.encode("utf-8"),
+        ]
+
+        class _FakeStreamResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def __iter__(self):
+                return iter(sse_lines)
+
+        with patch("brain.app.llm_anna.urllib_request.urlopen", return_value=_FakeStreamResp()):
+            evts = list(ask_gemini_anna_stream("test", [], {}, api_key="key", model="gemini-3.5-flash-lite"))
+
+        deltas = "".join(e["text"] for e in evts if e["type"] == "delta")
+        done = next(e for e in evts if e["type"] == "done")
+        self.assertNotIn("<ANNA_META>", deltas)
+        self.assertIn("Chào bạn!", deltas)
+        self.assertIn("$V=IR$", deltas)
+        self.assertEqual(done["preset"], "tease")
+        self.assertEqual(done["action"], {"name": "bedlight.power", "params": {"on": True}})
+        self.assertEqual(done["remember"], "nomiap đang học mạch điện")
+        self.assertEqual(done["usage"]["prompt_tokens"], 120)
+
+        # Lowercase <anna_meta> must also be stripped cleanly (case-insensitive)
+        lower_lines = [
+            'data: {"candidates":[{"content":{"parts":[{"text":"Xin chào nhé! <anna_meta>{\\"emotion\\":\\"night\\",\\"action\\":null,\\"remember\\":null}</anna_meta>"}]}}]}\n'.encode("utf-8"),
+        ]
+
+        class _LowerStreamResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def __iter__(self):
+                return iter(lower_lines)
+
+        with patch("brain.app.llm_anna.urllib_request.urlopen", return_value=_LowerStreamResp()):
+            evts_low = list(ask_gemini_anna_stream("test", [], {}, api_key="key", model="gemini-3.5-flash-lite"))
+        low_deltas = "".join(e["text"] for e in evts_low if e["type"] == "delta")
+        low_done = next(e for e in evts_low if e["type"] == "done")
+        self.assertNotIn("<anna_meta>", low_deltas.lower())
+        self.assertEqual(low_done["preset"], "night")
+
+        # Valid URL with '&' query params accepted; ';' still rejected
+        # (checked inside test_pc_tools_whitelist_crud_validation_and_audit_log below)
+
+    def test_pc_tools_whitelist_crud_validation_and_audit_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws_dir = Path(tmp) / "workspace"
+            ws_dir.mkdir()
+            db_path = str(Path(tmp) / "audit.db")
+            cfg_path = str(Path(tmp) / "pc_tools.json")
+            pm = PcToolsManager(
+                cfg_path,
+                audit_fn=lambda a, s, p, src, sm: __import__("brain.app.storage", fromlist=["append_audit_log"]).append_audit_log(
+                    db_path, a, s, source=src, params=p, result_summary=sm
+                ),
+            )
+            pm.update_dirs(workspace_dirs=[str(ws_dir)])
+
+            # Valid app CRUD (including URL with '&' query params)
+            saved_app = pm.upsert_app({"id": "my_docs", "label": "Docs", "kind": "url", "target": "https://example.com/watch?v=1&t=30s"})
+            self.assertEqual(saved_app["id"], "my_docs")
+            self.assertIn("my_docs", pm.get_apps_by_id())
+            self.assertTrue(pm.delete_app("my_docs"))
+
+            # Reject shell interpreters & metacharacters
+            with self.assertRaises(ValueError):
+                pm.upsert_app({"id": "bad_ps", "label": "PS", "kind": "command", "target": "powershell.exe"})
+            with self.assertRaises(ValueError):
+                pm.upsert_app({"id": "bad_meta", "label": "Bad", "kind": "url", "target": "https://x.com;calc"})
+            with self.assertRaises(ValueError):
+                pm.upsert_script({"id": "bad_cmd", "label": "Cmd", "argv": ["cmd.exe", "/c", "dir"], "cwd": str(ws_dir)})
+            with self.assertRaises(ValueError):
+                pm.upsert_script({"id": "outside_cwd", "label": "Out", "argv": ["node", "--version"], "cwd": str(Path(tmp))})
+
+            # Valid shell=False script inside workspace_dirs
+            sc = pm.upsert_script({"id": "node_ver", "label": "Node Version", "argv": ["node", "--version"], "cwd": str(ws_dir)})
+            self.assertEqual(sc["id"], "node_ver")
+            self.assertTrue(pm.delete_script("node_ver"))
+
+            logs = list_audit_log(db_path, limit=50)
+            self.assertGreaterEqual(len(logs), 4)
+            self.assertTrue(any(e["action"] == "pc.whitelist_script.upsert" for e in logs))
+
+    def test_studio_fastapi_endpoints_streaming_incognito_persona_bootstrap_and_avatar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            persona_file = Path(tmp) / "anna_persona.md"
+            persona_file.write_text("# Anna Persona Test Content Long Enough To Pass Validation", encoding="utf-8")
+            profile_file = Path(tmp) / "user_profile.md"
+            profile_file.write_text("## Core\n- nomiap test\n\n## Chi tiết theo chủ đề\n### Lab\n- ESP32\n", encoding="utf-8")
+            avatar_dir = Path(tmp) / "avatar"
+            (avatar_dir / "anna").mkdir(parents=True)
+            (avatar_dir / "anna" / "model.pmx").write_bytes(b"PMX \x00\x00\x00@")
+            (avatar_dir / ".env").write_text("SECRET=nope", encoding="utf-8")
+
+            cfg = BrainConfig(
+                sqlite_path=str(Path(tmp) / "brain.db"),
+                voice_cache_dir=str(Path(tmp) / "vcache"),
+                pc_tools_path=str(Path(tmp) / "pc_tools.json"),
+                inventory_snapshot_path=str(Path(tmp) / "inv.json"),
+                desktop_settings_path=str(Path(tmp) / "desktop_settings.json"),
+                persona_path=str(persona_file),
+                user_profile_path=str(profile_file),
+                persona_backup_dir=str(Path(tmp) / "backups"),
+                avatar_dir=str(avatar_dir),
+                desktop_bootstrap_nonce="secret-launch-nonce-123",
+                desktop_nonce_file=str(Path(tmp) / ".desktop_nonce"),
+                bedlight_url="",
+                tts_worker_url="",
+                gemini_api_key="test-key",
+                room_brain_token="bearer-tok-xyz",
+                fft_stream_enabled=False,
+            )
+            client = TestClient(create_app(cfg))
+            hdrs = {"Authorization": "Bearer bearer-tok-xyz"}
+
+            # 1. Bootstrap nonce & proxy-header security
+            self.assertEqual(client.get("/api/desktop/bootstrap").status_code, 403)
+            self.assertEqual(client.get("/api/desktop/bootstrap", headers={"X-Anna-Desktop-Nonce": "wrong"}).status_code, 403)
+            self.assertEqual(
+                client.get(
+                    "/api/desktop/bootstrap",
+                    headers={"X-Anna-Desktop-Nonce": "secret-launch-nonce-123", "CF-Connecting-IP": "1.2.3.4"},
+                ).status_code,
+                403,
+            )
+            boot = client.get("/api/desktop/bootstrap", headers={"X-Anna-Desktop-Nonce": "secret-launch-nonce-123"})
+            self.assertEqual(boot.status_code, 200)
+            self.assertEqual(boot.json()["token"], "bearer-tok-xyz")
+            self.assertIn("anna/model.pmx", boot.json()["avatar_models"])
+
+            # 2. Avatar path confinement + local-only proxy/tunnel guard
+            self.assertEqual(client.get("/api/avatar/anna/model.pmx").status_code, 200)
+            self.assertEqual(
+                client.get("/api/avatar/anna/model.pmx", headers={"CF-Connecting-IP": "1.2.3.4"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                client.get("/api/avatar/anna/model.pmx", headers={"X-Forwarded-For": "1.2.3.4"}).status_code,
+                403,
+            )
+            self.assertEqual(client.get("/api/avatar/.env").status_code, 403)
+            self.assertIn(client.get("/api/avatar/../../brain.db").status_code, (403, 404))
+
+            # 3. Persona & Profile CRUD + .bak backup + reset
+            p_get = client.get("/api/persona", headers=hdrs)
+            self.assertEqual(p_get.status_code, 200)
+            self.assertGreater(p_get.json()["est_tokens"], 0)
+            p_put = client.put("/api/persona", headers=hdrs, json={"content": "# Updated Anna Persona Content For Studio Testing"})
+            self.assertEqual(p_put.status_code, 200)
+            self.assertTrue(Path(p_put.json()["backup_path"]).is_file())
+            self.assertEqual(client.post("/api/persona/reset", headers=hdrs).status_code, 200)
+
+            pr_put = client.put("/api/profile", headers=hdrs, json={"content": "## Core\n- nomiap updated\n"})
+            self.assertEqual(pr_put.status_code, 200)
+            self.assertIn("nomiap updated", pr_put.json()["parsed"]["core"])
+
+            # 4. Session CRUD + Streaming + Approval event + Auto-title
+            s_res = client.post("/api/sessions", headers=hdrs, json={"title": "Cuộc trò chuyện mới"})
+            self.assertEqual(s_res.status_code, 200)
+            sid = s_res.json()["session"]["id"]
+
+            def _fake_stream(*args, **kwargs):
+                yield {"type": "delta", "text": "Mình đã tạo thẻ duyệt khóa máy."}
+                yield {
+                    "type": "done",
+                    "reply_text": "Mình đã tạo thẻ duyệt khóa máy.",
+                    "speak_text": "Mình đã tạo thẻ duyệt khóa máy.",
+                    "subtitle_text": "Mình đã tạo thẻ duyệt khóa máy.",
+                    "preset": "butler",
+                    "language": "vi",
+                    "action": {"name": "pc.lock", "params": {}},
+                    "remember": "nomiap thích giao diện tối",
+                    "model_used": "gemini-3.5-flash-lite",
+                    "model_tier": "fast",
+                    "usage": {"prompt_tokens": 80, "output_tokens": 20, "thinking_tokens": 0},
+                }
+
+            with patch("brain.app.main.ask_gemini_anna_stream", side_effect=_fake_stream):
+                st_res = client.post(f"/api/sessions/{sid}/stream", headers=hdrs, json={"text": "Khóa máy tính giúp mình", "tts_enabled": False})
+            self.assertEqual(st_res.status_code, 200)
+            evts = _parse_sse_events(st_res.text)
+            ev_names = [e[0] for e in evts]
+            self.assertIn("meta", ev_names)
+            self.assertIn("delta", ev_names)
+            self.assertIn("approval", ev_names)
+            self.assertIn("done", ev_names)
+            done_payload = dict(evts)["done"]
+            self.assertEqual(done_payload["session_title"], "Khóa máy tính giúp mình")
+            self.assertEqual(done_payload["remembered_fact"], "nomiap thích giao diện tối")
+
+            # Verify persisted turns + token usage + audit log
+            turns_res = client.get(f"/api/sessions/{sid}/turns", headers=hdrs).json()
+            self.assertEqual(len(turns_res["turns"]), 2)
+            self.assertEqual(client.get("/api/usage/tokens", headers=hdrs).json()["totals"]["calls"], 1)
+            self.assertGreaterEqual(len(client.get("/api/pc/audit", headers=hdrs).json()["entries"]), 1)
+
+            # 5. Edit & Regenerate + /den slash command + Static mounts (/studio & /pwa)
+            turn_list = turns_res["turns"]
+            first_user_id = turn_list[0]["id"]
+            with patch("brain.app.main.ask_gemini_anna_stream", side_effect=_fake_stream):
+                ed_res = client.post(
+                    f"/api/sessions/{sid}/stream",
+                    headers=hdrs,
+                    json={"text": "Tin nhắn đã sửa", "edit_from_turn_id": first_user_id, "tts_enabled": False},
+                )
+            self.assertEqual(ed_res.status_code, 200)
+            after_edit = client.get(f"/api/sessions/{sid}/turns", headers=hdrs).json()["turns"]
+            self.assertEqual(len(after_edit), 2)
+            self.assertEqual(after_edit[0]["text"], "Tin nhắn đã sửa")
+
+            with patch("brain.app.main.ask_gemini_anna_stream", side_effect=_fake_stream):
+                reg_res = client.post(
+                    f"/api/sessions/{sid}/stream",
+                    headers=hdrs,
+                    json={"text": "", "regenerate": True, "tts_enabled": False},
+                )
+            self.assertEqual(reg_res.status_code, 200)
+            after_regen = client.get(f"/api/sessions/{sid}/turns", headers=hdrs).json()["turns"]
+            self.assertEqual(len(after_regen), 2)
+            self.assertEqual(after_regen[0]["text"], "Tin nhắn đã sửa")
+
+            # Slash command /den 45 hits local_fast without calling Gemini
+            slash_res = client.post(f"/api/sessions/{sid}/stream", headers=hdrs, json={"text": "/den 45", "tts_enabled": False})
+            self.assertEqual(slash_res.status_code, 200)
+            slash_done = dict(_parse_sse_events(slash_res.text))["done"]
+            self.assertEqual(slash_done["route"], "local_fast")
+            self.assertEqual(slash_done["action"], "bedlight.set_brightness")
+            self.assertEqual(slash_done["params"]["pct"], 45)
+
+            # Static mounts serve unified Desktop Studio (/studio/) & single-source PWA (/pwa/)
+            self.assertEqual(client.get("/studio/").status_code, 200)
+            self.assertEqual(client.get("/pwa/").status_code, 200)
+
+            # 6. Incognito stream MUST NOT persist turns or memories
+            with patch("brain.app.main.ask_gemini_anna_stream", side_effect=_fake_stream):
+                inc_res = client.post(
+                    "/api/sessions/incog_test1/stream",
+                    headers=hdrs,
+                    json={"text": "Bí mật ẩn danh", "incognito": True, "tts_enabled": False},
+                )
+            self.assertEqual(inc_res.status_code, 200)
+            self.assertEqual(dict(_parse_sse_events(inc_res.text))["done"]["remembered_fact"], "")
+            self.assertEqual(len(client.get("/api/memories", headers=hdrs).json()["memories"]), 1)
+
+            # 7. Transcribe endpoint records token usage
+            before_calls = client.get("/api/usage/tokens", headers=hdrs).json()["totals"]["calls"]
+            with patch(
+                "brain.app.main.transcribe_audio_gemini_with_usage",
+                return_value=("Bật đèn 50 phần trăm", {"prompt_tokens": 55, "output_tokens": 12, "thinking_tokens": 0}),
+            ):
+                tr_res = client.post("/api/voice/transcribe?lang=vi", headers=hdrs, content=b"FAKEWEBM")
+            self.assertEqual(tr_res.status_code, 200)
+            self.assertEqual(tr_res.json()["text"], "Bật đèn 50 phần trăm")
+            usage_after = client.get("/api/usage/tokens", headers=hdrs).json()
+            self.assertEqual(usage_after["totals"]["calls"], before_calls + 1)
+            self.assertTrue(any(m["model"] == cfg.gemini_transcribe_model for m in usage_after["by_model"]))
+
+            # 8. desktop_app settings merge never clobbers UI-updated settings on close/pet teardown
+            ds_path = Path(tmp) / "desktop_settings_merge.json"
+            desktop_app.save_local_desktop_settings({"brain_url": "http://192.168.1.99:8080", "pet_enabled": True, "close_to_tray": False}, path=ds_path)
+            with patch.object(desktop_app, "DESKTOP_SETTINGS_PATH", ds_path):
+                ctrl = desktop_app.AnnaDesktopWindowController(nonce="n1")
+                # Simulate external UI update via /api/desktop/settings after __init__
+                desktop_app.save_local_desktop_settings(
+                    {**desktop_app.load_local_desktop_settings(ds_path), "tts_url": "http://127.0.0.1:9999", "pet_enabled": True},
+                    path=ds_path,
+                )
+                ctrl._merge_and_save_settings(window_bounds={"width": 1400, "height": 900})
+                ctrl.set_pet_enabled(False, persist=False)
+                final_ds = desktop_app.load_local_desktop_settings(ds_path)
+            self.assertEqual(final_ds["tts_url"], "http://127.0.0.1:9999")
+            self.assertTrue(final_ds["pet_enabled"])
+            self.assertEqual(final_ds["window_bounds"], {"width": 1400, "height": 900})
+
+            # 9. Hotkey combo parser sanity
+            self.assertIsNotNone(desktop_app.parse_hotkey_combo("alt+space"))
+            self.assertIsNotNone(desktop_app.parse_hotkey_combo("ctrl+shift+a"))
+            self.assertIsNone(desktop_app.parse_hotkey_combo("invalid+++key"))
+
+    def test_bootstrap_nonce_live_file_refresh_when_server_already_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            nonce_file = Path(tmp) / ".desktop_nonce"
+            nonce_file.write_text("nonce-launch-1", encoding="utf-8")
+
+            # Case A: live NONCE_FILE mode (desktop_bootstrap_nonce="") — how anna_tray launches :8080
+            cfg_live = BrainConfig(
+                sqlite_path=str(Path(tmp) / "brain_live.db"),
+                voice_cache_dir=str(Path(tmp) / "vcache1"),
+                pc_tools_path=str(Path(tmp) / "pc1.json"),
+                inventory_snapshot_path=str(Path(tmp) / "inv1.json"),
+                desktop_settings_path=str(Path(tmp) / "ds1.json"),
+                desktop_bootstrap_nonce="",
+                desktop_nonce_file=str(nonce_file),
+                bedlight_url="",
+                tts_worker_url="",
+                room_brain_token="tok-live",
+                fft_stream_enabled=False,
+            )
+            client_live = TestClient(create_app(cfg_live))
+            self.assertEqual(
+                client_live.get("/api/desktop/bootstrap", headers={"X-Anna-Desktop-Nonce": "nonce-launch-1"}).status_code,
+                200,
+            )
+            # Relaunch writes a fresh nonce while :8080 stays up
+            new_nonce = desktop_app.generate_and_save_nonce(nonce_file)
+            self.assertEqual(
+                client_live.get("/api/desktop/bootstrap", headers={"X-Anna-Desktop-Nonce": "nonce-launch-1"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                client_live.get("/api/desktop/bootstrap", headers={"X-Anna-Desktop-Nonce": new_nonce}).status_code,
+                200,
+            )
+
+            # Case B: legacy server started with frozen desktop_bootstrap_nonce still picks up later NONCE_FILE update
+            nonce_file2 = Path(tmp) / ".desktop_nonce_2"
+            nonce_file2.write_text("initial-file-nonce", encoding="utf-8")
+            cfg_frozen = BrainConfig(
+                sqlite_path=str(Path(tmp) / "brain_frozen.db"),
+                voice_cache_dir=str(Path(tmp) / "vcache2"),
+                pc_tools_path=str(Path(tmp) / "pc2.json"),
+                inventory_snapshot_path=str(Path(tmp) / "inv2.json"),
+                desktop_settings_path=str(Path(tmp) / "ds2.json"),
+                desktop_bootstrap_nonce="frozen-env-nonce",
+                desktop_nonce_file=str(nonce_file2),
+                bedlight_url="",
+                tts_worker_url="",
+                room_brain_token="tok-frozen",
+                fft_stream_enabled=False,
+            )
+            client_frozen = TestClient(create_app(cfg_frozen))
+            self.assertEqual(
+                client_frozen.get("/api/desktop/bootstrap", headers={"X-Anna-Desktop-Nonce": "frozen-env-nonce"}).status_code,
+                200,
+            )
+            rotated = desktop_app.generate_and_save_nonce(nonce_file2)
+            self.assertEqual(
+                client_frozen.get("/api/desktop/bootstrap", headers={"X-Anna-Desktop-Nonce": "frozen-env-nonce"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                client_frozen.get("/api/desktop/bootstrap", headers={"X-Anna-Desktop-Nonce": rotated}).status_code,
+                200,
+            )
+
+    def test_desktop_focus_endpoint_security_validation_and_lock_port_ping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = BrainConfig(
+                sqlite_path=str(Path(tmp) / "focus.db"),
+                voice_cache_dir=str(Path(tmp) / "vcache"),
+                pc_tools_path=str(Path(tmp) / "pc.json"),
+                inventory_snapshot_path=str(Path(tmp) / "inv.json"),
+                desktop_settings_path=str(Path(tmp) / "ds.json"),
+                bedlight_url="",
+                tts_worker_url="",
+                fft_stream_enabled=False,
+            )
+            client = TestClient(create_app(cfg))
+
+            # Proxy/tunnel headers must be blocked
+            for hdr in ("CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP", "Forwarded"):
+                res = client.get("/api/desktop/focus?route=control", headers={hdr: "1.2.3.4"})
+                self.assertEqual(res.status_code, 403)
+
+            # Invalid route rejected with 400
+            self.assertEqual(client.get("/api/desktop/focus?route=bad_route").status_code, 400)
+
+            # Real loopback TCP listener receives SHOW:<route>
+            received: list[str] = []
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.bind(("127.0.0.1", 0))
+            port = srv.getsockname()[1]
+            srv.listen(2)
+            srv.settimeout(2.0)
+
+            def _accept_once():
+                try:
+                    conn, _ = srv.accept()
+                    with conn:
+                        received.append(conn.recv(128).decode("utf-8", errors="ignore").strip())
+                except OSError:
+                    pass
+                finally:
+                    srv.close()
+
+            t = threading.Thread(target=_accept_once, daemon=True)
+            t.start()
+            with patch("brain.app.main._DESKTOP_LOCK_PORT", port):
+                res = client.get("/api/desktop/focus?route=control")
+            t.join(timeout=2.0)
+
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.headers.get("x-anna-focused"), "1")
+            self.assertIn("window.close()", res.text)
+            self.assertEqual(received, ["SHOW:control"])
+
+    def test_pet_click_through_ipc_and_sprite_html_contract(self):
+        pet_html = (REPO_ROOT / "desktop_ui" / "pet.html").read_text(encoding="utf-8")
+        pet_py = (REPO_ROOT / "desktop_pet.py").read_text(encoding="utf-8")
+        self.assertIn("/api/avatar/pet_", pet_html)
+        self.assertIn("btnClickThrough", pet_html)
+        self.assertIn("annaSetClickThroughState", pet_html)
+        self.assertIn("annaSvg", pet_html)
+        self.assertIn('class="mini-bar"', pet_html)
+        self.assertNotIn("mini-bar pywebview-drag-region", pet_html)
+        self.assertIn("easy_drag=False", pet_py)
+
+        # Verify PetIpcServer toggles click-through cleanly over loopback TCP
+        ui_notified = threading.Event()
+        fake_win = MagicMock()
+        fake_win.evaluate_js.side_effect = lambda _js: ui_notified.set()
+        bridge = desktop_pet.PetOverlayBridge(window_title="Test Pet")
+        bridge.bind_window(fake_win)
+        closed_flag = {"closed": False}
+        ipc = desktop_pet.PetIpcServer(
+            bridge,
+            port=0,
+            on_close=lambda: closed_flag.__setitem__("closed", True),
+        )
+        self.assertTrue(ipc.start())
+        try:
+            port = ipc.bound_port
+            self.assertIsNotNone(port)
+            with patch("desktop_pet._apply_win32_overlay_styles", return_value=True) as mock_style:
+                # Direct JS RPC call defaults to notify_ui=False (no re-entrant evaluate_js)
+                self.assertTrue(bridge.set_click_through(True, notify_tray=False))
+                self.assertFalse(ui_notified.wait(timeout=0.05))
+                self.assertFalse(bridge.set_click_through(False, notify_tray=False))
+
+                self.assertEqual(desktop_pet.send_pet_ipc_command("STATUS", port=port), "CLICK_THROUGH=0")
+                self.assertEqual(desktop_pet.send_pet_ipc_command("CLICK_THROUGH:1", port=port), "CLICK_THROUGH=1")
+                self.assertTrue(bridge.is_click_through())
+                mock_style.assert_called()
+                self.assertTrue(ui_notified.wait(timeout=1.0))
+
+                self.assertEqual(desktop_pet.send_pet_ipc_command("CLICK_THROUGH:TOGGLE", port=port), "CLICK_THROUGH=0")
+                self.assertFalse(bridge.is_click_through())
+
+                # Controller helper integrates with live PetIpcServer and emits tray state change
+                with tempfile.TemporaryDirectory() as tmp:
+                    ds_path = Path(tmp) / "ds.json"
+                    tray_updates: list[int] = []
+                    with patch.object(desktop_app, "DESKTOP_SETTINGS_PATH", ds_path):
+                        ctrl = desktop_app.AnnaDesktopWindowController(
+                            nonce="pet-nonce",
+                            on_pet_state_change=lambda: tray_updates.append(1),
+                        )
+                        fake_proc = MagicMock()
+                        fake_proc.poll.return_value = None
+                        ctrl._pet_proc = fake_proc
+                        self.assertTrue(ctrl.set_pet_click_through(True, ipc_port=port))
+                        self.assertTrue(ctrl.is_pet_click_through())
+                        self.assertFalse(ctrl.set_pet_click_through(False, ipc_port=port))
+                        self.assertFalse(ctrl.is_pet_click_through())
+                        self.assertGreaterEqual(len(tray_updates), 2)
+
+                self.assertEqual(desktop_pet.send_pet_ipc_command("CLOSE", port=port), "CLOSING")
+                self.assertTrue(closed_flag["closed"])
+        finally:
+            ipc.stop()
+
+    def test_notification_watcher_clickable_toasts_dynamic_url_late_night_and_errors(self):
+        class _FakeResp:
+            def __init__(self, status_code: int, payload: dict):
+                self.status_code = status_code
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ds_path = Path(tmp) / "desktop_settings.json"
+            desktop_app.save_local_desktop_settings(
+                {
+                    "brain_url": "http://127.0.0.1:8085",
+                    "toast_approvals": True,
+                    "toast_co2": True,
+                    "toast_errors": True,
+                },
+                path=ds_path,
+            )
+
+            seen_urls: list[str] = []
+            health_payload = {"sleep_state": "AWAKE", "nodes": {"fft": {"co2_ppm": 1350}}}
+            approvals_payload = {
+                "pending_approvals": [
+                    {"id": "apr-1", "label": "Lock PC", "action": "pc.lock", "details": "Khoa may"}
+                ]
+            }
+
+            class _FakeClient:
+                def __init__(self):
+                    self.fail = False
+
+                def get(self, url: str):
+                    seen_urls.append(url)
+                    if self.fail:
+                        raise RuntimeError("offline")
+                    if url.endswith("/api/pc/approvals"):
+                        return _FakeResp(200, approvals_payload)
+                    if url.endswith("/health"):
+                        return _FakeResp(200, health_payload)
+                    return _FakeResp(404, {})
+
+            client = _FakeClient()
+            watcher = desktop_app.DesktopNotificationWatcher(
+                brain_url="http://127.0.0.1:8080",
+                bearer_token="",
+            )
+            toasts: list[tuple[str, str, str]] = []
+
+            def _capture_toast(title: str, body: str, icon_path=None, launch_url: str = ""):
+                toasts.append((title, body, launch_url))
+                return True
+
+            with patch.object(desktop_app, "DESKTOP_SETTINGS_PATH", ds_path), patch.object(
+                desktop_app, "show_windows_toast", side_effect=_capture_toast
+            ):
+                # 02:30 AM, AWAKE, CO2=1350, 1 pending approval -> all 3 clickable toasts using dynamic :8085 URL
+                watcher.poll_once(client, now_m=100.0, now_dt=datetime(2026, 12, 22, 2, 30))
+                self.assertTrue(any(u.startswith("http://127.0.0.1:8085/") for u in seen_urls))
+                self.assertEqual(len(toasts), 3)
+                self.assertEqual(toasts[0][2], "http://127.0.0.1:8085/api/desktop/focus?route=control")
+                self.assertEqual(toasts[1][2], "http://127.0.0.1:8085/api/desktop/focus?route=lab")
+                self.assertEqual(toasts[2][2], "http://127.0.0.1:8085/api/desktop/focus?route=chat")
+
+                # 10 minutes later -> cooldown suppresses duplicate CO2 & late-night toasts
+                toasts.clear()
+                watcher.poll_once(client, now_m=700.0, now_dt=datetime(2026, 12, 22, 2, 40))
+                self.assertEqual(len(toasts), 0)
+
+                # 65 minutes later while SLEEPING -> late-night toast must NOT fire (CO2 still >1800s so fires)
+                health_payload["sleep_state"] = "SLEEPING"
+                health_payload["nodes"]["fft"]["co2_ppm"] = 700
+                watcher.poll_once(client, now_m=4000.0, now_dt=datetime(2026, 12, 22, 3, 35))
+                self.assertEqual(len(toasts), 0)
+
+                # Back to AWAKE at 03:40 -> late-night toast fires again after 1h cooldown
+                health_payload["sleep_state"] = "AWAKE"
+                watcher.poll_once(client, now_m=4010.0, now_dt=datetime(2026, 12, 22, 3, 40))
+                self.assertEqual(len(toasts), 1)
+                self.assertIn("route=chat", toasts[0][2])
+
+                # Brain goes offline with toast_errors=False -> no error toast
+                toasts.clear()
+                desktop_app.save_local_desktop_settings(
+                    {
+                        "brain_url": "http://127.0.0.1:8085",
+                        "toast_approvals": True,
+                        "toast_co2": True,
+                        "toast_errors": False,
+                    },
+                    path=ds_path,
+                )
+                client.fail = True
+                watcher.poll_once(client, now_m=4020.0, now_dt=datetime(2026, 12, 22, 3, 41))
+                self.assertEqual(len(toasts), 0)
+
+                # Enable toast_errors=True -> offline error toast fires
+                desktop_app.save_local_desktop_settings(
+                    {
+                        "brain_url": "http://127.0.0.1:8085",
+                        "toast_approvals": True,
+                        "toast_co2": True,
+                        "toast_errors": True,
+                    },
+                    path=ds_path,
+                )
+                watcher.poll_once(client, now_m=4030.0, now_dt=datetime(2026, 12, 22, 3, 42))
+                self.assertEqual(len(toasts), 1)
+                self.assertIn("offline", toasts[0][0].lower())
+                self.assertIn("127.0.0.1:8085", toasts[0][0])
+
+                # Remote LAN brain_url still routes clickable Toast focus URL to local loopback :8080
+                toasts.clear()
+                client.fail = False
+                approvals_payload["pending_approvals"].append(
+                    {"id": "apr-lan", "label": "Sleep PC", "action": "pc.sleep", "details": "Ngu may"}
+                )
+                desktop_app.save_local_desktop_settings(
+                    {
+                        "brain_url": "http://192.168.1.50:8080",
+                        "toast_approvals": True,
+                        "toast_co2": False,
+                        "toast_errors": True,
+                    },
+                    path=ds_path,
+                )
+                watcher.poll_once(client, now_m=4040.0, now_dt=datetime(2026, 12, 22, 12, 0))
+                self.assertTrue(any(u.startswith("http://192.168.1.50:8080/") for u in seen_urls))
+                self.assertEqual(len(toasts), 1)
+                self.assertEqual(toasts[0][2], "http://127.0.0.1:8080/api/desktop/focus?route=control")
+
+    def test_win32_overlay_styles_topmost_no_layered_leak_and_live_pet_nonce(self):
+        # 1. Verify live NONCE_FILE is used when spawning Desktop Pet & tray callback fires
+        with tempfile.TemporaryDirectory() as tmp:
+            ds_path = Path(tmp) / "ds.json"
+            nonce_path = Path(tmp) / ".desktop_nonce"
+            nonce_path.write_text("fresh-rotated-nonce", encoding="utf-8")
+            tray_cb_calls: list[int] = []
+            spawned_cmds: list[list[str]] = []
+
+            class _FakePopen:
+                def __init__(self, cmd, **_kw):
+                    spawned_cmds.append(list(cmd))
+                    self._alive = True
+
+                def poll(self):
+                    return None if self._alive else 0
+
+                def terminate(self):
+                    self._alive = False
+
+            with patch.object(desktop_app, "DESKTOP_SETTINGS_PATH", ds_path), patch.object(
+                desktop_app, "NONCE_FILE", nonce_path
+            ), patch.object(desktop_app.subprocess, "Popen", side_effect=_FakePopen):
+                ctrl = desktop_app.AnnaDesktopWindowController(
+                    nonce="stale-startup-nonce",
+                    on_pet_state_change=lambda: tray_cb_calls.append(1),
+                )
+                self.assertTrue(ctrl.set_pet_enabled(True, persist=False))
+                self.assertEqual(len(spawned_cmds), 1)
+                self.assertIn("fresh-rotated-nonce", spawned_cmds[0])
+                self.assertNotIn("stale-startup-nonce", spawned_cmds[0])
+                self.assertEqual(len(tray_cb_calls), 1)
+                self.assertFalse(ctrl.set_pet_enabled(False, persist=False))
+                self.assertEqual(len(tray_cb_calls), 2)
+
+        # 2. On Windows, verify real Win32 HWND gets WS_EX_TOPMOST + WS_EX_TRANSPARENT without leaking WS_EX_LAYERED
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            u = ctypes.WinDLL("user32", use_last_error=True)
+            u.CreateWindowExW.argtypes = [
+                wintypes.DWORD,
+                wintypes.LPCWSTR,
+                wintypes.LPCWSTR,
+                wintypes.DWORD,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                wintypes.HWND,
+                wintypes.HMENU,
+                wintypes.HINSTANCE,
+                wintypes.LPVOID,
+            ]
+            u.CreateWindowExW.restype = wintypes.HWND
+            u.DestroyWindow.argtypes = [wintypes.HWND]
+            u.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+            u.GetWindowLongW.restype = ctypes.c_long
+            ws_popup = 0x80000000
+            ws_ex_topmost = 0x00000008  # Matches pywebview create_window(..., on_top=True)
+            hwnd = int(
+                u.CreateWindowExW(
+                    ws_ex_topmost,
+                    "STATIC",
+                    "AnnaTestOverlayStyle",
+                    ws_popup,
+                    0,
+                    0,
+                    100,
+                    100,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                or 0
+            )
+            self.assertNotEqual(hwnd, 0)
+            try:
+                self.assertTrue(desktop_pet._apply_win32_overlay_styles(hwnd, click_through=True))
+                ex_on = int(u.GetWindowLongW(wintypes.HWND(hwnd), -20))
+                self.assertTrue(ex_on & 0x00000008, f"WS_EX_TOPMOST missing: {hex(ex_on)}")
+                self.assertTrue(ex_on & 0x00000020, f"WS_EX_TRANSPARENT missing: {hex(ex_on)}")
+                self.assertTrue(ex_on & 0x00080000, f"WS_EX_LAYERED missing: {hex(ex_on)}")
+
+                self.assertTrue(desktop_pet._apply_win32_overlay_styles(hwnd, click_through=False))
+                ex_off = int(u.GetWindowLongW(wintypes.HWND(hwnd), -20))
+                self.assertTrue(ex_off & 0x00000008, f"WS_EX_TOPMOST lost after disable: {hex(ex_off)}")
+                self.assertFalse(ex_off & 0x00000020, f"WS_EX_TRANSPARENT leaked: {hex(ex_off)}")
+                self.assertFalse(ex_off & 0x00080000, f"WS_EX_LAYERED leaked: {hex(ex_off)}")
+            finally:
+                u.DestroyWindow(wintypes.HWND(hwnd))
+
+
+if __name__ == "__main__":
+    unittest.main()

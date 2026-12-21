@@ -571,10 +571,12 @@ def build_selective_context_blocks(
     bedlight_client: Any = None,
     cache_state: Optional[dict[str, Any]] = None,
     user_profile_store: Optional[UserProfileStore] = None,
+    forced_tags: Optional[set[str]] = None,
 ) -> list[str]:
     """Return ONLY relevant read-only context blocks (empty list on casual chat = 0 extra tokens)."""
     t_low = (user_text or "").strip().lower()
-    if not t_low:
+    tags = {str(t).strip().lower() for t in (forced_tags or set()) if t}
+    if not t_low and not tags:
         return []
     cstate = cache_state if cache_state is not None else {}
     blocks: list[str] = []
@@ -582,38 +584,38 @@ def build_selective_context_blocks(
     # 1. Inventory & EE Lab Projects
     if permissions.get("inventory_read"):
         snap = inventory_store.load()
-        inv_hit = any(kw in t_low for kw in _INVENTORY_KEYWORDS)
+        inv_hit = ("lab" in tags) or any(kw in t_low for kw in _INVENTORY_KEYWORDS)
         if snap and (inv_hit or _match_part_in_text(t_low, snap.get("parts") or [])):
             blocks.append(_format_inventory_block(t_low, snap))
-        elif inv_hit and any(k in t_low for k in ("kho", "linh kiện", "bom", "còn mấy")):
+        elif inv_hit and (("lab" in tags) or any(k in t_low for k in ("kho", "linh kiện", "bom", "còn mấy"))):
             blocks.append("Kho EE Lab: chưa được đồng bộ từ PWA (nhắc người dùng bấm 'Đồng bộ kho ngay cho Anna').")
 
     # 2. Local Code Workspace
-    if permissions.get("workspace_read") and any(kw in t_low for kw in _WORKSPACE_KEYWORDS):
+    if permissions.get("workspace_read") and (("pc" in tags) or ("workspace" in tags) or any(kw in t_low for kw in _WORKSPACE_KEYWORDS)):
         ws_txt = _read_workspace_summary(pc_manager.get_workspace_dirs(), t_low, cstate)
         if ws_txt:
             blocks.append(ws_txt)
 
     # 3. Bedlight Sleep History
-    if permissions.get("sleep_history_read") and any(kw in t_low for kw in _SLEEP_KEYWORDS):
+    if permissions.get("sleep_history_read") and (("sleep" in tags) or any(kw in t_low for kw in _SLEEP_KEYWORDS)):
         slp_txt = _format_sleep_sessions_block(bedlight_client, cstate)
         if slp_txt:
             blocks.append(slp_txt)
 
     # 4. PC Stats
-    if permissions.get("pc_stats_read") and any(kw in t_low for kw in _PC_STATS_KEYWORDS):
+    if permissions.get("pc_stats_read") and (("pc" in tags) or any(kw in t_low for kw in _PC_STATS_KEYWORDS)):
         st_txt = _format_pc_stats_block(pc_manager.get_stats())
         if st_txt:
             blocks.append(st_txt)
 
     # 5. Notes
-    if permissions.get("pc_notes_read") and any(kw in t_low for kw in _NOTES_KEYWORDS):
+    if permissions.get("pc_notes_read") and (("notes" in tags) or any(kw in t_low for kw in _NOTES_KEYWORDS)):
         n_txt = read_notes_summary(pc_manager.get_notes_dirs(), query=user_text, max_chars=500)
         if n_txt:
             blocks.append("Ghi chú cục bộ (chỉ đọc):\n" + n_txt)
 
     # 6. Clipboard (OFF by default!)
-    if any(kw in t_low for kw in _CLIPBOARD_KEYWORDS):
+    if ("clipboard" in tags) or any(kw in t_low for kw in _CLIPBOARD_KEYWORDS):
         if permissions.get("pc_clipboard_read"):
             clip = pc_manager.get_clipboard(max_chars=400)
             if clip:
@@ -625,7 +627,12 @@ def build_selective_context_blocks(
 
     # 7. On-demand User Profile topic snippets (0 tokens on casual chat)
     if user_profile_store is not None:
-        blocks.extend(user_profile_store.match_topic_blocks(user_text, max_chars=750))
+        topic_hits = user_profile_store.match_topic_blocks(user_text, max_chars=750)
+        if not topic_hits and "profile" in tags:
+            topics = user_profile_store.load().get("topics") or []
+            for item in topics[:2]:
+                topic_hits.append(f"Hồ sơ liên quan ({item['title']}):\n{item['text']}"[:350])
+        blocks.extend(topic_hits)
 
     # Hard total budget guard
     capped: list[str] = []

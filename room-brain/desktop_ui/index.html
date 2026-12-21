@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Anna Hub — Room Ecosystem Studio</title>
+  <link rel="stylesheet" href="./css/studio.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Navigation Rail -->
+    <nav class="rail" aria-label="Điều hướng chính">
+      <div class="rail-brand" id="railBrand" title="Anna Hub — Room Ecosystem">A</div>
+
+      <button class="rail-btn active" data-route="chat" title="Anna Studio (Chat & Voice) · Alt+1">💬</button>
+      <button class="rail-btn" data-route="control" title="Bộ não & Quyền của Anna · Alt+2">
+        🧠
+        <span class="badge" id="railApprovalBadge" style="display:none;">0</span>
+      </button>
+      <button class="rail-btn" data-route="discord" title="Discord Voice Changer · Alt+3">🎙</button>
+      <button class="rail-btn" data-route="tuner" title="Anna Voice Tuner (/tuner) · Alt+4">🎚</button>
+      <button class="rail-btn" data-route="lab" title="EE Lab & Bedlight PWA · Alt+5">⚡</button>
+      <button class="rail-btn" data-route="avatar" title="3D Avatar Preview (PMX) · Alt+6">✨</button>
+
+      <div class="rail-spacer"></div>
+
+      <div class="rail-status-dots" title="Trạng thái Brain (:8080) & TTS (:8090)">
+        <span class="status-dot" id="dotBrain" title="Room Brain :8080"></span>
+        <span class="status-dot" id="dotTts" title="TTS Worker :8090"></span>
+      </div>
+      <button class="rail-btn" id="btnDesktopSettings" title="Cài đặt Desktop App & Mini PC URLs">⚙</button>
+    </nav>
+
+    <!-- Main Content Stage -->
+    <main class="stage">
+      <!-- Floating PC Approval Banner (always visible across tabs when pending) -->
+      <div class="approval-bar" id="globalApprovalBar"></div>
+
+      <!-- 1. Anna Studio Chat -->
+      <section class="view-panel active" id="view-chat">
+        <div class="chat-layout">
+          <!-- Session Sidebar -->
+          <aside class="session-sidebar" id="sessionSidebar">
+            <div class="sidebar-top">
+              <div class="sidebar-actions">
+                <button class="btn btn-primary" id="btnNewSession" style="flex:1;">+ Chat mới</button>
+                <button class="btn" id="btnIncognitoSession" title="Phiên Ẩn danh (không lưu lịch sử / memory)">🕶</button>
+              </div>
+              <input class="input" id="sessionSearchInput" placeholder="Tìm phiên & nội dung..." />
+            </div>
+            <div class="session-list" id="sessionList"></div>
+          </aside>
+
+          <!-- Chat Main -->
+          <div class="chat-main">
+            <header class="chat-header">
+              <div class="chat-header-left">
+                <button class="btn btn-ghost btn-sm" id="btnToggleSidebar" title="Ẩn/Hiện danh sách phiên">☰</button>
+                <span class="chat-title-text" id="activeSessionTitle">Anna Studio</span>
+                <span class="pill purple" id="incognitoPill" style="display:none;">🕶 Ẩn danh</span>
+              </div>
+              <div class="chat-header-right">
+                <span class="pill" id="roomTelemetryPill" title="Cảm biến phòng">Phòng: --</span>
+                <button class="btn btn-sm" id="btnBranchSession" title="Nhân nhánh phiên hiện tại">🌿 Nhánh</button>
+                <button class="btn btn-sm" id="btnToggleArtifact" title="Mở/Đóng khung Artifact">📄 Artifact</button>
+              </div>
+            </header>
+
+            <div class="chat-messages" id="chatMessages"></div>
+
+            <!-- Composer -->
+            <div class="composer-wrap">
+              <div class="slash-popup" id="slashPopup"></div>
+              <div class="composer-box" id="composerBox">
+                <div class="composer-chips" id="contextChips">
+                  <span class="small muted">Ngữ cảnh:</span>
+                  <button class="ctx-toggle" data-ctx="lab">@lab</button>
+                  <button class="ctx-toggle" data-ctx="pc">@pc</button>
+                  <button class="ctx-toggle" data-ctx="sleep">@sleep</button>
+                  <button class="ctx-toggle" data-ctx="notes">@notes</button>
+                  <button class="ctx-toggle" data-ctx="room">@room</button>
+                  <button class="ctx-toggle" data-ctx="profile">@profile</button>
+                </div>
+                <div class="attachment-strip" id="attachmentStrip"></div>
+                <div class="composer-input-row">
+                  <button class="btn btn-ghost btn-sm" id="btnAttachFile" title="Đính kèm ảnh/PDF/code (hoặc Ctrl+V / kéo thả)">📎</button>
+                  <input type="file" id="hiddenFileInput" multiple accept="image/*,.pdf,.txt,.md,.py,.js,.ts,.json,.csv,.c,.cpp,.h,.v,.sv" style="display:none;" />
+                  <textarea
+                    id="chatInput"
+                    class="composer-textarea"
+                    rows="1"
+                    placeholder="Nhắn cho Anna... (gõ / cho lệnh nhanh, @ để gắn ngữ cảnh, Ctrl+V để dán ảnh)"
+                  ></textarea>
+                  <button class="btn btn-sm" id="btnMicRecord" title="Ghi âm giọng nói → Gemini Transcribe (xem trước khi gửi)">🎤</button>
+                  <button class="btn btn-primary btn-sm" id="btnSendChat">Gửi ↵</button>
+                </div>
+                <div class="composer-toolbar">
+                  <div class="composer-toggles">
+                    <div class="seg-group" id="langSeg" title="Ngôn ngữ trả lời">
+                      <button class="seg-btn active" data-lang="vi">VI</button>
+                      <button class="seg-btn" data-lang="ja">JP+Sub</button>
+                    </div>
+                    <div class="seg-group" id="modelSeg" title="Chế độ model Gemini">
+                      <button class="seg-btn active" data-model="auto">Auto</button>
+                      <button class="seg-btn" data-model="fast">Fast</button>
+                      <button class="seg-btn" data-model="smart">Smart</button>
+                    </div>
+                    <button class="btn btn-xs" id="btnTtsToggle" title="Bật/Tắt đọc TTS cho phiên này">🔊 TTS: BẬT</button>
+                  </div>
+                  <div class="small muted" id="composerStatus">Enter gửi · Shift+Enter xuống dòng</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Collapsible Artifact / Side Preview Pane -->
+          <aside class="artifact-pane" id="artifactPane">
+            <div class="artifact-hdr">
+              <strong id="artifactTitle">Artifact Preview</strong>
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-xs" id="btnCopyArtifact">Copy</button>
+                <button class="btn btn-xs" id="btnCloseArtifact">✕</button>
+              </div>
+            </div>
+            <div class="artifact-body" id="artifactBody">
+              <p class="muted small">Bấm <b>"Mở ở Artifact"</b> trên bất kỳ code block, bảng BOM hoặc hình SVG nào để xem rộng ở đây.</p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- 2. Control Center ("Bộ não & Quyền của Anna") -->
+      <section class="view-panel" id="view-control">
+        <div class="page-scroll" id="controlRoot"></div>
+      </section>
+
+      <!-- 3. Native Headless Discord Voice Studio -->
+      <section class="view-panel" id="view-discord">
+        <div class="page-scroll" id="discordRoot"></div>
+      </section>
+
+      <!-- 4. Embedded Anna Voice Tuner (/tuner) -->
+      <section class="view-panel" id="view-tuner">
+        <div id="tunerRoot" style="width:100%; height:100%; display:flex; flex-direction:column;"></div>
+      </section>
+
+      <!-- 5. Embedded EE Lab & Bedlight PWA (/pwa/) -->
+      <section class="view-panel" id="view-lab">
+        <div id="labRoot" style="width:100%; height:100%; display:flex; flex-direction:column;"></div>
+      </section>
+
+      <!-- 6. Phase 4 3D PMX Avatar Preview -->
+      <section class="view-panel" id="view-avatar">
+        <div id="avatarRoot" style="width:100%; height:100%; display:flex; flex-direction:column;">
+          <iframe class="full-iframe" id="avatarFrame" title="3D PMX Avatar Preview"></iframe>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Desktop Settings Modal -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="modal-card">
+      <div class="card-title">
+        <span>⚙ Cài đặt Anna Desktop Hub & Mini PC Split</span>
+        <button class="btn btn-xs" id="btnCloseSettings">✕</button>
+      </div>
+      <div id="settingsModalBody"></div>
+    </div>
+  </div>
+
+  <div class="ui-toast-host" id="toastHost"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Anna Companion Overlay</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: transparent; overflow: hidden;
+      font-family: "Segoe UI", system-ui, sans-serif; color: #e6edf8;
+    }
+    .pet-root {
+      width: 100%; height: 100%;
+      display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
+      padding: 8px;
+    }
+    .bubble {
+      width: 100%;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      border-radius: 14px;
+      padding: 10px;
+      margin-bottom: 8px;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12.5px;
+    }
+    .bubble.open { display: flex; }
+    .bubble-reply { max-height: 110px; overflow-y: auto; line-height: 1.45; user-select: text; }
+    .bubble-row { display: flex; gap: 6px; }
+    .bubble-input {
+      flex: 1; background: #0b0f19; border: 1px solid #2b3a55; border-radius: 8px;
+      color: #e6edf8; padding: 5px 8px; font-size: 12px; outline: none;
+    }
+    .pet-btn {
+      background: #192235; border: 1px solid #32405e; color: #e6edf8;
+      border-radius: 7px; padding: 4px 8px; font-size: 11px; cursor: pointer; font-weight: 600;
+    }
+    .pet-btn.primary { background: #38bdf8; color: #06131f; border-color: transparent; }
+    .pet-btn.active { background: #fbbf24; color: #0b0f19; border-color: transparent; }
+    .pet-root.click-through-active .sprite-stage { opacity: 0.85; }
+    .pet-root.click-through-active .mini-bar {
+      border-color: rgba(251, 191, 36, 0.7);
+      opacity: 0.72;
+    }
+    .sprite-stage {
+      position: relative;
+      width: 150px; height: 150px;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer;
+    }
+    .sprite-ring {
+      width: 128px; height: 128px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #1e293b, #0b0f19);
+      border: 2.5px solid #38bdf8;
+      box-shadow: 0 8px 24px rgba(56, 189, 248, 0.25);
+      display: flex; align-items: center; justify-content: center;
+      animation: floaty 3.2s ease-in-out infinite;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+      overflow: hidden;
+    }
+    .sprite-ring.has-custom-sprite {
+      width: 142px; height: 142px; border-radius: 18px;
+      background: transparent; border-color: transparent;
+      box-shadow: none;
+      filter: drop-shadow(0 6px 14px rgba(15, 23, 42, 0.65));
+    }
+    .pet-sprite-img {
+      width: 100%; height: 100%;
+      object-fit: contain;
+      pointer-events: none;
+      display: none;
+    }
+    .sprite-stage.talking .sprite-ring {
+      border-color: #fb7185;
+      box-shadow: 0 0 24px rgba(251, 113, 133, 0.7);
+      animation: pulse 0.55s ease-in-out infinite;
+    }
+    .sprite-stage.talking .sprite-ring.has-custom-sprite {
+      border-color: transparent;
+      box-shadow: none;
+      filter: drop-shadow(0 0 14px rgba(251, 113, 133, 0.85));
+    }
+    .sprite-stage.thinking .sprite-ring {
+      border-color: #fbbf24;
+      box-shadow: 0 0 20px rgba(251, 191, 36, 0.5);
+    }
+    .sprite-stage.thinking .sprite-ring.has-custom-sprite {
+      border-color: transparent;
+      box-shadow: none;
+      filter: drop-shadow(0 0 14px rgba(251, 191, 36, 0.75));
+    }
+    @keyframes floaty {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-6px); }
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.05); }
+    }
+    .mini-bar {
+      display: flex; gap: 4px; margin-top: 4px;
+      background: rgba(11, 15, 25, 0.8); padding: 3px 6px; border-radius: 99px;
+      border: 1px solid rgba(56, 189, 248, 0.3);
+    }
+  </style>
+</head>
+<body>
+  <div class="pet-root">
+    <div class="bubble" id="petBubble">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong style="color:#38bdf8;">Anna Companion</strong>
+        <div style="display:flex;gap:4px;">
+          <button class="pet-btn" id="btnOpenMain">Mở Studio</button>
+          <button class="pet-btn" id="btnCloseBubble">✕</button>
+        </div>
+      </div>
+      <div class="bubble-reply" id="petReply">Chào nomiap! Nhắn nhanh cho mình ở đây nhé~</div>
+      <div class="bubble-row">
+        <input class="bubble-input" id="petInput" placeholder="Hỏi nhanh hoặc /den 30..." />
+        <button class="pet-btn primary" id="petSend">Gửi</button>
+      </div>
+    </div>
+
+    <div class="sprite-stage pywebview-drag-region" id="spriteStage" title="Bấm đúp để nói chuyện · Kéo để di chuyển">
+      <div class="sprite-ring" id="spriteRing">
+        <!-- Optional custom 2D sprite loaded from /api/avatar/pet_{idle,talking,thinking}.{gif,png,webp} -->
+        <img id="annaSpriteImg" class="pet-sprite-img" alt="Anna Companion" />
+        <!-- Lightweight 2D Anna Companion Emblem (graceful fallback when custom sprites are absent) -->
+        <svg viewBox="0 0 120 120" width="106" height="106" id="annaSvg">
+          <circle cx="60" cy="60" r="52" fill="#131a29" />
+          <path d="M24 58 C24 28 96 28 96 58 L98 86 C86 76 74 72 60 72 C46 72 34 76 22 86 Z" fill="#38bdf8" opacity="0.92" />
+          <circle cx="60" cy="62" r="28" fill="#ffe6dc" />
+          <path d="M32 54 C42 40 78 40 88 54 C80 46 40 46 32 54 Z" fill="#0284c7" />
+          <ellipse cx="48" cy="63" rx="4.2" ry="5.5" fill="#0f172a" />
+          <ellipse cx="72" cy="63" rx="4.2" ry="5.5" fill="#0f172a" />
+          <circle cx="46.5" cy="61" r="1.6" fill="#ffffff" />
+          <circle cx="70.5" cy="61" r="1.6" fill="#ffffff" />
+          <ellipse cx="41" cy="70" rx="4.5" ry="2.2" fill="#fb7185" opacity="0.55" />
+          <ellipse cx="79" cy="70" rx="4.5" ry="2.2" fill="#fb7185" opacity="0.55" />
+          <path id="annaMouth" d="M54 74 Q60 80 66 74" stroke="#e11d48" stroke-width="2.6" fill="none" stroke-linecap="round" />
+        </svg>
+      </div>
+    </div>
+
+    <div class="mini-bar">
+      <button class="pet-btn" id="btnToggleChat" title="Mở/đóng hộp chat nhanh">💬</button>
+      <button class="pet-btn" id="btnClickThrough" title="Bật xuyên chuột (mở lại từ khay hệ thống)">🖱️</button>
+      <button class="pet-btn" id="btnPetHide" title="Đóng Desktop Pet">✕</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import { apiState, bootstrapDesktopAuth, fetchAuthorizedAudioBlobUrl, streamSsePost } from "./js/api.js";
+
+    const petRoot = document.querySelector(".pet-root");
+    const stage = document.getElementById("spriteStage");
+    const spriteRing = document.getElementById("spriteRing");
+    const spriteImg = document.getElementById("annaSpriteImg");
+    const annaSvg = document.getElementById("annaSvg");
+    const bubble = document.getElementById("petBubble");
+    const replyEl = document.getElementById("petReply");
+    const inputEl = document.getElementById("petInput");
+    const btnClickThrough = document.getElementById("btnClickThrough");
+
+    const SPRITE_EXTS = ["gif", "png", "webp"];
+    const customSprites = { idle: null, talking: null, thinking: null };
+    let currentState = "idle";
+    let clickThroughOn = false;
+
+    function probeSpriteUrl(url) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve(url);
+        img.onerror = () => resolve(null);
+        img.src = url;
+      });
+    }
+
+    async function loadCustomSprites() {
+      const base = (apiState.brainUrl || window.location.origin).replace(/\/+$/, "");
+      await Promise.all(
+        ["idle", "talking", "thinking"].map(async (stateName) => {
+          for (const ext of SPRITE_EXTS) {
+            const found = await probeSpriteUrl(`${base}/api/avatar/pet_${stateName}.${ext}`);
+            if (found) {
+              customSprites[stateName] = found;
+              break;
+            }
+          }
+        })
+      );
+      applyPetVisualState(currentState);
+    }
+
+    function applyPetVisualState(stateName) {
+      currentState = stateName;
+      stage.classList.toggle("thinking", stateName === "thinking");
+      stage.classList.toggle("talking", stateName === "talking");
+      const chosen = customSprites[stateName] || customSprites.idle || null;
+      if (chosen) {
+        if (spriteImg.src !== chosen) spriteImg.src = chosen;
+        spriteImg.style.display = "block";
+        annaSvg.style.display = "none";
+        spriteRing.classList.add("has-custom-sprite");
+      } else {
+        spriteImg.style.display = "none";
+        annaSvg.style.display = "block";
+        spriteRing.classList.remove("has-custom-sprite");
+      }
+    }
+
+    function applyClickThroughUi(enabled) {
+      clickThroughOn = Boolean(enabled);
+      petRoot.classList.toggle("click-through-active", clickThroughOn);
+      btnClickThrough.classList.toggle("active", clickThroughOn);
+      btnClickThrough.textContent = clickThroughOn ? "🔒" : "🖱️";
+      btnClickThrough.title = clickThroughOn
+        ? "Đang xuyên chuột — tắt từ khay hệ thống (Xuyên chuột Desktop Pet)"
+        : "Bật xuyên chuột (mở lại từ khay hệ thống)";
+      if (clickThroughOn) {
+        bubble.classList.remove("open");
+      }
+    }
+    window.annaSetClickThroughState = applyClickThroughUi;
+
+    await bootstrapDesktopAuth();
+    loadCustomSprites().catch(() => {});
+
+    const toggleBubble = () => {
+      bubble.classList.toggle("open");
+      if (bubble.classList.contains("open")) inputEl.focus();
+    };
+    stage.addEventListener("dblclick", toggleBubble);
+    document.getElementById("btnToggleChat").addEventListener("click", toggleBubble);
+    document.getElementById("btnCloseBubble").addEventListener("click", () => bubble.classList.remove("open"));
+    document.getElementById("btnOpenMain").addEventListener("click", () => window.pywebview?.api?.open_main_studio("chat"));
+    document.getElementById("btnPetHide").addEventListener("click", () => window.pywebview?.api?.close_pet());
+    btnClickThrough.addEventListener("click", async () => {
+      const target = !clickThroughOn;
+      if (window.pywebview?.api?.set_click_through) {
+        try {
+          const actual = await window.pywebview.api.set_click_through(target);
+          applyClickThroughUi(actual);
+          return;
+        } catch (_) {}
+      }
+      applyClickThroughUi(target);
+    });
+
+    async function sendQuick() {
+      const text = inputEl.value.trim();
+      if (!text) return;
+      inputEl.value = "";
+      applyPetVisualState("thinking");
+      replyEl.textContent = "Anna đang nghĩ...";
+      let acc = "";
+      let audioUrl = null;
+      try {
+        await streamSsePost(
+          apiState.brainUrl,
+          "/api/sessions/default/stream",
+          { text, tts_enabled: true, model_mode: "auto", language: "vi" },
+          (ev, data) => {
+            if (ev === "delta") {
+              acc += data.text || "";
+              replyEl.textContent = acc;
+            } else if (ev === "done") {
+              replyEl.textContent = data.subtitle_text || data.reply_text || acc;
+              audioUrl = data.audio_url || null;
+            }
+          }
+        );
+        if (audioUrl) {
+          applyPetVisualState("talking");
+          const blobUrl = await fetchAuthorizedAudioBlobUrl(audioUrl);
+          const audio = new Audio(blobUrl);
+          const cleanupAudio = () => {
+            applyPetVisualState("idle");
+            URL.revokeObjectURL(blobUrl);
+          };
+          audio.onended = cleanupAudio;
+          audio.onerror = cleanupAudio;
+          audio.play().catch(cleanupAudio);
+        } else {
+          applyPetVisualState("idle");
+        }
+      } catch (err) {
+        applyPetVisualState("idle");
+        replyEl.textContent = `Lỗi: ${err.message}`;
+      }
+    }
+
+    document.getElementById("petSend").addEventListener("click", sendQuick);
+    inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendQuick();
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Anna 3D PMX Model Previewer</title>
+  <link rel="stylesheet" href="./css/studio.css" />
+  <style>
+    body { display: flex; height: 100vh; overflow: hidden; background: #090d16; }
+    .pv-stage { flex: 1; position: relative; min-width: 0; background: radial-gradient(circle at 50% 35%, #18233a 0%, #090d16 75%); }
+    .pv-panel { width: 320px; border-left: 1px solid var(--border); background: var(--bg-elev); padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+    .pv-overlay { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between; pointer-events: none; z-index: 5; }
+    .pv-overlay > * { pointer-events: auto; }
+    canvas#threeCanvas { width: 100%; height: 100%; display: block; }
+    .slider-row { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+    .slider-row input { width: 100%; }
+  </style>
+</head>
+<body>
+  <div class="pv-stage">
+    <div class="pv-overlay">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <span class="pill cyan">✨ Phase 4 · 3D PMX Inspector</span>
+        <span class="pill" id="pvStatus">Đang kiểm tra model PMX...</span>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn btn-xs" id="btnCamFace">Cận mặt</button>
+        <button class="btn btn-xs" id="btnCamFull">Toàn thân</button>
+        <button class="btn btn-xs" id="btnAutoSpin">↻ Xoay</button>
+      </div>
+    </div>
+    <canvas id="threeCanvas"></canvas>
+    <div id="pvFallback" style="display:none;position:absolute;inset:0;padding:64px 28px 28px;overflow:auto;"></div>
+  </div>
+
+  <aside class="pv-panel">
+    <div>
+      <strong style="font-size:15px;">八奈見杏菜制服01.pmx</strong>
+      <div class="small muted">Đường dẫn cục bộ: <span class="mono-text">/api/avatar/...</span> (gitignored)</div>
+    </div>
+
+    <div class="card" style="padding:12px;">
+      <div class="card-title"><span>💡 Ánh sáng (Lighting)</span></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+        <button class="btn btn-xs" data-light="studio">Studio</button>
+        <button class="btn btn-xs" data-light="warm">Warm Room</button>
+        <button class="btn btn-xs" data-light="rim">Anime Rim</button>
+        <button class="btn btn-xs" data-light="night">Night Desk</button>
+      </div>
+    </div>
+
+    <div class="card" style="padding:12px;">
+      <div class="card-title"><span>😊 Biểu cảm & Khẩu hình (Morphs)</span><button class="btn btn-xs" id="btnResetMorphs">Reset</button></div>
+      <div id="morphSliders" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="slider-row"><span>Chớp mắt (Blink / まばたき)</span><input type="range" min="0" max="1" step="0.02" value="0" data-morph="blink" /></div>
+        <div class="slider-row"><span>Cười (Smile / 笑い)</span><input type="range" min="0" max="1" step="0.02" value="0" data-morph="smile" /></div>
+        <div class="slider-row"><span>Miệng A (あ)</span><input type="range" min="0" max="1" step="0.02" value="0" data-morph="a" /></div>
+        <div class="slider-row"><span>Miệng I (い)</span><input type="range" min="0" max="1" step="0.02" value="0" data-morph="i" /></div>
+        <div class="slider-row"><span>Miệng U (う)</span><input type="range" min="0" max="1" step="0.02" value="0" data-morph="u" /></div>
+        <div class="slider-row"><span>Miệng E (え)</span><input type="range" min="0" max="1" step="0.02" value="0" data-morph="e" /></div>
+        <div class="slider-row"><span>Miệng O (お)</span><input type="range" min="0" max="1" step="0.02" value="0" data-morph="o" /></div>
+      </div>
+    </div>
+
+    <div class="card" style="padding:12px;">
+      <div class="card-title"><span>🎯 Xoay đầu (Head Bone)</span></div>
+      <div class="slider-row"><span>Trái / Phải (Yaw)</span><input type="range" min="-0.55" max="0.55" step="0.02" value="0" id="headYaw" /></div>
+      <div class="slider-row"><span>Ngẩng / Cúi (Pitch)</span><input type="range" min="-0.35" max="0.35" step="0.02" value="0" id="headPitch" /></div>
+    </div>
+
+    <div class="card" style="padding:12px;">
+      <div class="card-title"><span>ℹ Thông tin PMX</span></div>
+      <div class="small muted" id="pmxMeta">Đang đọc header nhị phân PMX...</div>
+    </div>
+  </aside>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+    const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const MODEL_REL = "八奈見杏菜制服01/八奈見杏菜制服01.pmx";
+    const MODEL_URL = "/api/avatar/" + MODEL_REL.split("/").map(encodeURIComponent).join("/");
+    const statusEl = document.getElementById("pvStatus");
+    const metaEl = document.getElementById("pmxMeta");
+    const fallbackEl = document.getElementById("pvFallback");
+
+    // 1. Always inspect local PMX binary header directly (works 100% offline!)
+    async function inspectPmxHeader() {
+      try {
+        const resp = await fetch(MODEL_URL);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const buf = await resp.arrayBuffer();
+        const dv = new DataView(buf);
+        const sig = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+        const ver = dv.getFloat32(4, true);
+        const enc = dv.getUint8(9) === 1 ? "utf-8" : "utf-16le";
+        const dec = new TextDecoder(enc);
+        let off = 9 + dv.getUint8(8);
+        const readStr = () => {
+          const len = dv.getInt32(off, true);
+          off += 4;
+          const s = dec.decode(new Uint8Array(buf, off, Math.max(0, len)));
+          off += Math.max(0, len);
+          return s;
+        };
+        const nameJp = readStr();
+        const nameEn = readStr();
+        metaEl.innerHTML =
+          `<div>Chữ ký: <strong>${esc(sig)} v${ver.toFixed(1)}</strong> · ${(buf.byteLength / (1024 * 1024)).toFixed(2)} MB</div>` +
+          `<div>Tên JP: <strong>${esc(nameJp || "Anna Yanami")}</strong></div>` +
+          (nameEn ? `<div>Tên EN: ${esc(nameEn)}</div>` : "");
+        return true;
+      } catch (err) {
+        statusEl.textContent = "Không tìm thấy file PMX";
+        metaEl.textContent = `Lỗi đọc PMX: ${err.message}`;
+        return false;
+      }
+    }
+
+    const MORPH_ALIASES = {
+      blink: ["まばたき", "blink", "ウィンク", "eye_close"],
+      smile: ["笑い", "にこり", "smile", "happy", "なごみ"],
+      a: ["あ", "a", "aa"],
+      i: ["い", "i", "ih"],
+      u: ["う", "u", "ou"],
+      e: ["え", "e", "eh"],
+      o: ["お", "o", "oh"],
+    };
+
+    async function bootThree() {
+      const ok = await inspectPmxHeader();
+      if (!ok) return;
+      try {
+        statusEl.textContent = "Đang tải Three.js MMDLoader...";
+        const THREE = await import("three");
+        const { OrbitControls } = await import("three/addons/controls/OrbitControls.js");
+        const { MMDLoader } = await import("three/addons/loaders/MMDLoader.js");
+
+        const canvas = document.getElementById("threeCanvas");
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 200);
+        camera.position.set(0, 14.5, 16);
+
+        const controls = new OrbitControls(camera, canvas);
+        controls.target.set(0, 13.5, 0);
+        controls.enableDamping = true;
+
+        const hemi = new THREE.HemisphereLight(0xeef6ff, 0x1e293b, 1.35);
+        scene.add(hemi);
+        const dir = new THREE.DirectionalLight(0xffffff, 1.45);
+        dir.position.set(8, 18, 12);
+        scene.add(dir);
+        const rim = new THREE.DirectionalLight(0x38bdf8, 0.55);
+        rim.position.set(-10, 14, -10);
+        scene.add(rim);
+
+        const resize = () => {
+          const w = canvas.parentElement.clientWidth || 640;
+          const h = canvas.parentElement.clientHeight || 480;
+          renderer.setSize(w, h, false);
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+        };
+        resize();
+        window.addEventListener("resize", resize);
+
+        let loadedMesh = null;
+        let headBone = null;
+        let autoSpin = false;
+
+        const loader = new MMDLoader();
+        statusEl.textContent = "Đang nạp 八奈見杏菜制服01.pmx...";
+        loader.load(
+          MODEL_URL,
+          (mesh) => {
+            loadedMesh = mesh;
+            scene.add(mesh);
+            if (mesh.skeleton && mesh.skeleton.bones) {
+              headBone = mesh.skeleton.bones.find((b) => b.name === "頭" || b.name.toLowerCase().includes("head")) || null;
+            }
+            const morphCount = Object.keys(mesh.morphTargetDictionary || {}).length;
+            statusEl.textContent = `Đã nạp 3D PMX (${morphCount} morphs)`;
+            statusEl.className = "pill emerald";
+          },
+          (xhr) => {
+            if (xhr.total) statusEl.textContent = `Đang nạp PMX... ${Math.round((xhr.loaded / xhr.total) * 100)}%`;
+          },
+          (err) => {
+            statusEl.textContent = "Lỗi dựng 3D MMDLoader";
+            showFallbackTextures(String(err?.message || err));
+          }
+        );
+
+        const applyLightPreset = (name) => {
+          if (name === "warm") { hemi.color.setHex(0xffe4c4); dir.color.setHex(0xffd2a1); dir.intensity = 1.6; rim.color.setHex(0xfb7185); }
+          else if (name === "rim") { hemi.color.setHex(0xcbd5e1); dir.color.setHex(0xffffff); dir.intensity = 1.1; rim.color.setHex(0x38bdf8); rim.intensity = 1.5; }
+          else if (name === "night") { hemi.color.setHex(0x334155); dir.color.setHex(0x93c5fd); dir.intensity = 0.9; rim.color.setHex(0xfb7185); rim.intensity = 0.9; }
+          else { hemi.color.setHex(0xeef6ff); dir.color.setHex(0xffffff); dir.intensity = 1.45; rim.color.setHex(0x38bdf8); rim.intensity = 0.55; }
+        };
+        document.querySelectorAll("[data-light]").forEach((b) => b.addEventListener("click", () => applyLightPreset(b.dataset.light)));
+
+        document.getElementById("btnCamFace")?.addEventListener("click", () => {
+          camera.position.set(0, 15.2, 8.2);
+          controls.target.set(0, 14.8, 0);
+        });
+        document.getElementById("btnCamFull")?.addEventListener("click", () => {
+          camera.position.set(0, 11.0, 26.0);
+          controls.target.set(0, 10.0, 0);
+        });
+        document.getElementById("btnAutoSpin")?.addEventListener("click", () => { autoSpin = !autoSpin; });
+
+        const applyMorph = (key, val) => {
+          if (!loadedMesh || !loadedMesh.morphTargetDictionary || !loadedMesh.morphTargetInfluences) return;
+          const aliases = MORPH_ALIASES[key] || [key];
+          for (const name of Object.keys(loadedMesh.morphTargetDictionary)) {
+            const low = name.toLowerCase();
+            if (aliases.some((a) => low === a.toLowerCase() || low.includes(a.toLowerCase()))) {
+              loadedMesh.morphTargetInfluences[loadedMesh.morphTargetDictionary[name]] = Number(val);
+              return;
+            }
+          }
+        };
+        document.querySelectorAll("[data-morph]").forEach((sl) => {
+          sl.addEventListener("input", () => applyMorph(sl.dataset.morph, sl.value));
+        });
+        document.getElementById("btnResetMorphs")?.addEventListener("click", () => {
+          document.querySelectorAll("[data-morph]").forEach((sl) => { sl.value = "0"; applyMorph(sl.dataset.morph, 0); });
+          document.getElementById("headYaw").value = "0";
+          document.getElementById("headPitch").value = "0";
+          if (headBone) headBone.rotation.set(0, 0, 0);
+        });
+
+        const updateHead = () => {
+          if (!headBone) return;
+          headBone.rotation.y = Number(document.getElementById("headYaw").value);
+          headBone.rotation.x = Number(document.getElementById("headPitch").value);
+        };
+        document.getElementById("headYaw")?.addEventListener("input", updateHead);
+        document.getElementById("headPitch")?.addEventListener("input", updateHead);
+
+        const animate = () => {
+          requestAnimationFrame(animate);
+          if (autoSpin && loadedMesh) loadedMesh.rotation.y += 0.008;
+          controls.update();
+          renderer.render(scene, camera);
+        };
+        animate();
+      } catch (err) {
+        statusEl.textContent = "Chế độ Offline Inspector";
+        showFallbackTextures("Không tải được Three.js CDN (offline hoặc bị chặn): " + String(err?.message || err));
+      }
+    }
+
+    function showFallbackTextures(reason) {
+      fallbackEl.style.display = "block";
+      const sampleTex = ["tex/_01.png", "tex/_02.png", "tex/_03.png", "tex/_04.png", "tex/eye_star.png", "tex/eye_heart.png", "tex/cheek_dye.png"];
+      fallbackEl.innerHTML =
+        `<div class="card" style="max-width:720px;margin:0 auto;">` +
+        `  <div class="card-title"><span>📦 Kiểm tra tài nguyên PMX cục bộ</span></div>` +
+        `  <p class="small muted">${esc(reason)}</p>` +
+        `  <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;">` +
+        sampleTex
+          .map((t) => {
+            const u = "/api/avatar/" + ("八奈見杏菜制服01/" + t).split("/").map(encodeURIComponent).join("/");
+            return `<div style="background:#0f172a;border:1px solid var(--border);border-radius:8px;padding:6px;text-align:center;">` +
+              `<img src="${u}" alt="${t}" style="width:100%;height:96px;object-fit:contain;" />` +
+              `<div class="small muted mono-text">${t.split("/").pop()}</div></div>`;
+          })
+          .join("") +
+        `  </div></div>`;
+    }
+
+    bootThree();
+  </script>
+</body>
+</html>

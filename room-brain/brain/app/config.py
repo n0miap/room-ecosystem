@@ -72,6 +72,29 @@ class BrainConfig:
     voice_cache_dir: str = os.getenv("VOICE_CACHE_DIR", "./data/voice_cache")
     pc_tools_path: str = os.getenv("PC_TOOLS_PATH", "./data/pc_tools.json")
     inventory_snapshot_path: str = os.getenv("INVENTORY_SNAPSHOT_PATH", "./data/inventory_snapshot.json")
+    desktop_settings_path: str = os.getenv("DESKTOP_SETTINGS_PATH", "./data/desktop_settings.json")
+    persona_backup_dir: str = os.getenv("PERSONA_BACKUP_DIR", "./data/backups")
+    pwa_static_dir: str = os.getenv(
+        "PWA_STATIC_DIR",
+        str(Path(__file__).resolve().parents[3] / "ee-lab-pwa"),
+    )
+    desktop_ui_dir: str = os.getenv(
+        "DESKTOP_UI_DIR",
+        str(Path(__file__).resolve().parents[2] / "desktop_ui"),
+    )
+    avatar_dir: str = os.getenv(
+        "AVATAR_DIR",
+        str(Path(__file__).resolve().parents[2] / "data" / "avatar"),
+    )
+    audit_log_max_rows: int = _env_int("AUDIT_LOG_MAX_ROWS", 500)
+    desktop_bootstrap_nonce: str = os.getenv("ANNA_DESKTOP_NONCE", "")
+    desktop_nonce_file: str = os.getenv(
+        "ANNA_DESKTOP_NONCE_FILE",
+        str(Path(__file__).resolve().parents[2] / "data" / ".desktop_nonce"),
+    )
+    global_hotkey: str = os.getenv("ANNA_GLOBAL_HOTKEY", "alt+space")
+    close_to_tray: bool = _env_bool("ANNA_CLOSE_TO_TRAY", True)
+    start_minimized: bool = _env_bool("ANNA_START_MINIMIZED", True)
 
 
 # Matches bedlight/include/AppTypes.h SleepDetectState values where audio must stay muted

@@ -34,7 +34,7 @@ Hệ sinh thái nhà thông minh cá nhân hợp nhất trong một monorepo duy
 | [`bedlight/`](./bedlight) | Hub đèn ngủ thông minh (màn hình cảm ứng, radar, IR, voice, PWM, SD, Firebase) | **Đang chạy hằng ngày** |
 | [`esp32s3-fft/`](./esp32s3-fft) | Ma trận LED 32x16 FFT + 5 cảm biến I2C (`SHT45`, `SCD40`, `VEML7700`, `DS3231`, `PAJ7620`) | **Đang chạy hằng ngày** |
 | [`ee-lab-pwa/`](./ee-lab-pwa) | PWA điều khiển phòng + quản lý kho linh kiện EE + Cloudflare Worker proxy | **Đang chạy hằng ngày** ([Live](https://n0miap.github.io/room-ecosystem/)) |
-| [`room-brain/`](./room-brain) | Điều phối cục bộ (Mosquitto MQTT, FastAPI, SQLite, Gemini agent song ngữ VI/JA, tra cứu kho/PC đọc-only + PC Agent whitelist có duyệt PWA) + GPU TTS worker | **Thử nghiệm / tối ưu trên laptop** (chưa lên Mini PC chạy 24/7) |
+| [`room-brain/`](./room-brain) | **Anna Hub Desktop App** (`pywebview`/WebView2 chạy ngầm ở system tray) + điều phối cục bộ (Mosquitto MQTT, FastAPI, SQLite đa phiên + SSE streaming, Control Center, PC Agent whitelist có duyệt) + GPU TTS worker & Discord Voice Changer headless | **Đang chạy trên Windows laptop** (sẵn sàng tách `:8080` lên Mini PC 24/7) |
 | [`aerial-hologram-s31/`](./aerial-hologram-s31) | Hologram 3D AIRR phân cực trên ESP32-S31 + giả lập PC + tool `.obj` → `.h3d` | **Prototype / đang thiết kế** |
 
 **Hướng phát triển tiếp theo:**
@@ -135,11 +135,12 @@ flowchart TB
 
 *(Ở chế độ fallback I8080 8-bit, `D2..D7` dùng `IO20..25` và `PAJ7620U2` dùng chung bus I2C1 với `VL53L5CX`.)*
 
-### 4. `room-brain/` — Server điều phối & TTS Worker
+### 4. `room-brain/` — Anna Hub Desktop App, Server điều phối & TTS/Discord Worker
 
-- **Stack điều phối (Docker Compose):** `eclipse-mosquitto:2` (`:1883`, `:9001`) + container `brain` FastAPI (`:8080`) + SQLite WAL (`./data/room_brain.db`).
-- **TTS Worker (tùy chọn GPU):** Chạy trên máy Windows có GPU (hiện cấu hình cho laptop RTX 5050, `PyTorch cu128`) tại `:8090`, kèm `anna_tray.py` điều khiển khay hệ thống.
-- **Tri thức đọc-only & PC Agent an toàn:** Tra cứu chọn lọc theo từ khóa (0 token thừa cho chat thường) trên kho linh kiện/dự án EE Lab (đồng bộ sạch không secrets), `git status` monorepo, lịch sử ngủ Bedlight, thông số CPU/RAM/GPU, ghi chú cục bộ (`data/notes`), hồ sơ cá nhân 2 tầng (`data/user_profile.md` gitignored — lõi ngắn + chi tiết theo chủ đề) và clipboard opt-in (tắt mặc định + lọc secret). Tự động định tuyến model `Auto / Fast / Smart` (`gemini-3.5-flash-lite` ↔ `gemini-4-helium`, có fallback về `fast`). Lệnh PC nhạy cảm (`pc.lock`, `pc.sleep`, `pc.shutdown_timer`, `pc.run_script`) bắt buộc bấm nút **Duyệt** trên PWA (TTL 60s, không shell tự do, không duyệt bằng giọng nói).
+- **Anna Hub Desktop App (Windows Tray + `pywebview`/WebView2):** Chạy ngầm ở khay hệ thống (`anna_tray.py` + `desktop_app.py`), bấm `X` ẩn xuống tray, gọi nhanh bằng phím tắt toàn cục (`Alt+Space`), thông báo Windows Toast khi có lệnh PC chờ duyệt / cảnh báo CO2, và tùy chọn **Desktop Pet Overlay** (`desktop_pet.py`) + **3D PMX Model Previewer** (`avatar_preview.html`).
+- **Hợp nhất không nhân bản mã nguồn:** Nhúng trực tiếp `ee-lab-pwa/` tại `/pwa/` cho máy tính (vẫn giữ nguyên GitHub Pages cho điện thoại), đi kèm giao diện **Anna Studio** (`/studio/`) hỗ trợ đa phiên chat SQLite (ghim/đổi tên/tìm kiếm/nhân nhánh/Ẩn danh), SSE streaming, Markdown/Code/LaTeX, Artifact pane, Edit & Regenerate, đính kèm ảnh/file (`Ctrl+V` / kéo thả), lệnh `/slash` & `@context`, và **Control Center** (Memories có ghim vĩnh viễn + Export/Import, sửa `anna_persona.md` & `user_profile.md` hot-reload, CRUD whitelist App/Script `shell=False`, Audit Log, thống kê Gemini Token & chi phí).
+- **TTS Worker & Discord Voice Changer Headless (`:8090`):** Chạy GPU RTX 5050 (`PyTorch cu128`), tích hợp sẵn `/tuner` và API `/discord/*` (`discord_api.py`) điều khiển `DiscordVoiceEngine` chạy ngầm ngay cả khi ẩn cửa sổ xuống tray.
+- **Bảo mật cục bộ:** `:8080` và `:8090` mặc định chỉ lắng nghe `127.0.0.1`; shell desktop nhận Bearer token qua `/api/desktop/bootstrap` giới hạn loopback + launch nonce (chặn proxy/Cloudflare Tunnel). Lệnh PC nhạy cảm (`pc.lock`, `pc.sleep`, `pc.shutdown_timer`, `pc.run_script`) luôn yêu cầu bấm **Duyệt** (TTL 60s, `shell=False`, không duyệt bằng giọng nói).
 
 ## Cấu trúc file
 
@@ -218,12 +219,18 @@ room-brain/
 ├── docker-compose.yml            # Mosquitto (:1883/:9001) + FastAPI (:8080)
 ├── .env.example                  # Mẫu biến môi trường (copy → .env)
 ├── mosquitto/mosquitto.conf      # Cấu hình broker MQTT
-├── anna_tray.py                  # Icon khay hệ thống Windows
-├── brain/                        # FastAPI server, intent router, SQLite, Gemini agent
+├── anna_tray.py                  # Hub khay hệ thống Windows (single-instance + auto-start)
+├── desktop_app.py                # Cửa sổ pywebview/WebView2, dark title bar, Alt+Space, Windows Toasts
+├── desktop_pet.py                # Phase 4: Desktop Pet overlay trong suốt tùy chọn (tắt mặc định)
+├── desktop_ui/                   # Giao diện Anna Studio, Control Center, Discord Voice, 3D PMX & Pet
+│   ├── index.html / avatar_preview.html / pet.html
+│   ├── css/studio.css
+│   └── js/{api,markdown,artifact,chat,control,discord,lab_frame,tuner_frame,app}.js
+├── brain/                        # FastAPI server, intent router, SQLite đa phiên, SSE Gemini agent
 │   ├── user_profile.example.md   # Mẫu hồ sơ 2 tầng (copy → data/user_profile.md)
 │   └── app/{main,llm_anna,context_hub,pc_tools,device_bridge,intent_router,storage,config}.py
-├── tts_worker/                   # Worker TTS/RVC chạy GPU (:8090) & script tiện ích
-└── tests/                        # 53 unit test (brain, profile/routing, PC tools, context, voice, integration)
+├── tts_worker/                   # Worker TTS/RVC GPU (:8090), /tuner & Discord headless API (/discord/*)
+└── tests/                        # 65 unit & API test (sessions, SSE, studio, Discord API, PC tools, voice)
 
 aerial-hologram-s31/
 ├── CMakeLists.txt / sdkconfig.defaults # Cấu hình dự án ESP-IDF v6.1
@@ -256,8 +263,8 @@ aerial-hologram-s31/
 | :--- | :--- | :--- |
 | UDP `:12345` | Stream audio FFT (`256` mẫu `float`) | Gửi tới `<FFT_NODE_IP>` |
 | MQTT `:1883` / WS `:9001` | Broker `room-brain` | Mosquitto trong `docker-compose.yml` |
-| HTTP `:8080` | `room-brain` FastAPI | Voice/chat API, `/api/inventory/{sync,status}`, `/api/pc/{tools,permissions,approvals,stats}` |
-| HTTP `:8090` | `tts_worker` | Worker tổng hợp giọng nói cục bộ |
+| HTTP `:8080` | `room-brain` FastAPI | `/studio/`, `/pwa/`, `/api/sessions/*` (SSE), `/api/memories/*`, `/api/{persona,profile}`, `/api/pc/*`, `/api/usage/tokens`, `/api/desktop/bootstrap` |
+| HTTP `:8090` | `tts_worker` | Worker tổng hợp giọng nói GPU, `/tuner` và Discord Voice headless API (`/discord/*`) |
 | `<firebase-rtdb>/ee_lab_v2/bedlight` | Đồng bộ trạng thái & lệnh từ xa | Xác thực qua Firebase Rules & `ee-lab-pwa/js/auth.js` |
 | `/logs/sleep.csv` & `/logs/sleep_sessions.csv` | Dữ liệu giấc ngủ / môi trường | Schema cố định **13 cột** và **10 cột** |
 | **Quiet Hours Lock** | Khóa loa ngoài khi ngủ | `room-brain` đồng bộ `SleepDetectState` (`PRE_SLEEP`, `SLEEPING`) từ `bedlight` |
@@ -339,7 +346,7 @@ To be upfront about how this repository is created and maintained:
 | [`bedlight/`](./bedlight) | Smart bedlight hub (touch LCD, radar, IR, voice, PWM, SD, Firebase) | **Running daily** |
 | [`esp32s3-fft/`](./esp32s3-fft) | 32x16 FFT LED matrix + 5 I2C sensors (`SHT45`, `SCD40`, `VEML7700`, `DS3231`, `PAJ7620`) | **Running daily** |
 | [`ee-lab-pwa/`](./ee-lab-pwa) | Room control PWA + EE Lab parts inventory + Cloudflare Worker proxy | **Running daily** ([Live](https://n0miap.github.io/room-ecosystem/)) |
-| [`room-brain/`](./room-brain) | Local orchestrator (Mosquitto MQTT, FastAPI, SQLite, bilingual VI/JA Gemini agent, read-only lab/PC context + whitelisted PC Agent with PWA approval gate) + GPU TTS worker | **Testing / tuning on laptop** (not yet on 24/7 Mini PC) |
+| [`room-brain/`](./room-brain) | **Anna Hub Desktop App** (`pywebview`/WebView2 background tray shell) + local orchestrator (Mosquitto MQTT, FastAPI, multi-session SQLite + SSE streaming, Control Center, whitelisted PC Agent) + GPU TTS worker & headless Discord Voice Changer | **Running on Windows laptop** (Mini PC split ready via separate URLs) |
 | [`aerial-hologram-s31/`](./aerial-hologram-s31) | ESP32-S31 polarized AIRR 3D hologram + PC simulator + `.obj` → `.h3d` tools | **Prototype / design stage** |
 
 **Planned next steps:**
@@ -440,11 +447,12 @@ flowchart TB
 
 *(In fallback I8080 8-bit mode, `D2..D7` map to `IO20..25` and `PAJ7620U2` shares I2C1 with `VL53L5CX`.)*
 
-### 4. `room-brain/` — Local Orchestrator & TTS Worker
+### 4. `room-brain/` — Anna Hub Desktop App, Local Orchestrator & TTS/Discord Worker
 
-- **Docker Compose stack:** `eclipse-mosquitto:2` (`:1883`, `:9001`) + `brain` FastAPI container (`:8080`) + SQLite WAL (`./data/room_brain.db`).
-- **Optional GPU TTS worker:** Runs on a CUDA Windows host (currently tuned for laptop RTX 5050, `PyTorch cu128`) on `:8090`, paired with the `anna_tray.py` system-tray utility.
-- **Read-only context & safe PC Agent:** Keyword-gated selective retrieval (0 extra tokens on casual chat) over sanitized EE Lab inventory/projects, monorepo git status, Bedlight sleep sessions, CPU/RAM/GPU stats, local notes (`data/notes`), 2-tier personal profile (`data/user_profile.md`, gitignored — compact core + on-demand topics), and opt-in redacted clipboard (disabled by default). Supports `Auto / Fast / Smart` Gemini routing (`gemini-3.5-flash-lite` ↔ `gemini-4-helium` with fast fallback). Impactful PC actions (`pc.lock`, `pc.sleep`, `pc.shutdown_timer`, `pc.run_script`) always require an explicit **Approve** click on the PWA (60s TTL, no arbitrary shell, never voice-approved).
+- **Anna Hub Desktop App (Windows Tray + `pywebview`/WebView2):** Runs persistently in the system tray (`anna_tray.py` + `desktop_app.py`), hides to tray on close, summons globally via `Alt+Space`, shows Windows Toast alerts for pending PC approvals and CO2/offline alerts, and includes an optional transparent **Desktop Pet Overlay** (`desktop_pet.py`) + local **3D PMX Model Previewer** (`avatar_preview.html`).
+- **Zero-duplication Hybrid Shell:** Serves `ee-lab-pwa/` directly at `/pwa/` inside the desktop app while keeping GitHub Pages untouched for phones. Pairs it with **Anna Studio** (`/studio/`) featuring multi-session SQLite chat (pin/rename/search/branch/Incognito), real-time SSE streaming, offline Markdown/Code/LaTeX rendering, Artifact side pane, Edit & Regenerate, image/file attachments (`Ctrl+V` / drag-drop), `/slash` & `@context` chips, and a **Control Center** (pinned/categorized Memories with JSON Export/Import, hot-reload `anna_persona.md` & `user_profile.md` editors, `shell=False` App/Script whitelist CRUD, Audit Log, and Gemini token/cost charts).
+- **GPU TTS Worker & Headless Discord Voice Changer (`:8090`):** Tuned for RTX 5050 (`PyTorch cu128`) with embedded `/tuner` and `/discord/*` (`discord_api.py`) so live RVC, PTT, Soundboard, and global hotkeys keep running when the desktop window is hidden to tray.
+- **Local-only security:** `:8080` and `:8090` bind to `127.0.0.1` by default; `/api/desktop/bootstrap` requires loopback + per-launch nonce and rejects proxied/Cloudflare Tunnel headers. Sensitive PC actions (`pc.lock`, `pc.sleep`, `pc.shutdown_timer`, `pc.run_script`) always require an explicit **Approve** click (60s TTL, `shell=False`, never voice-approved).
 
 ## File Structure
 
@@ -523,12 +531,18 @@ room-brain/
 ├── docker-compose.yml            # Mosquitto (:1883/:9001) + FastAPI (:8080)
 ├── .env.example                  # Environment template (copy → .env)
 ├── mosquitto/mosquitto.conf      # MQTT broker configuration
-├── anna_tray.py                  # Windows system-tray launcher
-├── brain/                        # FastAPI server, intent router, SQLite, Gemini agent
+├── anna_tray.py                  # Windows system-tray hub (single-instance + auto-start)
+├── desktop_app.py                # pywebview/WebView2 window, dark title bar, Alt+Space, Windows Toasts
+├── desktop_pet.py                # Phase 4: Optional transparent Desktop Pet overlay (off by default)
+├── desktop_ui/                   # Anna Studio, Control Center, Discord Voice, 3D PMX & Pet UI
+│   ├── index.html / avatar_preview.html / pet.html
+│   ├── css/studio.css
+│   └── js/{api,markdown,artifact,chat,control,discord,lab_frame,tuner_frame,app}.js
+├── brain/                        # FastAPI server, intent router, multi-session SQLite, SSE Gemini agent
 │   ├── user_profile.example.md   # 2-tier profile template (copy → data/user_profile.md)
 │   └── app/{main,llm_anna,context_hub,pc_tools,device_bridge,intent_router,storage,config}.py
-├── tts_worker/                   # GPU TTS/RVC worker (:8090) & helper scripts
-└── tests/                        # 53 unit, profile/routing, PC tools, context, voice-pretest & integration tests
+├── tts_worker/                   # GPU TTS/RVC worker (:8090), /tuner & headless Discord API (/discord/*)
+└── tests/                        # 65 unit & API tests (sessions, SSE, studio, Discord API, PC tools, voice)
 
 aerial-hologram-s31/
 ├── CMakeLists.txt / sdkconfig.defaults # ESP-IDF v6.1 project config
@@ -561,8 +575,8 @@ aerial-hologram-s31/
 | :--- | :--- | :--- |
 | UDP `:12345` | Audio FFT stream (`256` `float` samples) | Sent to `<FFT_NODE_IP>` |
 | MQTT `:1883` / WS `:9001` | `room-brain` broker | Mosquitto via `docker-compose.yml` |
-| HTTP `:8080` | `room-brain` FastAPI | Voice/chat API, `/api/inventory/{sync,status}`, `/api/pc/{tools,permissions,approvals,stats}` |
-| HTTP `:8090` | `tts_worker` | Local GPU speech synthesis worker |
+| HTTP `:8080` | `room-brain` FastAPI | `/studio/`, `/pwa/`, `/api/sessions/*` (SSE), `/api/memories/*`, `/api/{persona,profile}`, `/api/pc/*`, `/api/usage/tokens`, `/api/desktop/bootstrap` |
+| HTTP `:8090` | `tts_worker` | Local GPU speech synthesis worker, `/tuner`, and headless Discord Voice API (`/discord/*`) |
 | `<firebase-rtdb>/ee_lab_v2/bedlight` | Remote state & command sync | Protected via Firebase Rules & `ee-lab-pwa/js/auth.js` |
 | `/logs/sleep.csv` & `/logs/sleep_sessions.csv` | Sleep & env logs | Fixed **13-column** and **10-column** schemas |
 | **Quiet Hours Lock** | Prevents loudspeaker output while sleeping | `room-brain` syncs `SleepDetectState` (`PRE_SLEEP`, `SLEEPING`) from `bedlight` |

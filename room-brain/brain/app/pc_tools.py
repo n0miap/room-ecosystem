@@ -75,6 +75,18 @@ _REDACT_PATTERNS = (
 
 _APPROVAL_TTL_SEC = 60.0
 _MAX_PENDING_APPROVALS = 10
+_SAFE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,39}$")
+_SHELL_META_RE = re.compile(r"[;&|`$><\r\n]")
+_URL_FORBIDDEN_RE = re.compile(r"[;|`$><\r\n\"']")
+_BLOCKED_EXECUTABLES = frozenset(
+    {
+        "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe",
+        "wscript", "wscript.exe", "cscript", "cscript.exe", "mshta", "mshta.exe",
+        "format", "format.com", "diskpart", "diskpart.exe", "reg", "reg.exe",
+        "bcdedit", "bcdedit.exe", "takeown", "takeown.exe", "icacls", "icacls.exe",
+        "del", "erase", "rd", "rmdir", "rm", "sh", "bash", "wsl", "wsl.exe",
+    }
+)
 
 
 def _default_discord_app() -> dict[str, Any]:
@@ -385,6 +397,41 @@ def read_notes_summary(notes_dirs: list[str], query: str = "", max_chars: int = 
     return "\n".join(snippets)[:max_chars]
 
 
+def list_notes_files(notes_dirs: list[str], limit: int = 80) -> list[dict[str, Any]]:
+    """List readable .md/.txt note files inside whitelisted notes_dirs (skipping secrets)."""
+    out: list[dict[str, Any]] = []
+    for raw_dir in notes_dirs:
+        if not raw_dir:
+            continue
+        root = Path(raw_dir)
+        if not root.is_dir():
+            continue
+        for item in root.rglob("*"):
+            if not item.is_file() or item.suffix.lower() not in (".md", ".txt"):
+                continue
+            if is_sensitive_filename(item) or not is_path_within_roots(item, notes_dirs):
+                continue
+            try:
+                st = item.stat()
+            except OSError:
+                continue
+            try:
+                rel = str(item.resolve().relative_to(root.resolve()))
+            except ValueError:
+                rel = item.name
+            out.append(
+                {
+                    "name": item.name,
+                    "rel_path": rel,
+                    "root": str(root),
+                    "size_bytes": int(st.st_size),
+                    "mtime": int(st.st_mtime),
+                }
+            )
+    out.sort(key=lambda x: x["mtime"], reverse=True)
+    return out[: max(1, min(200, int(limit or 80)))]
+
+
 def send_media_key(cmd: str, steps: int = 3) -> dict[str, Any]:
     """Send Windows media/volume virtual keys via ctypes user32.keybd_event."""
     norm = str(cmd or "").strip().lower()
@@ -415,7 +462,7 @@ def open_whitelisted_app(app_entry: dict[str, Any]) -> dict[str, Any]:
 
     try:
         if kind == "url":
-            if not re.match(r"^(https?://|discord://)", target, flags=re.IGNORECASE):
+            if not re.match(r"^(https?://|discord://|vscode://|ms-settings:)", target, flags=re.IGNORECASE):
                 return {"executed": False, "reason": f"Blocked URL scheme for {label}"}
             if sys.platform == "win32":
                 os.startfile(target)  # type: ignore[attr-defined]
@@ -548,20 +595,39 @@ def _describe_pending_action(
 class PendingApprovalStore:
     """In-memory approval queue (60s TTL, max 10 active, never voice-approved)."""
 
-    def __init__(self, ttl_sec: float = _APPROVAL_TTL_SEC, max_items: int = _MAX_PENDING_APPROVALS) -> None:
+    def __init__(
+        self,
+        ttl_sec: float = _APPROVAL_TTL_SEC,
+        max_items: int = _MAX_PENDING_APPROVALS,
+        on_expire: Optional[Callable[[dict[str, Any]], None]] = None,
+    ) -> None:
         self._ttl_sec = ttl_sec
         self._max_items = max_items
+        self._on_expire = on_expire
         self._lock = threading.Lock()
         self._items: dict[str, dict[str, Any]] = {}
         self._expired_ids: set[str] = set()
 
-    def _prune_locked(self, now: float) -> None:
+    def _prune_locked(self, now: float) -> list[dict[str, Any]]:
+        expired_items: list[dict[str, Any]] = []
         expired = [aid for aid, item in self._items.items() if now >= item["_expires_mono"]]
         for aid in expired:
-            self._items.pop(aid, None)
+            popped = self._items.pop(aid, None)
             self._expired_ids.add(aid)
+            if popped is not None:
+                expired_items.append(popped)
         if len(self._expired_ids) > 200:
             self._expired_ids = set(list(self._expired_ids)[-100:])
+        return expired_items
+
+    def _notify_expired(self, expired_items: list[dict[str, Any]]) -> None:
+        if not expired_items or self._on_expire is None:
+            return
+        for it in expired_items:
+            try:
+                self._on_expire(it)
+            except Exception:
+                pass
 
     def _public_view(self, item: dict[str, Any], now: float) -> dict[str, Any]:
         return {
@@ -578,7 +644,7 @@ class PendingApprovalStore:
     def create(self, action: str, params: dict[str, Any], label: str, details: str) -> dict[str, Any]:
         now = time.monotonic()
         with self._lock:
-            self._prune_locked(now)
+            expired_items = self._prune_locked(now)
             if len(self._items) >= self._max_items:
                 oldest_id = min(self._items.items(), key=lambda kv: kv[1]["_expires_mono"])[0]
                 self._items.pop(oldest_id, None)
@@ -593,23 +659,30 @@ class PendingApprovalStore:
                 "_expires_mono": now + self._ttl_sec,
             }
             self._items[aid] = item
-            return self._public_view(item, now)
+            view = self._public_view(item, now)
+        self._notify_expired(expired_items)
+        return view
 
     def list_active(self) -> list[dict[str, Any]]:
         now = time.monotonic()
         with self._lock:
-            self._prune_locked(now)
-            return [self._public_view(it, now) for it in self._items.values()]
+            expired_items = self._prune_locked(now)
+            views = [self._public_view(it, now) for it in self._items.values()]
+        self._notify_expired(expired_items)
+        return views
 
     def pop_for_decision(self, approval_id: str) -> tuple[str, Optional[dict[str, Any]]]:
         now = time.monotonic()
         with self._lock:
-            self._prune_locked(now)
+            expired_items = self._prune_locked(now)
             if approval_id in self._items:
-                return "ok", self._items.pop(approval_id)
-            if approval_id in self._expired_ids:
-                return "expired", None
-            return "missing", None
+                res = ("ok", self._items.pop(approval_id))
+            elif approval_id in self._expired_ids:
+                res = ("expired", None)
+            else:
+                res = ("missing", None)
+        self._notify_expired(expired_items)
+        return res
 
 
 class PcToolsManager:
@@ -626,6 +699,7 @@ class PcToolsManager:
         stats_fn: Optional[Callable[[], dict[str, Any]]] = None,
         clipboard_fn: Optional[Callable[[int], str]] = None,
         approval_ttl_sec: float = _APPROVAL_TTL_SEC,
+        audit_fn: Optional[Callable[[str, str, dict[str, Any], str, str], None]] = None,
     ) -> None:
         self.config_path = Path(config_path)
         self._lock = threading.Lock()
@@ -635,10 +709,28 @@ class PcToolsManager:
         self._sensitive_fn = sensitive_fn or execute_sensitive_action
         self._stats_fn = stats_fn or get_pc_stats
         self._clipboard_fn = clipboard_fn or read_clipboard_safe
-        self.approvals = PendingApprovalStore(ttl_sec=approval_ttl_sec)
+        self._audit_fn = audit_fn
+        self.approvals = PendingApprovalStore(
+            ttl_sec=approval_ttl_sec,
+            on_expire=lambda it: self._emit_audit(
+                str(it.get("action") or ""),
+                "expired",
+                dict(it.get("params") or {}),
+                "system",
+                f"Hết hạn 60s: {it.get('label') or ''}",
+            ),
+        )
         self._config: dict[str, Any] = {}
         self._cached_mtime: float = -1.0
         self._load_or_init()
+
+    def _emit_audit(self, action: str, status: str, params: dict[str, Any], source: str = "anna_llm", summary: str = "") -> None:
+        if self._audit_fn is None:
+            return
+        try:
+            self._audit_fn(action, status, params, source, summary)
+        except Exception:
+            pass
 
     def _save_atomic_locked(self) -> None:
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -758,6 +850,7 @@ class PcToolsManager:
                     "label": str(a.get("label") or a.get("id") or ""),
                     "kind": str(a.get("kind") or ""),
                     "target": str(a.get("target") or ""),
+                    "args": [str(x) for x in (a.get("args") or [])] if isinstance(a.get("args"), list) else [],
                 }
                 for a in (self._config.get("apps") or [])
                 if isinstance(a, dict) and a.get("id")
@@ -767,6 +860,7 @@ class PcToolsManager:
                     "id": str(s.get("id") or ""),
                     "label": str(s.get("label") or s.get("id") or ""),
                     "description": str(s.get("description") or ""),
+                    "argv": [str(x) for x in (s.get("argv") or [])] if isinstance(s.get("argv"), list) else [],
                     "cwd": str(s.get("cwd") or ""),
                     "timeout_sec": int(s.get("timeout_sec") or 30),
                 }
@@ -783,38 +877,242 @@ class PcToolsManager:
                 "pending_approvals": self.approvals.list_active(),
             }
 
+    @staticmethod
+    def _validate_safe_id(raw_id: Any, field_name: str = "id") -> str:
+        sid = str(raw_id or "").strip().lower()
+        if not _SAFE_ID_RE.match(sid):
+            raise ValueError(f"Invalid {field_name}: must match ^[a-z0-9][a-z0-9_-]{{1,39}}$")
+        return sid
+
+    @staticmethod
+    def _exe_basename(raw_exe: str) -> str:
+        return Path(str(raw_exe or "").strip().strip('"').strip("'")).name.lower()
+
+    def upsert_app(self, app_entry: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(app_entry, dict):
+            raise ValueError("App entry must be an object")
+        app_id = self._validate_safe_id(app_entry.get("id"), "app id")
+        label = " ".join(str(app_entry.get("label") or app_id).strip().split())[:60]
+        if not label:
+            raise ValueError("App label is required")
+        raw_kind = str(app_entry.get("kind") or app_entry.get("type") or "").strip().lower()
+        kind_map = {"exe": "command", "command": "command", "url": "url", "uri": "url", "folder": "folder"}
+        kind = kind_map.get(raw_kind)
+        if not kind:
+            raise ValueError("App kind must be one of: command, exe, url, uri, folder")
+        target = str(app_entry.get("target") or "").strip()
+        if not target or len(target) > 400:
+            raise ValueError("App target is required (<=400 chars)")
+        if kind == "url":
+            if _URL_FORBIDDEN_RE.search(target):
+                raise ValueError("URL target contains forbidden characters")
+        elif _SHELL_META_RE.search(target):
+            raise ValueError("App target contains forbidden shell metacharacters")
+
+        args: list[str] = []
+        if kind == "url":
+            if not re.match(r"^(https?://|discord://|vscode://|ms-settings:)", target, flags=re.IGNORECASE):
+                raise ValueError("URL target must use https://, http://, discord://, vscode://, or ms-settings:")
+        elif kind == "folder":
+            if not Path(target).is_absolute():
+                raise ValueError("Folder target must be an absolute path")
+        elif kind == "command":
+            if self._exe_basename(target) in _BLOCKED_EXECUTABLES:
+                raise ValueError(f"Blocked shell/system interpreter in app target: {target}")
+            raw_args = app_entry.get("args") or []
+            if not isinstance(raw_args, list) or len(raw_args) > 16:
+                raise ValueError("App args must be a list of at most 16 strings")
+            for a in raw_args:
+                s = str(a).strip()
+                if len(s) > 260 or _SHELL_META_RE.search(s):
+                    raise ValueError("App arg contains forbidden shell metacharacters or exceeds 260 chars")
+                args.append(s)
+
+        clean_entry: dict[str, Any] = {"id": app_id, "label": label, "kind": kind, "target": target}
+        if kind == "command":
+            clean_entry["args"] = args
+
+        with self._lock:
+            self._reload_if_changed_locked()
+            apps = [a for a in (self._config.get("apps") or []) if isinstance(a, dict) and str(a.get("id") or "").strip() != app_id]
+            apps.append(clean_entry)
+            self._config["apps"] = apps
+            self._save_atomic_locked()
+        self._emit_audit("pc.whitelist_app.upsert", "executed", {"app_id": app_id, "kind": kind}, "manual", f"Lưu app: {label}")
+        return clean_entry
+
+    def delete_app(self, app_id: str) -> bool:
+        sid = str(app_id or "").strip()
+        if not sid:
+            return False
+        with self._lock:
+            self._reload_if_changed_locked()
+            orig = list(self._config.get("apps") or [])
+            nxt = [a for a in orig if not (isinstance(a, dict) and str(a.get("id") or "").strip() == sid)]
+            if len(nxt) == len(orig):
+                return False
+            self._config["apps"] = nxt
+            self._save_atomic_locked()
+        self._emit_audit("pc.whitelist_app.delete", "executed", {"app_id": sid}, "manual", f"Xóa app: {sid}")
+        return True
+
+    def upsert_script(self, script_entry: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(script_entry, dict):
+            raise ValueError("Script entry must be an object")
+        script_id = self._validate_safe_id(script_entry.get("id"), "script id")
+        label = " ".join(str(script_entry.get("label") or script_id).strip().split())[:80]
+        desc = " ".join(str(script_entry.get("description") or "").strip().split())[:200]
+        raw_argv = script_entry.get("argv")
+        if raw_argv is None and script_entry.get("exe"):
+            extra = script_entry.get("args") if isinstance(script_entry.get("args"), list) else []
+            raw_argv = [script_entry.get("exe")] + list(extra)
+        if not isinstance(raw_argv, list) or not raw_argv or len(raw_argv) > 24:
+            raise ValueError("Script argv must be a non-empty list of 1..24 strings (shell=False)")
+
+        argv: list[str] = []
+        for idx, tok in enumerate(raw_argv):
+            s = str(tok).strip()
+            if not s or len(s) > 400:
+                raise ValueError("Invalid empty or oversized argv token")
+            if idx == 0:
+                if _SHELL_META_RE.search(s):
+                    raise ValueError("Executable contains forbidden shell metacharacters")
+                if self._exe_basename(s) in _BLOCKED_EXECUTABLES:
+                    raise ValueError(f"Blocked shell or destructive executable: {s}")
+            else:
+                if _SHELL_META_RE.search(s):
+                    raise ValueError("Script arg contains forbidden shell metacharacters")
+            argv.append(s)
+
+        cwd = str(script_entry.get("cwd") or "").strip()
+        if not cwd or not Path(cwd).is_absolute():
+            raise ValueError("Script cwd must be an absolute path inside workspace_dirs")
+        ws_dirs = self.get_workspace_dirs()
+        if not ws_dirs or not is_path_within_roots(Path(cwd), ws_dirs):
+            raise ValueError("Script cwd must stay inside configured workspace_dirs")
+
+        try:
+            timeout_sec = max(5, min(90, int(round(float(script_entry.get("timeout_sec") or 30)))))
+        except (TypeError, ValueError):
+            timeout_sec = 30
+
+        clean_entry = {
+            "id": script_id,
+            "label": label,
+            "description": desc,
+            "argv": argv,
+            "cwd": cwd,
+            "timeout_sec": timeout_sec,
+        }
+        with self._lock:
+            self._reload_if_changed_locked()
+            scripts = [
+                s for s in (self._config.get("scripts") or [])
+                if isinstance(s, dict) and str(s.get("id") or "").strip() != script_id
+            ]
+            scripts.append(clean_entry)
+            self._config["scripts"] = scripts
+            self._save_atomic_locked()
+        self._emit_audit("pc.whitelist_script.upsert", "executed", {"script_id": script_id, "cwd": cwd}, "manual", f"Lưu script: {label}")
+        return clean_entry
+
+    def delete_script(self, script_id: str) -> bool:
+        sid = str(script_id or "").strip()
+        if not sid:
+            return False
+        with self._lock:
+            self._reload_if_changed_locked()
+            orig = list(self._config.get("scripts") or [])
+            nxt = [s for s in orig if not (isinstance(s, dict) and str(s.get("id") or "").strip() == sid)]
+            if len(nxt) == len(orig):
+                return False
+            self._config["scripts"] = nxt
+            self._save_atomic_locked()
+        self._emit_audit("pc.whitelist_script.delete", "executed", {"script_id": sid}, "manual", f"Xóa script: {sid}")
+        return True
+
+    def update_dirs(
+        self,
+        notes_dirs: Optional[list[str]] = None,
+        workspace_dirs: Optional[list[str]] = None,
+    ) -> dict[str, list[str]]:
+        def _clean_dirs(raw_list: list[str], require_exist: bool) -> list[str]:
+            cleaned: list[str] = []
+            seen: set[str] = set()
+            for raw in raw_list[:20]:
+                s = str(raw or "").strip()
+                if not s:
+                    continue
+                p = Path(s)
+                if not p.is_absolute():
+                    raise ValueError(f"Directory path must be absolute: {s}")
+                if require_exist and not p.is_dir():
+                    raise ValueError(f"Directory does not exist: {s}")
+                norm = str(p)
+                key = norm.lower()
+                if key not in seen:
+                    seen.add(key)
+                    cleaned.append(norm)
+            return cleaned
+
+        with self._lock:
+            self._reload_if_changed_locked()
+            if notes_dirs is not None:
+                self._config["notes_dirs"] = _clean_dirs(notes_dirs, require_exist=False)
+            if workspace_dirs is not None:
+                self._config["workspace_dirs"] = _clean_dirs(workspace_dirs, require_exist=True)
+            self._save_atomic_locked()
+            out = {
+                "notes_dirs": list(self._config.get("notes_dirs") or []),
+                "workspace_dirs": list(self._config.get("workspace_dirs") or []),
+            }
+        self._emit_audit("pc.dirs.update", "executed", out, "manual", "Cập nhật thư mục Notes/Workspace")
+        return out
+
     def list_pending_approvals(self) -> list[dict[str, Any]]:
         return self.approvals.list_active()
 
-    def dispatch_action(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
+    def dispatch_action(self, action: str, params: dict[str, Any], source: str = "anna_llm") -> dict[str, Any]:
         perm_key = _ACTION_TO_PERM.get(action)
         if not perm_key:
+            self._emit_audit(action, "denied", params, source, f"Unknown PC action: {action}")
             return {"executed": False, "reason": f"Unknown PC action: {action}"}
         perms = self.get_permissions()
         if not perms.get(perm_key, False):
+            self._emit_audit(action, "denied", params, source, f"Permission '{perm_key}' is disabled")
             return {"executed": False, "denied": True, "reason": f"Permission '{perm_key}' is disabled"}
 
         if action == "pc.media":
-            return self._media_fn(str(params.get("cmd") or ""), int(params.get("steps") or 3))
+            res = self._media_fn(str(params.get("cmd") or ""), int(params.get("steps") or 3))
+            self._emit_audit(action, "executed" if res.get("executed") else "error", params, source, str(res.get("reason") or res.get("cmd") or ""))
+            return res
         if action == "pc.open_app":
             app_id = str(params.get("app_id") or "").strip()
             entry = self.get_apps_by_id().get(app_id)
             if not entry:
+                self._emit_audit(action, "denied", params, source, f"App not in whitelist: {app_id}")
                 return {"executed": False, "denied": True, "reason": f"App not in whitelist: {app_id}"}
-            return self._open_app_fn(entry)
+            res = self._open_app_fn(entry)
+            self._emit_audit(action, "executed" if res.get("executed") else "error", params, source, str(res.get("label") or res.get("reason") or ""))
+            return res
         if action == "pc.cancel_shutdown":
-            return self._cancel_shutdown_fn()
+            res = self._cancel_shutdown_fn()
+            self._emit_audit(action, "executed" if res.get("executed") else "error", params, source, str(res.get("output") or res.get("reason") or ""))
+            return res
 
         if action in SENSITIVE_ACTIONS:
             scripts = self.get_scripts_by_id()
             if action == "pc.run_script":
                 sid = str(params.get("script_id") or "").strip()
                 if sid not in scripts:
+                    self._emit_audit(action, "denied", params, source, f"Script not in whitelist: {sid}")
                     return {"executed": False, "denied": True, "reason": f"Script not in whitelist: {sid}"}
             label, details = _describe_pending_action(action, params, scripts)
             approval = self.approvals.create(action, params, label, details)
+            self._emit_audit(action, "pending", params, source, f"Chờ duyệt (60s): {label}")
             return {"executed": False, "requires_approval": True, "approval": approval}
 
+        self._emit_audit(action, "error", params, source, f"Unhandled PC action: {action}")
         return {"executed": False, "reason": f"Unhandled PC action: {action}"}
 
     def approve_pending(self, approval_id: str) -> tuple[int, dict[str, Any]]:
@@ -828,9 +1126,12 @@ class PcToolsManager:
         params = dict(item["params"])
         perm_key = _ACTION_TO_PERM.get(action)
         if perm_key and not self.get_permissions().get(perm_key, False):
+            self._emit_audit(action, "denied", params, "manual", f"Quyền '{perm_key}' bị tắt trước khi duyệt")
             return 403, {"ok": False, "error": f"Quyền '{perm_key}' đã bị tắt trước khi duyệt."}
 
         result = self._sensitive_fn(action, params, self.get_scripts_by_id())
+        summary = str(result.get("stdout") or result.get("output") or result.get("reason") or ("OK" if result.get("executed") else "Failed"))[:300]
+        self._emit_audit(action, "approved" if result.get("executed") else "error", params, "manual", summary)
         return 200, {"ok": bool(result.get("executed")), "action": action, "params": params, "result": result}
 
     def reject_pending(self, approval_id: str) -> tuple[int, dict[str, Any]]:
@@ -839,6 +1140,7 @@ class PcToolsManager:
             return 410, {"ok": False, "error": "Yêu cầu duyệt đã hết hạn."}
         if status != "ok" or item is None:
             return 404, {"ok": False, "error": "Không tìm thấy yêu cầu duyệt."}
+        self._emit_audit(str(item["action"]), "rejected", dict(item["params"]), "manual", f"Người dùng từ chối: {item.get('label') or ''}")
         return 200, {"ok": True, "rejected_id": approval_id, "action": item["action"]}
 
     def build_enabled_actions_prompt(self) -> str:

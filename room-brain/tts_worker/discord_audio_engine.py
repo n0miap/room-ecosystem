@@ -743,12 +743,20 @@ class DiscordVoiceEngine:
         self.has_vbcable: bool = False
         self.last_latency_sec: float = 0.0
         self.capture_sr: int = CAPTURE_SR
+        self.last_status_message: str = "Sẵn sàng (chưa mở stream mic)"
+        self._hotkeys_enabled: bool = False
+        self._hotkey_listener = None
+        self._hk_ctrl_down: bool = False
+        self._hk_ptt_held: bool = False
+        self._hk_held_keys: set[str] = set()
 
         self._discord_buf = _Float32RingBuffer()
         self._monitor_buf = _Float32RingBuffer()
         self._gate = HighPassNoiseGate(sample_rate=CAPTURE_SR, gate_db=config.gate_db)
         self.sensitivity = AdaptiveInputSensitivity()
-        self._http = httpx.Client(base_url=config.server_url.rstrip("/"), timeout=45.0)
+        bearer = os.getenv("ROOM_BRAIN_TOKEN", "").strip()
+        default_hdrs = {"Authorization": f"Bearer {bearer}"} if bearer else {}
+        self._http = httpx.Client(base_url=config.server_url.rstrip("/"), headers=default_hdrs, timeout=45.0)
         self._http_lock = threading.Lock()
         self._cancel_gen: int = 0
 
@@ -788,10 +796,236 @@ class DiscordVoiceEngine:
         self._clip_watcher_thread.start()
 
     def _emit_status(self, msg: str) -> None:
+        self.last_status_message = str(msg or "")
         try:
             self.on_status(msg)
         except Exception:
             pass
+
+    @property
+    def streams_active(self) -> bool:
+        return bool(
+            self._in_stream is not None
+            or self._discord_stream is not None
+            or self._monitor_stream is not None
+        )
+
+    def get_devices(self) -> dict[str, Any]:
+        if not self._devices:
+            return self.refresh_devices()
+        return {
+            "devices": list(self._devices),
+            "selected": dict(self._active_ids),
+            "has_vbcable": self.has_vbcable,
+        }
+
+    def get_config_dict(self) -> dict[str, Any]:
+        return asdict(self.cfg)
+
+    def get_level_meters(self) -> dict[str, Any]:
+        badge_text, badge_color = self.mode.mode_badge
+        return {
+            "vu_db": round(float(self.current_vu_db), 1),
+            "effective_gate_db": round(float(self.effective_gate_db), 1),
+            "noise_floor_db": round(float(self.sensitivity.noise_floor_db), 1),
+            "gate_open": bool(self.gate_open),
+            "auto_sensitivity": bool(self.cfg.auto_sensitivity),
+            "mode_badge": badge_text,
+            "mode_color": badge_color,
+            "live_enabled": bool(self.mode.live_enabled),
+            "ptt_recording": bool(self.mode.ptt_recording),
+            "clip_playing": bool(self.mode.clip_playing),
+            "monitor_enabled": bool(self.cfg.monitor_enabled),
+            "streams_active": self.streams_active,
+            "last_latency_sec": round(float(self.last_latency_sec), 3),
+            "status_message": self.last_status_message,
+        }
+
+    def get_status_snapshot(self) -> dict[str, Any]:
+        badge_text, badge_color = self.mode.mode_badge
+        return {
+            "streams_active": self.streams_active,
+            "hotkeys_enabled": self._hotkeys_enabled,
+            "has_vbcable": bool(self.has_vbcable),
+            "capture_sr": int(self.capture_sr),
+            "mode_badge": badge_text,
+            "mode_color": badge_color,
+            "live_enabled": bool(self.mode.live_enabled),
+            "ptt_recording": bool(self.mode.ptt_recording),
+            "clip_playing": bool(self.mode.clip_playing),
+            "active_tts_label": self.mode.active_tts_label,
+            "passthrough": bool(self.mode.should_passthrough and self.streams_active),
+            "monitor_enabled": bool(self.cfg.monitor_enabled),
+            "vu_db": round(float(self.current_vu_db), 1),
+            "effective_gate_db": round(float(self.effective_gate_db), 1),
+            "noise_floor_db": round(float(self.sensitivity.noise_floor_db), 1),
+            "gate_open": bool(self.gate_open),
+            "last_latency_sec": round(float(self.last_latency_sec), 3),
+            "live_window": compute_live_window_params(self.cfg.live_delay_ms),
+            "status_message": self.last_status_message,
+            "selected_devices": dict(self._active_ids),
+        }
+
+    def update_config(self, patch: dict[str, Any], *, save_path: Path = CONFIG_PATH, restart_if_needed: bool = True) -> dict[str, Any]:
+        if not isinstance(patch, dict):
+            return self.get_config_dict()
+        device_keys = {"mic_in_name", "discord_out_name", "monitor_out_name"}
+        dev_changed = False
+        allowed_fields = set(asdict(self.cfg).keys())
+        def _finite_float(key_name: str, val: Any) -> float:
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for '{key_name}'")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for '{key_name}'") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite numeric value for '{key_name}'")
+            return num
+
+        for k, v in patch.items():
+            if k not in allowed_fields or v is None:
+                continue
+            if k in device_keys:
+                s = str(v)
+                if getattr(self.cfg, k) != s:
+                    setattr(self.cfg, k, s)
+                    dev_changed = True
+            elif k == "live_delay_ms":
+                self.cfg.live_delay_ms = max(280, min(900, int(round(_finite_float(k, v)))))
+            elif k == "pitch":
+                self.cfg.pitch = max(-16, min(16, int(round(_finite_float(k, v)))))
+            elif k == "epoch":
+                self.cfg.epoch = max(0, min(5000, int(round(_finite_float(k, v)))))
+            elif k in ("discord_volume", "monitor_volume"):
+                setattr(self.cfg, k, max(0.0, min(2.0, _finite_float(k, v))))
+            elif k in ("index_rate", "volume_envelope"):
+                setattr(self.cfg, k, max(0.0, min(1.0, _finite_float(k, v))))
+            elif k == "protect":
+                self.cfg.protect = max(0.0, min(0.5, _finite_float(k, v)))
+            elif k == "gate_db":
+                self.cfg.gate_db = max(-70.0, min(-10.0, _finite_float(k, v)))
+            elif k == "mic_gain_db":
+                self.cfg.mic_gain_db = max(0.0, min(18.0, _finite_float(k, v)))
+            elif k == "tts_speed":
+                self.cfg.tts_speed = max(0.65, min(1.40, round(_finite_float(k, v), 2)))
+            elif k in ("monitor_enabled", "auto_sensitivity", "auto_gain_limiter", "ptt_denoise"):
+                setattr(self.cfg, k, bool(v))
+                if k == "monitor_enabled" and not bool(v):
+                    self._monitor_buf.clear()
+            elif k in ("hotkey_ptt", "hotkey_live", "hotkey_monitor", "hotkey_panic"):
+                hk = str(v).strip().lower()[:24]
+                if hk:
+                    setattr(self.cfg, k, hk)
+            elif k in ("model_name", "f0_method", "eq_preset", "tts_lang"):
+                setattr(self.cfg, k, str(v).strip()[:64])
+        try:
+            save_discord_config(self.cfg, path=save_path)
+        except OSError:
+            pass
+        if dev_changed:
+            self.refresh_devices()
+            if restart_if_needed and self.streams_active:
+                self.start_streams()
+        return self.get_config_dict()
+
+    def save_config(self) -> None:
+        save_discord_config(self.cfg)
+
+    def set_live(self, enabled: bool) -> bool:
+        if bool(enabled) == bool(self.mode.live_enabled):
+            return self.mode.live_enabled
+        return self.toggle_live()
+
+    def set_monitor(self, enabled: bool) -> bool:
+        if bool(enabled) == bool(self.cfg.monitor_enabled):
+            return bool(self.cfg.monitor_enabled)
+        return self.toggle_monitor()
+
+    @staticmethod
+    def _normalize_pynput_key(key: Any) -> str:
+        name = getattr(key, "name", None)
+        if name:
+            n = str(name).lower()
+            if n in ("ctrl_l", "ctrl_r"):
+                return "ctrl"
+            if n in ("alt_l", "alt_r", "alt_gr"):
+                return "alt"
+            if n in ("shift_l", "shift_r"):
+                return "shift"
+            return n
+        ch = getattr(key, "char", None)
+        if ch:
+            return str(ch).lower()
+        vk = getattr(key, "vk", None)
+        if vk is not None and 48 <= int(vk) <= 57:
+            return chr(int(vk))
+        return ""
+
+    def start_hotkeys(self) -> bool:
+        if self._hotkey_listener is not None:
+            self._hotkeys_enabled = True
+            return True
+        try:
+            from pynput import keyboard
+        except Exception as exc:
+            self._emit_status(f"⚠ Không bật được hotkey toàn cục: {exc}")
+            return False
+
+        def _on_press(key):
+            k = self._normalize_pynput_key(key)
+            if not k:
+                return
+            if k == "ctrl":
+                self._hk_ctrl_down = True
+                return
+            if k in self._hk_held_keys:
+                return
+            self._hk_held_keys.add(k)
+            if self._hk_ctrl_down and k in ("1", "2", "3", "4", "5", "6", "7", "8"):
+                idx = int(k) - 1
+                items = self.soundboard.list_items()
+                if idx < len(items):
+                    self.play_soundboard_item(items[idx].id)
+                return
+            if k == self.cfg.hotkey_ptt.lower():
+                if not self._hk_ptt_held:
+                    self._hk_ptt_held = True
+                    self.start_ptt()
+            elif k == self.cfg.hotkey_live.lower():
+                self.toggle_live()
+            elif k == self.cfg.hotkey_monitor.lower():
+                self.toggle_monitor()
+            elif k == self.cfg.hotkey_panic.lower():
+                self.panic_stop()
+
+        def _on_release(key):
+            k = self._normalize_pynput_key(key)
+            if not k:
+                return
+            self._hk_held_keys.discard(k)
+            if k == "ctrl":
+                self._hk_ctrl_down = False
+            elif k == self.cfg.hotkey_ptt.lower() and self._hk_ptt_held:
+                self._hk_ptt_held = False
+                self.stop_ptt_and_send()
+
+        listener = keyboard.Listener(on_press=_on_press, on_release=_on_release)
+        listener.daemon = True
+        listener.start()
+        self._hotkey_listener = listener
+        self._hotkeys_enabled = True
+        return True
+
+    def stop_hotkeys(self) -> None:
+        self._hotkeys_enabled = False
+        listener = self._hotkey_listener
+        self._hotkey_listener = None
+        if listener is not None:
+            try:
+                listener.stop()
+            except Exception:
+                pass
 
     def _bump_gen(self) -> int:
         self._cancel_gen += 1
@@ -1399,6 +1633,26 @@ class DiscordVoiceEngine:
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def precache_soundboard_item(self, item_id: str, force_regen: bool = False) -> None:
+        """Synthesize and cache a single TTS soundboard item silently (without playing live into Discord)."""
+        item = self.soundboard.get_item(item_id)
+        if item is None or item.kind != "tts":
+            return
+
+        def _worker():
+            try:
+                wav_path = self.soundboard.get_wav_path(item.id)
+                if force_regen or not wav_path.is_file() or wav_path.stat().st_size <= 44:
+                    self._emit_status(f"⏳ Đang pre-cache Soundboard '{item.label}'...")
+                    wav_bytes = self._synthesize_tts_wav(item.text, item.language, speed=1.0)
+                    self._write_wav_atomic(wav_path, wav_bytes)
+                    self.on_soundboard_change()
+                    self._emit_status(f"✅ Đã sẵn sàng nút Soundboard '{item.label}' (0ms).")
+            except Exception as exc:
+                self._emit_status(f"⚠ Pre-cache '{item.label}' lỗi: {exc}")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def precache_all_soundboard(self) -> None:
         def _worker():
             items = [it for it in self.soundboard.list_items() if it.kind == "tts"]
@@ -1423,56 +1677,62 @@ class DiscordVoiceEngine:
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def import_audio_clip_sync(self, label: str, src_path: Path, run_rvc: bool = False):
+        """Synchronously convert/normalize and save an audio file into the soundboard."""
+        raw_bytes = Path(src_path).read_bytes()
+        ext = Path(src_path).suffix.lstrip(".").lower() or "wav"
+        if run_rvc:
+            self._emit_status(f"Đang chuyển giọng Anna cho '{label}'...")
+            params = {
+                "ext": ext,
+                "model_name": self.cfg.model_name,
+                "epoch": int(self.cfg.epoch),
+                "pitch": int(self.cfg.pitch),
+                "protect": float(self.cfg.protect),
+                "index_rate": float(self.cfg.index_rate),
+                "volume_envelope": float(self.cfg.volume_envelope),
+                "eq_preset": str(self.cfg.eq_preset),
+                "f0_method": resolve_f0_method(self.cfg.f0_method, "ptt"),
+                "denoise": "true" if self.cfg.ptt_denoise else "false",
+            }
+            with self._http_lock:
+                resp = self._http.post("/rvc-convert", params=params, content=raw_bytes, timeout=90.0)
+            if resp.status_code != 200:
+                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:120]}")
+            wav_bytes = resp.content
+        else:
+            # Normalize to WAV bytes via soundfile when possible
+            try:
+                pcm = wav_bytes_to_f32(raw_bytes, target_sr=OUTPUT_SR)
+                wav_bytes = f32_to_wav_bytes(pcm, sr=OUTPUT_SR)
+            except Exception:
+                import subprocess, tempfile
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    t_in = Path(tmp) / f"in.{ext}"
+                    t_out = Path(tmp) / "out.wav"
+                    t_in.write_bytes(raw_bytes)
+                    subprocess.run(
+                        ["ffmpeg", "-y", "-v", "error", "-i", str(t_in), "-ar", str(OUTPUT_SR), "-ac", "1", "-c:a", "pcm_s16le", str(t_out)],
+                        check=True,
+                    )
+                    wav_bytes = t_out.read_bytes()
+        item = self.soundboard.add_file_item(label, wav_bytes)
+        self.on_soundboard_change()
+        self._emit_status(f"✅ Đã thêm Soundboard '{label}'.")
+        return item
+
     def import_audio_clip(self, label: str, src_path: Path, run_rvc: bool = False) -> None:
         def _worker():
             try:
-                raw_bytes = Path(src_path).read_bytes()
-                ext = Path(src_path).suffix.lstrip(".").lower() or "wav"
-                if run_rvc:
-                    self._emit_status(f"Đang chuyển giọng Anna cho '{label}'...")
-                    params = {
-                        "ext": ext,
-                        "model_name": self.cfg.model_name,
-                        "epoch": int(self.cfg.epoch),
-                        "pitch": int(self.cfg.pitch),
-                        "protect": float(self.cfg.protect),
-                        "index_rate": float(self.cfg.index_rate),
-                        "volume_envelope": float(self.cfg.volume_envelope),
-                        "eq_preset": str(self.cfg.eq_preset),
-                        "f0_method": resolve_f0_method(self.cfg.f0_method, "ptt"),
-                        "denoise": "true" if self.cfg.ptt_denoise else "false",
-                    }
-                    with self._http_lock:
-                        resp = self._http.post("/rvc-convert", params=params, content=raw_bytes, timeout=90.0)
-                    if resp.status_code != 200:
-                        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:120]}")
-                    wav_bytes = resp.content
-                else:
-                    # Normalize to WAV bytes via soundfile when possible
-                    try:
-                        pcm = wav_bytes_to_f32(raw_bytes, target_sr=OUTPUT_SR)
-                        wav_bytes = f32_to_wav_bytes(pcm, sr=OUTPUT_SR)
-                    except Exception:
-                        import subprocess, tempfile
-
-                        with tempfile.TemporaryDirectory() as tmp:
-                            t_in = Path(tmp) / f"in.{ext}"
-                            t_out = Path(tmp) / "out.wav"
-                            t_in.write_bytes(raw_bytes)
-                            subprocess.run(
-                                ["ffmpeg", "-y", "-v", "error", "-i", str(t_in), "-ar", str(OUTPUT_SR), "-ac", "1", "-c:a", "pcm_s16le", str(t_out)],
-                                check=True,
-                            )
-                            wav_bytes = t_out.read_bytes()
-                self.soundboard.add_file_item(label, wav_bytes)
-                self.on_soundboard_change()
-                self._emit_status(f"✅ Đã thêm Soundboard '{label}'.")
+                self.import_audio_clip_sync(label, src_path, run_rvc=run_rvc)
             except Exception as exc:
                 self._emit_status(f"⚠ Lỗi thêm file: {exc}")
 
         threading.Thread(target=_worker, daemon=True).start()
 
     def close(self) -> None:
+        self.stop_hotkeys()
         self._stop_event.set()
         self._live_job_event.set()
         self.panic_stop()

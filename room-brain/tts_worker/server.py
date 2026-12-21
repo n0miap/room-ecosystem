@@ -26,6 +26,7 @@ TTS_DIR = Path(__file__).resolve().parent
 if str(TTS_DIR) not in sys.path:
     sys.path.insert(0, str(TTS_DIR))
 
+from discord_api import create_discord_router  # noqa: E402
 from rvc_pipeline import (  # noqa: E402
     BASE_VOICES,
     F5TtsPersistentWorker,
@@ -608,9 +609,26 @@ class VieNeuRvcEngine:
             self._rvc_worker.close()
 
 
-def create_tts_app(backend: Optional[str] = None, preset_path: Path = PRESET_FILE, cache_dir: Path = CACHE_DIR) -> FastAPI:
+def create_tts_app(
+    backend: Optional[str] = None,
+    preset_path: Path = PRESET_FILE,
+    cache_dir: Path = CACHE_DIR,
+    discord_engine: Any = None,
+) -> FastAPI:
     active_backend = backend or os.getenv("TTS_BACKEND", TTS_BACKEND)
     engine = VieNeuRvcEngine(cache_dir=cache_dir)
+    discord_lock = Lock()
+    discord_holder: dict[str, Any] = {"engine": discord_engine}
+
+    def _get_discord_engine():
+        with discord_lock:
+            if discord_holder["engine"] is None:
+                from discord_audio_engine import DiscordVoiceEngine, SoundboardStore, load_discord_config
+
+                cfg = load_discord_config()
+                sb = SoundboardStore()
+                discord_holder["engine"] = DiscordVoiceEngine(cfg, sb)
+            return discord_holder["engine"]
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI):
@@ -620,15 +638,22 @@ def create_tts_app(backend: Optional[str] = None, preset_path: Path = PRESET_FIL
             yield
         finally:
             engine.close()
+            with discord_lock:
+                de = discord_holder.get("engine")
+                if de is not None and discord_engine is None:
+                    try:
+                        de.close()
+                    except Exception:
+                        pass
 
-    app = FastAPI(title="Waifu TTS Worker (RTX 5050)", version="0.3.0", lifespan=_lifespan)
+    app = FastAPI(title="Waifu TTS Worker (RTX 5050)", version="0.4.0", lifespan=_lifespan)
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=ALLOWED_ORIGINS,
         allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+)(:\d+)?$",
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["*"],
         expose_headers=[
             "X-TTS-Elapsed-Sec",
@@ -642,6 +667,8 @@ def create_tts_app(backend: Optional[str] = None, preset_path: Path = PRESET_FIL
             "X-Preset-Sig",
         ],
     )
+
+    app.include_router(create_discord_router(_get_discord_engine, verify_optional_bearer))
 
     @app.get("/health")
     def health():
