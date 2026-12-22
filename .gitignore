@@ -13,7 +13,7 @@ desktop.ini
 **/sdkconfig.old
 **/.cache/
 
-# Local secrets & credentials (never commit)
+# Local secrets, credentials & private roadmap (never commit)
 **/include/Secrets.h
 **/.env
 *.pem
@@ -21,6 +21,7 @@ desktop.ini
 **/tunnel_config.json
 **/discord_config.json
 **/discord_soundboard.json
+ROADMAP.md
 
 # Node / Python / tooling
 **/node_modules/
