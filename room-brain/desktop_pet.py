@@ -296,6 +296,53 @@ def _is_loopback_uri(uri: str) -> bool:
         return False
 
 
+class _MARGINS(ctypes.Structure):
+    _fields_ = [
+        ("cxLeftWidth", ctypes.c_int),
+        ("cxRightWidth", ctypes.c_int),
+        ("cyTopHeight", ctypes.c_int),
+        ("cyBottomHeight", ctypes.c_int),
+    ]
+
+
+def apply_win32_transparency(window: Any, hwnd: int) -> bool:
+    """Enable true per-pixel alpha transparency for WinForms + WebView2 via DWM glass margins."""
+    if sys.platform != "win32":
+        return False
+    ok = False
+    native = getattr(window, "native", None) if window is not None else None
+    if native is not None:
+        try:
+            from System import Func, Type  # type: ignore
+            from System.Drawing import Color  # type: ignore
+
+            def _apply_form():
+                native.BackColor = Color.FromArgb(255, 0, 0, 0)
+                wv = getattr(native, "webview", None)
+                if wv is not None:
+                    wv.DefaultBackgroundColor = Color.Transparent
+
+            if getattr(native, "InvokeRequired", False):
+                native.Invoke(Func[Type](_apply_form))
+            else:
+                _apply_form()
+            ok = True
+        except Exception:
+            pass
+    if hwnd:
+        try:
+            dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
+            dwm.DwmExtendFrameIntoClientArea.argtypes = [wintypes.HWND, ctypes.POINTER(_MARGINS)]
+            dwm.DwmExtendFrameIntoClientArea.restype = ctypes.c_long
+            margins = _MARGINS(-1, -1, -1, -1)
+            hr = int(dwm.DwmExtendFrameIntoClientArea(wintypes.HWND(hwnd), ctypes.byref(margins)))
+            if hr == 0:
+                ok = True
+        except Exception:
+            pass
+    return ok
+
+
 def attach_loopback_mic_permission_handler(window: Any) -> Optional[Any]:
     """Auto-allow WebView2 Microphone permission for loopback Studio/Pet URLs on the WinForms UI thread."""
     if sys.platform != "win32" or window is None:
@@ -890,6 +937,7 @@ def run_pet_overlay(
             for _ in range(12):
                 hwnd = _get_window_hwnd(win, title)
                 if hwnd:
+                    apply_win32_transparency(win, hwnd)
                     _apply_win32_overlay_styles(hwnd, click_through=bridge.is_click_through())
                     cur_work = get_desktop_work_area(hwnd)
                     cur_scale = get_window_dpi_scale(hwnd)
@@ -909,6 +957,8 @@ def run_pet_overlay(
     def _on_loaded():
         if bridge._perm_handler is None:
             bridge._perm_handler = attach_loopback_mic_permission_handler(win)
+        hwnd = _get_window_hwnd(win, title)
+        apply_win32_transparency(win, hwnd)
 
     win.events.shown += _on_shown
     win.events.loaded += _on_loaded
