@@ -137,7 +137,7 @@ flowchart TB
 
 ### 4. `room-brain/` — Anna Hub Desktop App, Server điều phối & TTS/Discord Worker
 
-- **Anna Hub Desktop App (Windows Tray + `pywebview`/WebView2):** Chạy ngầm ở khay hệ thống (`anna_tray.py` + `desktop_app.py`), bật sẵn WebView2 autoplay (`--autoplay-policy=no-user-gesture-required`), bấm `X` ẩn xuống tray và tự giải phóng WebGL/SSE, gọi nhanh bằng phím tắt toàn cục (`Alt+Space`), thông báo Windows Toast khi có lệnh PC chờ duyệt / cảnh báo CO2, và tùy chọn **Desktop Pet Overlay** (`desktop_pet.py`) + **3D PMX Model Previewer** (`avatar_preview.html`: morph theo tên chính xác, hiệu ứng ẩn đỏ má/mắt sao/mắt tim/mắt `><`, 6 preset hoạt ảnh + nạp `.vmd`, tự lọc morph thừa tiết kiệm RAM/VRAM).
+- **Anna Hub Desktop App (Windows Tray + `pywebview`/WebView2):** Chạy ngầm ở khay hệ thống (`anna_tray.py` + `desktop_app.py`), luôn mở **full màn hình (maximized)** mỗi khi khởi động hoặc khôi phục lại qua `Alt+Space`, khay hệ thống, Taskbar hoặc shortcut desktop; bật sẵn WebView2 autoplay (`--autoplay-policy=no-user-gesture-required`), bấm `X` ẩn xuống tray và tự giải phóng WebGL/SSE, thông báo Windows Toast khi có lệnh PC chờ duyệt / cảnh báo CO2, kèm **3D Anna Taskbar Companion** (`desktop_pet.py` + `pet.html` + `pet_behavior.js`: nhân vật 3D PMX đi dạo trên mép Taskbar, kéo thả có trọng lực/đung đưa chân, 3 chế độ `Tự đi dạo`/`Theo chuột`/`Đứng yên`, chỉnh kích thước `120–340px`, bóng thoại **giọng Nhật + phụ đề Vietsub** kèm Mic & lip-sync thời gian thực, menu biểu cảm/tư thế/nạp `.vmd`) và **3D PMX Model Previewer** (`avatar_preview.html`: morph theo tên chính xác, hiệu ứng đỏ má/mắt sao/mắt tim/mắt `><`, 6 preset hoạt ảnh + nạp `.vmd`, tự lọc morph thừa tiết kiệm RAM/VRAM).
 - **Hợp nhất không nhân bản mã nguồn:** Nhúng trực tiếp `ee-lab-pwa/` tại `/pwa/` cho máy tính (đồng bộ token an toàn qua `postMessage` loopback, giữ nguyên GitHub Pages cho điện thoại), đi kèm giao diện **Anna Studio** (`/studio/`) hỗ trợ đa phiên chat SQLite (ghim/đổi tên/tìm kiếm/nhân nhánh/bật-tắt Ẩn danh), nút **🌙 Giờ yên tĩnh** + phát TTS theo từng tin nhắn (`/api/voice/speak`), SSE streaming, Markdown/Code/LaTeX, Artifact pane, Edit & Regenerate, đính kèm ảnh/file (`Ctrl+V` / kéo thả), lệnh `/slash` & `@context`, và **Control Center** (Memories có ghim vĩnh viễn + Export/Import, sửa `anna_persona.md` & `user_profile.md` hot-reload, CRUD whitelist App/Script `shell=False`, Audit Log, thống kê Gemini Token & chi phí).
 - **TTS Worker & Discord Voice Changer Headless (`:8090`):** Chạy GPU RTX 5050 (`PyTorch cu128`) với **Lazy/On-Demand Warmup** tiết kiệm RAM khi chờ, điều phối PortAudio qua thread **COM-MTA** riêng (lọc driver `WDM-KS`/`MME` mặc định, nhận đúng `CABLE In 16ch`), tích hợp sẵn `/tuner` (đồng bộ token `postMessage`) và API `/discord/*` (`discord_api.py`).
 - **Bảo mật cục bộ:** `:8080` và `:8090` mặc định chỉ lắng nghe `127.0.0.1`; shell desktop nhận Bearer token qua `/api/desktop/bootstrap` giới hạn loopback + launch nonce (chặn proxy/Cloudflare Tunnel). Lệnh PC nhạy cảm (`pc.lock`, `pc.sleep`, `pc.shutdown_timer`, `pc.run_script`) luôn yêu cầu bấm **Duyệt** (TTL 60s, `shell=False`, không duyệt bằng giọng nói).
@@ -220,17 +220,17 @@ room-brain/
 ├── .env.example                  # Mẫu biến môi trường (copy → .env)
 ├── mosquitto/mosquitto.conf      # Cấu hình broker MQTT
 ├── anna_tray.py                  # Hub khay hệ thống Windows (single-instance + auto-start)
-├── desktop_app.py                # Cửa sổ pywebview/WebView2, dark title bar, Alt+Space, Windows Toasts
-├── desktop_pet.py                # Phase 4: Desktop Pet overlay trong suốt tùy chọn (tắt mặc định)
-├── desktop_ui/                   # Giao diện Anna Studio, Control Center, Discord Voice, 3D PMX & Pet
+├── desktop_app.py                # Cửa sổ pywebview/WebView2 luôn full màn hình khi mở/khôi phục, dark title bar, Alt+Space, Windows Toasts
+├── desktop_pet.py                # 3D Anna Taskbar Companion trong suốt tùy chọn (PMX đi trên Taskbar, kéo thả trọng lực, giọng Nhật + Vietsub, tắt mặc định)
+├── desktop_ui/                   # Giao diện Anna Studio, Control Center, Discord Voice, 3D PMX & Taskbar Companion
 │   ├── index.html / avatar_preview.html / pet.html
 │   ├── css/studio.css
-│   └── js/{api,markdown,artifact,chat,control,discord,lab_frame,tuner_frame,pmx_morph_utils,app}.js
+│   └── js/{api,markdown,artifact,chat,control,discord,lab_frame,tuner_frame,pmx_morph_utils,pet_behavior,app}.js
 ├── brain/                        # FastAPI server, intent router, SQLite đa phiên, SSE Gemini agent
 │   ├── user_profile.example.md   # Mẫu hồ sơ 2 tầng (copy → data/user_profile.md)
 │   └── app/{main,llm_anna,context_hub,pc_tools,device_bridge,intent_router,storage,config}.py
 ├── tts_worker/                   # Worker TTS/RVC GPU (:8090, lazy warmup), /tuner & Discord COM-MTA API (/discord/*)
-└── tests/                        # 69 Python unittest + 2 Node.js UI/PMX test (sessions, SSE, studio, Discord, PMX, voice)
+└── tests/                        # 71 Python unittest + 3 Node.js UI/PMX/Pet test (sessions, SSE, studio, Discord, PMX, 3D Pet, voice)
 
 aerial-hologram-s31/
 ├── CMakeLists.txt / sdkconfig.defaults # Cấu hình dự án ESP-IDF v6.1
@@ -449,7 +449,7 @@ flowchart TB
 
 ### 4. `room-brain/` — Anna Hub Desktop App, Local Orchestrator & TTS/Discord Worker
 
-- **Anna Hub Desktop App (Windows Tray + `pywebview`/WebView2):** Runs persistently in the system tray (`anna_tray.py` + `desktop_app.py`) with WebView2 autoplay enabled (`--autoplay-policy=no-user-gesture-required`), hides to tray on close while releasing WebGL/SSE resources, summons globally via `Alt+Space`, shows Windows Toast alerts for pending PC approvals and CO2/offline alerts, and includes an optional transparent **Desktop Pet Overlay** (`desktop_pet.py`) + local **3D PMX Model Previewer** (`avatar_preview.html`: exact-name morph lookup, built-in blush/star/heart/`><` anime overlays, 6 procedural animation presets + `.vmd` loader, and vertex morph pruning for lower RAM/VRAM).
+- **Anna Hub Desktop App (Windows Tray + `pywebview`/WebView2):** Runs persistently in the system tray (`anna_tray.py` + `desktop_app.py`) and always launches/restores **maximized** whether reopened via `Alt+Space`, system tray, Taskbar, or desktop shortcut; enables WebView2 autoplay (`--autoplay-policy=no-user-gesture-required`), hides to tray on close while releasing WebGL/SSE resources, shows Windows Toast alerts for pending PC approvals and CO2/offline alerts, and includes an optional **3D Anna Taskbar Companion** (`desktop_pet.py` + `pet.html` + `pet_behavior.js`: 3D PMX character walking along the Taskbar, drag-and-drop pendulum/gravity physics, 3 modes `wander`/`follow`/`stay`, adjustable size `120–340px`, bilingual **Japanese voice + Vietsub** bubble with Mic input & real-time lip-sync, plus expressions/poses/`.vmd` loader) alongside the local **3D PMX Model Previewer** (`avatar_preview.html`: exact-name morph lookup, built-in blush/star/heart/`><` anime overlays, 6 procedural animation presets + `.vmd` loader, and vertex morph pruning for lower RAM/VRAM).
 - **Zero-duplication Hybrid Shell:** Serves `ee-lab-pwa/` directly at `/pwa/` inside the desktop app (loopback `postMessage` token sync; GitHub Pages untouched for phones). Pairs it with **Anna Studio** (`/studio/`) featuring multi-session SQLite chat (pin/rename/search/branch/toggleable Incognito), a **🌙 Quiet Mode** switch + per-message on-demand TTS (`/api/voice/speak`), real-time SSE streaming, offline Markdown/Code/LaTeX rendering, Artifact side pane, Edit & Regenerate, image/file attachments (`Ctrl+V` / drag-drop), `/slash` & `@context` chips, and a **Control Center** (pinned/categorized Memories with JSON Export/Import, hot-reload `anna_persona.md` & `user_profile.md` editors, `shell=False` App/Script whitelist CRUD, Audit Log, and Gemini token/cost charts).
 - **GPU TTS Worker & Headless Discord Voice Changer (`:8090`):** Tuned for RTX 5050 (`PyTorch cu128`) with **Lazy/On-Demand Warmup** to keep idle RAM low, dedicated **COM-MTA** PortAudio control thread (filtering noisy `WDM-KS`/`MME` devices by default and recognizing `CABLE In 16ch`), embedded `/tuner` (`postMessage` token sync), and `/discord/*` (`discord_api.py`).
 - **Local-only security:** `:8080` and `:8090` bind to `127.0.0.1` by default; `/api/desktop/bootstrap` requires loopback + per-launch nonce and rejects proxied/Cloudflare Tunnel headers. Sensitive PC actions (`pc.lock`, `pc.sleep`, `pc.shutdown_timer`, `pc.run_script`) always require an explicit **Approve** click (60s TTL, `shell=False`, never voice-approved).
@@ -532,17 +532,17 @@ room-brain/
 ├── .env.example                  # Environment template (copy → .env)
 ├── mosquitto/mosquitto.conf      # MQTT broker configuration
 ├── anna_tray.py                  # Windows system-tray hub (single-instance + auto-start)
-├── desktop_app.py                # pywebview/WebView2 window, dark title bar, Alt+Space, Windows Toasts
-├── desktop_pet.py                # Phase 4: Optional transparent Desktop Pet overlay (off by default)
-├── desktop_ui/                   # Anna Studio, Control Center, Discord Voice, 3D PMX & Pet UI
+├── desktop_app.py                # pywebview/WebView2 window (always-maximized launch/restore), dark title bar, Alt+Space, Windows Toasts
+├── desktop_pet.py                # Optional transparent 3D Anna Taskbar Companion (PMX Taskbar walk, drag/gravity, JP voice + Vietsub, off by default)
+├── desktop_ui/                   # Anna Studio, Control Center, Discord Voice, 3D PMX & Taskbar Companion UI
 │   ├── index.html / avatar_preview.html / pet.html
 │   ├── css/studio.css
-│   └── js/{api,markdown,artifact,chat,control,discord,lab_frame,tuner_frame,pmx_morph_utils,app}.js
+│   └── js/{api,markdown,artifact,chat,control,discord,lab_frame,tuner_frame,pmx_morph_utils,pet_behavior,app}.js
 ├── brain/                        # FastAPI server, intent router, multi-session SQLite, SSE Gemini agent
 │   ├── user_profile.example.md   # 2-tier profile template (copy → data/user_profile.md)
 │   └── app/{main,llm_anna,context_hub,pc_tools,device_bridge,intent_router,storage,config}.py
 ├── tts_worker/                   # GPU TTS/RVC worker (:8090, lazy warmup), /tuner & COM-MTA Discord API (/discord/*)
-└── tests/                        # 69 Python unittests + 2 Node.js UI/PMX tests (sessions, SSE, studio, Discord, PMX, voice)
+└── tests/                        # 71 Python unittests + 3 Node.js UI/PMX/Pet tests (sessions, SSE, studio, Discord, PMX, 3D Pet, voice)
 
 aerial-hologram-s31/
 ├── CMakeLists.txt / sdkconfig.defaults # ESP-IDF v6.1 project config

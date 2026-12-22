@@ -7,131 +7,523 @@
   <style>
     * { box-sizing: border-box; user-select: none; }
     html, body {
-      margin: 0; padding: 0; width: 100%; height: 100%;
-      background: transparent; overflow: hidden;
-      font-family: "Segoe UI", system-ui, sans-serif; color: #e6edf8;
-    }
-    .pet-root {
-      width: 100%; height: 100%;
-      display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
-      padding: 8px;
-    }
-    .bubble {
+      margin: 0;
+      padding: 0;
       width: 100%;
-      background: rgba(15, 23, 42, 0.92);
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      color: #e6edf8;
+    }
+
+    .pet-root {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: center;
+      padding: 0;
+    }
+
+    .pet-root.click-through-active .pet-stage { opacity: 0.88; }
+    .pet-root.click-through-active .mini-bar {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+
+    /* Floating speech bubble above Anna's head */
+    .bubble {
+      position: relative;
+      width: calc(100% - 14px);
+      max-width: 344px;
+      max-height: var(--overlay-max-h, 294px);
+      overflow: visible;
+      background: rgba(13, 19, 34, 0.94);
+      backdrop-filter: blur(12px);
       border: 1px solid rgba(56, 189, 248, 0.55);
-      border-radius: 14px;
-      padding: 10px;
+      border-radius: 15px;
+      padding: 10px 11px;
       margin-bottom: 8px;
-      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
       display: none;
       flex-direction: column;
-      gap: 8px;
+      gap: 7px;
       font-size: 12.5px;
+      z-index: 20;
+    }
+    .bubble-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
     }
     .bubble.open { display: flex; }
-    .bubble-reply { max-height: 110px; overflow-y: auto; line-height: 1.45; user-select: text; }
-    .bubble-row { display: flex; gap: 6px; }
-    .bubble-input {
-      flex: 1; background: #0b0f19; border: 1px solid #2b3a55; border-radius: 8px;
-      color: #e6edf8; padding: 5px 8px; font-size: 12px; outline: none;
+    .bubble::after {
+      content: "";
+      position: absolute;
+      bottom: -7px;
+      left: 50%;
+      transform: translateX(-50%) rotate(45deg);
+      width: 12px;
+      height: 12px;
+      background: rgba(13, 19, 34, 0.94);
+      border-right: 1px solid rgba(56, 189, 248, 0.55);
+      border-bottom: 1px solid rgba(56, 189, 248, 0.55);
     }
-    .pet-btn {
-      background: #192235; border: 1px solid #32405e; color: #e6edf8;
-      border-radius: 7px; padding: 4px 8px; font-size: 11px; cursor: pointer; font-weight: 600;
+
+    .bubble-hdr {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
     }
-    .pet-btn.primary { background: #38bdf8; color: #06131f; border-color: transparent; }
-    .pet-btn.active { background: #fbbf24; color: #0b0f19; border-color: transparent; }
-    .pet-root.click-through-active .sprite-stage { opacity: 0.85; }
-    .pet-root.click-through-active .mini-bar {
-      border-color: rgba(251, 191, 36, 0.7);
-      opacity: 0.72;
+    .bubble-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 700;
+      font-size: 12px;
+      color: #38bdf8;
+      min-width: 0;
     }
-    .sprite-stage {
-      position: relative;
-      width: 150px; height: 150px;
-      display: flex; align-items: center; justify-content: center;
-      cursor: pointer;
+    .mood-pill {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 99px;
+      background: rgba(56, 189, 248, 0.16);
+      color: #bae6fd;
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      white-space: nowrap;
     }
-    .sprite-ring {
-      width: 128px; height: 128px; border-radius: 50%;
-      background: radial-gradient(circle at 35% 30%, #1e293b, #0b0f19);
-      border: 2.5px solid #38bdf8;
-      box-shadow: 0 8px 24px rgba(56, 189, 248, 0.25);
-      display: flex; align-items: center; justify-content: center;
-      animation: floaty 3.2s ease-in-out infinite;
-      transition: border-color 0.2s ease, box-shadow 0.2s ease;
-      overflow: hidden;
+    .bubble-actions {
+      display: flex;
+      gap: 4px;
+      align-items: center;
+      flex-shrink: 0;
     }
-    .sprite-ring.has-custom-sprite {
-      width: 142px; height: 142px; border-radius: 18px;
-      background: transparent; border-color: transparent;
-      box-shadow: none;
-      filter: drop-shadow(0 6px 14px rgba(15, 23, 42, 0.65));
+
+    .jp-strip {
+      display: none;
+      padding: 5px 8px;
+      border-radius: 8px;
+      background: rgba(56, 189, 248, 0.1);
+      border-left: 2.5px solid #38bdf8;
+      color: #bae6fd;
+      font-size: 11.5px;
+      line-height: 1.4;
+      max-height: 52px;
+      overflow-y: auto;
+      user-select: text;
     }
-    .pet-sprite-img {
-      width: 100%; height: 100%;
-      object-fit: contain;
-      pointer-events: none;
+    .jp-strip.visible { display: block; }
+
+    .bubble-reply {
+      max-height: 92px;
+      overflow-y: auto;
+      line-height: 1.48;
+      font-size: 14px;
+      font-weight: 600;
+      color: #f8fafc;
+      user-select: text;
+      word-break: break-word;
+    }
+    .bubble-meta {
+      font-size: 10.5px;
+      color: #94a3b8;
       display: none;
     }
-    .sprite-stage.talking .sprite-ring {
-      border-color: #fb7185;
-      box-shadow: 0 0 24px rgba(251, 113, 133, 0.7);
-      animation: pulse 0.55s ease-in-out infinite;
+    .bubble-meta.visible { display: block; }
+
+    .bubble-row {
+      display: flex;
+      gap: 5px;
+      align-items: center;
+      flex-shrink: 0;
     }
-    .sprite-stage.talking .sprite-ring.has-custom-sprite {
-      border-color: transparent;
-      box-shadow: none;
-      filter: drop-shadow(0 0 14px rgba(251, 113, 133, 0.85));
+    .bubble-input {
+      flex: 1;
+      min-width: 0;
+      background: #090e1a;
+      border: 1px solid #2b3a55;
+      border-radius: 9px;
+      color: #f1f5f9;
+      padding: 6px 9px;
+      font-size: 12.5px;
+      outline: none;
     }
-    .sprite-stage.thinking .sprite-ring {
-      border-color: #fbbf24;
-      box-shadow: 0 0 20px rgba(251, 191, 36, 0.5);
+    .bubble-input:focus { border-color: #38bdf8; }
+
+    .pet-btn {
+      background: rgba(25, 34, 53, 0.92);
+      border: 1px solid rgba(100, 116, 139, 0.42);
+      color: #e6edf8;
+      border-radius: 8px;
+      padding: 4px 7px;
+      font-size: 11px;
+      cursor: pointer;
+      font-weight: 600;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+      white-space: nowrap;
     }
-    .sprite-stage.thinking .sprite-ring.has-custom-sprite {
-      border-color: transparent;
-      box-shadow: none;
-      filter: drop-shadow(0 0 14px rgba(251, 191, 36, 0.75));
+    .pet-btn:hover { background: #26344f; border-color: rgba(56, 189, 248, 0.55); }
+    .pet-btn:active { transform: scale(0.95); }
+    .pet-btn.primary { background: #38bdf8; color: #06131f; border-color: transparent; }
+    .pet-btn.primary:hover { background: #7dd3fc; }
+    .pet-btn.active { background: #fbbf24; color: #0b0f19; border-color: transparent; }
+    .pet-btn.rose-active { background: #fb7185; color: #0b0f19; border-color: transparent; }
+    .pet-btn.cyan-active { background: rgba(56, 189, 248, 0.25); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.7); }
+    .pet-btn.recording {
+      background: #ef4444;
+      color: #fff;
+      border-color: #fca5a5;
+      animation: recPulse 0.8s ease-in-out infinite;
     }
-    @keyframes floaty {
-      0%, 100% { transform: translateY(0px); }
-      50% { transform: translateY(-6px); }
+    @keyframes recPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.65); }
+      50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
     }
-    @keyframes pulse {
-      0%, 100% { transform: scale(1); }
-      50% { transform: scale(1.05); }
+
+    /* Quick Expressions / Poses / Size / VMD Menu */
+    .pet-menu {
+      position: relative;
+      width: calc(100% - 14px);
+      max-width: 344px;
+      max-height: var(--overlay-max-h, 376px);
+      overflow: visible;
+      background: rgba(13, 19, 34, 0.95);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      border-radius: 14px;
+      padding: 9px 10px;
+      margin-bottom: 8px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.58);
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 11.5px;
+      z-index: 21;
     }
+    .pet-menu-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-right: 2px;
+    }
+    .pet-menu.open { display: flex; }
+    .pet-menu::after {
+      content: "";
+      position: absolute;
+      bottom: -7px;
+      left: 50%;
+      transform: translateX(-50%) rotate(45deg);
+      width: 12px;
+      height: 12px;
+      background: rgba(13, 19, 34, 0.95);
+      border-right: 1px solid rgba(56, 189, 248, 0.5);
+      border-bottom: 1px solid rgba(56, 189, 248, 0.5);
+    }
+    .menu-section-lbl {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #94a3b8;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .size-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .size-row input[type="range"] {
+      flex: 1;
+      accent-color: #38bdf8;
+      cursor: pointer;
+    }
+
+    /* Compact mini reaction pill (for headpat / poke) */
+    .reaction-pill {
+      display: none;
+      max-width: calc(100% - 14px);
+      background: rgba(13, 19, 34, 0.9);
+      border: 1px solid rgba(251, 113, 133, 0.65);
+      border-radius: 12px;
+      padding: 5px 10px;
+      margin-bottom: 4px;
+      text-align: center;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
+      z-index: 18;
+      pointer-events: none;
+    }
+    .reaction-pill.open { display: block; }
+    .reaction-jp { font-size: 10.5px; color: #fbcfe8; line-height: 1.25; }
+    .reaction-vi { font-size: 12px; font-weight: 700; color: #fff; line-height: 1.3; }
+
+    /* 3D Anna Stage anchored flush at bottom (Taskbar top edge) */
+    .pet-stage {
+      position: relative;
+      width: 182px;
+      height: 210px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      cursor: grab;
+      flex-shrink: 0;
+      touch-action: none;
+    }
+    .pet-stage.dragging { cursor: grabbing; }
+    .pet-stage.drag-over::after {
+      content: "Thả tệp .vmd cho Anna";
+      position: absolute;
+      inset: 8px;
+      border: 2px dashed #38bdf8;
+      border-radius: 14px;
+      background: rgba(11, 15, 25, 0.76);
+      color: #7dd3fc;
+      font-weight: 700;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 6px;
+      pointer-events: none;
+      z-index: 25;
+    }
+
+    canvas#petCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      pointer-events: none;
+    }
+
+    /* Floating hearts/sparkles for headpat & happy reactions */
+    .fx-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 15;
+    }
+    .fx-particle {
+      position: absolute;
+      font-size: 16px;
+      animation: floatHeart 1.15s ease-out forwards;
+      filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.5));
+    }
+    @keyframes floatHeart {
+      0% { opacity: 0; transform: translate(-50%, 6px) scale(0.6); }
+      20% { opacity: 1; transform: translate(-50%, -8px) scale(1.1); }
+      100% { opacity: 0; transform: translate(-50%, -46px) scale(0.85); }
+    }
+
+    /* Hover / Right-click hidden control bar overlaid cleanly without lifting feet off Taskbar */
     .mini-bar {
-      display: flex; gap: 4px; margin-top: 4px;
-      background: rgba(11, 15, 25, 0.8); padding: 3px 6px; border-radius: 99px;
-      border: 1px solid rgba(56, 189, 248, 0.3);
+      position: absolute;
+      bottom: 4px;
+      left: 50%;
+      transform: translateX(-50%) translateY(6px);
+      display: flex;
+      gap: 3px;
+      align-items: center;
+      background: rgba(10, 15, 28, 0.88);
+      backdrop-filter: blur(8px);
+      padding: 3px 6px;
+      border-radius: 99px;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+      z-index: 30;
+    }
+    .pet-root.controls-visible .mini-bar {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(-50%) translateY(0);
+    }
+    .mini-bar .pet-btn {
+      padding: 3px 6px;
+      border-radius: 99px;
+      font-size: 11.5px;
+      border-color: transparent;
+      background: transparent;
+    }
+    .mini-bar .pet-btn:hover {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+    .mini-bar .pet-btn.active {
+      background: #fbbf24;
+      color: #0b0f19;
+    }
+    .mini-bar .pet-btn.cyan-active {
+      background: rgba(56, 189, 248, 0.28);
+      color: #7dd3fc;
+    }
+
+    /* Graceful 2D fallback (shown ONLY if WebGL / Three.js fails offline) */
+    .fallback-2d {
+      display: none;
+      position: absolute;
+      inset: 0;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 6px;
+      pointer-events: none;
+    }
+    .fallback-2d.visible { display: flex; }
+    .pet-sprite-img {
+      width: 82%;
+      height: 82%;
+      object-fit: contain;
+      display: none;
+      pointer-events: none;
+      filter: drop-shadow(0 6px 14px rgba(15, 23, 42, 0.65));
+    }
+    .loading-badge {
+      position: absolute;
+      bottom: 38px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(11, 15, 25, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #bae6fd;
+      border-radius: 99px;
+      padding: 3px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 16;
     }
   </style>
 </head>
 <body>
-  <div class="pet-root">
+  <div class="pet-root" id="petRoot">
+    <!-- Speech & Bilingual JP+Vietsub Chat Bubble -->
     <div class="bubble" id="petBubble">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <strong style="color:#38bdf8;">Anna Companion</strong>
-        <div style="display:flex;gap:4px;">
-          <button class="pet-btn" id="btnOpenMain">Mở Studio</button>
-          <button class="pet-btn" id="btnCloseBubble">✕</button>
+      <div class="bubble-hdr">
+        <div class="bubble-title">
+          <span>Anna</span>
+          <span class="mood-pill" id="petMoodPill">😊 Sẵn sàng</span>
+        </div>
+        <div class="bubble-actions">
+          <button class="pet-btn cyan-active" id="btnToggleJp" title="Ẩn/hiện câu tiếng Nhật gốc phía trên">JP</button>
+          <button class="pet-btn" id="btnReplayAudio" title="Phát lại giọng Anna" style="display:none;">🔊</button>
+          <button class="pet-btn" id="btnOpenMain" title="Mở Anna Hub Studio">Hub</button>
+          <button class="pet-btn" id="btnCloseBubble" title="Đóng bóng thoại">✕</button>
         </div>
       </div>
-      <div class="bubble-reply" id="petReply">Chào nomiap! Nhắn nhanh cho mình ở đây nhé~</div>
+      <div class="bubble-body">
+        <div class="jp-strip" id="petJpText"></div>
+        <div class="bubble-reply" id="petReply">Chào nomiap! Nhắn hoặc bấm 🎤 nói chuyện với Anna nhé~</div>
+        <div class="bubble-meta" id="petBubbleMeta"></div>
+      </div>
       <div class="bubble-row">
-        <input class="bubble-input" id="petInput" placeholder="Hỏi nhanh hoặc /den 30..." />
+        <input class="bubble-input" id="petInput" placeholder="Nhắn cho Anna hoặc /den 30..." />
+        <button class="pet-btn" id="btnPetMic" title="Ghi âm giọng nói → tự động gửi cho Anna">🎤</button>
         <button class="pet-btn primary" id="petSend">Gửi</button>
       </div>
     </div>
 
-    <div class="sprite-stage pywebview-drag-region" id="spriteStage" title="Bấm đúp để nói chuyện · Kéo để di chuyển">
-      <div class="sprite-ring" id="spriteRing">
-        <!-- Optional custom 2D sprite loaded from /api/avatar/pet_{idle,talking,thinking}.{gif,png,webp} -->
+    <!-- Expressions, Poses, Mode, Size & VMD Menu -->
+    <div class="pet-menu" id="petMenu">
+      <div class="menu-section-lbl">
+        <span>🐾 Chế độ di chuyển Taskbar</span>
+        <button class="pet-btn" id="btnCloseMenu" style="padding:1px 6px;">✕</button>
+      </div>
+      <div class="pet-menu-body">
+        <div class="chip-row" id="modeChips">
+          <button class="pet-btn" data-mode="wander">🚶 Tự đi dạo</button>
+          <button class="pet-btn" data-mode="follow">🖱️ Theo chuột</button>
+          <button class="pet-btn" data-mode="stay">🧍 Đứng yên</button>
+        </div>
+
+        <div class="menu-section-lbl">
+          <span>📏 Kích thước Anna</span>
+          <span id="petSizeVal" style="color:#38bdf8;">210px</span>
+        </div>
+        <div class="size-row">
+          <span style="font-size:10px;color:#94a3b8;">Nhỏ</span>
+          <input type="range" id="petSizeSlider" min="120" max="340" step="5" value="210" />
+          <span style="font-size:10px;color:#94a3b8;">To</span>
+        </div>
+
+        <div class="menu-section-lbl"><span>🎬 Hành động & Tư thế</span></div>
+        <div class="chip-row" id="poseChips">
+          <button class="pet-btn" data-pose="idle">🧘 Đứng</button>
+          <button class="pet-btn" data-pose="sit">🪑 Ngồi</button>
+          <button class="pet-btn" data-pose="wave">👋 Vẫy tay</button>
+          <button class="pet-btn" data-pose="happy">⭐ Nhảy vui</button>
+          <button class="pet-btn" data-pose="shy">😳 Ngại</button>
+        </div>
+
+        <div class="menu-section-lbl">
+          <span>🎭 Biểu cảm</span>
+          <button class="pet-btn" id="btnResetExpr" style="padding:1px 6px;">↺ Reset</button>
+        </div>
+        <div class="chip-row" id="exprChips">
+          <button class="pet-btn" data-expr="heart_eye">💖 Mắt tim</button>
+          <button class="pet-btn" data-expr="star_eye">⭐ Mắt sao</button>
+          <button class="pet-btn" data-expr="blush">😳 Đỏ má</button>
+          <button class="pet-btn" data-expr="pout">😤 Phồng má</button>
+          <button class="pet-btn" data-expr="wink">😉 Nháy mắt</button>
+          <button class="pet-btn" data-expr="joy">😆 Hớn hở</button>
+        </div>
+
+        <div class="menu-section-lbl"><span>🎞 Hoạt ảnh MMD (.vmd)</span></div>
+        <div class="chip-row" style="align-items:center;">
+          <button class="pet-btn" id="btnPickVmd">📁 Nạp .vmd</button>
+          <button class="pet-btn" id="btnToggleVmd" style="display:none;">⏸ Dừng</button>
+          <button class="pet-btn rose-active" id="btnClearVmd" style="display:none;">✕ Bỏ VMD</button>
+          <span id="vmdStatus" style="font-size:10.5px;color:#94a3b8;">Hoặc kéo thả .vmd lên Anna</span>
+          <input type="file" id="vmdFileInput" accept=".vmd" style="display:none;" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Compact headpat/poke mini reaction -->
+    <div class="reaction-pill" id="reactionPill">
+      <div class="reaction-jp" id="reactionJp"></div>
+      <div class="reaction-vi" id="reactionVi"></div>
+    </div>
+
+    <!-- 3D Anna Stage (feet anchored flush on Taskbar top edge) -->
+    <div class="pet-stage" id="petStage" title="Đúp để nói chuyện · Kéo để nhấc bổng · Chuột phải mở menu">
+      <canvas id="petCanvas"></canvas>
+      <div class="fx-layer" id="fxLayer"></div>
+      <div class="loading-badge" id="loadingBadge">Đang gọi Anna 3D...</div>
+
+      <!-- Graceful 2D fallback (only if Three.js CDN or WebGL is unavailable) -->
+      <div class="fallback-2d" id="fallback2d">
         <img id="annaSpriteImg" class="pet-sprite-img" alt="Anna Companion" />
-        <!-- Lightweight 2D Anna Companion Emblem (graceful fallback when custom sprites are absent) -->
-        <svg viewBox="0 0 120 120" width="106" height="106" id="annaSvg">
+        <svg viewBox="0 0 120 120" width="112" height="112" id="annaSvg">
           <circle cx="60" cy="60" r="52" fill="#131a29" />
           <path d="M24 58 C24 28 96 28 96 58 L98 86 C86 76 74 72 60 72 C46 72 34 76 22 86 Z" fill="#38bdf8" opacity="0.92" />
           <circle cx="60" cy="62" r="28" fill="#ffe6dc" />
@@ -147,31 +539,464 @@
       </div>
     </div>
 
-    <div class="mini-bar">
-      <button class="pet-btn" id="btnToggleChat" title="Mở/đóng hộp chat nhanh">💬</button>
+    <!-- Hidden-by-default floating hover/right-click control bar -->
+    <div class="mini-bar" id="miniBar">
+      <button class="pet-btn" id="btnToggleChat" title="Nói chuyện với Anna (Đúp chuột)">💬</button>
+      <button class="pet-btn" id="btnWalkMode" title="Đổi chế độ đi: Tự đi dạo / Theo chuột / Đứng yên">🚶</button>
+      <button class="pet-btn" id="btnExprMenu" title="Biểu cảm, Pose, Kích thước & .vmd (Chuột phải)">🎭</button>
       <button class="pet-btn" id="btnClickThrough" title="Bật xuyên chuột (mở lại từ khay hệ thống)">🖱️</button>
       <button class="pet-btn" id="btnPetHide" title="Đóng Desktop Pet">✕</button>
     </div>
   </div>
 
-  <script type="module">
-    import { apiState, bootstrapDesktopAuth, fetchAuthorizedAudioBlobUrl, streamSsePost } from "./js/api.js";
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/"
+    }
+  }
+  </script>
 
-    const petRoot = document.querySelector(".pet-root");
-    const stage = document.getElementById("spriteStage");
-    const spriteRing = document.getElementById("spriteRing");
+  <script type="module">
+    import { apiState, authHeaders, bootstrapDesktopAuth, fetchAuthorizedAudioBlobUrl, streamSsePost } from "./js/api.js";
+    import {
+      collectBoneMorphIndices,
+      collectUsedVertexMorphNames,
+      evaluateMorphState,
+      parsePmxMetadata,
+      pruneGeometryMorphTargets,
+    } from "./js/pmx_morph_utils.js";
+    import {
+      HEADPAT_REACTIONS,
+      MODE_META,
+      PET_SIZE_DEFAULT,
+      POKE_REACTIONS,
+      clamp,
+      computeLipSyncMorphs,
+      computePetWindowLayout,
+      inferEmotionFromReply,
+      nextPetMode,
+      normalizePetSize,
+      parseBilingualReply,
+      stepDragAndFallPhysics,
+      stepLocomotion,
+      updateHeadpatTracker,
+    } from "./js/pet_behavior.js";
+
+    const MODEL_REL = "八奈見杏菜制服01/八奈見杏菜制服01.pmx";
+    const MODEL_URL = "/api/avatar/" + MODEL_REL.split("/").map(encodeURIComponent).join("/");
+    const LS_PET_KEY = "anna_desktop_pet_prefs_v2";
+    const SPRITE_EXTS = ["gif", "png", "webp"];
+    const EYE_OVERLAY_EXCLUSIVE = ["star_eye", "heart_eye", "hau_eye", "hachume_eye", "nagomi_eye"];
+
+    // DOM elements
+    const petRoot = document.getElementById("petRoot");
+    const petStage = document.getElementById("petStage");
+    const petCanvas = document.getElementById("petCanvas");
+    const fxLayer = document.getElementById("fxLayer");
+    const loadingBadge = document.getElementById("loadingBadge");
+    const fallback2d = document.getElementById("fallback2d");
     const spriteImg = document.getElementById("annaSpriteImg");
     const annaSvg = document.getElementById("annaSvg");
+
     const bubble = document.getElementById("petBubble");
+    const petMoodPill = document.getElementById("petMoodPill");
+    const petJpText = document.getElementById("petJpText");
     const replyEl = document.getElementById("petReply");
+    const bubbleMeta = document.getElementById("petBubbleMeta");
     const inputEl = document.getElementById("petInput");
+    const btnToggleJp = document.getElementById("btnToggleJp");
+    const btnReplayAudio = document.getElementById("btnReplayAudio");
+    const btnPetMic = document.getElementById("btnPetMic");
+
+    const petMenu = document.getElementById("petMenu");
+    const petSizeSlider = document.getElementById("petSizeSlider");
+    const petSizeVal = document.getElementById("petSizeVal");
+    const btnWalkMode = document.getElementById("btnWalkMode");
+    const btnExprMenu = document.getElementById("btnExprMenu");
     const btnClickThrough = document.getElementById("btnClickThrough");
+    const btnPickVmd = document.getElementById("btnPickVmd");
+    const btnToggleVmd = document.getElementById("btnToggleVmd");
+    const btnClearVmd = document.getElementById("btnClearVmd");
+    const vmdStatusEl = document.getElementById("vmdStatus");
+    const vmdFileIn = document.getElementById("vmdFileInput");
 
-    const SPRITE_EXTS = ["gif", "png", "webp"];
-    const customSprites = { idle: null, talking: null, thinking: null };
-    let currentState = "idle";
+    const reactionPill = document.getElementById("reactionPill");
+    const reactionJp = document.getElementById("reactionJp");
+    const reactionVi = document.getElementById("reactionVi");
+
+    // Runtime state
+    let disposed = false;
+    const cleanupFns = [];
     let clickThroughOn = false;
+    let isHovering = false;
+    let hoverHideTimer = null;
 
+    // Preferences
+    let petSize = PET_SIZE_DEFAULT;
+    let showJpOriginal = true;
+    let lastAnchorRatio = 0.82;
+    let savePrefsTimer = null;
+    let prefsDirty = false;
+    let closingPet = false;
+
+    // Shared rAF loop & optional 3D render hook (runs in both 3D PMX and 2D fallback modes)
+    let rafId = null;
+    let on3dRenderFrame = null;
+    let vmdActive = false;
+
+    // Desktop geometry & physics/locomotion state (in physical screen pixels)
+    const desktopEnv = {
+      workArea: { left: 0, top: 0, right: window.screen?.availWidth || 1920, bottom: window.screen?.availHeight || 1040 },
+      monitorW: window.screen?.width || 1920,
+      scale: Math.max(1, window.devicePixelRatio || 1),
+      cursorX: 960,
+      cursorY: 540,
+      initialized: false,
+    };
+
+    function getScreenToPhysRatio() {
+      if (desktopEnv.monitorW > 0 && window.screen?.width > 0) {
+        const r = desktopEnv.monitorW / window.screen.width;
+        if (r >= 0.75 && r <= 4.0) return r;
+      }
+      return desktopEnv.scale || 1;
+    }
+
+    const petState = {
+      mode: "wander",
+      physicsState: "grounded", // "grounded" | "dragging" | "falling" | "landing"
+      winX: 1200,
+      winY: 780,
+      winW: 216,
+      winH: 232,
+      vx: 0,
+      vy: 0,
+      dragVx: 0,
+      dangleAngle: 0,
+      dangleVel: 0,
+      landingTimer: 0,
+      landingDuration: 0.34,
+      facingYaw: 0,
+      walkPhase: 0,
+      walkBlend: 0,
+      wanderSubState: "idle",
+      wanderTimer: 2.4,
+      wanderTargetX: 1200,
+      autoIdlePose: null,
+    };
+
+    // UI & Interaction state
+    let bubbleOpen = false;
+    let menuOpen = false;
+    let reactionTimer = 0;
+    let selectedPose = "idle"; // "idle" | "sit" | "wave" | "happy" | "shy"
+    const userMorphs = Object.create(null);
+    const animMorphs = Object.create(null);
+    let activeSpeechEmotion = null;
+    let speechEmotionDecay = 0;
+    let isThinking = false;
+    let isTalking = false;
+    let headpatTimer = 0;
+    let headpatReaction = null;
+    let pokeTimer = 0;
+    let pokeReaction = null;
+    let pokeCounter = 0;
+    let headpatCounter = 0;
+    const headpatTracker = { lastX: null, lastDir: 0, flips: 0, travel: 0, lastTime: 0, cooldownUntil: 0 };
+
+    // Audio & Lip-sync state
+    let lastAudioUrl = null;
+    let activeAudioCleanup = null;
+    let audioCtx = null;
+    let audioAnalyser = null;
+    let audioTimeBuf = null;
+    let audioFreqBuf = null;
+    let smoothRms = 0;
+    let micRecording = false;
+    let micRecorder = null;
+    let micStream = null;
+    let micChunks = [];
+    let chatReqSeq = 0;
+    let activeChatAbort = null;
+    let envPollInFlight = false;
+    let lastTopmostCheckTs = 0;
+
+    // 2D fallback sprites
+    const customSprites = { idle: null, talking: null, thinking: null };
+    let using2dFallback = false;
+
+    // Coalesced single-in-flight bounds updater (prevents pywebview Promise pileup)
+    let boundsInFlight = false;
+    let pendingBounds = null;
+    let lastSentBounds = { x: NaN, y: NaN, w: NaN, h: NaN };
+
+    function queueWindowBounds(x, y, w, h, activate = false) {
+      const rx = Math.round(x);
+      const ry = Math.round(y);
+      const rw = Math.round(w);
+      const rh = Math.round(h);
+      if (!activate && rx === lastSentBounds.x && ry === lastSentBounds.y && rw === lastSentBounds.w && rh === lastSentBounds.h) {
+        return;
+      }
+      pendingBounds = { x: rx, y: ry, w: rw, h: rh, activate };
+      if (!boundsInFlight) flushWindowBounds();
+    }
+
+    async function flushWindowBounds() {
+      if (!pendingBounds || boundsInFlight) return;
+      const req = pendingBounds;
+      pendingBounds = null;
+      if (!window.pywebview?.api?.set_window_bounds) return;
+      boundsInFlight = true;
+      lastSentBounds = { x: req.x, y: req.y, w: req.w, h: req.h };
+      try {
+        await window.pywebview.api.set_window_bounds(req.x, req.y, req.w, req.h, Boolean(req.activate));
+      } catch (_) {}
+      boundsInFlight = false;
+      if (pendingBounds) flushWindowBounds();
+    }
+
+    function loadLocalPrefsSync() {
+      try {
+        const raw = localStorage.getItem(LS_PET_KEY);
+        if (!raw) return;
+        const p = JSON.parse(raw);
+        if (p && typeof p === "object") {
+          if (p.size) petSize = normalizePetSize(p.size);
+          if (["wander", "follow", "stay"].includes(p.mode)) petState.mode = p.mode;
+          if (typeof p.show_jp === "boolean") showJpOriginal = p.show_jp;
+          if (Number.isFinite(Number(p.anchor_x_ratio))) lastAnchorRatio = clamp(Number(p.anchor_x_ratio), 0.05, 0.95);
+        }
+      } catch (_) {}
+    }
+
+    async function loadNativePrefs() {
+      if (!window.pywebview?.api?.get_pet_prefs) return;
+      try {
+        const p = await window.pywebview.api.get_pet_prefs();
+        if (p && typeof p === "object") {
+          if (p.size) petSize = normalizePetSize(p.size);
+          if (["wander", "follow", "stay"].includes(p.mode)) petState.mode = p.mode;
+          if (typeof p.show_jp === "boolean") showJpOriginal = p.show_jp;
+          if (Number.isFinite(Number(p.anchor_x_ratio))) lastAnchorRatio = clamp(Number(p.anchor_x_ratio), 0.05, 0.95);
+        }
+      } catch (_) {}
+    }
+
+    function buildPrefsPayload() {
+      if (desktopEnv.initialized) {
+        const span = Math.max(1, desktopEnv.workArea.right - desktopEnv.workArea.left - petState.winW);
+        lastAnchorRatio = clamp((petState.winX - desktopEnv.workArea.left) / span, 0.05, 0.95);
+      }
+      return {
+        size: petSize,
+        mode: petState.mode,
+        show_jp: showJpOriginal,
+        anchor_x_ratio: Number(lastAnchorRatio.toFixed(4)),
+      };
+    }
+
+    function scheduleSavePrefs() {
+      prefsDirty = true;
+      const immediatePayload = buildPrefsPayload();
+      try {
+        localStorage.setItem(LS_PET_KEY, JSON.stringify(immediatePayload));
+      } catch (_) {}
+      clearTimeout(savePrefsTimer);
+      savePrefsTimer = setTimeout(() => {
+        savePrefsTimer = null;
+        prefsDirty = false;
+        const freshPayload = buildPrefsPayload();
+        try {
+          localStorage.setItem(LS_PET_KEY, JSON.stringify(freshPayload));
+        } catch (_) {}
+        if (window.pywebview?.api?.save_pet_prefs) {
+          Promise.resolve(window.pywebview.api.save_pet_prefs(freshPayload)).catch(() => {});
+        }
+      }, 300);
+    }
+
+    async function flushSavePrefsNow(timeoutMs = 600) {
+      if (!prefsDirty && !desktopEnv.initialized) return;
+      clearTimeout(savePrefsTimer);
+      savePrefsTimer = null;
+      prefsDirty = false;
+      const payload = buildPrefsPayload();
+      try {
+        localStorage.setItem(LS_PET_KEY, JSON.stringify(payload));
+      } catch (_) {}
+      if (!window.pywebview?.api?.save_pet_prefs) return;
+      try {
+        await Promise.race([
+          Promise.resolve(window.pywebview.api.save_pet_prefs(payload)),
+          new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+        ]);
+      } catch (_) {}
+    }
+
+    let onStageResizeCallback = null;
+
+    function syncLayout({ preserveCenter = true, activate = false } = {}) {
+      const currentCenterX = preserveCenter && desktopEnv.initialized
+        ? petState.winX + petState.winW / 2
+        : desktopEnv.workArea.left + (desktopEnv.workArea.right - desktopEnv.workArea.left) * lastAnchorRatio;
+
+      const layout = computePetWindowLayout({
+        petSize,
+        bubbleOpen,
+        menuOpen,
+        reactionOpen: reactionTimer > 0 && !bubbleOpen && !menuOpen,
+        scale: desktopEnv.scale,
+        workArea: desktopEnv.workArea,
+        anchorCenterX: currentCenterX,
+      });
+
+      const availOverlayCss = Math.max(0, layout.topHeadroomCss - 10);
+      petRoot.style.setProperty("--overlay-max-h", `${availOverlayCss}px`);
+      petStage.style.width = `${layout.stageCssW}px`;
+      petStage.style.height = `${layout.stageCssH}px`;
+
+      const prevWinH = petState.winH;
+      petState.winW = layout.physW;
+      petState.winH = layout.physH;
+      petState.winX = layout.winX;
+      if (petState.physicsState === "grounded" || petState.physicsState === "landing") {
+        petState.winY = layout.groundY;
+      } else {
+        petState.winY = clamp(petState.winY + (prevWinH - layout.physH), desktopEnv.workArea.top, layout.groundY);
+      }
+
+      queueWindowBounds(petState.winX, petState.winY, petState.winW, petState.winH, activate);
+      if (onStageResizeCallback) onStageResizeCallback(layout.stageCssW, layout.stageCssH);
+    }
+
+    function updateControlsVisibility() {
+      const shouldShow = !clickThroughOn && (isHovering || bubbleOpen || menuOpen);
+      petRoot.classList.toggle("controls-visible", shouldShow);
+    }
+
+    function syncUiChips() {
+      const meta = MODE_META[petState.mode] || MODE_META.wander;
+      btnWalkMode.textContent = meta.icon;
+      btnWalkMode.title = `Chế độ: ${meta.label} (bấm để đổi)`;
+      document.querySelectorAll("#modeChips [data-mode]").forEach((b) => {
+        b.classList.toggle("cyan-active", b.dataset.mode === petState.mode);
+      });
+      document.querySelectorAll("#poseChips [data-pose]").forEach((b) => {
+        b.classList.toggle("cyan-active", b.dataset.pose === selectedPose);
+      });
+      document.querySelectorAll("#exprChips [data-expr]").forEach((b) => {
+        const key = b.dataset.expr;
+        const on = key === "pout"
+          ? (userMorphs.jitome || 0) >= 0.5 && (userMorphs.pout_mouth || 0) >= 0.5
+          : (userMorphs[key] || 0) >= 0.5;
+        b.classList.toggle("rose-active", on);
+      });
+      petSizeSlider.value = String(petSize);
+      petSizeVal.textContent = `${petSize}px`;
+      btnToggleJp.classList.toggle("cyan-active", showJpOriginal);
+      petJpText.classList.toggle("visible", showJpOriginal && Boolean(petJpText.textContent.trim()));
+      btnExprMenu.classList.toggle("cyan-active", menuOpen);
+      document.getElementById("btnToggleChat").classList.toggle("cyan-active", bubbleOpen);
+    }
+
+    function spawnParticles(symbols = ["💖", "✨"], count = 3) {
+      for (let i = 0; i < count; i++) {
+        const el = document.createElement("span");
+        el.className = "fx-particle";
+        el.textContent = symbols[i % symbols.length];
+        el.style.left = `${34 + Math.random() * 32}%`;
+        el.style.top = `${12 + Math.random() * 18}%`;
+        el.style.animationDelay = `${i * 0.12}s`;
+        fxLayer.appendChild(el);
+        setTimeout(() => el.remove(), 1300);
+      }
+    }
+
+    function showMiniReaction(jp, vi, durationSec = 2.6) {
+      if (bubbleOpen || menuOpen) return;
+      reactionJp.textContent = showJpOriginal ? (jp || "") : "";
+      reactionJp.style.display = showJpOriginal && jp ? "block" : "none";
+      reactionVi.textContent = vi || "";
+      reactionPill.classList.add("open");
+      reactionTimer = durationSec;
+      syncLayout({ preserveCenter: true });
+    }
+
+    function hideMiniReaction(relayout = true) {
+      reactionTimer = 0;
+      reactionPill.classList.remove("open");
+      if (relayout && !bubbleOpen && !menuOpen) syncLayout({ preserveCenter: true });
+    }
+
+    function openBubble(focusInput = true) {
+      menuOpen = false;
+      petMenu.classList.remove("open");
+      hideMiniReaction(false);
+      bubbleOpen = true;
+      bubble.classList.add("open");
+      syncUiChips();
+      updateControlsVisibility();
+      syncLayout({ preserveCenter: true, activate: focusInput });
+      if (focusInput) {
+        window.pywebview?.api?.focus_pet_window?.().catch?.(() => {});
+        setTimeout(() => inputEl.focus(), 40);
+      }
+    }
+
+    function closeBubble() {
+      bubbleOpen = false;
+      bubble.classList.remove("open");
+      syncUiChips();
+      updateControlsVisibility();
+      syncLayout({ preserveCenter: true });
+    }
+
+    function toggleBubble() {
+      if (bubbleOpen) closeBubble();
+      else openBubble(true);
+    }
+
+    function toggleMenu(forceState = null) {
+      const next = forceState === null ? !menuOpen : Boolean(forceState);
+      if (next) {
+        bubbleOpen = false;
+        bubble.classList.remove("open");
+        hideMiniReaction(false);
+        menuOpen = true;
+        petMenu.classList.add("open");
+      } else {
+        menuOpen = false;
+        petMenu.classList.remove("open");
+      }
+      syncUiChips();
+      updateControlsVisibility();
+      syncLayout({ preserveCenter: true });
+    }
+
+    function applyClickThroughUi(enabled) {
+      clickThroughOn = Boolean(enabled);
+      petRoot.classList.toggle("click-through-active", clickThroughOn);
+      btnClickThrough.classList.toggle("active", clickThroughOn);
+      btnClickThrough.textContent = clickThroughOn ? "🔒" : "🖱️";
+      btnClickThrough.title = clickThroughOn
+        ? "Đang xuyên chuột — tắt từ khay hệ thống (Xuyên chuột Desktop Pet)"
+        : "Bật xuyên chuột (mở lại từ khay hệ thống)";
+      if (clickThroughOn) {
+        bubbleOpen = false;
+        menuOpen = false;
+        bubble.classList.remove("open");
+        petMenu.classList.remove("open");
+        hideMiniReaction(false);
+        syncLayout({ preserveCenter: true });
+      }
+      updateControlsVisibility();
+    }
+    window.annaSetClickThroughState = applyClickThroughUi;
+
+    // 2D fallback loader (preserved for offline / no-WebGL resilience)
     function probeSpriteUrl(url) {
       return new Promise((resolve) => {
         const img = new Image();
@@ -181,7 +1006,12 @@
       });
     }
 
-    async function loadCustomSprites() {
+    async function activate2dFallback(reason = "") {
+      using2dFallback = true;
+      on3dRenderFrame = null;
+      loadingBadge.style.display = "none";
+      petCanvas.style.display = "none";
+      fallback2d.classList.add("visible");
       const base = (apiState.brainUrl || window.location.origin).replace(/\/+$/, "");
       await Promise.all(
         ["idle", "talking", "thinking"].map(async (stateName) => {
@@ -194,52 +1024,261 @@
           }
         })
       );
-      applyPetVisualState(currentState);
+      update2dFallbackVisual();
+      if (reason) {
+        bubbleMeta.textContent = `Chế độ 2D dự phòng: ${reason}`;
+        bubbleMeta.classList.add("visible");
+      }
     }
 
-    function applyPetVisualState(stateName) {
-      currentState = stateName;
-      stage.classList.toggle("thinking", stateName === "thinking");
-      stage.classList.toggle("talking", stateName === "talking");
-      const chosen = customSprites[stateName] || customSprites.idle || null;
+    function update2dFallbackVisual() {
+      if (!using2dFallback) return;
+      const st = isTalking ? "talking" : isThinking ? "thinking" : "idle";
+      const chosen = customSprites[st] || customSprites.idle || null;
       if (chosen) {
         if (spriteImg.src !== chosen) spriteImg.src = chosen;
         spriteImg.style.display = "block";
         annaSvg.style.display = "none";
-        spriteRing.classList.add("has-custom-sprite");
       } else {
         spriteImg.style.display = "none";
         annaSvg.style.display = "block";
-        spriteRing.classList.remove("has-custom-sprite");
       }
     }
 
-    function applyClickThroughUi(enabled) {
-      clickThroughOn = Boolean(enabled);
-      petRoot.classList.toggle("click-through-active", clickThroughOn);
-      btnClickThrough.classList.toggle("active", clickThroughOn);
-      btnClickThrough.textContent = clickThroughOn ? "🔒" : "🖱️";
-      btnClickThrough.title = clickThroughOn
-        ? "Đang xuyên chuột — tắt từ khay hệ thống (Xuyên chuột Desktop Pet)"
-        : "Bật xuyên chuột (mở lại từ khay hệ thống)";
-      if (clickThroughOn) {
-        bubble.classList.remove("open");
+    // Hover visibility management
+    petRoot.addEventListener("pointerenter", () => {
+      clearTimeout(hoverHideTimer);
+      isHovering = true;
+      updateControlsVisibility();
+    });
+    petRoot.addEventListener("pointerleave", () => {
+      if (petState.physicsState === "dragging") return;
+      clearTimeout(hoverHideTimer);
+      hoverHideTimer = setTimeout(() => {
+        isHovering = false;
+        updateControlsVisibility();
+      }, 220);
+    });
+
+    // Right-click opens Expressions / Poses / Size / Mode / VMD menu
+    petStage.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      if (!clickThroughOn) toggleMenu();
+    });
+
+    // Ctrl + Wheel resizes Anna smoothly
+    petStage.addEventListener(
+      "wheel",
+      (e) => {
+        if (!e.ctrlKey || clickThroughOn) return;
+        e.preventDefault();
+        petSize = normalizePetSize(petSize + (e.deltaY < 0 ? 12 : -12));
+        syncUiChips();
+        syncLayout({ preserveCenter: true });
+        scheduleSavePrefs();
+      },
+      { passive: false }
+    );
+
+    // Drag-and-drop pickup + gravity drop + single-click poke + double-click chat + headpat
+    let dragInfo = null;
+    let singleClickTimer = null;
+
+    petStage.addEventListener("pointerdown", (e) => {
+      if (clickThroughOn || e.button !== 0) return;
+      if (e.detail >= 2) clearTimeout(singleClickTimer);
+      petStage.setPointerCapture(e.pointerId);
+      const ratio = getScreenToPhysRatio();
+      const screenX = Math.round(e.screenX * ratio);
+      const screenY = Math.round(e.screenY * ratio);
+      dragInfo = {
+        pointerId: e.pointerId,
+        startScreenX: screenX,
+        startScreenY: screenY,
+        lastScreenX: screenX,
+        lastMoveTs: performance.now(),
+        grabOffsetX: screenX - petState.winX,
+        grabOffsetY: screenY - petState.winY,
+        moved: false,
+        clientY: e.clientY,
+      };
+    });
+
+    petStage.addEventListener("pointermove", (e) => {
+      if (clickThroughOn) return;
+      const rect = petStage.getBoundingClientRect();
+      const relY = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
+
+      // Headpat detection when hovering without dragging
+      if (!dragInfo) {
+        const isHeadZone = relY >= 0.04 && relY <= 0.36;
+        const triggered = updateHeadpatTracker(headpatTracker, {
+          x: e.clientX - rect.left,
+          nowMs: performance.now(),
+          isHeadZone,
+        });
+        if (triggered) {
+          headpatReaction = HEADPAT_REACTIONS[headpatCounter % HEADPAT_REACTIONS.length];
+          headpatCounter += 1;
+          headpatTimer = 2.6;
+          spawnParticles(["💖", "💕", "✨"], 4);
+          showMiniReaction(headpatReaction.jp, headpatReaction.vi, 2.6);
+        }
+        return;
       }
-    }
-    window.annaSetClickThroughState = applyClickThroughUi;
 
-    await bootstrapDesktopAuth();
-    loadCustomSprites().catch(() => {});
+      if (e.pointerId !== dragInfo.pointerId) return;
+      const ratio = getScreenToPhysRatio();
+      const curScreenX = Math.round(e.screenX * ratio);
+      const curScreenY = Math.round(e.screenY * ratio);
+      const dist = Math.hypot(curScreenX - dragInfo.startScreenX, curScreenY - dragInfo.startScreenY);
 
-    const toggleBubble = () => {
-      bubble.classList.toggle("open");
-      if (bubble.classList.contains("open")) inputEl.focus();
+      if (!dragInfo.moved && dist >= 7 * ratio) {
+        dragInfo.moved = true;
+        clearTimeout(singleClickTimer);
+        const hadBubbleOrMenu = menuOpen || bubbleOpen;
+        const hadReaction = reactionTimer > 0 || reactionPill.classList.contains("open");
+        const hadOverlay = hadBubbleOrMenu || hadReaction;
+        if (hadBubbleOrMenu) {
+          hideMiniReaction(false);
+          if (menuOpen) toggleMenu(false);
+          if (bubbleOpen) closeBubble();
+        } else if (hadReaction) {
+          hideMiniReaction(true);
+        }
+        if (hadOverlay) {
+          // Re-anchor grab offsets after shrinking the window so Anna never jumps on drag start
+          dragInfo.grabOffsetX = curScreenX - petState.winX;
+          dragInfo.grabOffsetY = curScreenY - petState.winY;
+        }
+        petState.physicsState = "dragging";
+        petState.vx = 0;
+        petState.vy = 0;
+        petState.walkBlend = 0;
+        petStage.classList.add("dragging");
+      }
+
+      if (dragInfo.moved) {
+        const now = performance.now();
+        const dtMs = Math.max(8, now - dragInfo.lastMoveTs);
+        const instVx = ((curScreenX - dragInfo.lastScreenX) / dtMs) * 1000;
+        petState.dragVx = petState.dragVx * 0.55 + instVx * 0.45;
+        dragInfo.lastScreenX = curScreenX;
+        dragInfo.lastMoveTs = now;
+
+        petState.winX = curScreenX - dragInfo.grabOffsetX;
+        petState.winY = curScreenY - dragInfo.grabOffsetY;
+        const groundY = desktopEnv.workArea.bottom - petState.winH;
+        petState.winY = clamp(petState.winY, desktopEnv.workArea.top, groundY);
+        queueWindowBounds(petState.winX, petState.winY, petState.winW, petState.winH, false);
+      }
+    });
+
+    const finishPointer = (e) => {
+      if (!dragInfo || e.pointerId !== dragInfo.pointerId) return;
+      const wasDrag = dragInfo.moved;
+      const rect = petStage.getBoundingClientRect();
+      const relY = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
+      dragInfo = null;
+      try { petStage.releasePointerCapture(e.pointerId); } catch (_) {}
+      petStage.classList.remove("dragging");
+
+      if (wasDrag) {
+        const minDropX = desktopEnv.workArea.left;
+        const maxDropX = Math.max(minDropX, desktopEnv.workArea.right - petState.winW);
+        petState.winX = clamp(petState.winX, minDropX, maxDropX);
+        const groundY = desktopEnv.workArea.bottom - petState.winH;
+        if (petState.winY < groundY - 4) {
+          petState.physicsState = "falling";
+          petState.vy = 80 * (desktopEnv.scale || 1);
+        } else {
+          petState.winY = groundY;
+          petState.physicsState = "landing";
+          petState.landingTimer = 0.25;
+        }
+        queueWindowBounds(petState.winX, petState.winY, petState.winW, petState.winH, false);
+        petState.wanderTargetX = petState.winX;
+        petState.wanderSubState = "idle";
+        petState.wanderTimer = 3.0;
+        scheduleSavePrefs();
+      } else {
+        // Debounce single click so double-click opens chat without triggering poke
+        clearTimeout(singleClickTimer);
+        singleClickTimer = setTimeout(() => {
+          if (bubbleOpen || menuOpen) return;
+          if (relY <= 0.34) {
+            headpatReaction = HEADPAT_REACTIONS[headpatCounter % HEADPAT_REACTIONS.length];
+            headpatCounter += 1;
+            headpatTimer = 2.0;
+            spawnParticles(["💖", "✨"], 3);
+            showMiniReaction(headpatReaction.jp, headpatReaction.vi, 2.2);
+          } else {
+            pokeReaction = POKE_REACTIONS[pokeCounter % POKE_REACTIONS.length];
+            pokeCounter += 1;
+            pokeTimer = 2.1;
+            spawnParticles(["💢", "✨"], 2);
+            showMiniReaction(pokeReaction.jp, pokeReaction.vi, 2.3);
+          }
+        }, 230);
+      }
     };
-    stage.addEventListener("dblclick", toggleBubble);
+
+    petStage.addEventListener("pointerup", finishPointer);
+    petStage.addEventListener("pointercancel", finishPointer);
+
+    petStage.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      clearTimeout(singleClickTimer);
+      if (!clickThroughOn) toggleBubble();
+    });
+
+    // Control bar & menu wiring
     document.getElementById("btnToggleChat").addEventListener("click", toggleBubble);
-    document.getElementById("btnCloseBubble").addEventListener("click", () => bubble.classList.remove("open"));
+    document.getElementById("btnCloseBubble").addEventListener("click", closeBubble);
     document.getElementById("btnOpenMain").addEventListener("click", () => window.pywebview?.api?.open_main_studio("chat"));
-    document.getElementById("btnPetHide").addEventListener("click", () => window.pywebview?.api?.close_pet());
+    document.getElementById("btnPetHide").addEventListener("click", async () => {
+      if (closingPet) return;
+      closingPet = true;
+      await flushSavePrefsNow(600);
+      disposePet();
+      window.pywebview?.api?.close_pet?.();
+    });
+    btnExprMenu.addEventListener("click", () => toggleMenu());
+    document.getElementById("btnCloseMenu").addEventListener("click", () => toggleMenu(false));
+
+    btnWalkMode.addEventListener("click", () => {
+      petState.mode = nextPetMode(petState.mode);
+      petState.autoIdlePose = null;
+      if (petState.mode !== "stay") selectedPose = "idle";
+      syncUiChips();
+      scheduleSavePrefs();
+      const meta = MODE_META[petState.mode];
+      showMiniReaction("", `${meta.icon} ${meta.label}`, 1.6);
+    });
+
+    document.querySelectorAll("#modeChips [data-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        petState.mode = btn.dataset.mode;
+        petState.autoIdlePose = null;
+        if (petState.mode !== "stay") selectedPose = "idle";
+        syncUiChips();
+        scheduleSavePrefs();
+      });
+    });
+
+    petSizeSlider.addEventListener("input", () => {
+      petSize = normalizePetSize(petSizeSlider.value);
+      syncUiChips();
+      syncLayout({ preserveCenter: true });
+      scheduleSavePrefs();
+    });
+
+    btnToggleJp.addEventListener("click", () => {
+      showJpOriginal = !showJpOriginal;
+      syncUiChips();
+      scheduleSavePrefs();
+    });
+
     btnClickThrough.addEventListener("click", async () => {
       const target = !clickThroughOn;
       if (window.pywebview?.api?.set_click_through) {
@@ -252,65 +1291,1268 @@
       applyClickThroughUi(target);
     });
 
-    async function sendQuick() {
-      const text = inputEl.value.trim();
+    // Unlock WebAudio context on first user gesture so lip-sync never starts suspended
+    const unlockAudioContext = () => {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx || audioCtx.state === "closed") {
+        try { audioCtx = new AC(); } catch (_) { return; }
+      }
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener("pointerdown", unlockAudioContext, { passive: true });
+    window.addEventListener("keydown", unlockAudioContext, { passive: true });
+
+    // Audio playback + Real-Time WebAudio AnalyserNode Lip-Sync
+    function stopActiveAudio() {
+      if (typeof activeAudioCleanup === "function") {
+        activeAudioCleanup();
+        activeAudioCleanup = null;
+      }
+      isTalking = false;
+      smoothRms = 0;
+      update2dFallbackVisual();
+    }
+
+    async function playAnnaAudio(audioUrl) {
+      stopActiveAudio();
+      if (!audioUrl || disposed) return;
+      lastAudioUrl = audioUrl;
+      btnReplayAudio.style.display = "inline-flex";
+      let blobUrl = null;
+      try {
+        blobUrl = await fetchAuthorizedAudioBlobUrl(audioUrl);
+        if (disposed) {
+          URL.revokeObjectURL(blobUrl);
+          return;
+        }
+        const audio = new Audio(blobUrl);
+        audio.crossOrigin = "anonymous";
+
+        let sourceNode = null;
+        let localAnalyser = null;
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) {
+            if (!audioCtx || audioCtx.state === "closed") {
+              audioCtx = new AC();
+            }
+            if (audioCtx.state === "suspended") {
+              await audioCtx.resume().catch(() => {});
+            }
+            // Only attach createMediaElementSource when AudioContext is actively running;
+            // routing into a suspended AudioContext would silently mute the <audio> element.
+            if (audioCtx.state === "running") {
+              localAnalyser = audioCtx.createAnalyser();
+              localAnalyser.fftSize = 256;
+              localAnalyser.smoothingTimeConstant = 0.55;
+              audioAnalyser = localAnalyser;
+              audioTimeBuf = new Uint8Array(localAnalyser.fftSize);
+              audioFreqBuf = new Uint8Array(localAnalyser.frequencyBinCount);
+              sourceNode = audioCtx.createMediaElementSource(audio);
+              sourceNode.connect(localAnalyser);
+              localAnalyser.connect(audioCtx.destination);
+            } else {
+              audioAnalyser = null;
+            }
+          }
+        } catch (_) {
+          audioAnalyser = null;
+        }
+
+        const cleanup = () => {
+          isTalking = false;
+          smoothRms = 0;
+          try { audio.pause(); } catch (_) {}
+          try { sourceNode?.disconnect(); } catch (_) {}
+          try { localAnalyser?.disconnect(); } catch (_) {}
+          if (audioAnalyser === localAnalyser) audioAnalyser = null;
+          if (blobUrl) {
+            URL.revokeObjectURL(blobUrl);
+            blobUrl = null;
+          }
+          if (activeAudioCleanup === cleanup) activeAudioCleanup = null;
+          speechEmotionDecay = 2.4;
+          update2dFallbackVisual();
+        };
+        activeAudioCleanup = cleanup;
+        audio.onended = cleanup;
+        audio.onerror = cleanup;
+        isTalking = true;
+        update2dFallbackVisual();
+        await audio.play();
+      } catch (err) {
+        if (blobUrl) URL.revokeObjectURL(blobUrl);
+        isTalking = false;
+        update2dFallbackVisual();
+        if (err && err.name === "NotAllowedError") {
+          bubbleMeta.textContent = "🔇 Bấm nút 🔊 phía trên để nghe giọng Anna";
+          bubbleMeta.classList.add("visible");
+        }
+      }
+    }
+
+    btnReplayAudio.addEventListener("click", () => {
+      if (lastAudioUrl) playAnnaAudio(lastAudioUrl);
+    });
+
+    function sampleAudioLipSync(t) {
+      if (!isTalking) return null;
+      if (audioAnalyser && audioTimeBuf && audioFreqBuf) {
+        audioAnalyser.getByteTimeDomainData(audioTimeBuf);
+        let sumSq = 0;
+        for (let i = 0; i < audioTimeBuf.length; i++) {
+          const v = (audioTimeBuf[i] - 128) / 128;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / audioTimeBuf.length);
+        smoothRms = smoothRms * 0.45 + rms * 0.55;
+
+        audioAnalyser.getByteFrequencyData(audioFreqBuf);
+        let low = 0, mid = 0, high = 0;
+        for (let i = 1; i < 10; i++) low += audioFreqBuf[i] || 0;
+        for (let i = 10; i < 34; i++) mid += audioFreqBuf[i] || 0;
+        for (let i = 34; i < 72; i++) high += audioFreqBuf[i] || 0;
+        const tot = low + mid + high + 1e-5;
+        return computeLipSyncMorphs(smoothRms, low / tot, mid / tot, high / tot, t);
+      }
+      // Graceful procedural fallback if WebAudio Analyser is unavailable
+      const env = 0.22 + 0.16 * Math.abs(Math.sin(t * 11.5));
+      return computeLipSyncMorphs(env, 0.33, 0.34, 0.33, t);
+    }
+
+    // Bilingual Chat (Japanese Voice + Prominent Vietsub + Toggleable JP Strip)
+    async function sendQuick(overrideText = null, { heardText = "" } = {}) {
+      const text = (overrideText !== null ? String(overrideText) : inputEl.value).trim();
       if (!text) return;
-      inputEl.value = "";
-      applyPetVisualState("thinking");
-      replyEl.textContent = "Anna đang nghĩ...";
+      if (overrideText === null) inputEl.value = "";
+      if (!bubbleOpen) openBubble(false);
+
+      chatReqSeq += 1;
+      const mySeq = chatReqSeq;
+      if (activeChatAbort) {
+        try { activeChatAbort.abort(); } catch (_) {}
+      }
+      const abortCtrl = new AbortController();
+      activeChatAbort = abortCtrl;
+
+      stopActiveAudio();
+      isThinking = true;
+      update2dFallbackVisual();
+      petMoodPill.textContent = "💭 Đang nghĩ...";
+      petJpText.textContent = "";
+      petJpText.classList.remove("visible");
+      replyEl.textContent = "Anna đang suy nghĩ...";
+      if (heardText) {
+        bubbleMeta.textContent = `🎤 "${heardText}"`;
+        bubbleMeta.classList.add("visible");
+      } else {
+        bubbleMeta.textContent = "";
+        bubbleMeta.classList.remove("visible");
+      }
+
       let acc = "";
-      let audioUrl = null;
-      let muteReason = "";
+      let doneData = null;
+
       try {
         await streamSsePost(
           apiState.brainUrl,
           "/api/sessions/default/stream",
-          { text, tts_enabled: true, model_mode: "auto", language: "vi", ignore_clock_quiet_hours: true },
+          {
+            text,
+            tts_enabled: true,
+            model_mode: "auto",
+            language: "ja",
+            ignore_clock_quiet_hours: true,
+          },
           (ev, data) => {
+            if (disposed || mySeq !== chatReqSeq) return;
             if (ev === "delta") {
               acc += data.text || "";
-              replyEl.textContent = acc;
+              const live = parseBilingualReply(acc, null);
+              if (live.hasJp) {
+                petJpText.textContent = live.jpText;
+                petJpText.classList.toggle("visible", showJpOriginal);
+              }
+              if (live.viText) {
+                replyEl.textContent = live.viText;
+              } else if (live.streamingJpOnly) {
+                replyEl.textContent = "Đang dịch Vietsub...";
+              }
             } else if (ev === "done") {
-              replyEl.textContent = data.subtitle_text || data.reply_text || acc;
-              audioUrl = data.audio_url || null;
-              muteReason = data.audio_muted_reason || "";
+              doneData = data;
             }
-          }
+          },
+          abortCtrl.signal
         );
+        if (disposed || mySeq !== chatReqSeq) return;
+
+        isThinking = false;
+        update2dFallbackVisual();
+
+        const parsed = parseBilingualReply(acc, doneData);
+        petJpText.textContent = parsed.jpText || "";
+        petJpText.classList.toggle("visible", showJpOriginal && Boolean(parsed.jpText));
+        replyEl.textContent = parsed.viText || parsed.jpText || "...";
+
+        const emotion = inferEmotionFromReply({
+          preset: doneData?.preset || "playful",
+          viText: parsed.viText,
+          jpText: parsed.jpText,
+        });
+        activeSpeechEmotion = emotion;
+        speechEmotionDecay = 5.0;
+        petMoodPill.textContent = emotion.label;
+
+        const audioUrl = doneData?.audio_url || null;
+        const muteReason = doneData?.audio_muted_reason || "";
         if (audioUrl) {
-          applyPetVisualState("talking");
-          const blobUrl = await fetchAuthorizedAudioBlobUrl(audioUrl);
-          const audio = new Audio(blobUrl);
-          const cleanupAudio = () => {
-            applyPetVisualState("idle");
-            URL.revokeObjectURL(blobUrl);
-          };
-          audio.onended = cleanupAudio;
-          audio.onerror = cleanupAudio;
-          audio.play().catch((err) => {
-            cleanupAudio();
-            if (err && err.name === "NotAllowedError") {
-              replyEl.textContent += " (🔇 Trình duyệt chặn tự phát loa)";
-            }
-          });
+          await playAnnaAudio(audioUrl);
         } else {
-          applyPetVisualState("idle");
           if (muteReason === "sleep_state") {
-            replyEl.textContent += " (😴 Bedlight đang ngủ)";
+            bubbleMeta.textContent = "😴 Bedlight đang ngủ — Anna giữ im lặng";
+            bubbleMeta.classList.add("visible");
           } else if (muteReason === "tts_unavailable") {
-            replyEl.textContent += " (⚠ TTS chưa sẵn sàng)";
+            bubbleMeta.textContent = "⚠ TTS Worker (:8090) chưa bật — chỉ hiện chữ";
+            bubbleMeta.classList.add("visible");
           }
         }
       } catch (err) {
-        applyPetVisualState("idle");
-        replyEl.textContent = `Lỗi: ${err.message}`;
+        if (disposed || mySeq !== chatReqSeq || err?.name === "AbortError") return;
+        isThinking = false;
+        update2dFallbackVisual();
+        petMoodPill.textContent = "⚠ Lỗi";
+        replyEl.textContent = `Lỗi kết nối: ${err.message}`;
+      } finally {
+        if (activeChatAbort === abortCtrl) activeChatAbort = null;
       }
     }
 
-    document.getElementById("petSend").addEventListener("click", sendQuick);
+    document.getElementById("petSend").addEventListener("click", () => sendQuick());
     inputEl.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") sendQuick();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        sendQuick();
+      } else if (e.key === "Escape") {
+        closeBubble();
+      }
     });
+
+    // Mic recording -> Gemini Transcribe -> Auto-send to Anna!
+    async function togglePetMic() {
+      if (micRecording && micRecorder) {
+        micRecorder.stop();
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        micStream = stream;
+        micChunks = [];
+        const rec = new MediaRecorder(stream);
+        micRecorder = rec;
+        micRecording = true;
+        btnPetMic.textContent = "⏹";
+        btnPetMic.classList.add("recording");
+        petMoodPill.textContent = "🎙 Đang nghe...";
+        bubbleMeta.textContent = "Đang ghi âm... bấm ⏹ để gửi ngay cho Anna";
+        bubbleMeta.classList.add("visible");
+
+        rec.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) micChunks.push(ev.data);
+        };
+        rec.onstop = async () => {
+          micRecording = false;
+          micRecorder = null;
+          stream.getTracks().forEach((t) => t.stop());
+          if (micStream === stream) micStream = null;
+          btnPetMic.textContent = "🎤";
+          btnPetMic.classList.remove("recording");
+          if (disposed) return;
+          const blob = new Blob(micChunks, { type: rec.mimeType || "audio/webm" });
+          if (blob.size < 200) {
+            bubbleMeta.classList.remove("visible");
+            petMoodPill.textContent = "😊 Sẵn sàng";
+            return;
+          }
+          petMoodPill.textContent = "⏳ Nhận giọng...";
+          bubbleMeta.textContent = "Đang chuyển giọng nói thành chữ...";
+          try {
+            const resp = await fetch(`${apiState.brainUrl}/api/voice/transcribe?lang=vi`, {
+              method: "POST",
+              headers: authHeaders({ "Content-Type": blob.type || "audio/webm" }),
+              body: await blob.arrayBuffer(),
+            });
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const data = await resp.json();
+            const spoken = (data.text || "").trim();
+            if (spoken) {
+              await sendQuick(spoken, { heardText: spoken });
+            } else {
+              petMoodPill.textContent = "❓ Không rõ";
+              bubbleMeta.textContent = "Anna không nghe rõ, thử nói lại nhé!";
+            }
+          } catch (err) {
+            petMoodPill.textContent = "⚠ Lỗi Mic";
+            bubbleMeta.textContent = `Lỗi nhận giọng: ${err.message}`;
+          }
+        };
+        rec.start();
+      } catch (err) {
+        micRecording = false;
+        btnPetMic.textContent = "🎤";
+        btnPetMic.classList.remove("recording");
+        bubbleMeta.textContent = `Không mở được Micro: ${err.message}`;
+        bubbleMeta.classList.add("visible");
+      }
+    }
+    btnPetMic.addEventListener("click", togglePetMic);
+
+    // Wait for pywebview.api injection (pywebview fires 'pywebviewready' on NavigationCompleted)
+    function waitForPywebviewApi(timeoutMs = 2000) {
+      if (window.pywebview?.api?.get_desktop_state) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (ok) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          window.removeEventListener("pywebviewready", onReady);
+          resolve(ok);
+        };
+        const onReady = () => finish(Boolean(window.pywebview?.api?.get_desktop_state));
+        window.addEventListener("pywebviewready", onReady, { once: true });
+        const timer = setTimeout(() => finish(Boolean(window.pywebview?.api?.get_desktop_state)), timeoutMs);
+      });
+    }
+
+    // Poll Win32 desktop work area & global cursor position (single-in-flight for follow-mouse & taskbar tracking)
+    let envPollTimer = null;
+    let nativeHydrated = false;
+    async function pollDesktopEnv() {
+      if (disposed || envPollInFlight || !window.pywebview?.api?.get_desktop_state) return;
+      envPollInFlight = true;
+      try {
+        const s = await window.pywebview.api.get_desktop_state();
+        if (!s || disposed) return;
+        const prevBottom = desktopEnv.workArea.bottom;
+        const prevRight = desktopEnv.workArea.right;
+        const prevScale = desktopEnv.scale;
+        desktopEnv.workArea = {
+          left: Number(s.work_left ?? 0),
+          top: Number(s.work_top ?? 0),
+          right: Number(s.work_right ?? 1920),
+          bottom: Number(s.work_bottom ?? 1040),
+        };
+        const monW = Number(s.monitor_right ?? 0) - Number(s.monitor_left ?? 0);
+        if (monW > 300) desktopEnv.monitorW = monW;
+        desktopEnv.scale = clamp(Number(s.scale) || window.devicePixelRatio || 1, 0.75, 4.0);
+        desktopEnv.cursorX = Number(s.cursor_x ?? desktopEnv.cursorX);
+        desktopEnv.cursorY = Number(s.cursor_y ?? desktopEnv.cursorY);
+
+        if (!desktopEnv.initialized || !nativeHydrated) {
+          desktopEnv.initialized = true;
+          nativeHydrated = true;
+          if (s.win_w > 40) {
+            petState.winX = Number(s.win_x);
+            petState.winY = Number(s.win_y);
+            petState.winW = Number(s.win_w);
+            petState.winH = Number(s.win_h);
+          }
+          syncLayout({ preserveCenter: false });
+        } else if (
+          petState.physicsState !== "dragging" &&
+          (prevBottom !== desktopEnv.workArea.bottom ||
+            prevRight !== desktopEnv.workArea.right ||
+            Math.abs(prevScale - desktopEnv.scale) > 0.01)
+        ) {
+          syncLayout({ preserveCenter: true });
+        }
+
+        // Gently keep stationary pet above Windows 11 Taskbar if Shell_TrayWnd was clicked
+        const nowTs = performance.now();
+        if (
+          petState.physicsState === "grounded" &&
+          window.pywebview?.api?.ensure_topmost &&
+          nowTs - lastTopmostCheckTs > 2500
+        ) {
+          lastTopmostCheckTs = nowTs;
+          window.pywebview.api.ensure_topmost().catch(() => {});
+        }
+      } catch (_) {
+      } finally {
+        envPollInFlight = false;
+      }
+    }
+
+    window.addEventListener("pywebviewready", async () => {
+      if (disposed || nativeHydrated) return;
+      await loadNativePrefs();
+      syncUiChips();
+      await pollDesktopEnv();
+    });
+
+    function disposePet() {
+      if (disposed) return;
+      disposed = true;
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      on3dRenderFrame = null;
+      clearInterval(envPollTimer);
+      if (prefsDirty || savePrefsTimer !== null) {
+        clearTimeout(savePrefsTimer);
+        savePrefsTimer = null;
+        prefsDirty = false;
+        const payload = buildPrefsPayload();
+        try { localStorage.setItem(LS_PET_KEY, JSON.stringify(payload)); } catch (_) {}
+        if (window.pywebview?.api?.save_pet_prefs) {
+          try { window.pywebview.api.save_pet_prefs(payload).catch?.(() => {}); } catch (_) {}
+        }
+      }
+      clearTimeout(hoverHideTimer);
+      clearTimeout(singleClickTimer);
+      if (activeChatAbort) {
+        try { activeChatAbort.abort(); } catch (_) {}
+        activeChatAbort = null;
+      }
+      if (micRecorder && micRecording) {
+        try { micRecorder.stop(); } catch (_) {}
+      }
+      if (micStream) {
+        try { micStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        micStream = null;
+      }
+      stopActiveAudio();
+      if (audioCtx && audioCtx.state !== "closed") {
+        audioCtx.close().catch(() => {});
+      }
+      for (const fn of cleanupFns.splice(0)) {
+        try { fn(); } catch (_) {}
+      }
+    }
+    window.addEventListener("pagehide", disposePet);
+    window.addEventListener("beforeunload", disposePet);
+
+    // Shared pure-JS physics, locomotion, reaction-timer & window-bounds loop
+    // Runs unconditionally in both 3D PMX mode and 2D fallback mode (~30 FPS idle, ~50 FPS active)
+    let lastFrameTs = 0;
+    let lastUpdateTs = 0;
+
+    function tick(now) {
+      if (disposed) return;
+      rafId = requestAnimationFrame(tick);
+
+      const isActiveMotion =
+        petState.physicsState !== "grounded" ||
+        petState.walkBlend > 0.03 ||
+        isTalking ||
+        vmdActive ||
+        selectedPose === "happy" ||
+        selectedPose === "wave";
+      const minFrameMs = isActiveMotion ? 18 : 33;
+      if (lastFrameTs && now - lastFrameTs < minFrameMs) return;
+      lastFrameTs = now;
+
+      const dt = lastUpdateTs ? Math.min(0.08, (now - lastUpdateTs) / 1000) : 0.033;
+      lastUpdateTs = now;
+
+      // Mini reaction pill auto-hide & interaction/emotion timers (must tick in 2D fallback too)
+      if (reactionTimer > 0) {
+        reactionTimer -= dt;
+        if (reactionTimer <= 0) hideMiniReaction();
+      }
+      if (headpatTimer > 0) headpatTimer = Math.max(0, headpatTimer - dt);
+      if (pokeTimer > 0) pokeTimer = Math.max(0, pokeTimer - dt);
+      if (!isTalking && speechEmotionDecay > 0) {
+        speechEmotionDecay = Math.max(0, speechEmotionDecay - dt);
+        if (speechEmotionDecay <= 0) activeSpeechEmotion = null;
+      }
+
+      // Step drag/fall physics
+      stepDragAndFallPhysics(petState, dt, {
+        workArea: desktopEnv.workArea,
+        scale: desktopEnv.scale,
+        winW: petState.winW,
+        winH: petState.winH,
+      });
+
+      // Step 3-mode taskbar locomotion
+      const locomotionPaused =
+        petState.physicsState !== "grounded" ||
+        isHovering ||
+        bubbleOpen ||
+        menuOpen ||
+        isTalking ||
+        isThinking ||
+        headpatTimer > 0 ||
+        pokeTimer > 0 ||
+        vmdActive ||
+        selectedPose !== "idle";
+
+      stepLocomotion(petState, dt, {
+        workLeft: desktopEnv.workArea.left,
+        workRight: desktopEnv.workArea.right,
+        winW: petState.winW,
+        scale: desktopEnv.scale,
+        cursorX: desktopEnv.cursorX,
+        cursorY: desktopEnv.cursorY,
+        paused: locomotionPaused,
+        faceFrontWhenPaused: isHovering || bubbleOpen || menuOpen || isTalking || headpatTimer > 0 || pokeTimer > 0,
+      });
+
+      // Dispatch native window move whenever rounded integer screen coords differ from last sent bounds
+      if (
+        Math.round(petState.winX) !== lastSentBounds.x ||
+        Math.round(petState.winY) !== lastSentBounds.y ||
+        Math.round(petState.winW) !== lastSentBounds.w ||
+        Math.round(petState.winH) !== lastSentBounds.h
+      ) {
+        queueWindowBounds(petState.winX, petState.winY, petState.winW, petState.winH, false);
+      }
+
+      if (on3dRenderFrame) {
+        try {
+          on3dRenderFrame(dt);
+        } catch (err) {
+          activate2dFallback(String(err?.message || err));
+        }
+      }
+    }
+
+    function startMainLoop() {
+      if (disposed || rafId !== null) return;
+      rafId = requestAnimationFrame(tick);
+    }
+
+    // Boot Three.js 3D Anna PMX Engine
+    async function boot3dPet() {
+      loadLocalPrefsSync();
+      await bootstrapDesktopAuth();
+      await waitForPywebviewApi(2000);
+      await loadNativePrefs();
+      syncUiChips();
+      await pollDesktopEnv();
+      if (!desktopEnv.initialized) {
+        desktopEnv.initialized = true;
+        syncLayout({ preserveCenter: false });
+      }
+      if (disposed) return;
+      envPollTimer = setInterval(pollDesktopEnv, 45);
+      startMainLoop();
+
+      let pmxBuf = null;
+      let pmxMeta = null;
+      try {
+        const resp = await fetch(MODEL_URL);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        pmxBuf = await resp.arrayBuffer();
+        pmxMeta = parsePmxMetadata(pmxBuf);
+      } catch (err) {
+        await activate2dFallback(`Không nạp được PMX (${err.message})`);
+        return;
+      }
+      if (disposed) return;
+
+      try {
+        const THREE = await import("three");
+        const { MMDLoader } = await import("three/addons/loaders/MMDLoader.js");
+        const { MMDAnimationHelper } = await import("three/addons/animation/MMDAnimationHelper.js");
+        const { OutlineEffect } = await import("three/addons/effects/OutlineEffect.js");
+        if (disposed) return;
+
+        THREE.Cache.enabled = true;
+        THREE.Cache.add(MODEL_URL, pmxBuf);
+
+        const renderer = new THREE.WebGLRenderer({
+          canvas: petCanvas,
+          antialias: true,
+          alpha: true,
+          premultipliedAlpha: true,
+          powerPreference: "default",
+        });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.setClearColor(0x000000, 0);
+
+        const outlineEffect = new OutlineEffect(renderer, {
+          defaultThickness: 0.0022,
+          defaultColor: [0.1, 0.1, 0.16],
+          defaultAlpha: 1.0,
+        });
+
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(22, 182 / 210, 0.1, 200);
+        camera.position.set(0, 10.85, 55.8);
+        camera.lookAt(0, 10.75, 0);
+
+        // Crisp anime lighting for desktop readability on both light & dark wallpapers
+        const hemi = new THREE.HemisphereLight(0xf4f8ff, 0x334155, 1.45);
+        scene.add(hemi);
+        const dir = new THREE.DirectionalLight(0xffffff, 1.4);
+        dir.position.set(8, 18, 14);
+        scene.add(dir);
+        const rim = new THREE.DirectionalLight(0x38bdf8, 0.65);
+        rim.position.set(-10, 14, -10);
+        scene.add(rim);
+
+        const resizeRenderer = (wCss, hCss) => {
+          const w = Math.max(80, Math.round(wCss || petStage.clientWidth || 182));
+          const h = Math.max(80, Math.round(hCss || petStage.clientHeight || 210));
+          renderer.setSize(w, h, false);
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+        };
+        onStageResizeCallback = resizeRenderer;
+        resizeRenderer(petStage.clientWidth, petStage.clientHeight);
+
+        let loadedMesh = null;
+        let meshMaterials = [];
+        let restMatTransparent = [];
+        const bonesByName = Object.create(null);
+        const restBonePos = new Map();
+        const restBoneQuat = new Map();
+        const restBoneRot = new Map();
+        let frontSkirtBones = [];
+        let activeBoneMorphIndices = [];
+        const tmpMorphQuat = new THREE.Quaternion();
+        let edgeOff = false;
+
+        // VMD animation state
+        let vmdHelper = null;
+        vmdActive = false;
+        let vmdPlaying = false;
+        const loader = new MMDLoader();
+
+        // Auto-blink state
+        let elapsed = 0;
+        let nextBlinkAt = 2.4 + Math.random() * 2.4;
+        let blinkTimer = -1;
+        let smoothGazeX = 0;
+        let smoothGazeY = 0;
+
+        const applyCombinedMorphs = () => {
+          if (!loadedMesh || !pmxMeta) return;
+          const merged = Object.create(null);
+          for (const [k, v] of Object.entries(userMorphs)) {
+            if (v > 0) merged[k] = v;
+          }
+          for (const [k, v] of Object.entries(animMorphs)) {
+            if (v > 0) merged[k] = Math.max(merged[k] || 0, v);
+          }
+
+          const state = evaluateMorphState(pmxMeta, merged);
+          edgeOff = state.edgeOff;
+
+          const dict = loadedMesh.morphTargetDictionary || {};
+          const inf = loadedMesh.morphTargetInfluences || [];
+          for (let i = 0; i < inf.length; i++) inf[i] = 0;
+          for (const [vName, w] of Object.entries(state.vertexWeights)) {
+            const idx = dict[vName];
+            if (idx !== undefined) inf[idx] = w;
+          }
+
+          for (let i = 0; i < meshMaterials.length; i++) {
+            const mat = meshMaterials[i];
+            if (!mat) continue;
+            const alpha = state.materialAlphas[i] ?? 1.0;
+            const metaMat = pmxMeta.materials[i];
+            const baseAlpha = metaMat?.diffuseAlpha ?? 1.0;
+            const matHasEdge = Boolean(metaMat?.hasEdge);
+            mat.opacity = alpha;
+            if (baseAlpha < 0.05) {
+              mat.transparent = true;
+              mat.depthWrite = false;
+              mat.polygonOffset = true;
+              mat.polygonOffsetFactor = -1;
+              mat.visible = alpha > 0.01;
+            } else {
+              mat.visible = alpha > 0.02;
+              mat.transparent = alpha < 0.99 ? true : Boolean(restMatTransparent[i]);
+            }
+            if (mat.userData?.outlineParameters) {
+              mat.userData.outlineParameters.visible = matHasEdge && !edgeOff && mat.visible;
+            }
+          }
+
+          const bones = loadedMesh.skeleton?.bones || [];
+          for (const bIdx of activeBoneMorphIndices) {
+            const b = bones[bIdx];
+            const restP = restBonePos.get(bIdx);
+            const restQ = restBoneQuat.get(bIdx);
+            if (!b || !restP || !restQ) continue;
+            const delta = state.boneDeltas.get(bIdx);
+            if (delta) {
+              b.position.set(restP.x + delta.tx, restP.y + delta.ty, restP.z - delta.tz);
+              tmpMorphQuat.set(-delta.qx, -delta.qy, delta.qz, delta.qw);
+              b.quaternion.copy(restQ).multiply(tmpMorphQuat);
+            } else {
+              b.position.copy(restP);
+              b.quaternion.copy(restQ);
+            }
+          }
+        };
+
+        const setBoneRot = (name, rx, ry, rz, dt, speed = 9.0) => {
+          const b = bonesByName[name];
+          if (!b) return;
+          const rest = restBoneRot.get(name);
+          const tx = (rest ? rest.x : 0) + rx;
+          const ty = (rest ? rest.y : 0) + ry;
+          const tz = (rest ? rest.z : 0) + rz;
+          const alpha = 1 - Math.exp(-speed * Math.max(0.001, dt));
+          b.rotation.x += (tx - b.rotation.x) * alpha;
+          b.rotation.y += (ty - b.rotation.y) * alpha;
+          b.rotation.z += (tz - b.rotation.z) * alpha;
+        };
+
+        const clearVmd = () => {
+          if (vmdHelper && loadedMesh) {
+            try { vmdHelper.remove(loadedMesh); } catch (_) {}
+          }
+          vmdHelper = null;
+          vmdActive = false;
+          vmdPlaying = false;
+          const bones = loadedMesh?.skeleton?.bones || [];
+          for (let idx = 0; idx < bones.length; idx++) {
+            const b = bones[idx];
+            if (!b) continue;
+            const rp = restBonePos.get(idx);
+            const rq = restBoneQuat.get(idx);
+            if (rp) b.position.copy(rp);
+            if (rq) b.quaternion.copy(rq);
+          }
+          for (const [bName, rot] of restBoneRot.entries()) {
+            const b = bonesByName[bName];
+            if (b) b.rotation.copy(rot);
+          }
+          if (loadedMesh) {
+            loadedMesh.position.set(0, 0, 0);
+            loadedMesh.rotation.set(0, 0, 0);
+          }
+          applyCombinedMorphs();
+          btnToggleVmd.style.display = "none";
+          btnClearVmd.style.display = "none";
+          vmdStatusEl.textContent = "Hoặc kéo thả .vmd lên Anna";
+        };
+
+        const loadVmdBlob = (blob, filename) => {
+          if (!loadedMesh || !blob) return;
+          clearVmd();
+          const blobUrl = URL.createObjectURL(blob);
+          vmdStatusEl.textContent = `Đang nạp ${filename}...`;
+          loader.loadAnimation(
+            blobUrl,
+            loadedMesh,
+            (clip) => {
+              URL.revokeObjectURL(blobUrl);
+              if (disposed || !loadedMesh) return;
+              vmdHelper = new MMDAnimationHelper({ afterglow: 0.0 });
+              vmdHelper.add(loadedMesh, { animation: clip, physics: false });
+              vmdActive = true;
+              vmdPlaying = true;
+              btnToggleVmd.style.display = "inline-flex";
+              btnToggleVmd.textContent = "⏸ Dừng";
+              btnClearVmd.style.display = "inline-flex";
+              vmdStatusEl.textContent = `▶ ${filename} (${clip.duration.toFixed(1)}s)`;
+            },
+            undefined,
+            (err) => {
+              URL.revokeObjectURL(blobUrl);
+              vmdStatusEl.textContent = `⚠ Lỗi .vmd: ${err?.message || err}`;
+            }
+          );
+        };
+
+        const loadVmdFile = (file) => {
+          if (!file) return;
+          if (!file.name.toLowerCase().endsWith(".vmd")) {
+            vmdStatusEl.textContent = "⚠ Chỉ hỗ trợ file .vmd";
+            return;
+          }
+          loadVmdBlob(file, file.name);
+        };
+
+        // VMD picker + Drag-and-drop onto Anna
+        btnPickVmd.addEventListener("click", async () => {
+          if (window.pywebview?.api?.pick_vmd_file) {
+            try {
+              const picked = await window.pywebview.api.pick_vmd_file();
+              if (picked && picked.data_b64) {
+                const bin = atob(picked.data_b64);
+                const bytes = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                loadVmdBlob(new Blob([bytes], { type: "application/octet-stream" }), picked.filename || "motion.vmd");
+                return;
+              }
+              if (picked && picked.canceled) return;
+              if (picked && picked.error) {
+                vmdStatusEl.textContent = "⚠ Tệp .vmd không hợp lệ (>16MB hoặc sai đuôi)";
+                return;
+              }
+            } catch (_) {}
+          }
+          vmdFileIn.click();
+        });
+        vmdFileIn.addEventListener("change", () => {
+          const f = vmdFileIn.files?.[0];
+          if (f) loadVmdFile(f);
+          vmdFileIn.value = "";
+        });
+        btnToggleVmd.addEventListener("click", () => {
+          if (!vmdActive) return;
+          vmdPlaying = !vmdPlaying;
+          btnToggleVmd.textContent = vmdPlaying ? "⏸ Dừng" : "▶ Tiếp";
+        });
+        btnClearVmd.addEventListener("click", clearVmd);
+
+        petStage.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          petStage.classList.add("drag-over");
+        });
+        petStage.addEventListener("dragleave", () => petStage.classList.remove("drag-over"));
+        petStage.addEventListener("drop", (e) => {
+          e.preventDefault();
+          petStage.classList.remove("drag-over");
+          const f = e.dataTransfer?.files?.[0];
+          if (f) loadVmdFile(f);
+        });
+
+        // Pose & Expression controls in menu
+        document.querySelectorAll("#poseChips [data-pose]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            if (vmdActive) clearVmd();
+            selectedPose = btn.dataset.pose;
+            petState.autoIdlePose = null;
+            if (selectedPose === "sit") {
+              petState.mode = "stay";
+              scheduleSavePrefs();
+            }
+            syncUiChips();
+          });
+        });
+
+        document.querySelectorAll("#exprChips [data-expr]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const k = btn.dataset.expr;
+            if (k === "pout") {
+              const on = (userMorphs.jitome || 0) >= 0.5 && (userMorphs.pout_mouth || 0) >= 0.5;
+              userMorphs.jitome = on ? 0 : 0.85;
+              userMorphs.pout_mouth = on ? 0 : 0.78;
+              userMorphs.pout_u = on ? 0 : 0.45;
+              userMorphs.blush = on ? 0 : Math.max(userMorphs.blush || 0, 0.45);
+            } else {
+              const next = (userMorphs[k] || 0) >= 0.5 ? 0 : 1;
+              if (next > 0 && EYE_OVERLAY_EXCLUSIVE.includes(k)) {
+                EYE_OVERLAY_EXCLUSIVE.forEach((other) => { if (other !== k) userMorphs[other] = 0; });
+              }
+              userMorphs[k] = next;
+            }
+            syncUiChips();
+            applyCombinedMorphs();
+          });
+        });
+
+        document.getElementById("btnResetExpr").addEventListener("click", () => {
+          for (const k of Object.keys(userMorphs)) delete userMorphs[k];
+          selectedPose = "idle";
+          activeSpeechEmotion = null;
+          if (vmdActive) clearVmd();
+          syncUiChips();
+          applyCombinedMorphs();
+        });
+
+        // Load PMX mesh
+        loader.load(
+          MODEL_URL,
+          (mesh) => {
+            THREE.Cache.remove(MODEL_URL);
+            if (disposed) return;
+
+            const keepVertexSet = collectUsedVertexMorphNames(pmxMeta);
+            pruneGeometryMorphTargets(mesh, keepVertexSet);
+
+            loadedMesh = mesh;
+            meshMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            restMatTransparent = meshMaterials.map((m) => Boolean(m?.transparent));
+            for (let i = 0; i < meshMaterials.length; i++) {
+              const baseAlpha = pmxMeta.materials[i]?.diffuseAlpha ?? 1.0;
+              if (baseAlpha < 0.05 && meshMaterials[i]) {
+                meshMaterials[i].visible = false;
+                meshMaterials[i].transparent = true;
+                meshMaterials[i].depthWrite = false;
+              }
+            }
+
+            if (mesh.skeleton?.bones) {
+              mesh.skeleton.bones.forEach((b, idx) => {
+                bonesByName[b.name] = b;
+                restBonePos.set(idx, b.position.clone());
+                restBoneQuat.set(idx, b.quaternion.clone());
+                restBoneRot.set(b.name, b.rotation.clone());
+              });
+              // Identify front skirt bones so sitting never clips thighs through skirt
+              frontSkirtBones = mesh.skeleton.bones
+                .filter((b) => /^03_Bot-00[12]-/.test(b.name))
+                .filter((b) => {
+                  const wp = new THREE.Vector3();
+                  b.getWorldPosition(wp);
+                  return wp.z > 0.1;
+                })
+                .map((b) => b.name);
+            }
+            activeBoneMorphIndices = Array.from(collectBoneMorphIndices(pmxMeta));
+
+            scene.add(mesh);
+            applyCombinedMorphs();
+            loadingBadge.style.display = "none";
+          },
+          (xhr) => {
+            if (xhr.total) {
+              loadingBadge.textContent = `Anna 3D... ${Math.round((xhr.loaded / xhr.total) * 100)}%`;
+            }
+          },
+          (err) => {
+            THREE.Cache.remove(MODEL_URL);
+            activate2dFallback(String(err?.message || err));
+          }
+        );
+
+        const updateProceduralCharacter = (dt) => {
+          if (!loadedMesh || vmdActive) return;
+          elapsed += dt;
+          const t = elapsed;
+
+          for (const k of Object.keys(animMorphs)) delete animMorphs[k];
+
+          // Look toward global desktop cursor relative to Anna's head position
+          const scale = desktopEnv.scale || 1;
+          const headScreenX = petState.winX + petState.winW * 0.5;
+          const headScreenY = petState.winY + petState.winH - petSize * scale * 0.82;
+          const rawGazeX = clamp((desktopEnv.cursorX - headScreenX) / (520 * scale), -1, 1);
+          const rawGazeY = clamp((desktopEnv.cursorY - headScreenY) / (420 * scale), -1, 1);
+          smoothGazeX += (rawGazeX - smoothGazeX) * Math.min(1, dt * 6);
+          smoothGazeY += (rawGazeY - smoothGazeY) * Math.min(1, dt * 6);
+
+          // Determine active pose priority: drag > fall > landing > headpat > poke > talk > selectedPose > autoIdlePose > walk/idle
+          const phys = petState.physicsState;
+          const wb = petState.walkBlend || 0;
+          const activePose =
+            phys === "dragging" ? "dragging"
+            : phys === "falling" ? "falling"
+            : phys === "landing" ? "landing"
+            : headpatTimer > 0 ? "headpat"
+            : pokeTimer > 0 ? "poke"
+            : isTalking ? "talk"
+            : selectedPose !== "idle" ? selectedPose
+            : (wb < 0.08 && petState.autoIdlePose) ? petState.autoIdlePose
+            : "idle";
+
+          // Base relaxed idle pose
+          const breath = Math.sin(t * 2.2);
+          const sway = Math.sin(t * 0.95);
+          let meshY = 0;
+          let meshRotZ = 0;
+          let upperX = breath * 0.018;
+          let upperY = sway * 0.025;
+          let upperZ = sway * 0.014;
+          let neckX = smoothGazeY * 0.08;
+          let neckY = smoothGazeX * 0.14;
+          let headX = smoothGazeY * 0.15 + breath * 0.014;
+          let headY = smoothGazeX * 0.24 + Math.sin(t * 0.7) * 0.02;
+          let headZ = Math.sin(t * 0.55) * 0.02;
+
+          let lArmX = -0.04, lArmY = 0.05, lArmZ = -0.58 - breath * 0.018;
+          let lElbowX = 0.0, lElbowY = -0.14, lElbowZ = -0.06;
+          let rArmX = -0.04, rArmY = -0.05, rArmZ = 0.58 + breath * 0.018;
+          let rElbowX = 0.0, rElbowY = 0.14, rElbowZ = 0.06;
+
+          let lLegX = 0, lLegY = 0, lLegZ = 0;
+          let lKneeX = 0, lAnkleX = 0;
+          let rLegX = 0, rLegY = 0, rLegZ = 0;
+          let rKneeX = 0, rAnkleX = 0;
+          let skirtLift = 0;
+
+          // Blend walking stride when moving along Taskbar
+          if (activePose === "idle" && wb > 0.02) {
+            const ph = petState.walkPhase;
+            const sw = Math.sin(ph);
+            lLegX = -sw * 0.44 * wb;
+            rLegX = sw * 0.44 * wb;
+            lKneeX = Math.max(0, Math.sin(ph - 0.85)) * 0.52 * wb;
+            rKneeX = Math.max(0, Math.sin(ph + Math.PI - 0.85)) * 0.52 * wb;
+            lAnkleX = -lKneeX * 0.35;
+            rAnkleX = -rKneeX * 0.35;
+            lArmX = sw * 0.36 * wb;
+            rArmX = -sw * 0.36 * wb;
+            lElbowX = -Math.max(0, sw) * 0.28 * wb;
+            rElbowX = -Math.max(0, -sw) * 0.28 * wb;
+            meshY = Math.abs(Math.cos(ph)) * 0.34 * wb;
+            upperY = -sw * 0.08 * wb;
+            upperZ = sw * 0.03 * wb;
+            skirtLift = 0.16 * wb;
+          }
+
+          if (activePose === "dragging") {
+            const dAng = petState.dangleAngle || 0;
+            const kick = Math.sin(t * 9.5);
+            meshRotZ = dAng * 0.16;
+            upperZ = dAng * 0.18;
+            headZ = -dAng * 0.22 + Math.sin(t * 7) * 0.04;
+            headX = -0.06;
+            lArmX = -0.25; lArmZ = 0.24 + kick * 0.12; lElbowY = -0.45; lElbowZ = 0.35;
+            rArmX = -0.25; rArmZ = -0.24 - kick * 0.12; rElbowY = 0.45; rElbowZ = -0.35;
+            lLegX = -0.18 + kick * 0.22;
+            rLegX = -0.18 - kick * 0.22;
+            lLegZ = -dAng * 0.55 + 0.08;
+            rLegZ = -dAng * 0.55 - 0.08;
+            lKneeX = 0.45 + Math.max(0, kick) * 0.35;
+            rKneeX = 0.45 + Math.max(0, -kick) * 0.35;
+            animMorphs.bikkuri = 0.8;
+            animMorphs.blush = 0.65;
+            animMorphs.a = 0.38;
+          } else if (activePose === "falling") {
+            const flail = Math.sin(t * 14);
+            lArmX = -0.2; lArmZ = 0.35 + flail * 0.18; lElbowZ = 0.25;
+            rArmX = -0.2; rArmZ = -0.35 - flail * 0.18; rElbowZ = -0.25;
+            lLegX = -0.25; rLegX = -0.12;
+            lKneeX = 0.55; rKneeX = 0.38;
+            headX = 0.15;
+            animMorphs.surprised = 0.7;
+            animMorphs.bikkuri = 0.75;
+            animMorphs.a = 0.42;
+          } else if (activePose === "landing") {
+            const p = 1 - (petState.landingTimer / (petState.landingDuration || 0.34));
+            const squash = Math.sin(clamp(p, 0, 1) * Math.PI);
+            meshY = -squash * 1.1;
+            lLegX = -squash * 0.46;
+            rLegX = -squash * 0.46;
+            lKneeX = squash * 0.88;
+            rKneeX = squash * 0.88;
+            lAnkleX = -squash * 0.42;
+            rAnkleX = -squash * 0.42;
+            upperX = squash * 0.16;
+            lArmZ = -0.35;
+            rArmZ = 0.35;
+            animMorphs.nikkori = 0.65;
+          } else if (activePose === "sit") {
+            // Cute taskbar sit: hips resting cleanly on Taskbar edge with legs gently swinging forward
+            meshY = -8.0;
+            upperX = 0.05 + breath * 0.015;
+            lLegX = -1.46;
+            rLegX = -1.46;
+            lLegZ = 0.06;
+            rLegZ = -0.06;
+            lKneeX = 0.22 + Math.sin(t * 2.4) * 0.11;
+            rKneeX = 0.22 + Math.sin(t * 2.4 + Math.PI) * 0.11;
+            lAnkleX = 0.14;
+            rAnkleX = 0.14;
+            lArmX = -0.22; lArmZ = -0.42; lElbowY = -0.32; lElbowZ = 0.08;
+            rArmX = -0.22; rArmZ = 0.42; rElbowY = 0.32; rElbowZ = -0.08;
+            skirtLift = 0.56;
+            animMorphs.nikkori = 0.5;
+          } else if (activePose === "wave") {
+            const wv = Math.sin(t * 7.4);
+            rArmX = -0.25; rArmY = -0.10; rArmZ = -1.15;
+            rElbowX = -0.08; rElbowY = 0.25; rElbowZ = -0.95 + wv * 0.34;
+            headZ -= 0.08 + wv * 0.03;
+            upperZ += 0.04;
+            animMorphs.nikkori = 0.85;
+            animMorphs.smile = 0.35;
+          } else if (activePose === "happy") {
+            const hop = Math.max(0, Math.sin(t * 5.2));
+            meshY = hop * 1.45;
+            upperX -= hop * 0.06;
+            headZ += Math.sin(t * 5.2) * 0.09;
+            lArmX = -0.15; lArmZ = 0.22 + hop * 0.18; lElbowY = -0.45; lElbowZ = 0.48;
+            rArmX = -0.15; rArmZ = -0.22 - hop * 0.18; rElbowY = 0.45; rElbowZ = -0.48;
+            lKneeX = hop * 0.35;
+            rKneeX = hop * 0.35;
+            animMorphs.star_eye = 1.0;
+            animMorphs.joy = 0.85;
+            animMorphs.blush = 0.45;
+          } else if (activePose === "shy") {
+            headX += 0.15;
+            headY -= 0.16 + Math.sin(t * 1.1) * 0.05;
+            headZ += 0.11;
+            lArmX = -0.22; lArmZ = -0.72; lElbowY = -0.55; lElbowZ = 0.18;
+            rArmX = -0.22; rArmZ = 0.72; rElbowY = 0.55; rElbowZ = -0.18;
+            animMorphs.blush = 0.95;
+            animMorphs.nikkori = 0.4;
+          } else if (activePose === "headpat") {
+            headZ = Math.sin(t * 3.8) * 0.11 + smoothGazeX * 0.08;
+            headX = -0.05;
+            lArmX = -0.18; lArmZ = -0.66; lElbowY = -0.45; lElbowZ = 0.15;
+            rArmX = -0.18; rArmZ = 0.66; rElbowY = 0.45; rElbowZ = -0.15;
+            if (headpatReaction?.morphs) {
+              Object.assign(animMorphs, headpatReaction.morphs);
+            }
+          } else if (activePose === "poke") {
+            const pHop = Math.max(0, Math.sin((2.1 - pokeTimer) * 7.5)) * (pokeTimer > 1.55 ? 1 : 0);
+            meshY = pHop * 0.65;
+            headY += 0.22;
+            headZ -= 0.1;
+            lArmX = -0.15; lArmZ = -0.42; lElbowY = -0.75; lElbowZ = 0.3;
+            rArmX = -0.15; rArmZ = 0.42; rElbowY = 0.75; rElbowZ = -0.3;
+            if (pokeReaction?.morphs) {
+              Object.assign(animMorphs, pokeReaction.morphs);
+            }
+          } else if (activePose === "talk") {
+            const gest = activeSpeechEmotion?.gesture || "talk";
+            headX += Math.sin(t * 3.4) * 0.05;
+            headY += Math.sin(t * 2.0) * 0.07;
+            if (gest === "happy") {
+              const b = Math.abs(Math.sin(t * 4.4));
+              meshY = b * 0.42;
+              lArmX = -0.15; lArmZ = 0.1 + b * 0.15; lElbowY = -0.45; lElbowZ = 0.4;
+              rArmX = -0.15; rArmZ = -0.1 - b * 0.15; rElbowY = 0.45; rElbowZ = -0.4;
+            } else if (gest === "pout") {
+              headY += 0.16; headZ -= 0.08;
+              lArmX = -0.12; lArmZ = -0.4; lElbowY = -0.8; lElbowZ = 0.32;
+              rArmX = -0.12; rArmZ = 0.4; rElbowY = 0.8; rElbowZ = -0.32;
+            } else {
+              rArmX = -0.25; rArmZ = 0.38; rElbowY = 0.72; rElbowZ = -0.34 + Math.sin(t * 4.2) * 0.15;
+              lArmX = -0.12; lArmZ = -0.54; lElbowY = -0.30; lElbowZ = -0.05;
+            }
+          }
+
+          // Apply speech emotion morphs (while speaking + smooth fade after)
+          if (activeSpeechEmotion?.morphs && activePose !== "dragging" && activePose !== "falling" && activePose !== "headpat" && activePose !== "poke") {
+            const fade = isTalking ? 1.0 : clamp(speechEmotionDecay / 2.4, 0, 1);
+            for (const [mk, mv] of Object.entries(activeSpeechEmotion.morphs)) {
+              animMorphs[mk] = Math.max(animMorphs[mk] || 0, mv * fade);
+            }
+          }
+
+          // Real audio-driven lip-sync while Anna speaks!
+          if (isTalking) {
+            const lips = sampleAudioLipSync(t);
+            if (lips) {
+              for (const v of ["a", "i", "u", "e", "o"]) {
+                if (lips[v] > 0) animMorphs[v] = Math.max(animMorphs[v] || 0, lips[v]);
+              }
+            }
+          }
+
+          // Auto-blink unless eyes are closed / stylized
+          const suppressBlink =
+            (userMorphs.blink || 0) > 0.1 ||
+            (userMorphs.smile || 0) > 0.25 ||
+            (userMorphs.wink || 0) > 0.25 ||
+            (animMorphs.smile || 0) > 0.25 ||
+            (animMorphs.wink || 0) > 0.25 ||
+            (animMorphs.nagomi_eye || 0) > 0.2 ||
+            (userMorphs.hau_eye || 0) > 0.2 ||
+            (userMorphs.nagomi_eye || 0) > 0.2 ||
+            activePose === "dragging";
+
+          if (!suppressBlink) {
+            if (blinkTimer >= 0) {
+              blinkTimer += dt;
+              const dur = 0.15;
+              if (blinkTimer >= dur) {
+                blinkTimer = -1;
+                nextBlinkAt = t + 2.6 + Math.random() * 2.8;
+              } else {
+                animMorphs.blink = Math.sin((blinkTimer / dur) * Math.PI);
+              }
+            } else if (t >= nextBlinkAt) {
+              blinkTimer = 0;
+            }
+          }
+
+          // Smooth root position/yaw/tilt
+          const rootAlpha = 1 - Math.exp(-10 * dt);
+          loadedMesh.position.y += (meshY - loadedMesh.position.y) * rootAlpha;
+          loadedMesh.rotation.y += (petState.facingYaw - loadedMesh.rotation.y) * rootAlpha;
+          loadedMesh.rotation.z += (meshRotZ - loadedMesh.rotation.z) * rootAlpha;
+
+          // Apply torso, head, arm, eye & deform-leg bones
+          setBoneRot("上半身", upperX, upperY, upperZ, dt, 8.5);
+          setBoneRot("上半身2", upperX * 0.8, upperY * 0.5, upperZ * 0.5, dt, 8.5);
+          setBoneRot("首", neckX, neckY, 0, dt, 9.5);
+          setBoneRot("頭", headX, headY, headZ, dt, 10.5);
+          setBoneRot("左腕", lArmX, lArmY, lArmZ, dt, 9.0);
+          setBoneRot("左ひじ", lElbowX, lElbowY, lElbowZ, dt, 9.0);
+          setBoneRot("右腕", rArmX, rArmY, rArmZ, dt, 9.0);
+          setBoneRot("右ひじ", rElbowX, rElbowY, rElbowZ, dt, 9.0);
+
+          // Drive both deform leg bones (左足D/左ひざD/左足首D) and standard leg bones
+          for (const prefix of ["D", ""]) {
+            setBoneRot(`左足${prefix}`, lLegX, lLegY, lLegZ, dt, 11.0);
+            setBoneRot(`左ひざ${prefix}`, lKneeX, 0, 0, dt, 11.0);
+            setBoneRot(`左足首${prefix}`, lAnkleX, 0, 0, dt, 11.0);
+            setBoneRot(`右足${prefix}`, rLegX, rLegY, rLegZ, dt, 11.0);
+            setBoneRot(`右ひざ${prefix}`, rKneeX, 0, 0, dt, 11.0);
+            setBoneRot(`右足首${prefix}`, rAnkleX, 0, 0, dt, 11.0);
+          }
+
+          // Gently tilt front skirt pleats during sitting/walking (split across parent/child rows to avoid sharp kink)
+          for (const sName of frontSkirtBones) {
+            const mult = sName.startsWith("03_Bot-002-") ? 0.32 : 1.0;
+            setBoneRot(sName, -skirtLift * mult, 0, 0, dt, 9.0);
+          }
+
+          // Eye gaze tracking (including eye highlight bones 左目光/右目光)
+          const eyePitch = smoothGazeY * 0.10;
+          const eyeYaw = smoothGazeX * 0.14;
+          setBoneRot("左目", eyePitch, eyeYaw, 0, dt, 12.0);
+          setBoneRot("右目", eyePitch, eyeYaw, 0, dt, 12.0);
+          setBoneRot("左目光", eyePitch, eyeYaw, 0, dt, 12.0);
+          setBoneRot("右目光", eyePitch, eyeYaw, 0, dt, 12.0);
+          setBoneRot("両目", eyePitch, eyeYaw, 0, dt, 12.0);
+
+          applyCombinedMorphs();
+        };
+
+        // Hook 3D PMX render callback into the shared main animation/physics loop
+        on3dRenderFrame = (dt) => {
+          if (vmdActive && vmdHelper && vmdPlaying) {
+            vmdHelper.update(dt);
+          } else {
+            updateProceduralCharacter(dt);
+          }
+
+          if (edgeOff) {
+            renderer.render(scene, camera);
+          } else {
+            outlineEffect.render(scene, camera);
+          }
+        };
+
+        cleanupFns.push(() => {
+          on3dRenderFrame = null;
+          vmdActive = false;
+          if (vmdHelper && loadedMesh) {
+            try { vmdHelper.remove(loadedMesh); } catch (_) {}
+          }
+          if (loadedMesh) {
+            scene.remove(loadedMesh);
+            loadedMesh.geometry?.dispose?.();
+            const mats = Array.isArray(loadedMesh.material) ? loadedMesh.material : [loadedMesh.material];
+            for (const m of mats) {
+              if (!m) continue;
+              for (const key of ["map", "matcap", "gradientMap", "envMap", "alphaMap", "emissiveMap", "normalMap"]) {
+                m[key]?.dispose?.();
+              }
+              m.dispose?.();
+            }
+            loadedMesh = null;
+          }
+          THREE.Cache.clear();
+          renderer.dispose();
+          try {
+            renderer.getContext()?.getExtension("WEBGL_lose_context")?.loseContext();
+          } catch (_) {}
+        });
+      } catch (err) {
+        await activate2dFallback(String(err?.message || err));
+      }
+    }
+
+    boot3dPet();
   </script>
 </body>
 </html>

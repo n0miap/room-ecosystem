@@ -265,6 +265,7 @@ def _load_desktop_settings(config: BrainConfig) -> dict[str, Any]:
         "toast_co2": True,
         "toast_errors": True,
         "pet_enabled": False,
+        "pet_prefs": {},
         "window_bounds": {"width": 1360, "height": 860},
     }
     p = Path(config.desktop_settings_path)

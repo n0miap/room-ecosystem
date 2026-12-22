@@ -117,6 +117,7 @@ def load_local_desktop_settings(path: Optional[Path] = None) -> dict[str, Any]:
         "toast_co2": True,
         "toast_errors": True,
         "pet_enabled": False,
+        "pet_prefs": {},
         "window_bounds": {"width": 1360, "height": 860},
     }
     if target.is_file():
@@ -202,6 +203,98 @@ def _find_hwnd_by_title(title: str) -> int:
         return int(u.FindWindowW(None, title) or 0)
     except Exception:
         return 0
+
+
+def _get_window_hwnd(window: Any, title: str = WINDOW_TITLE) -> int:
+    if window is not None:
+        native = getattr(window, "native", None)
+        handle = getattr(native, "Handle", None) if native is not None else None
+        if handle is not None:
+            for attr in ("ToInt64", "ToInt32"):
+                fn = getattr(handle, attr, None)
+                if callable(fn):
+                    try:
+                        val = int(fn())
+                        if val:
+                            return val
+                    except Exception:
+                        pass
+    return _find_hwnd_by_title(title)
+
+
+def _is_window_maximized(hwnd: int) -> bool:
+    if sys.platform != "win32" or not hwnd:
+        return False
+    try:
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        u.IsZoomed.argtypes = [wintypes.HWND]
+        u.IsZoomed.restype = wintypes.BOOL
+        return bool(u.IsZoomed(wintypes.HWND(hwnd)))
+    except Exception:
+        return False
+
+
+def _is_window_minimized(hwnd: int) -> bool:
+    if sys.platform != "win32" or not hwnd:
+        return False
+    try:
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        u.IsIconic.argtypes = [wintypes.HWND]
+        u.IsIconic.restype = wintypes.BOOL
+        return bool(u.IsIconic(wintypes.HWND(hwnd)))
+    except Exception:
+        return False
+
+
+def _maximize_and_focus_hwnd(hwnd: int, *, focus: bool = True) -> bool:
+    """Maximize a Win32 HWND (SW_SHOWMAXIMIZED) and reliably bring it to the foreground."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    try:
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.ShowWindow.restype = wintypes.BOOL
+        u.BringWindowToTop.argtypes = [wintypes.HWND]
+        u.BringWindowToTop.restype = wintypes.BOOL
+        u.SetForegroundWindow.argtypes = [wintypes.HWND]
+        u.SetForegroundWindow.restype = wintypes.BOOL
+        u.GetForegroundWindow.argtypes = []
+        u.GetForegroundWindow.restype = wintypes.HWND
+        u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        u.GetWindowThreadProcessId.restype = wintypes.DWORD
+        u.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        u.AttachThreadInput.restype = wintypes.BOOL
+
+        hwnd_obj = wintypes.HWND(hwnd)
+        sw_showmaximized = 3
+        u.ShowWindow(hwnd_obj, sw_showmaximized)
+        if not focus:
+            return True
+
+        u.BringWindowToTop(hwnd_obj)
+        if not u.SetForegroundWindow(hwnd_obj):
+            fg = u.GetForegroundWindow()
+            if fg and int(fg) != hwnd:
+                cur_tid = ctypes.windll.kernel32.GetCurrentThreadId()
+                fg_tid = int(u.GetWindowThreadProcessId(fg, None) or 0)
+                win_tid = int(u.GetWindowThreadProcessId(hwnd_obj, None) or 0)
+                attached_pairs: list[tuple[int, int]] = []
+                try:
+                    if fg_tid and win_tid and fg_tid != win_tid:
+                        if u.AttachThreadInput(fg_tid, win_tid, True):
+                            attached_pairs.append((fg_tid, win_tid))
+                    if fg_tid and cur_tid and fg_tid != cur_tid and cur_tid != win_tid:
+                        if u.AttachThreadInput(fg_tid, cur_tid, True):
+                            attached_pairs.append((fg_tid, cur_tid))
+                    u.ShowWindow(hwnd_obj, sw_showmaximized)
+                    u.BringWindowToTop(hwnd_obj)
+                    u.SetForegroundWindow(hwnd_obj)
+                finally:
+                    for t_a, t_b in reversed(attached_pairs):
+                        u.AttachThreadInput(t_a, t_b, False)
+        return True
+    except Exception:
+        return False
 
 
 def show_windows_toast(
@@ -524,6 +617,10 @@ class AnnaDesktopWindowController:
         self._window = None
         self._force_quit = False
         self._visible = not start_hidden
+        self._was_minimized = False
+        self._hide_timer: Optional[threading.Timer] = None
+        self._reassert_timer: Optional[threading.Timer] = None
+        self._timer_lock = threading.Lock()
         self._pet_proc: Optional[subprocess.Popen] = None
         self._pet_click_through: bool = False
         self._pet_lock = threading.Lock()
@@ -707,7 +804,7 @@ class AnnaDesktopWindowController:
         if sys.platform != "win32":
             return self._visible
         try:
-            hwnd = _find_hwnd_by_title(WINDOW_TITLE)
+            hwnd = _get_window_hwnd(self._window, WINDOW_TITLE)
             if not hwnd:
                 return self._visible
             user32 = ctypes.windll.user32
@@ -717,24 +814,62 @@ class AnnaDesktopWindowController:
         except Exception:
             return self._visible
 
+    def _cancel_timer_attr(self, attr: str) -> None:
+        with self._timer_lock:
+            t = getattr(self, attr, None)
+            if t is not None:
+                try:
+                    t.cancel()
+                except Exception:
+                    pass
+                setattr(self, attr, None)
+
+    def _ensure_maximized(self, *, focus: bool = True) -> None:
+        win = self._window
+        if win is None or self._force_quit:
+            return
+        try:
+            win.maximize()
+        except Exception:
+            pass
+        if sys.platform == "win32":
+            hwnd = _get_window_hwnd(win, WINDOW_TITLE)
+            if hwnd:
+                _maximize_and_focus_hwnd(hwnd, focus=focus)
+
+    def _on_minimized(self) -> None:
+        self._was_minimized = True
+
+    def _on_maximized(self) -> None:
+        self._was_minimized = False
+
+    def _on_restored(self) -> None:
+        # Maximize when restored from the Windows Taskbar (Minimized -> Normal),
+        # while allowing the user to intentionally unmaximize via titlebar Restore if already open.
+        if self._visible and not self._force_quit and self._was_minimized:
+            self._was_minimized = False
+            self._ensure_maximized(focus=True)
+
     def show(self, route: Optional[str] = None, focus_chat: bool = False) -> None:
         win = self._window
         if win is None:
             return
+        self._cancel_timer_attr("_hide_timer")
+        self._cancel_timer_attr("_reassert_timer")
         try:
-            win.show()
-            try:
-                win.restore()
-            except Exception:
-                pass
-            if sys.platform == "win32":
-                try:
-                    hwnd = _find_hwnd_by_title(WINDOW_TITLE)
-                    if hwnd:
-                        ctypes.windll.user32.SetForegroundWindow(hwnd)
-                except Exception:
-                    pass
             self._visible = True
+            self._was_minimized = False
+            win.show()
+            self._ensure_maximized(focus=True)
+            # WinForms occasionally resets WindowState on the message tick right after Show(); re-assert maximized.
+            def _reassert_max():
+                if self._visible and not self._force_quit and self._window is win:
+                    self._ensure_maximized(focus=True)
+
+            t = threading.Timer(0.08, _reassert_max)
+            with self._timer_lock:
+                self._reassert_timer = t
+            t.start()
             win.evaluate_js("window.annaOnWindowShown && window.annaOnWindowShown()")
             if route:
                 safe_route = re.sub(r"[^a-zA-Z0-9_/-]", "", str(route))
@@ -748,6 +883,8 @@ class AnnaDesktopWindowController:
         win = self._window
         if win is None:
             return
+        self._cancel_timer_attr("_reassert_timer")
+        self._cancel_timer_attr("_hide_timer")
         try:
             try:
                 win.evaluate_js("window.annaOnWindowHidden && window.annaOnWindowHidden()")
@@ -766,6 +903,8 @@ class AnnaDesktopWindowController:
 
     def request_quit(self) -> None:
         self._force_quit = True
+        self._cancel_timer_attr("_hide_timer")
+        self._cancel_timer_attr("_reassert_timer")
         self._hotkey.stop()
         self._watcher.stop()
         self.set_pet_enabled(False, persist=False)
@@ -777,23 +916,29 @@ class AnnaDesktopWindowController:
                 pass
 
     def _on_closing(self) -> bool:
-        # Merge window dimensions into latest settings on disk (never clobber UI-saved settings)
+        # Merge normal window dimensions into latest settings on disk (skip maximized/minimized bounds)
         win = self._window
         fresh = load_local_desktop_settings()
         if win is not None:
             try:
-                w, h = int(win.width), int(win.height)
-                if w >= 400 and h >= 300:
-                    fresh["window_bounds"] = {"width": w, "height": h}
-                    self._settings = fresh
-                    save_local_desktop_settings(fresh)
+                hwnd = _get_window_hwnd(win, WINDOW_TITLE)
+                if not _is_window_maximized(hwnd) and not _is_window_minimized(hwnd):
+                    w, h = int(win.width), int(win.height)
+                    if 400 <= w <= 1480 and 300 <= h <= 920:
+                        fresh["window_bounds"] = {"width": w, "height": h}
+                        self._settings = fresh
+                        save_local_desktop_settings(fresh)
             except Exception:
                 pass
         if self._force_quit:
             return True
         if fresh.get("close_to_tray", True):
             # Defer hide() slightly so WinForms FormClosing finishes setting args.Cancel = True cleanly
-            threading.Timer(0.05, self.hide).start()
+            self._cancel_timer_attr("_hide_timer")
+            t = threading.Timer(0.05, self.hide)
+            with self._timer_lock:
+                self._hide_timer = t
+            t.start()
             return False
         return True
 
@@ -801,8 +946,8 @@ class AnnaDesktopWindowController:
         import webview
 
         bounds = self._settings.get("window_bounds") or {}
-        width = max(980, int(bounds.get("width") or 1360))
-        height = max(660, int(bounds.get("height") or 860))
+        width = max(980, min(1440, int(bounds.get("width") or 1360)))
+        height = max(660, min(860, int(bounds.get("height") or 860)))
         url = f"{self.brain_url}/studio/?boot={self.nonce}"
         bridge = AnnaDesktopBridge(self)
 
@@ -814,18 +959,28 @@ class AnnaDesktopWindowController:
             height=height,
             min_size=(960, 640),
             hidden=self.start_hidden,
+            maximized=not self.start_hidden,
             background_color="#0b0f19",
             text_select=True,
         )
         self._window.events.closing += self._on_closing
+        if hasattr(self._window.events, "minimized"):
+            self._window.events.minimized += self._on_minimized
+        if hasattr(self._window.events, "maximized"):
+            self._window.events.maximized += self._on_maximized
+        if hasattr(self._window.events, "restored"):
+            self._window.events.restored += self._on_restored
 
         def _on_shown():
-            self._visible = True
+            if not self.start_hidden:
+                self._visible = True
             def _style():
-                for _ in range(15):
-                    hwnd = _find_hwnd_by_title(WINDOW_TITLE)
+                for _ in range(20):
+                    hwnd = _get_window_hwnd(self._window, WINDOW_TITLE)
                     if hwnd:
                         apply_windows_dark_titlebar(hwnd)
+                        if self._visible and not self._force_quit:
+                            self._ensure_maximized(focus=True)
                         return
                     time.sleep(0.1)
             threading.Thread(target=_style, daemon=True).start()

@@ -14,6 +14,19 @@ import {
   parsePmxMetadata,
   pruneGeometryMorphTargets,
 } from "../desktop_ui/js/pmx_morph_utils.js";
+import {
+  PET_SIZE_MAX,
+  PET_SIZE_MIN,
+  computeLipSyncMorphs,
+  computePetWindowLayout,
+  inferEmotionFromReply,
+  nextPetMode,
+  normalizePetSize,
+  parseBilingualReply,
+  stepDragAndFallPhysics,
+  stepLocomotion,
+  updateHeadpatTracker,
+} from "../desktop_ui/js/pet_behavior.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOM_BRAIN_ROOT = path.resolve(__dirname, "..");
@@ -194,4 +207,171 @@ test("Desktop UI regression contracts: Incognito toggle, no native prompt/confir
   assert.equal(loopbackRe.test("https://evil.example.com"), false);
   assert.equal(loopbackRe.test("http://127.0.0.1.evil.com:8080"), false);
   assert.equal(loopbackRe.test("null"), false);
+});
+
+test("3D Anna Desktop Pet behavior: taskbar layout, size clamp, drag/fall physics, 3-mode walk, headpat, JP+Vietsub & lip-sync", () => {
+  // 1. Size clamping & mode cycle
+  assert.equal(normalizePetSize(50), PET_SIZE_MIN);
+  assert.equal(normalizePetSize(999), PET_SIZE_MAX);
+  assert.equal(normalizePetSize("bad"), 210);
+  assert.equal(nextPetMode("wander"), "follow");
+  assert.equal(nextPetMode("follow"), "stay");
+  assert.equal(nextPetMode("stay"), "wander");
+
+  // 2. Taskbar-anchored layout keeps feet at workArea.bottom & preserves horizontal center across expand/collapse
+  const workArea = { left: 0, top: 0, right: 1920, bottom: 1032 };
+  const compact = computePetWindowLayout({ petSize: 220, bubbleOpen: false, menuOpen: false, scale: 1.25, workArea, anchorCenterX: 1000 });
+  const withBubble = computePetWindowLayout({ petSize: 220, bubbleOpen: true, menuOpen: false, scale: 1.25, workArea, anchorCenterX: compact.anchorCenterX });
+  const withMenu = computePetWindowLayout({ petSize: 220, bubbleOpen: false, menuOpen: true, scale: 1.25, workArea, anchorCenterX: compact.anchorCenterX });
+
+  assert.equal(compact.groundY + compact.physH, workArea.bottom, "Compact pet feet must touch Taskbar top edge");
+  assert.equal(withBubble.groundY + withBubble.physH, workArea.bottom, "Bubble-open pet feet must stay on Taskbar top edge");
+  assert.equal(withMenu.groundY + withMenu.physH, workArea.bottom, "Menu-open pet feet must stay on Taskbar top edge");
+  assert.ok(withBubble.topHeadroomCss >= 300, "Bubble headroom must fit header + JP strip + reply + meta + input without clipping");
+  assert.ok(withMenu.topHeadroomCss >= 380, "Menu headroom must fit all 5 sections without clipping off top");
+  assert.ok(withBubble.physH > compact.physH, "Speech bubble must expand window upward");
+  assert.ok(Math.abs(withBubble.anchorCenterX - compact.anchorCenterX) <= 2, "Anna horizontal center must not jump when bubble opens");
+
+  // Default anchorCenterX=null must place Anna near 82% of workArea (never coerced to 0)
+  const defaultAnchor = computePetWindowLayout({ petSize: 210, workArea });
+  assert.ok(defaultAnchor.anchorCenterX > workArea.right * 0.75, "Omitted/null anchorCenterX must default near 82% right, not 0");
+
+  // Boundary clamp at right edge
+  const edgeLayout = computePetWindowLayout({ petSize: 260, bubbleOpen: true, scale: 1.0, workArea, anchorCenterX: 1910 });
+  assert.ok(edgeLayout.winX + edgeLayout.physW <= workArea.right, "Expanded window must clamp inside monitor right edge");
+
+  // High-DPI (150% on 1080p) with max petSize=340 + menuOpen must cap headroom so feet stay flush on Taskbar
+  const hiDpiWorkArea = { left: 0, top: 0, right: 1920, bottom: 1020 };
+  const hiDpiMenu = computePetWindowLayout({
+    petSize: 340,
+    menuOpen: true,
+    scale: 1.5,
+    workArea: hiDpiWorkArea,
+    anchorCenterX: 1200,
+  });
+  assert.ok(hiDpiMenu.physH <= hiDpiWorkArea.bottom - hiDpiWorkArea.top, "High-DPI menu window must not exceed workArea height");
+  assert.ok(hiDpiMenu.groundY >= hiDpiWorkArea.top, "High-DPI menu window top must not overflow above monitor workArea");
+  assert.equal(hiDpiMenu.groundY + hiDpiMenu.physH, hiDpiWorkArea.bottom, "High-DPI menu pet feet must stay flush on Taskbar top edge");
+  assert.equal(hiDpiMenu.stageCssH, 340, "High-DPI headroom cap should preserve Anna's requested stage height");
+  assert.ok(hiDpiMenu.topHeadroomCss < 390, "High-DPI headroom must shrink from 390px to fit monitor workArea");
+
+  // Tight high-DPI display (1366x720 @ 175%) must still stay bounded & keep stageCssW <= cssW
+  const tightWorkArea = { left: 0, top: 0, right: 1366, bottom: 720 };
+  const tightMenu = computePetWindowLayout({
+    petSize: 340,
+    menuOpen: true,
+    scale: 1.75,
+    workArea: tightWorkArea,
+    anchorCenterX: 700,
+  });
+  assert.ok(tightMenu.physH <= tightWorkArea.bottom - tightWorkArea.top, "Tight high-DPI window must not exceed workArea height");
+  assert.ok(tightMenu.groundY >= tightWorkArea.top, "Tight high-DPI window must stay below top edge");
+  assert.equal(tightMenu.groundY + tightMenu.physH, tightWorkArea.bottom, "Tight high-DPI feet must stay flush on Taskbar");
+  assert.ok(tightMenu.stageCssW <= tightMenu.cssW, "Stage width must never exceed window CSS width");
+
+  // 3. Drag-and-drop pendulum sway & gravity drop to exact X column on Taskbar
+  const physState = {
+    physicsState: "dragging",
+    winX: 740,
+    winY: 220,
+    vy: 0,
+    dragVx: 800,
+    dangleAngle: 0,
+    dangleVel: 0,
+    landingTimer: 0,
+  };
+  for (let i = 0; i < 10; i++) {
+    stepDragAndFallPhysics(physState, 0.016, { workArea, scale: 1.0, winW: 220, winH: 240 });
+  }
+  assert.ok(Math.abs(physState.dangleAngle) > 0.05, "Dragging horizontally must induce dangling-leg pendulum angle");
+
+  // Release -> falls smoothly at column X=740 until touching workArea.bottom - 240 = 792
+  physState.physicsState = "falling";
+  const dropX = physState.winX;
+  for (let i = 0; i < 80 && physState.physicsState === "falling"; i++) {
+    stepDragAndFallPhysics(physState, 0.016, { workArea, scale: 1.0, winW: 220, winH: 240 });
+  }
+  assert.equal(physState.physicsState, "landing", "Falling pet must transition to landing bounce on Taskbar");
+  assert.equal(physState.winX, dropX, "Pet must land at exact drop column X");
+  assert.equal(physState.winY, workArea.bottom - 240, "Pet must land flush on Taskbar top edge");
+  for (let i = 0; i < 30; i++) {
+    stepDragAndFallPhysics(physState, 0.016, { workArea, scale: 1.0, winW: 220, winH: 240 });
+  }
+  assert.equal(physState.physicsState, "grounded", "Landing bounce must settle to grounded");
+
+  // 4. 3-mode locomotion: follow mouse, wander patrol, stay still
+  const followState = { mode: "follow", physicsState: "grounded", winX: 400, vx: 0, facingYaw: 0, walkPhase: 0, walkBlend: 0 };
+  for (let i = 0; i < 30; i++) {
+    stepLocomotion(followState, 0.033, { workLeft: 0, workRight: 1920, winW: 220, scale: 1.0, cursorX: 1200, paused: false });
+  }
+  assert.ok(followState.winX > 520, "Follow mode must walk Anna toward desktop cursor X");
+  assert.ok(followState.facingYaw > 0.2, "Follow mode must face walking direction");
+  assert.ok(followState.walkBlend > 0.5, "Follow mode must engage walk cycle");
+
+  const followNullCursor = { mode: "follow", physicsState: "grounded", winX: 1000, vx: 0, facingYaw: 0, walkPhase: 0, walkBlend: 0 };
+  stepLocomotion(followNullCursor, 0.033, { workLeft: 0, workRight: 1920, winW: 220, scale: 1.0, cursorX: null, paused: false });
+  assert.equal(followNullCursor.vx, 0, "Null cursorX in follow mode must not coerce to 0 and sprint left");
+
+  const stayState = { mode: "stay", physicsState: "grounded", winX: 500, vx: 0, facingYaw: 0, walkPhase: 0, walkBlend: 0 };
+  for (let i = 0; i < 20; i++) {
+    stepLocomotion(stayState, 0.033, { workLeft: 0, workRight: 1920, winW: 220, scale: 1.0, cursorX: 1500, paused: false });
+  }
+  assert.equal(stayState.winX, 500, "Stay mode must not slide horizontally");
+
+  const wanderState = { mode: "wander", physicsState: "grounded", winX: 500, vx: 0, facingYaw: 0, walkPhase: 0, walkBlend: 0, wanderSubState: "idle", wanderTimer: 0.05 };
+  for (let i = 0; i < 35; i++) {
+    stepLocomotion(wanderState, 0.033, { workLeft: 0, workRight: 1920, winW: 220, scale: 1.0, cursorX: 500, paused: false, rng: () => 0.85 });
+  }
+  assert.notEqual(Math.round(wanderState.winX), 500, "Wander mode must patrol autonomously along Taskbar");
+
+  // 5. Headpat detection (back-and-forth strokes on head zone)
+  const tracker = { lastX: null, lastDir: 0, flips: 0, travel: 0, lastTime: 0, cooldownUntil: 0 };
+  assert.equal(updateHeadpatTracker(tracker, { x: 50, nowMs: 1000, isHeadZone: true }), false);
+  assert.equal(updateHeadpatTracker(tracker, { x: 76, nowMs: 1080, isHeadZone: true }), false);
+  assert.equal(updateHeadpatTracker(tracker, { x: 52, nowMs: 1160, isHeadZone: true }), false);
+  assert.equal(updateHeadpatTracker(tracker, { x: 78, nowMs: 1240, isHeadZone: true }), true, "Headpat must trigger after 2 direction reversals");
+  assert.equal(updateHeadpatTracker(tracker, { x: 40, nowMs: 1320, isHeadZone: true }), false, "Headpat cooldown must suppress immediate re-trigger");
+
+  // 6. Bilingual JP + Vietsub parsing & emotion inference & real audio lip-sync
+  const liveJpOnly = parseBilingualReply("おはようございます、nomiapくん！", null);
+  assert.equal(liveJpOnly.hasJp, true);
+  assert.equal(liveJpOnly.streamingJpOnly, true);
+
+  const liveBoth = parseBilingualReply("おはよう！\n---VIETSUB---\nChào buổi sáng nhé!", null);
+  assert.equal(liveBoth.jpText, "おはよう！");
+  assert.equal(liveBoth.viText, "Chào buổi sáng nhé!");
+  assert.equal(liveBoth.hasJp, true);
+
+  const fromDone = parseBilingualReply("", { speak_text: "大好きだよ！", subtitle_text: "Mình thích bạn lắm đó!" });
+  assert.equal(fromDone.jpText, "大好きだよ！");
+  assert.equal(fromDone.viText, "Mình thích bạn lắm đó!");
+  assert.equal(inferEmotionFromReply({ preset: "playful", viText: fromDone.viText, jpText: fromDone.jpText }).mood, "love");
+  assert.equal(inferEmotionFromReply({ preset: "tease", viText: "Hihi trêu xíu thôi" }).mood, "tease");
+  assert.equal(inferEmotionFromReply({ preset: "playful", viText: "Hứ, không thèm đâu!" }).mood, "pout");
+
+  const silentMouth = computeLipSyncMorphs(0.01, 0.3, 0.4, 0.3, 0);
+  assert.equal(silentMouth.a + silentMouth.i + silentMouth.u + silentMouth.e + silentMouth.o, 0);
+  const loudMid = computeLipSyncMorphs(0.28, 0.2, 0.6, 0.2, 0.5);
+  assert.ok(loudMid.a > 0.4, "Mid-band speech energy must open 'a' mouth morph");
+
+  // 7. Static contracts on 3D pet.html
+  const petHtml = fs.readFileSync(path.join(ROOM_BRAIN_ROOT, "desktop_ui", "pet.html"), "utf8");
+  assert.ok(petHtml.includes("八奈見杏菜制服01.pmx"), "pet.html must load 3D Anna PMX model");
+  assert.ok(petHtml.includes("MMDLoader") && petHtml.includes("MMDAnimationHelper") && petHtml.includes("OutlineEffect"));
+  assert.ok(petHtml.includes("WEBGL_lose_context"), "pet.html must dispose WebGL context on close");
+  assert.ok(petHtml.includes('language: "ja"'), "pet.html must default to Japanese voice + Vietsub");
+  assert.ok(petHtml.includes("/api/voice/transcribe") && petHtml.includes("btnPetMic"), "pet.html must support Mic record -> auto-send");
+  assert.ok(petHtml.includes("btnToggleJp") && petHtml.includes("petSizeSlider") && petHtml.includes("btnPickVmd"));
+  assert.ok(petHtml.includes("左足${prefix}") && petHtml.includes("左ひざ${prefix}"), "pet.html must drive PMX deform leg bones (左足D/左ひざD)");
+  assert.ok(petHtml.includes("waitForPywebviewApi") && petHtml.includes("pywebviewready"), "pet.html must wait for pywebviewready before hydrating native prefs");
+  assert.ok(petHtml.includes("envPollInFlight"), "pet.html must enforce single-in-flight desktop env polling");
+  assert.ok(petHtml.includes('audioCtx.state === "running"'), "pet.html must not attach createMediaElementSource to a suspended AudioContext");
+  assert.ok(petHtml.includes("AbortController") && petHtml.includes("chatReqSeq"), "pet.html must guard against concurrent sendQuick stream interleaving");
+  assert.ok(petHtml.includes('setBoneRot("左目光"') && petHtml.includes('setBoneRot("右目光"'), "pet.html eye gaze must also rotate highlight bones");
+  assert.ok(petHtml.includes("flushSavePrefsNow"), "pet.html must flush pending pet_prefs before closing");
+  assert.ok(petHtml.includes("startMainLoop") && petHtml.includes("on3dRenderFrame"), "pet.html must run shared physics/locomotion tick loop in both 3D and 2D fallback modes");
+  assert.ok(petHtml.includes("hadBubbleOrMenu"), "pet.html drag-start must re-layout when only mini reaction pill was open");
+  assert.ok(petHtml.includes("--overlay-max-h"), "pet.html must cap #petMenu and #petBubble max-height to available headroom");
+  assert.ok(petHtml.includes("bubble-body") && petHtml.includes("pet-menu-body"), "pet.html must scroll inner .bubble-body/.pet-menu-body so ::after speech carets stay unclipped");
+  assert.ok(!petHtml.includes("Math.max(96, layout.topHeadroomCss"), "pet.html must not force a 96px floor that overflows short high-DPI headroom");
 });

@@ -971,6 +971,265 @@ class SessionsAndStudioApiTests(unittest.TestCase):
             self.assertIn("annaOnWindowHidden", fake_win.evaluate_js.call_args[0][0])
             fake_win.hide.assert_called_once()
 
+    def test_hub_always_maximizes_on_show_restore_and_launch(self):
+        desktop_src = (REPO_ROOT / "desktop_app.py").read_text(encoding="utf-8")
+        self.assertIn("maximized=not self.start_hidden", desktop_src)
+        self.assertNotIn("win.restore()", desktop_src)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ds_path = Path(tmp) / "desktop_settings.json"
+            desktop_app.save_local_desktop_settings(
+                {"brain_url": "http://127.0.0.1:8080", "window_bounds": {"width": 1360, "height": 860}, "pet_prefs": {"size": 240}},
+                path=ds_path,
+            )
+            with patch.object(desktop_app, "DESKTOP_SETTINGS_PATH", ds_path):
+                loaded = desktop_app.load_local_desktop_settings(ds_path)
+                self.assertEqual(loaded["pet_prefs"], {"size": 240})
+
+                ctrl = desktop_app.AnnaDesktopWindowController(nonce="n-max")
+                fake_win = MagicMock()
+                fake_win.width = 1936
+                fake_win.height = 1056
+                ctrl._window = fake_win
+
+                with patch.object(desktop_app, "_get_window_hwnd", return_value=12345), \
+                     patch.object(desktop_app, "_maximize_and_focus_hwnd", return_value=True) as mock_max_hwnd:
+                    ctrl.show(route="chat", focus_chat=True)
+                    fake_win.show.assert_called_once()
+                    fake_win.maximize.assert_called()
+                    fake_win.restore.assert_not_called()
+                    mock_max_hwnd.assert_called_with(12345, focus=True)
+
+                    # Taskbar restore event (Minimized -> Normal) enforces maximized state
+                    fake_win.maximize.reset_mock()
+                    ctrl._on_minimized()
+                    ctrl._on_restored()
+                    fake_win.maximize.assert_called_once()
+
+                    # Titlebar manual unmaximize while already viewing Hub (not minimized) is not fought
+                    fake_win.maximize.reset_mock()
+                    ctrl._on_restored()
+                    fake_win.maximize.assert_not_called()
+
+                    # Reopening via show() after hide() cancels pending hide timer and ALWAYS maximizes again
+                    ctrl.hide()
+                    fake_win.maximize.reset_mock()
+                    ctrl.show(route="chat", focus_chat=True)
+                    fake_win.maximize.assert_called()
+                    mock_max_hwnd.assert_called_with(12345, focus=True)
+
+                # Closing while maximized must NOT overwrite normal window_bounds with oversized maximized rect
+                ctrl._force_quit = True
+                with patch.object(desktop_app, "_get_window_hwnd", return_value=12345), \
+                     patch.object(desktop_app, "_is_window_maximized", return_value=True):
+                    self.assertTrue(ctrl._on_closing())
+                after_close = desktop_app.load_local_desktop_settings(ds_path)
+                self.assertEqual(after_close["window_bounds"], {"width": 1360, "height": 860})
+
+            # Saving Hub settings via FastAPI /api/desktop/settings must preserve pet_prefs
+            cfg_prefs = BrainConfig(
+                sqlite_path=str(Path(tmp) / "prefs.db"),
+                voice_cache_dir=str(Path(tmp) / "vcache"),
+                pc_tools_path=str(Path(tmp) / "pc.json"),
+                inventory_snapshot_path=str(Path(tmp) / "inv.json"),
+                desktop_settings_path=str(ds_path),
+                bedlight_url="",
+                tts_worker_url="",
+                room_brain_token="tok-prefs",
+                fft_stream_enabled=False,
+            )
+            client_prefs = TestClient(create_app(cfg_prefs))
+            save_res = client_prefs.post(
+                "/api/desktop/settings",
+                headers={"Authorization": "Bearer tok-prefs"},
+                json={"toast_co2": False},
+            )
+            self.assertEqual(save_res.status_code, 200)
+            self.assertEqual(save_res.json()["settings"]["pet_prefs"], {"size": 240})
+            self.assertEqual(desktop_pet.load_pet_prefs(ds_path)["size"], 240)
+
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            u = ctypes.WinDLL("user32", use_last_error=True)
+            u.CreateWindowExW.argtypes = [
+                wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+            ]
+            u.CreateWindowExW.restype = wintypes.HWND
+            u.DestroyWindow.argtypes = [wintypes.HWND]
+            ws_overlappedwindow = 0x00CF0000
+            hwnd = int(
+                u.CreateWindowExW(
+                    0, "STATIC", "AnnaHubMaxTest", ws_overlappedwindow,
+                    100, 100, 640, 480, None, None, None, None,
+                )
+                or 0
+            )
+            self.assertNotEqual(hwnd, 0)
+            try:
+                self.assertFalse(desktop_app._is_window_maximized(hwnd))
+                self.assertTrue(desktop_app._maximize_and_focus_hwnd(hwnd, focus=False))
+                self.assertTrue(desktop_app._is_window_maximized(hwnd))
+            finally:
+                u.DestroyWindow(wintypes.HWND(hwnd))
+
+    def test_pet_3d_desktop_geometry_prefs_and_bounds_bridge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ds_path = Path(tmp) / "desktop_settings.json"
+            desktop_app.save_local_desktop_settings(
+                {"brain_url": "http://127.0.0.1:8088", "tts_url": "http://127.0.0.1:8091"},
+                path=ds_path,
+            )
+            saved = desktop_pet.save_pet_prefs({"size": 999, "mode": "follow", "show_jp": False, "anchor_x_ratio": 0.45}, path=ds_path)
+            self.assertEqual(saved["size"], 340)
+            self.assertEqual(saved["mode"], "follow")
+            self.assertFalse(saved["show_jp"])
+            self.assertAlmostEqual(saved["anchor_x_ratio"], 0.45, places=3)
+
+            # Unrelated desktop settings keys remain untouched
+            full_ds = desktop_app.load_local_desktop_settings(ds_path)
+            self.assertEqual(full_ds["brain_url"], "http://127.0.0.1:8088")
+            self.assertEqual(full_ds["tts_url"], "http://127.0.0.1:8091")
+
+            # Invalid mode / low size safely clamped/ignored
+            saved2 = desktop_pet.save_pet_prefs({"size": 40, "mode": "flying_invalid"}, path=ds_path)
+            self.assertEqual(saved2["size"], 120)
+            self.assertEqual(saved2["mode"], "follow")
+
+            # Transient read/parse failures must NEVER clobber unrelated desktop_settings.json keys
+            ds_locked = Path(tmp) / "desktop_settings_locked.json"
+            original_payload = {
+                "brain_url": "http://127.0.0.1:8088",
+                "tts_url": "http://127.0.0.1:8091",
+                "global_hotkey": "alt+space",
+                "pet_enabled": True,
+                "close_to_tray": True,
+                "window_bounds": {"width": 1440, "height": 900},
+                "pet_prefs": {"size": 220, "mode": "wander", "show_jp": True, "anchor_x_ratio": 0.7},
+            }
+            ds_locked.write_text(json.dumps(original_payload), encoding="utf-8")
+
+            # Case 1: Persistent OSError (Windows sharing violation) across all 3 retries -> abort without clobbering
+            real_read_text = Path.read_text
+
+            def _always_locked(self_path, *args, **kwargs):
+                if self_path == ds_locked:
+                    raise PermissionError("sharing violation")
+                return real_read_text(self_path, *args, **kwargs)
+
+            with patch.object(Path, "read_text", _always_locked), patch.object(desktop_pet.time, "sleep"):
+                desktop_pet.save_pet_prefs({"size": 300, "mode": "stay"}, path=ds_locked)
+            self.assertEqual(json.loads(ds_locked.read_text(encoding="utf-8")), original_payload)
+
+            # Case 2: Transient OSError on first read attempt, valid JSON on retry -> merges cleanly without clobbering
+            attempts = {"n": 0}
+
+            def _transient_locked(self_path, *args, **kwargs):
+                if self_path == ds_locked:
+                    attempts["n"] += 1
+                    if attempts["n"] == 1:
+                        raise PermissionError("transient lock")
+                return real_read_text(self_path, *args, **kwargs)
+
+            with patch.object(Path, "read_text", _transient_locked), patch.object(desktop_pet.time, "sleep"):
+                merged = desktop_pet.save_pet_prefs({"size": 280, "mode": "stay"}, path=ds_locked)
+            self.assertEqual(attempts["n"], 2)
+            self.assertEqual(merged["size"], 280)
+            self.assertEqual(merged["mode"], "stay")
+            after_retry = json.loads(ds_locked.read_text(encoding="utf-8"))
+            self.assertEqual(after_retry["brain_url"], "http://127.0.0.1:8088")
+            self.assertEqual(after_retry["global_hotkey"], "alt+space")
+            self.assertEqual(after_retry["window_bounds"], {"width": 1440, "height": 900})
+            self.assertEqual(after_retry["pet_prefs"]["size"], 280)
+
+            # Case 3: Corrupt / truncated JSON on disk -> abort without wiping existing file
+            ds_corrupt = Path(tmp) / "desktop_settings_corrupt.json"
+            ds_corrupt.write_text("{truncated", encoding="utf-8")
+            with patch.object(desktop_pet.time, "sleep"):
+                desktop_pet.save_pet_prefs({"size": 250}, path=ds_corrupt)
+            self.assertEqual(ds_corrupt.read_text(encoding="utf-8"), "{truncated")
+
+            # Case 4: Non-dict JSON on disk -> abort without clobbering
+            ds_list = Path(tmp) / "desktop_settings_list.json"
+            ds_list.write_text("[1, 2, 3]", encoding="utf-8")
+            with patch.object(desktop_pet.time, "sleep"):
+                desktop_pet.save_pet_prefs({"size": 250}, path=ds_list)
+            self.assertEqual(ds_list.read_text(encoding="utf-8"), "[1, 2, 3]")
+
+            # Case 5: Non-finite numeric inputs (NaN / Inf) and bools must not crash _normalize_pet_prefs or save_pet_prefs
+            norm_bad = desktop_pet._normalize_pet_prefs(
+                {"size": float("nan"), "anchor_x_ratio": float("inf")},
+                base={"size": 230, "mode": "stay", "show_jp": False, "anchor_x_ratio": 0.6},
+            )
+            self.assertEqual(norm_bad["size"], 230)
+            self.assertAlmostEqual(norm_bad["anchor_x_ratio"], 0.6, places=3)
+            norm_inf = desktop_pet._normalize_pet_prefs({"size": float("inf"), "anchor_x_ratio": float("nan")})
+            self.assertEqual(norm_inf["size"], desktop_pet.DEFAULT_PET_PREFS["size"])
+            self.assertAlmostEqual(norm_inf["anchor_x_ratio"], desktop_pet.DEFAULT_PET_PREFS["anchor_x_ratio"], places=3)
+            norm_bool = desktop_pet._normalize_pet_prefs({"size": True, "anchor_x_ratio": False})
+            self.assertEqual(norm_bool["size"], desktop_pet.DEFAULT_PET_PREFS["size"])
+            self.assertAlmostEqual(norm_bool["anchor_x_ratio"], desktop_pet.DEFAULT_PET_PREFS["anchor_x_ratio"], places=3)
+
+            # Case 6: Transient os.replace PermissionError retries cleanly, and persistent failure cleans up temp file
+            real_replace = desktop_pet.os.replace
+            replace_attempts = {"n": 0}
+
+            def _transient_replace(src, dst):
+                replace_attempts["n"] += 1
+                if replace_attempts["n"] == 1:
+                    raise PermissionError("sharing violation on replace")
+                return real_replace(src, dst)
+
+            with patch.object(desktop_pet.os, "replace", _transient_replace), patch.object(desktop_pet.time, "sleep"):
+                saved_retry = desktop_pet.save_pet_prefs({"size": 265}, path=ds_locked)
+            self.assertEqual(replace_attempts["n"], 2)
+            self.assertEqual(saved_retry["size"], 265)
+            self.assertEqual(json.loads(ds_locked.read_text(encoding="utf-8"))["pet_prefs"]["size"], 265)
+
+            def _always_fail_replace(src, dst):
+                raise PermissionError("persistent replace lock")
+
+            with patch.object(desktop_pet.os, "replace", _always_fail_replace), patch.object(desktop_pet.time, "sleep"):
+                desktop_pet.save_pet_prefs({"size": 310}, path=ds_locked)
+            leftover_tmps = list(Path(tmp).glob("*.pet.tmp"))
+            self.assertEqual(leftover_tmps, [], "Failed os.replace must clean up temporary .pet.tmp files")
+
+        work = desktop_pet.get_desktop_work_area(0)
+        self.assertGreater(work["right"], work["left"])
+        self.assertGreater(work["bottom"], work["top"])
+        self.assertGreaterEqual(desktop_pet.get_window_dpi_scale(0), 1.0)
+
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            u = ctypes.WinDLL("user32", use_last_error=True)
+            u.CreateWindowExW.argtypes = [
+                wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+            ]
+            u.CreateWindowExW.restype = wintypes.HWND
+            u.DestroyWindow.argtypes = [wintypes.HWND]
+            ws_popup = 0x80000000
+            hwnd = int(
+                u.CreateWindowExW(
+                    0x00000008, "STATIC", "AnnaPetBoundsTest", ws_popup,
+                    0, 0, 120, 120, None, None, None, None,
+                )
+                or 0
+            )
+            self.assertNotEqual(hwnd, 0)
+            try:
+                self.assertTrue(desktop_pet.set_window_bounds_win32(hwnd, 120, 180, 260, 310, activate=False))
+                rx, ry, rw, rh = desktop_pet.get_window_rect(hwnd)
+                self.assertEqual((rx, ry, rw, rh), (120, 180, 260, 310))
+            finally:
+                u.DestroyWindow(wintypes.HWND(hwnd))
+
 
 if __name__ == "__main__":
     unittest.main()

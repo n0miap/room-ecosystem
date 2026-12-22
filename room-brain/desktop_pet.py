@@ -1,4 +1,4 @@
-"""Optional Phase 4 transparent click-through Desktop Pet overlay window (2D Sprite + click-to-talk bubble).
+"""Optional Phase 4 3D Anna Taskbar Desktop Pet overlay window (Three.js PMX + Taskbar walking + JP voice & Vietsub).
 
 Off by default (0 CPU/RAM when unused). Launched on demand from Anna Tray / Desktop Settings.
 """
@@ -6,24 +6,64 @@ Off by default (0 CPU/RAM when unused). Launched on demand from Anna Tray / Desk
 from __future__ import annotations
 
 import argparse
+import base64
 import ctypes
 from ctypes import wintypes
+import json
+import math
 import os
 from pathlib import Path
 import socket
 import sys
 import threading
-from typing import Callable, Optional
+import time
+from typing import Any, Callable, Optional
+from urllib.parse import urlparse
 
 ROOT_DIR = Path(__file__).resolve().parent
 DATA_DIR = ROOT_DIR / "data"
 NONCE_FILE = DATA_DIR / ".desktop_nonce"
+DESKTOP_SETTINGS_PATH = DATA_DIR / "desktop_settings.json"
+PET_WEBVIEW_PROFILE_DIR = DATA_DIR / "webview2_pet_profile"
 LOCK_PORT = 48089
 PET_IPC_PORT = 48090
 
 _WIN32_STYLE_LOCK = threading.Lock()
+_PREFS_WRITE_LOCK = threading.Lock()
 _LAYERED_ADDED_HWNDS: set[int] = set()
 _USER32_DLL = None
+
+DEFAULT_PET_PREFS: dict[str, Any] = {
+    "size": 210,
+    "mode": "wander",
+    "show_jp": True,
+    "anchor_x_ratio": 0.82,
+}
+
+
+class _RECT(ctypes.Structure):
+    _fields_ = [
+        ("left", wintypes.LONG),
+        ("top", wintypes.LONG),
+        ("right", wintypes.LONG),
+        ("bottom", wintypes.LONG),
+    ]
+
+
+class _POINT(ctypes.Structure):
+    _fields_ = [
+        ("x", wintypes.LONG),
+        ("y", wintypes.LONG),
+    ]
+
+
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", _RECT),
+        ("rcWork", _RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
 
 
 def _get_win32_user32():
@@ -49,8 +89,332 @@ def _get_win32_user32():
         u.SetWindowPos.restype = wintypes.BOOL
         u.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
         u.FindWindowW.restype = wintypes.HWND
+        u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(_RECT)]
+        u.GetWindowRect.restype = wintypes.BOOL
+        u.GetCursorPos.argtypes = [ctypes.POINTER(_POINT)]
+        u.GetCursorPos.restype = wintypes.BOOL
+        u.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
+        u.SystemParametersInfoW.restype = wintypes.BOOL
+        u.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        u.MonitorFromWindow.restype = wintypes.HMONITOR
+        u.MonitorFromPoint.argtypes = [_POINT, wintypes.DWORD]
+        u.MonitorFromPoint.restype = wintypes.HMONITOR
+        u.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)]
+        u.GetMonitorInfoW.restype = wintypes.BOOL
+        u.SetForegroundWindow.argtypes = [wintypes.HWND]
+        u.SetForegroundWindow.restype = wintypes.BOOL
+        u.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+        u.GetWindow.restype = wintypes.HWND
+        if hasattr(u, "SetProcessDPIAware"):
+            u.SetProcessDPIAware.argtypes = []
+            u.SetProcessDPIAware.restype = wintypes.BOOL
+        if hasattr(u, "GetDpiForWindow"):
+            u.GetDpiForWindow.argtypes = [wintypes.HWND]
+            u.GetDpiForWindow.restype = wintypes.UINT
+        if hasattr(u, "GetDpiForSystem"):
+            u.GetDpiForSystem.argtypes = []
+            u.GetDpiForSystem.restype = wintypes.UINT
         _USER32_DLL = u
     return _USER32_DLL
+
+
+def get_desktop_work_area(hwnd: int = 0) -> dict[str, int]:
+    """Return desktop work area excluding the Windows Taskbar (physical pixels on Windows)."""
+    fallback = {
+        "left": 0,
+        "top": 0,
+        "right": 1920,
+        "bottom": 1040,
+        "monitor_left": 0,
+        "monitor_top": 0,
+        "monitor_right": 1920,
+        "monitor_bottom": 1080,
+    }
+    if sys.platform != "win32":
+        return fallback
+    try:
+        user32 = _get_win32_user32()
+        if user32 is None:
+            return fallback
+        hmon = None
+        if hwnd:
+            hmon = user32.MonitorFromWindow(wintypes.HWND(hwnd), 2)  # MONITOR_DEFAULTTONEAREST
+        if not hmon:
+            pt = _POINT(0, 0)
+            user32.GetCursorPos(ctypes.byref(pt))
+            hmon = user32.MonitorFromPoint(pt, 1)  # MONITOR_DEFAULTTOPRIMARY
+        if hmon:
+            mi = _MONITORINFO()
+            mi.cbSize = ctypes.sizeof(_MONITORINFO)
+            if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                w = mi.rcWork
+                m = mi.rcMonitor
+                if w.right > w.left and w.bottom > w.top:
+                    return {
+                        "left": int(w.left),
+                        "top": int(w.top),
+                        "right": int(w.right),
+                        "bottom": int(w.bottom),
+                        "monitor_left": int(m.left),
+                        "monitor_top": int(m.top),
+                        "monitor_right": int(m.right),
+                        "monitor_bottom": int(m.bottom),
+                    }
+        rc = _RECT()
+        if user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rc), 0):  # SPI_GETWORKAREA
+            if rc.right > rc.left and rc.bottom > rc.top:
+                return {
+                    "left": int(rc.left),
+                    "top": int(rc.top),
+                    "right": int(rc.right),
+                    "bottom": int(rc.bottom),
+                    "monitor_left": int(rc.left),
+                    "monitor_top": int(rc.top),
+                    "monitor_right": int(rc.right),
+                    "monitor_bottom": int(rc.bottom),
+                }
+    except Exception:
+        pass
+    return fallback
+
+
+def get_window_dpi_scale(hwnd: int = 0) -> float:
+    """Return DPI scale factor (e.g. 1.0, 1.25, 1.5) for the given HWND."""
+    if sys.platform != "win32":
+        return 1.0
+    try:
+        user32 = _get_win32_user32()
+        if user32 is None:
+            return 1.0
+        dpi = 0
+        if hwnd and hasattr(user32, "GetDpiForWindow"):
+            dpi = int(user32.GetDpiForWindow(wintypes.HWND(hwnd)) or 0)
+        if not dpi and hasattr(user32, "GetDpiForSystem"):
+            dpi = int(user32.GetDpiForSystem() or 0)
+        if dpi >= 96:
+            return max(1.0, min(4.0, round(dpi / 96.0, 4)))
+    except Exception:
+        pass
+    return 1.0
+
+
+def get_cursor_pos() -> tuple[int, int]:
+    """Return global desktop cursor position in physical screen pixels."""
+    if sys.platform != "win32":
+        return (0, 0)
+    try:
+        user32 = _get_win32_user32()
+        if user32 is None:
+            return (0, 0)
+        pt = _POINT(0, 0)
+        if user32.GetCursorPos(ctypes.byref(pt)):
+            return (int(pt.x), int(pt.y))
+    except Exception:
+        pass
+    return (0, 0)
+
+
+def get_window_rect(hwnd: int) -> tuple[int, int, int, int]:
+    """Return (x, y, width, height) of a Win32 window in physical screen pixels."""
+    if sys.platform != "win32" or not hwnd:
+        return (0, 0, 0, 0)
+    try:
+        user32 = _get_win32_user32()
+        if user32 is None:
+            return (0, 0, 0, 0)
+        rc = _RECT()
+        if user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rc)):
+            return (int(rc.left), int(rc.top), max(0, int(rc.right - rc.left)), max(0, int(rc.bottom - rc.top)))
+    except Exception:
+        pass
+    return (0, 0, 0, 0)
+
+
+def set_window_bounds_win32(
+    hwnd: int,
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    *,
+    activate: bool = False,
+) -> bool:
+    """Atomically position & resize the pet window while preserving HWND_TOPMOST and avoiding focus steal."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    try:
+        user32 = _get_win32_user32()
+        if user32 is None:
+            return False
+        w = max(80, min(2400, int(round(width))))
+        h = max(80, min(2400, int(round(height))))
+        hwnd_topmost = wintypes.HWND(-1)
+        flags = 0x0040  # SWP_SHOWWINDOW
+        if not activate:
+            flags |= 0x0010  # SWP_NOACTIVATE
+        return bool(user32.SetWindowPos(wintypes.HWND(hwnd), hwnd_topmost, int(round(x)), int(round(y)), w, h, flags))
+    except Exception:
+        return False
+
+
+def ensure_topmost_above_taskbar(hwnd: int) -> bool:
+    """Re-assert HWND_TOPMOST gently only when Windows Taskbar (Shell_TrayWnd) jumped above the pet."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    try:
+        user32 = _get_win32_user32()
+        if user32 is None:
+            return False
+        tray_hwnd = int(user32.FindWindowW("Shell_TrayWnd", None) or 0)
+        if not tray_hwnd:
+            return False
+        # Walk windows above hwnd (GW_HWNDPREV=3); if Shell_TrayWnd is above us, raise pet back to TOPMOST
+        gw_hwndprev = 3
+        cur = int(user32.GetWindow(wintypes.HWND(hwnd), gw_hwndprev) or 0)
+        steps = 0
+        tray_is_above = False
+        while cur and steps < 64:
+            if cur == tray_hwnd:
+                tray_is_above = True
+                break
+            cur = int(user32.GetWindow(wintypes.HWND(cur), gw_hwndprev) or 0)
+            steps += 1
+        if not tray_is_above:
+            return False
+        hwnd_topmost = wintypes.HWND(-1)
+        flags = 0x0002 | 0x0001 | 0x0010  # NOMOVE | NOSIZE | NOACTIVATE
+        return bool(user32.SetWindowPos(wintypes.HWND(hwnd), hwnd_topmost, 0, 0, 0, 0, flags))
+    except Exception:
+        return False
+
+
+def _is_loopback_uri(uri: str) -> bool:
+    try:
+        host = (urlparse(str(uri or "").strip()).hostname or "").strip().lower()
+        return host in ("127.0.0.1", "localhost", "::1")
+    except ValueError:
+        return False
+
+
+def attach_loopback_mic_permission_handler(window: Any) -> Optional[Any]:
+    """Auto-allow WebView2 Microphone permission for loopback Studio/Pet URLs on the WinForms UI thread."""
+    if sys.platform != "win32" or window is None:
+        return None
+    native = getattr(window, "native", None)
+    if native is None:
+        return None
+    holder: dict[str, Any] = {"handler": None}
+    try:
+        from System import Func, Type  # type: ignore
+        from Microsoft.Web.WebView2.Core import (  # type: ignore
+            CoreWebView2PermissionKind,
+            CoreWebView2PermissionState,
+        )
+
+        def _hook():
+            wv = getattr(native, "webview", None)
+            core = getattr(wv, "CoreWebView2", None) if wv is not None else None
+            if core is None:
+                return
+
+            def _on_perm(_sender, args):
+                try:
+                    if args.PermissionKind == CoreWebView2PermissionKind.Microphone and _is_loopback_uri(str(args.Uri)):
+                        args.State = CoreWebView2PermissionState.Allow
+                        args.Handled = True
+                except Exception:
+                    pass
+
+            core.PermissionRequested += _on_perm
+            holder["handler"] = _on_perm
+
+        if getattr(native, "InvokeRequired", False):
+            native.Invoke(Func[Type](_hook))
+        else:
+            _hook()
+    except Exception:
+        return None
+    return holder["handler"]
+
+
+def _normalize_pet_prefs(raw: Any, base: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Validate and clamp pet_prefs fields onto a base preference dict."""
+    prefs = dict(base) if isinstance(base, dict) else dict(DEFAULT_PET_PREFS)
+    if isinstance(raw, dict):
+        size_val = raw.get("size")
+        if isinstance(size_val, (int, float)) and not isinstance(size_val, bool) and math.isfinite(size_val):
+            prefs["size"] = max(120, min(340, int(round(size_val))))
+        if raw.get("mode") in ("wander", "follow", "stay"):
+            prefs["mode"] = str(raw["mode"])
+        if isinstance(raw.get("show_jp"), bool):
+            prefs["show_jp"] = raw["show_jp"]
+        ratio_val = raw.get("anchor_x_ratio")
+        if isinstance(ratio_val, (int, float)) and not isinstance(ratio_val, bool) and math.isfinite(ratio_val):
+            prefs["anchor_x_ratio"] = max(0.05, min(0.95, float(ratio_val)))
+    return prefs
+
+
+def load_pet_prefs(path: Optional[Path] = None) -> dict[str, Any]:
+    """Load persisted 3D Desktop Pet preferences from desktop_settings.json."""
+    target = path or DESKTOP_SETTINGS_PATH
+    if target.is_file():
+        try:
+            raw = json.loads(target.read_text(encoding="utf-8"))
+            saved = raw.get("pet_prefs") if isinstance(raw, dict) else None
+            return _normalize_pet_prefs(saved)
+        except (OSError, ValueError):
+            pass
+    return dict(DEFAULT_PET_PREFS)
+
+
+def save_pet_prefs(patch: dict[str, Any], path: Optional[Path] = None) -> dict[str, Any]:
+    """Safely merge pet_prefs updates into desktop_settings.json without clobbering other keys."""
+    target = path or DESKTOP_SETTINGS_PATH
+    with _PREFS_WRITE_LOCK:
+        current_file: dict[str, Any] = {}
+        if target.is_file():
+            parsed_ok = False
+            for attempt in range(3):
+                try:
+                    parsed = json.loads(target.read_text(encoding="utf-8"))
+                    if isinstance(parsed, dict):
+                        current_file = parsed
+                        parsed_ok = True
+                        break
+                except (OSError, ValueError):
+                    pass
+                if attempt < 2:
+                    time.sleep(0.025)
+            if not parsed_ok:
+                # Never clobber an existing settings file if reading/parsing failed transiently or was corrupt.
+                return _normalize_pet_prefs(patch)
+
+        prefs = _normalize_pet_prefs(current_file.get("pet_prefs"))
+        prefs = _normalize_pet_prefs(patch, base=prefs)
+
+        current_file["pet_prefs"] = prefs
+        tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.pet.tmp")
+        replaced = False
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(current_file, ensure_ascii=False, indent=2), encoding="utf-8")
+            for attempt in range(3):
+                try:
+                    os.replace(tmp, target)
+                    replaced = True
+                    break
+                except OSError:
+                    if attempt < 2:
+                        time.sleep(0.025)
+        except OSError:
+            pass
+        finally:
+            if not replaced:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return prefs
 
 
 def send_pet_ipc_command(
@@ -154,7 +518,7 @@ def _get_window_hwnd(window, title: str) -> int:
 
 
 class PetOverlayBridge:
-    """Tiny JS API bridge exposed to desktop_ui/pet.html."""
+    """JS API bridge exposed to desktop_ui/pet.html (3D taskbar pet geometry, cursor, prefs & IPC)."""
 
     def __init__(self, window_title: str, lock_port: int = LOCK_PORT) -> None:
         self._title = window_title
@@ -162,9 +526,20 @@ class PetOverlayBridge:
         self._window = None
         self._click_through = False
         self._lock = threading.Lock()
+        self._cached_hwnd = 0
+        self._perm_handler = None
 
     def bind_window(self, window) -> None:
         self._window = window
+        self._cached_hwnd = 0
+
+    def _resolve_hwnd(self) -> int:
+        if self._cached_hwnd:
+            return self._cached_hwnd
+        hwnd = _get_window_hwnd(self._window, self._title)
+        if hwnd:
+            self._cached_hwnd = hwnd
+        return hwnd
 
     def is_click_through(self) -> bool:
         with self._lock:
@@ -190,6 +565,119 @@ class PetOverlayBridge:
         except OSError:
             pass
 
+    def get_desktop_state(self) -> dict[str, Any]:
+        """Return work area, DPI scale, pet window rect, and global cursor coordinates (physical px)."""
+        hwnd = self._resolve_hwnd()
+        work = get_desktop_work_area(hwnd)
+        scale = get_window_dpi_scale(hwnd)
+        cx, cy = get_cursor_pos()
+        wx, wy, ww, wh = get_window_rect(hwnd)
+        return {
+            "work_left": work["left"],
+            "work_top": work["top"],
+            "work_right": work["right"],
+            "work_bottom": work["bottom"],
+            "monitor_left": work["monitor_left"],
+            "monitor_top": work["monitor_top"],
+            "monitor_right": work["monitor_right"],
+            "monitor_bottom": work["monitor_bottom"],
+            "scale": scale,
+            "win_x": wx,
+            "win_y": wy,
+            "win_w": ww,
+            "win_h": wh,
+            "cursor_x": cx,
+            "cursor_y": cy,
+            "click_through": self.is_click_through(),
+        }
+
+    def set_window_bounds(
+        self,
+        x: int,
+        y: int,
+        width: int,
+        height: int,
+        activate: bool = False,
+    ) -> dict[str, Any]:
+        """Move and resize the pet window atomically without stealing focus."""
+        hwnd = self._resolve_hwnd()
+        ok = set_window_bounds_win32(hwnd, x, y, width, height, activate=bool(activate))
+        if not ok and self._window is not None and sys.platform != "win32":
+            try:
+                self._window.move(int(round(x)), int(round(y)))
+                self._window.resize(int(round(width)), int(round(height)))
+                ok = True
+            except Exception:
+                ok = False
+        return {
+            "ok": ok,
+            "x": int(round(x)),
+            "y": int(round(y)),
+            "w": int(round(width)),
+            "h": int(round(height)),
+        }
+
+    def focus_pet_window(self) -> bool:
+        """Activate pet window so keyboard input in the speech bubble works immediately."""
+        hwnd = self._resolve_hwnd()
+        if sys.platform != "win32" or not hwnd:
+            return False
+        try:
+            user32 = _get_win32_user32()
+            if user32 is not None:
+                return bool(user32.SetForegroundWindow(wintypes.HWND(hwnd)))
+        except Exception:
+            pass
+        return False
+
+    def ensure_topmost(self) -> bool:
+        """Keep pet above Windows 11 Taskbar if Taskbar was clicked while Anna was stationary."""
+        return ensure_topmost_above_taskbar(self._resolve_hwnd())
+
+    def get_pet_prefs(self) -> dict[str, Any]:
+        return load_pet_prefs()
+
+    def save_pet_prefs(self, patch: dict[str, Any]) -> dict[str, Any]:
+        return save_pet_prefs(patch if isinstance(patch, dict) else {})
+
+    def pick_vmd_file(self) -> Optional[dict[str, Any]]:
+        """Open a native file dialog (STA-marshalled on WinForms) for selecting a .vmd MMD motion file."""
+        if self._window is None:
+            return None
+        try:
+            import webview
+
+            dialog_type = getattr(webview, "OPEN_DIALOG", None) or webview.FileDialog.OPEN
+            paths_box: dict[str, Any] = {"paths": None}
+
+            def _open_dialog():
+                paths_box["paths"] = self._window.create_file_dialog(
+                    dialog_type,
+                    allow_multiple=False,
+                    file_types=("MMD Motion (*.vmd)", "All files (*.*)"),
+                )
+
+            native = getattr(self._window, "native", None)
+            if sys.platform == "win32" and native is not None and getattr(native, "InvokeRequired", False):
+                from System import Func, Type  # type: ignore
+
+                native.Invoke(Func[Type](_open_dialog))
+            else:
+                _open_dialog()
+
+            paths = paths_box["paths"]
+            if not paths:
+                return {"canceled": True}
+            fp = Path(paths[0])
+            if not fp.is_file() or fp.suffix.lower() != ".vmd" or fp.stat().st_size > 16 * 1024 * 1024:
+                return {"error": "invalid_vmd"}
+            return {
+                "filename": fp.name,
+                "data_b64": base64.b64encode(fp.read_bytes()).decode("ascii"),
+            }
+        except Exception:
+            return None
+
     def set_click_through(
         self,
         enabled: bool,
@@ -198,7 +686,7 @@ class PetOverlayBridge:
         notify_ui: bool = False,
     ) -> bool:
         flag = bool(enabled)
-        hwnd = _get_window_hwnd(self._window, self._title)
+        hwnd = self._resolve_hwnd()
         ok = _apply_win32_overlay_styles(hwnd, click_through=flag)
         with self._lock:
             if ok or sys.platform != "win32":
@@ -349,16 +837,41 @@ def run_pet_overlay(
     if boot_nonce:
         url += f"?boot={boot_nonce}"
 
+    if sys.platform == "win32":
+        try:
+            u = _get_win32_user32()
+            if u is not None and hasattr(u, "SetProcessDPIAware"):
+                u.SetProcessDPIAware()
+        except Exception:
+            pass
+
+    prefs = load_pet_prefs()
+    pet_size = int(prefs.get("size") or 210)
+    css_w = max(216, int(round(pet_size * 0.86)) + 16)
+    css_h = pet_size + 22
+    work = get_desktop_work_area(0)
+    scale = get_window_dpi_scale(0)
+    phys_w = int(round(css_w * scale))
+    phys_h = int(round(css_h * scale))
+    ratio = float(prefs.get("anchor_x_ratio") or 0.82)
+    init_x_phys = int(round(work["left"] + (work["right"] - work["left"] - phys_w) * ratio))
+    init_x_phys = max(work["left"], min(work["right"] - phys_w, init_x_phys))
+    init_y_phys = int(work["bottom"] - phys_h)
+    init_x_logical = int(round(init_x_phys / scale))
+    init_y_logical = int(round(init_y_phys / scale))
+
     bridge = PetOverlayBridge(window_title=title)
     # pywebview 6.2.1 EdgeChromium overrides DefaultBackgroundColor=Color.Transparent when transparent=True;
     # omit background_color so no opaque color is requested on WinForms/WebView2.
-    # Use easy_drag=False so ONLY .pywebview-drag-region (#spriteStage) drags the window (buttons/chat stay clickable).
+    # Use easy_drag=False so custom pointer drag drives dangling-leg physics & gravity drop cleanly.
     win = webview.create_window(
         title=title,
         url=url,
         js_api=bridge,
-        width=320,
-        height=390,
+        x=init_x_logical,
+        y=init_y_logical,
+        width=css_w,
+        height=css_h,
         frameless=True,
         transparent=True,
         on_top=True,
@@ -374,20 +887,43 @@ def run_pet_overlay(
         def _style_later():
             import time
 
-            time.sleep(0.25)
-            hwnd = _get_window_hwnd(win, title)
-            _apply_win32_overlay_styles(hwnd, click_through=bridge.is_click_through())
+            for _ in range(12):
+                hwnd = _get_window_hwnd(win, title)
+                if hwnd:
+                    _apply_win32_overlay_styles(hwnd, click_through=bridge.is_click_through())
+                    cur_work = get_desktop_work_area(hwnd)
+                    cur_scale = get_window_dpi_scale(hwnd)
+                    pw = int(round(css_w * cur_scale))
+                    ph = int(round(css_h * cur_scale))
+                    px = max(
+                        cur_work["left"],
+                        min(cur_work["right"] - pw, int(round(cur_work["left"] + (cur_work["right"] - cur_work["left"] - pw) * ratio))),
+                    )
+                    py = int(cur_work["bottom"] - ph)
+                    set_window_bounds_win32(hwnd, px, py, pw, ph, activate=False)
+                    return
+                time.sleep(0.08)
 
         threading.Thread(target=_style_later, daemon=True).start()
 
+    def _on_loaded():
+        if bridge._perm_handler is None:
+            bridge._perm_handler = attach_loopback_mic_permission_handler(win)
+
     win.events.shown += _on_shown
+    win.events.loaded += _on_loaded
     cur_wv = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").strip()
     if "--autoplay-policy=" not in cur_wv:
         os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
             f"{cur_wv} --autoplay-policy=no-user-gesture-required".strip()
         )
+    PET_WEBVIEW_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     try:
-        webview.start(gui="edgechromium" if sys.platform == "win32" else None, private_mode=False)
+        webview.start(
+            gui="edgechromium" if sys.platform == "win32" else None,
+            private_mode=False,
+            storage_path=str(PET_WEBVIEW_PROFILE_DIR),
+        )
     finally:
         ipc_server.stop()
         bridge.notify_tray_closed()
