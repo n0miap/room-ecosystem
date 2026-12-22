@@ -6,6 +6,7 @@ import { apiState, isTrustedLoopbackOrigin } from "./api.js";
 import { escapeHtml } from "./markdown.js";
 
 let mounted = false;
+let mountedTunerUrl = "";
 let msgListenerBound = false;
 
 function getTunerTargetOrigin() {
@@ -27,21 +28,30 @@ export function postTunerAuthToken() {
 }
 
 export function mountTunerFrame() {
+  const tunerUrl = `${apiState.ttsUrl}/tuner`;
   if (mounted) {
-    postTunerAuthToken();
+    if (mountedTunerUrl !== tunerUrl) {
+      mountedTunerUrl = tunerUrl;
+      const f = document.getElementById("tunerIframe");
+      const badge = document.getElementById("tunerUrlBadge");
+      if (badge) badge.textContent = tunerUrl;
+      if (f) f.src = tunerUrl;
+    } else {
+      postTunerAuthToken();
+    }
     return;
   }
   const root = document.getElementById("tunerRoot");
   if (!root) return;
   mounted = true;
+  mountedTunerUrl = tunerUrl;
 
-  const tunerUrl = `${apiState.ttsUrl}/tuner`;
   const safeUrl = escapeHtml(tunerUrl);
   root.innerHTML =
     `<div style="height:42px;padding:0 14px;border-bottom:1px solid var(--border);background:var(--bg-elev);display:flex;align-items:center;justify-content:space-between;gap:8px;">` +
     `  <div style="display:flex;align-items:center;gap:8px;">` +
     `    <strong>🎚 Anna Voice Tuner</strong>` +
-    `    <span class="pill rose mono-text">${safeUrl}</span>` +
+    `    <span class="pill rose mono-text" id="tunerUrlBadge">${safeUrl}</span>` +
     `  </div>` +
     `  <button class="btn btn-xs" id="btnReloadTuner">↻ Tải lại</button>` +
     `</div>` +

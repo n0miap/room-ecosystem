@@ -7,7 +7,11 @@ import { escapeHtml } from "./markdown.js";
 
 const dState = {
   mounted: false,
+  meterActive: false,
   sseAbort: null,
+  sseReconnectTimer: null,
+  pttHeld: false,
+  pttChain: Promise.resolve(),
   config: {},
   status: {},
   devices: [],
@@ -23,11 +27,23 @@ export async function mountDiscordStudio() {
     dState.mounted = true;
     renderSkeleton(root);
   }
+  dState.meterActive = true;
   await refreshAllDiscord();
   startMeterSse();
 }
 
 export function unmountDiscordMeter() {
+  if (dState.pttHeld) {
+    dState.pttHeld = false;
+    dState.pttChain = dState.pttChain.then(() =>
+      ttsFetch("/discord/mode", { method: "POST", body: JSON.stringify({ action: "ptt_stop" }) }).catch(() => {})
+    );
+  }
+  dState.meterActive = false;
+  if (dState.sseReconnectTimer) {
+    clearTimeout(dState.sseReconnectTimer);
+    dState.sseReconnectTimer = null;
+  }
   if (dState.sseAbort) {
     dState.sseAbort.abort();
     dState.sseAbort = null;
@@ -163,10 +179,27 @@ function bindDiscordEvents() {
   document.getElementById("dcTestTone")?.addEventListener("click", () => modeCall("test_tone"));
 
   const pttBtn = document.getElementById("dcBtnPtt");
-  pttBtn?.addEventListener("mousedown", () => modeCall("ptt_start"));
-  pttBtn?.addEventListener("mouseup", () => modeCall("ptt_stop"));
-  pttBtn?.addEventListener("mouseleave", () => {
-    if (dState.status?.ptt_recording) modeCall("ptt_stop");
+  const enqueuePtt = (action) => {
+    dState.pttChain = dState.pttChain.then(() => modeCall(action));
+    return dState.pttChain;
+  };
+  const releasePtt = () => {
+    if (!dState.pttHeld && !dState.status?.ptt_recording) return;
+    dState.pttHeld = false;
+    enqueuePtt("ptt_stop");
+  };
+  pttBtn?.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    dState.pttHeld = true;
+    enqueuePtt("ptt_start");
+  });
+  pttBtn?.addEventListener("mouseup", releasePtt);
+  pttBtn?.addEventListener("mouseleave", releasePtt);
+  window.addEventListener("mouseup", () => {
+    if (dState.pttHeld) releasePtt();
+  });
+  window.addEventListener("blur", () => {
+    if (dState.pttHeld) releasePtt();
   });
 
   document.getElementById("dcRefreshDevs")?.addEventListener("click", async () => {
@@ -193,13 +226,15 @@ function bindDiscordEvents() {
     }
   });
 
-  ["dcMicSel", "dcOutSel", "dcMonSel"].forEach((id) => {
+  const devFieldMap = {
+    dcMicSel: "mic_in_name",
+    dcOutSel: "discord_out_name",
+    dcMonSel: "monitor_out_name",
+  };
+  Object.entries(devFieldMap).forEach(([id, field]) => {
     document.getElementById(id)?.addEventListener("change", async () => {
-      await patchDiscordConfig({
-        mic_in_name: document.getElementById("dcMicSel").value,
-        discord_out_name: document.getElementById("dcOutSel").value,
-        monitor_out_name: document.getElementById("dcMonSel").value,
-      });
+      const val = document.getElementById(id)?.value || "";
+      await patchDiscordConfig({ [field]: val });
     });
   });
 
@@ -291,7 +326,12 @@ function bindDiscordEvents() {
   });
   fileIn?.addEventListener("change", async () => {
     const f = fileIn.files?.[0];
+    fileIn.value = "";
     if (!f) return;
+    if (f.size > 12 * 1024 * 1024) {
+      showUiToast("Tệp âm thanh vượt quá giới hạn 12 MB.", true);
+      return;
+    }
     const reader = new FileReader();
     reader.onload = async () => {
       try {
@@ -308,8 +348,8 @@ function bindDiscordEvents() {
         showUiToast(`Lỗi upload Soundboard: ${err.message}`, true);
       }
     };
+    reader.onerror = () => showUiToast("Không đọc được tệp âm thanh.", true);
     reader.readAsDataURL(f);
-    fileIn.value = "";
   });
 }
 
@@ -324,6 +364,8 @@ async function patchDiscordConfig(patch) {
     return true;
   } catch (err) {
     showUiToast(`Lỗi lưu config Discord: ${err.message}`, true);
+    populateDevices();
+    renderConfigControls();
     return false;
   }
 }
@@ -362,9 +404,16 @@ function populateDevices() {
   const fill = (id, list, selected) => {
     const el = document.getElementById(id);
     if (!el) return;
-    el.innerHTML = list
-      .map((d) => `<option value="${escapeHtml(d.name)}" ${d.name === selected ? "selected" : ""}>${escapeHtml(d.name)} [${escapeHtml(d.hostapi)}]</option>`)
-      .join("");
+    const hasSelected = Boolean(selected) && list.some((d) => d.name === selected);
+    const extraOpt =
+      selected && !hasSelected
+        ? `<option value="${escapeHtml(selected)}" selected>${escapeHtml(selected)} [không khả dụng]</option>`
+        : "";
+    el.innerHTML =
+      extraOpt +
+      list
+        .map((d) => `<option value="${escapeHtml(d.name)}" ${d.name === selected ? "selected" : ""}>${escapeHtml(d.name)} [${escapeHtml(d.hostapi)}]</option>`)
+        .join("");
   };
   fill("dcMicSel", ins, dState.config.mic_in_name);
   fill("dcOutSel", outs, dState.config.discord_out_name);
@@ -475,21 +524,41 @@ function renderSoundboard() {
   });
 }
 
-function startMeterSse() {
-  unmountDiscordMeter();
+function startMeterSse(retryMs = 1200) {
+  if (dState.sseReconnectTimer) {
+    clearTimeout(dState.sseReconnectTimer);
+    dState.sseReconnectTimer = null;
+  }
+  if (dState.sseAbort) {
+    dState.sseAbort.abort();
+    dState.sseAbort = null;
+  }
+  if (!dState.meterActive) return;
   const abort = new AbortController();
   dState.sseAbort = abort;
+  let receivedAny = false;
   streamSseGet(
     apiState.ttsUrl,
     "/discord/events?hz=12",
     (ev, data) => {
       if (ev === "meter" && data && typeof data === "object") {
+        receivedAny = true;
         drawVuMeter(data);
         applyDiscordStatus({ ...dState.status, ...data });
       }
     },
     abort.signal
-  ).catch(() => {});
+  )
+    .catch(() => {})
+    .finally(() => {
+      if (dState.sseAbort === abort) dState.sseAbort = null;
+      if (!dState.meterActive || abort.signal.aborted) return;
+      const nextDelay = receivedAny ? 1200 : Math.min(8000, Math.round(retryMs * 1.6));
+      dState.sseReconnectTimer = setTimeout(() => {
+        dState.sseReconnectTimer = null;
+        startMeterSse(nextDelay);
+      }, nextDelay);
+    });
 }
 
 function drawVuMeter(m) {

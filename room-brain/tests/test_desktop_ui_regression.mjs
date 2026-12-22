@@ -27,6 +27,7 @@ import {
   stepLocomotion,
   updateHeadpatTracker,
 } from "../desktop_ui/js/pet_behavior.js";
+import { renderMarkdown } from "../desktop_ui/js/markdown.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOM_BRAIN_ROOT = path.resolve(__dirname, "..");
@@ -374,4 +375,53 @@ test("3D Anna Desktop Pet behavior: taskbar layout, size clamp, drag/fall physic
   assert.ok(petHtml.includes("--overlay-max-h"), "pet.html must cap #petMenu and #petBubble max-height to available headroom");
   assert.ok(petHtml.includes("bubble-body") && petHtml.includes("pet-menu-body"), "pet.html must scroll inner .bubble-body/.pet-menu-body so ::after speech carets stay unclipped");
   assert.ok(!petHtml.includes("Math.max(96, layout.topHeadroomCss"), "pet.html must not force a 96px floor that overflows short high-DPI headroom");
+  assert.ok(petHtml.includes("THREE.LoadingManager") && petHtml.includes("mesh.visible = false"), "pet.html must wait for LoadingManager texture load before revealing PMX mesh");
+  assert.ok(petHtml.includes('ev === "error"') && petHtml.includes("audioPlaySeq"), "pet.html must handle SSE error events and sequence-guard playAnnaAudio");
+
+  // 8. Layer 1 audit guards: hotkey rollback, URL validation, Discord tts_url sync, and mic track cleanup
+  const appJs = fs.readFileSync(path.join(ROOM_BRAIN_ROOT, "desktop_ui", "js", "app.js"), "utf8");
+  assert.ok(appJs.includes("hotkeyChanged") && appJs.includes("hotkeyApplied"), "app.js must track hotkeyChanged/hotkeyApplied");
+  assert.ok(appJs.includes("httpUrlRe.test(brainUrlVal)"), "app.js must validate URLs before mutating OS hotkey");
+  assert.ok(appJs.includes('currentRoute === "discord" && patch.tts_url !== prevTtsUrl'), "app.js must remount Discord studio when tts_url changes");
+  assert.ok(appJs.includes("set_global_hotkey(prevHotkey)"), "app.js must roll back live hotkey if settings API fails");
+  const chatJs = fs.readFileSync(path.join(ROOM_BRAIN_ROOT, "desktop_ui", "js", "chat.js"), "utf8");
+  assert.ok(chatJs.includes("let stream = null;") && chatJs.includes("if (stream)"), "chat.js toggleMicRecording must stop mic tracks if MediaRecorder throws");
+  const tunerHtml = fs.readFileSync(path.join(ROOM_BRAIN_ROOT, "tts_worker", "tuner_ui.html"), "utf8");
+  assert.ok(tunerHtml.includes("let stream = null;") && tunerHtml.includes("if (stream)"), "tuner_ui.html toggleRecord must stop mic tracks if MediaRecorder throws");
+});
+
+test("Audit fixes: Markdown table/LaTeX edge cases & UI race/XSS guards", () => {
+  // 1. Table immediately following paragraph text (no blank line) must render as <table>
+  const mdTbl = renderMarkdown("Bảng BOM:\n| Linh kiện | SL |\n| --- | --- |\n| LM358 | 2 |");
+  assert.ok(mdTbl.html.includes('<table class="md-table">'), `Expected md-table, got: ${mdTbl.html}`);
+  assert.ok(mdTbl.html.includes("<td>LM358</td>"), "Table cell content must render");
+
+  // 2. LaTeX command word boundary: \top must NOT be corrupted by \to -> →
+  const mdLatex = renderMarkdown("Xét $A \\to B$ và chuyển vị $M^{\\top}$");
+  assert.ok(mdLatex.html.includes("→"), "\\to must render as arrow");
+  assert.ok(!mdLatex.html.includes("→p"), "\\top must NOT be corrupted into →p");
+
+  // 3. UI & Tuner static safety contracts
+  const uiDir = path.join(ROOM_BRAIN_ROOT, "desktop_ui");
+  const jsDir = path.join(uiDir, "js");
+  const petHtml = fs.readFileSync(path.join(uiDir, "pet.html"), "utf8");
+  const avatarHtml = fs.readFileSync(path.join(uiDir, "avatar_preview.html"), "utf8");
+  const appJs = fs.readFileSync(path.join(jsDir, "app.js"), "utf8");
+  const chatJs = fs.readFileSync(path.join(jsDir, "chat.js"), "utf8");
+  const controlJs = fs.readFileSync(path.join(jsDir, "control.js"), "utf8");
+  const discordJs = fs.readFileSync(path.join(jsDir, "discord.js"), "utf8");
+  const tunerHtml = fs.readFileSync(path.join(ROOM_BRAIN_ROOT, "tts_worker", "tuner_ui.html"), "utf8");
+
+  assert.ok(avatarHtml.includes("THREE.LoadingManager") && avatarHtml.includes("mesh.visible = false"), "avatar_preview.html must hide mesh until textures load");
+  assert.ok(avatarHtml.includes("if (!loadedMesh || !pmxMeta || !meshRevealed) return;"), "avatar_preview.html must gate applyCombinedMorphs on meshRevealed");
+  assert.ok(petHtml.includes("if (!loadedMesh || !pmxMeta || !meshRevealed) return;"), "pet.html must gate applyCombinedMorphs on meshRevealed");
+  assert.ok(petHtml.includes("function stopActiveAudio() {\n      audioPlaySeq += 1;"), "pet.html stopActiveAudio must invalidate in-flight audioPlaySeq");
+  assert.ok(petHtml.includes("let micStarting = false;"), "pet.html must guard togglePetMic against double-click stream leak");
+  assert.ok(appJs.includes("patch.global_hotkey = prevHotkey;"), "app.js must not persist OS-rejected global_hotkey to desktop_settings.json");
+  assert.ok(chatJs.includes("pendingAttachments") && chatJs.includes("sessionLoadSeq") && chatJs.includes("micStarting"), "chat.js must cap attachments, guard session load races, and prevent double mic streams");
+  assert.ok(chatJs.includes("shiftedSubHtml"), "chat.js must offset Vietsub code block indices");
+  assert.ok(controlJs.includes("renderSeq") && controlJs.includes("onApprovalsChangedCb"), "control.js must guard subtab races and refresh global approvals");
+  assert.ok(!controlJs.includes("await renderMemoriesTab(body);") && !controlJs.includes("await renderPcAgentTab(body);") && !controlJs.includes("await renderPersonaProfileTab(body);"), "control.js internal reloads must not bypass isStale/renderActiveSubtab");
+  assert.ok(discordJs.includes("pttHeld") && discordJs.includes("pttChain") && discordJs.includes('addEventListener("blur"') && discordJs.includes("sseReconnectTimer"), "discord.js must serialize PTT, release on blur, and reconnect SSE meter");
+  assert.ok(!tunerHtml.includes('MODELS.map((m) => `<option value="${m.name}">') && tunerHtml.includes("REC_STARTING"), "tuner_ui.html must escape model options via DOM and guard mic double-click");
 });

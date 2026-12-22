@@ -53,6 +53,10 @@ function bindNavigation() {
   document.getElementById("railBrand")?.addEventListener("click", () => navigateTo("chat"));
 
   window.addEventListener("keydown", (e) => {
+    const anyModalOpen =
+      document.getElementById("settingsModal")?.classList.contains("open") ||
+      document.getElementById("appDialogModal")?.classList.contains("open");
+    if (anyModalOpen) return;
     if (!e.altKey) return;
     const map = { "1": "chat", "2": "control", "3": "discord", "4": "tuner", "5": "lab", "6": "avatar" };
     if (map[e.key]) {
@@ -103,7 +107,7 @@ export function navigateTo(route) {
     p.classList.toggle("active", p.id === `view-${clean}`);
   });
 
-  if (clean === "control") mountControlCenter();
+  if (clean === "control") mountControlCenter(null, { onApprovalsChanged: pollApprovalsAndHealth });
   else if (clean === "discord") mountDiscordStudio();
   else if (clean === "tuner") mountTunerFrame();
   else if (clean === "lab") mountLabFrame();
@@ -118,21 +122,25 @@ async function pollApprovalsAndHealth() {
   try {
     const h = await brainFetch("/health");
     if (dotBrain) dotBrain.className = "status-dot on";
+    const room = (h.room && typeof h.room === "object") ? h.room : null;
     const nodes = Object.values(h.nodes || {});
-    if (roomPill && nodes.length) {
-      const n = nodes[0];
+    const src = (room && (room.temp_c != null || room.co2_ppm != null || room.lux != null)) ? room : nodes[0] || null;
+    if (roomPill) {
       const bits = [];
-      if (n.temp_c != null) bits.push(`${Number(n.temp_c).toFixed(1)}°C`);
-      if (n.co2_ppm != null) bits.push(`${n.co2_ppm} ppm`);
-      if (n.lux != null) bits.push(`${Number(n.lux).toFixed(0)} lux`);
+      if (src?.temp_c != null) bits.push(`${Number(src.temp_c).toFixed(1)}°C`);
+      if (src?.co2_ppm != null) bits.push(`${src.co2_ppm} ppm`);
+      if (src?.lux != null) bits.push(`${Number(src.lux).toFixed(0)} lux`);
       roomPill.textContent = bits.length ? `Phòng: ${bits.join(" · ")}` : `Ngủ: ${h.sleep_state || "AWAKE"}`;
     }
-    const ap = await pcFetch("/api/pc/approvals");
-    approvalList = (ap.pending_approvals || []).map((a) => ({ ...a, _fetchedAt: Date.now() }));
-    renderGlobalApprovals();
   } catch (_) {
     if (dotBrain) dotBrain.className = "status-dot off";
   }
+
+  try {
+    const ap = await pcFetch("/api/pc/approvals");
+    approvalList = (ap.pending_approvals || []).map((a) => ({ ...a, _fetchedAt: Date.now() }));
+    renderGlobalApprovals();
+  } catch (_) {}
 
   try {
     await ttsFetch("/health");
@@ -186,20 +194,30 @@ function renderGlobalApprovals() {
 
   bar.querySelectorAll("[data-g-approve]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if (btn.disabled) return;
+      btn.disabled = true;
       try {
-        const r = await pcFetch(`/api/pc/approvals/${btn.dataset.gApprove}/approve`, { method: "POST" });
+        const r = await pcFetch(`/api/pc/approvals/${encodeURIComponent(btn.dataset.gApprove)}/approve`, { method: "POST" });
         showUiToast(r.ok ? `Đã chạy thành công: ${r.action}` : `Lỗi: ${r.result?.reason || ""}`, !r.ok);
       } catch (err) {
         showUiToast(err.message, true);
       }
       await pollApprovalsAndHealth();
+      if (currentRoute === "control") mountControlCenter(null, { onApprovalsChanged: pollApprovalsAndHealth });
     });
   });
   bar.querySelectorAll("[data-g-reject]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await pcFetch(`/api/pc/approvals/${btn.dataset.gReject}/reject`, { method: "POST" }).catch(() => {});
-      showUiToast("Đã hủy yêu cầu PC.");
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try {
+        await pcFetch(`/api/pc/approvals/${encodeURIComponent(btn.dataset.gReject)}/reject`, { method: "POST" });
+        showUiToast("Đã hủy yêu cầu PC.");
+      } catch (err) {
+        showUiToast(`Lỗi hủy yêu cầu PC: ${err.message}`, true);
+      }
       await pollApprovalsAndHealth();
+      if (currentRoute === "control") mountControlCenter(null, { onApprovalsChanged: pollApprovalsAndHealth });
     });
   });
 }
@@ -210,6 +228,15 @@ function bindSettingsModal() {
   document.getElementById("btnCloseSettings")?.addEventListener("click", () => modal?.classList.remove("open"));
   modal?.addEventListener("click", (e) => {
     if (e.target === modal) modal.classList.remove("open");
+  });
+  window.addEventListener("keydown", (e) => {
+    if (
+      e.key === "Escape" &&
+      modal?.classList.contains("open") &&
+      !document.getElementById("appDialogModal")?.classList.contains("open")
+    ) {
+      modal.classList.remove("open");
+    }
   });
 }
 
@@ -246,12 +273,29 @@ async function openSettingsModal() {
     `  </div>` +
     `</div>`;
 
-  document.getElementById("btnSaveDesktopSettings")?.addEventListener("click", async () => {
+  const saveBtn = document.getElementById("btnSaveDesktopSettings");
+  saveBtn?.addEventListener("click", async () => {
+    if (saveBtn.disabled) return;
+    const prevHotkey = String(s.global_hotkey || "alt+space").trim().toLowerCase();
+    const prevTtsUrl = String(s.tts_url || apiState.ttsUrl || "").trim();
+    const requestedHotkey = document.getElementById("setHotkey").value.trim().toLowerCase();
+    const brainUrlVal = document.getElementById("setBrainUrl").value.trim();
+    const ttsUrlVal = document.getElementById("setTtsUrl").value.trim();
+    const pcUrlVal = document.getElementById("setPcUrl").value.trim();
+    const httpUrlRe = /^https?:\/\/.+/i;
+    if (!httpUrlRe.test(brainUrlVal) || !httpUrlRe.test(ttsUrlVal) || !httpUrlRe.test(pcUrlVal)) {
+      showUiToast("URL phải bắt đầu bằng http:// hoặc https://", true);
+      return;
+    }
+
+    saveBtn.disabled = true;
+    const hotkeyChanged = requestedHotkey !== prevHotkey;
+    let hotkeyApplied = false;
     const patch = {
-      brain_url: document.getElementById("setBrainUrl").value.trim(),
-      tts_url: document.getElementById("setTtsUrl").value.trim(),
-      pc_agent_url: document.getElementById("setPcUrl").value.trim(),
-      global_hotkey: document.getElementById("setHotkey").value.trim().toLowerCase(),
+      brain_url: brainUrlVal,
+      tts_url: ttsUrlVal,
+      pc_agent_url: pcUrlVal,
+      global_hotkey: requestedHotkey,
       close_to_tray: document.getElementById("setCloseTray").checked,
       toast_approvals: document.getElementById("setToasts").checked,
       toast_co2: document.getElementById("setToasts").checked,
@@ -259,20 +303,48 @@ async function openSettingsModal() {
       pet_enabled: document.getElementById("setPet").checked,
     };
     try {
+      let hotkeyOk = true;
+      if (hotkeyChanged && window.pywebview?.api?.set_global_hotkey) {
+        hotkeyOk = Boolean(await window.pywebview.api.set_global_hotkey(requestedHotkey));
+        if (!hotkeyOk) {
+          // Keep previously working hotkey persisted and restore input so UI never drifts from disk
+          patch.global_hotkey = prevHotkey;
+          const hkEl = document.getElementById("setHotkey");
+          if (hkEl) hkEl.value = prevHotkey;
+        } else {
+          hotkeyApplied = true;
+        }
+      }
       const saved = await brainFetch("/api/desktop/settings", { method: "POST", body: JSON.stringify(patch) });
-      if (saved?.settings) apiState.settings = saved.settings;
+      if (saved?.settings) {
+        apiState.settings = saved.settings;
+        s = saved.settings;
+      }
       saveLocalEndpoints({ brainUrl: patch.brain_url, ttsUrl: patch.tts_url, pcAgentUrl: patch.pc_agent_url });
       postTunerAuthToken();
       postLabAuthToken();
+      if (currentRoute === "tuner") mountTunerFrame();
+      if (currentRoute === "lab") mountLabFrame();
+      if (currentRoute === "discord" && patch.tts_url !== prevTtsUrl) {
+        mountDiscordStudio();
+      }
       if (window.pywebview?.api) {
         await window.pywebview.api.toggle_autostart(document.getElementById("setAutostart").checked);
-        await window.pywebview.api.set_global_hotkey(patch.global_hotkey);
         await window.pywebview.api.toggle_pet_overlay(patch.pet_enabled);
       }
-      showUiToast("Đã lưu cài đặt Desktop App!");
-      modal.classList.remove("open");
+      if (!hotkeyOk) {
+        showUiToast(`Đã lưu cài đặt khác, nhưng phím tắt "${requestedHotkey}" không hợp lệ hoặc đang bị app khác chiếm — giữ nguyên "${prevHotkey}"!`, true);
+      } else {
+        showUiToast("Đã lưu cài đặt Desktop App!");
+        modal.classList.remove("open");
+      }
     } catch (err) {
+      if (hotkeyApplied && window.pywebview?.api?.set_global_hotkey) {
+        try { await window.pywebview.api.set_global_hotkey(prevHotkey); } catch (_) {}
+      }
       showUiToast(`Lỗi lưu cài đặt: ${err.message}`, true);
+    } finally {
+      saveBtn.disabled = false;
     }
   });
 }

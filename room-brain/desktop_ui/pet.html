@@ -709,12 +709,14 @@
     // Audio & Lip-sync state
     let lastAudioUrl = null;
     let activeAudioCleanup = null;
+    let audioPlaySeq = 0;
     let audioCtx = null;
     let audioAnalyser = null;
     let audioTimeBuf = null;
     let audioFreqBuf = null;
     let smoothRms = 0;
     let micRecording = false;
+    let micStarting = false;
     let micRecorder = null;
     let micStream = null;
     let micChunks = [];
@@ -1307,6 +1309,7 @@
 
     // Audio playback + Real-Time WebAudio AnalyserNode Lip-Sync
     function stopActiveAudio() {
+      audioPlaySeq += 1;
       if (typeof activeAudioCleanup === "function") {
         activeAudioCleanup();
         activeAudioCleanup = null;
@@ -1318,13 +1321,14 @@
 
     async function playAnnaAudio(audioUrl) {
       stopActiveAudio();
+      const seq = audioPlaySeq;
       if (!audioUrl || disposed) return;
       lastAudioUrl = audioUrl;
       btnReplayAudio.style.display = "inline-flex";
       let blobUrl = null;
       try {
         blobUrl = await fetchAuthorizedAudioBlobUrl(audioUrl);
-        if (disposed) {
+        if (disposed || seq !== audioPlaySeq) {
           URL.revokeObjectURL(blobUrl);
           return;
         }
@@ -1341,6 +1345,10 @@
             }
             if (audioCtx.state === "suspended") {
               await audioCtx.resume().catch(() => {});
+            }
+            if (disposed || seq !== audioPlaySeq) {
+              URL.revokeObjectURL(blobUrl);
+              return;
             }
             // Only attach createMediaElementSource when AudioContext is actively running;
             // routing into a suspended AudioContext would silently mute the <audio> element.
@@ -1385,6 +1393,7 @@
         await audio.play();
       } catch (err) {
         if (blobUrl) URL.revokeObjectURL(blobUrl);
+        if (seq !== audioPlaySeq) return;
         isTalking = false;
         update2dFallbackVisual();
         if (err && err.name === "NotAllowedError") {
@@ -1455,6 +1464,7 @@
 
       let acc = "";
       let doneData = null;
+      let streamErr = "";
 
       try {
         await streamSsePost(
@@ -1483,6 +1493,8 @@
               }
             } else if (ev === "done") {
               doneData = data;
+            } else if (ev === "error") {
+              streamErr = String(data?.detail || data?.error || "Lỗi stream");
             }
           },
           abortCtrl.signal
@@ -1491,6 +1503,12 @@
 
         isThinking = false;
         update2dFallbackVisual();
+
+        if (streamErr && !doneData) {
+          petMoodPill.textContent = "⚠ Lỗi";
+          replyEl.textContent = `⚠ ${streamErr}`;
+          return;
+        }
 
         const parsed = parseBilingualReply(acc, doneData);
         petJpText.textContent = parsed.jpText || "";
@@ -1546,8 +1564,14 @@
         micRecorder.stop();
         return;
       }
+      if (micStarting) return;
+      micStarting = true;
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (disposed) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         micStream = stream;
         micChunks = [];
         const rec = new MediaRecorder(stream);
@@ -1605,6 +1629,8 @@
         btnPetMic.classList.remove("recording");
         bubbleMeta.textContent = `Không mở được Micro: ${err.message}`;
         bubbleMeta.classList.add("visible");
+      } finally {
+        micStarting = false;
       }
     }
     btnPetMic.addEventListener("click", togglePetMic);
@@ -1924,7 +1950,36 @@
         let vmdHelper = null;
         vmdActive = false;
         let vmdPlaying = false;
-        const loader = new MMDLoader();
+        let meshRevealed = false;
+        let revealFallbackTimer = null;
+        const loadingManager = new THREE.LoadingManager();
+        const areCoreTexturesReady = () => {
+          if (!meshMaterials.length) return false;
+          for (let i = 0; i < meshMaterials.length; i++) {
+            const mat = meshMaterials[i];
+            const baseAlpha = pmxMeta?.materials?.[i]?.diffuseAlpha ?? 1.0;
+            if (!mat || baseAlpha < 0.05) continue;
+            const img = mat.map?.image;
+            if (mat.map && (!img || !(img.naturalWidth > 0 || img.width > 0))) {
+              return false;
+            }
+          }
+          return true;
+        };
+        const revealLoadedMesh = () => {
+          if (disposed || !loadedMesh || meshRevealed) return;
+          meshRevealed = true;
+          clearTimeout(revealFallbackTimer);
+          revealFallbackTimer = null;
+          restMatTransparent = meshMaterials.map((m) => Boolean(m?.transparent));
+          applyCombinedMorphs();
+          loadedMesh.visible = true;
+          loadingBadge.style.display = "none";
+        };
+        loadingManager.onLoad = () => {
+          if (loadedMesh && areCoreTexturesReady()) revealLoadedMesh();
+        };
+        const loader = new MMDLoader(loadingManager);
 
         // Auto-blink state
         let elapsed = 0;
@@ -1934,7 +1989,7 @@
         let smoothGazeY = 0;
 
         const applyCombinedMorphs = () => {
-          if (!loadedMesh || !pmxMeta) return;
+          if (!loadedMesh || !pmxMeta || !meshRevealed) return;
           const merged = Object.create(null);
           for (const [k, v] of Object.entries(userMorphs)) {
             if (v > 0) merged[k] = v;
@@ -2205,9 +2260,15 @@
             }
             activeBoneMorphIndices = Array.from(collectBoneMorphIndices(pmxMeta));
 
+            // Keep mesh hidden until all core uniform PNG textures have decoded (prevents missing-clothes flash)
+            mesh.visible = false;
             scene.add(mesh);
-            applyCombinedMorphs();
-            loadingBadge.style.display = "none";
+            if (areCoreTexturesReady()) {
+              revealLoadedMesh();
+            } else {
+              loadingBadge.textContent = "Đang nạp trang phục Anna...";
+              revealFallbackTimer = setTimeout(revealLoadedMesh, 4500);
+            }
           },
           (xhr) => {
             if (xhr.total) {
@@ -2509,6 +2570,9 @@
 
         // Hook 3D PMX render callback into the shared main animation/physics loop
         on3dRenderFrame = (dt) => {
+          if (loadedMesh && !meshRevealed && areCoreTexturesReady()) {
+            revealLoadedMesh();
+          }
           if (vmdActive && vmdHelper && vmdPlaying) {
             vmdHelper.update(dt);
           } else {
@@ -2523,6 +2587,8 @@
         };
 
         cleanupFns.push(() => {
+          clearTimeout(revealFallbackTimer);
+          revealFallbackTimer = null;
           on3dRenderFrame = null;
           vmdActive = false;
           if (vmdHelper && loadedMesh) {

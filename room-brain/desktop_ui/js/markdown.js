@@ -30,7 +30,8 @@ function renderLatexExpr(raw) {
   s = s.replace(/\\text\{([^{}]+)\}/g, "$1");
   s = s.replace(/\\mathrm\{([^{}]+)\}/g, "$1");
   for (const [k, v] of Object.entries(LATEX_SYMBOLS)) {
-    s = s.split(k).join(v);
+    const escapedKey = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    s = s.replace(new RegExp(`${escapedKey}(?![a-zA-Z])`, "g"), v);
   }
   s = s.replace(/\^\{([^{}]+)\}/g, "<sup>$1</sup>");
   s = s.replace(/_\{([^{}]+)\}/g, "<sub>$1</sub>");
@@ -222,7 +223,8 @@ export function renderMarkdown(rawText) {
       !/^\u0002B\d+\u0002$/.test(lines[i].trim()) &&
       !/^#{1,3}\s+/.test(lines[i].trim()) &&
       !/^[-*+]\s+/.test(lines[i].trim()) &&
-      !/^\d+\.\s+/.test(lines[i].trim())
+      !/^\d+\.\s+/.test(lines[i].trim()) &&
+      !(lines[i].trim().includes("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1]))
     ) {
       pLines.push(renderInline(lines[i]));
       i++;

@@ -25,9 +25,12 @@ const MEM_CATS = ["general", "pref", "study", "room", "pc"];
 
 let activeSubtab = "memories";
 let initialized = false;
+let renderSeq = 0;
+let onApprovalsChangedCb = null;
 
-export async function mountControlCenter(subtab = null) {
+export async function mountControlCenter(subtab = null, { onApprovalsChanged } = {}) {
   if (subtab) activeSubtab = subtab;
+  if (typeof onApprovalsChanged === "function") onApprovalsChangedCb = onApprovalsChanged;
   const root = document.getElementById("controlRoot");
   if (!root) return;
 
@@ -58,19 +61,23 @@ export async function mountControlCenter(subtab = null) {
 }
 
 async function renderActiveSubtab() {
+  const mySeq = ++renderSeq;
+  const sub = activeSubtab;
   document.querySelectorAll("#controlSubtabs .subtab-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.sub === activeSubtab);
+    b.classList.toggle("active", b.dataset.sub === sub);
   });
   const body = document.getElementById("controlBody");
   if (!body) return;
   body.innerHTML = `<div class="muted small">Đang tải dữ liệu...</div>`;
 
   try {
-    if (activeSubtab === "memories") await renderMemoriesTab(body);
-    else if (activeSubtab === "persona") await renderPersonaProfileTab(body);
-    else if (activeSubtab === "pc") await renderPcAgentTab(body);
-    else if (activeSubtab === "context") await renderContextHubTab(body);
+    const isStale = () => mySeq !== renderSeq || activeSubtab !== sub;
+    if (sub === "memories") await renderMemoriesTab(body, isStale);
+    else if (sub === "persona") await renderPersonaProfileTab(body, isStale);
+    else if (sub === "pc") await renderPcAgentTab(body, isStale);
+    else if (sub === "context") await renderContextHubTab(body, isStale);
   } catch (err) {
+    if (mySeq !== renderSeq) return;
     body.innerHTML = `<div class="card" style="border-color:var(--rose);">Lỗi tải dữ liệu: ${escapeHtml(err.message)}</div>`;
   }
 }
@@ -79,8 +86,9 @@ async function renderActiveSubtab() {
 // 1. Memories Manager
 // ------------------------------------------------------------------
 
-async function renderMemoriesTab(body) {
+async function renderMemoriesTab(body, isStale = () => false) {
   const res = await brainFetch("/api/memories?limit=200");
+  if (isStale()) return;
   let memories = res.memories || [];
 
   body.innerHTML =
@@ -152,7 +160,7 @@ async function renderMemoriesTab(body) {
       row.querySelector('[data-act="pin"]')?.addEventListener("click", async () => {
         try {
           await brainFetch(`/api/memories/${mid}`, { method: "PATCH", body: JSON.stringify({ pinned: !item.pinned }) });
-          await renderMemoriesTab(body);
+          if (!isStale()) await renderActiveSubtab();
         } catch (err) {
           showUiToast(`Lỗi ghim ký ức: ${err.message}`, true);
         }
@@ -175,7 +183,7 @@ async function renderMemoriesTab(body) {
             body: JSON.stringify({ fact: resModal.value.trim(), category: resModal.selectValue || item.category || "general" }),
           });
           showUiToast("Đã cập nhật ký ức.");
-          await renderMemoriesTab(body);
+          if (!isStale()) await renderActiveSubtab();
         } catch (err) {
           showUiToast(`Lỗi cập nhật ký ức: ${err.message}`, true);
         }
@@ -183,7 +191,7 @@ async function renderMemoriesTab(body) {
       row.querySelector('[data-act="del"]')?.addEventListener("click", async () => {
         try {
           await brainFetch(`/api/memories/${mid}`, { method: "DELETE" });
-          await renderMemoriesTab(body);
+          if (!isStale()) await renderActiveSubtab();
         } catch (err) {
           showUiToast(`Lỗi xóa ký ức: ${err.message}`, true);
         }
@@ -206,7 +214,7 @@ async function renderMemoriesTab(body) {
     try {
       await brainFetch("/api/memories", { method: "POST", body: JSON.stringify({ fact, category, pinned }) });
       showUiToast("Đã thêm ký ức mới!");
-      await renderMemoriesTab(body);
+      if (!isStale()) await renderActiveSubtab();
     } catch (err) {
       showUiToast(`Lỗi thêm ký ức: ${err.message}`, true);
     }
@@ -216,11 +224,12 @@ async function renderMemoriesTab(body) {
     try {
       const exp = await brainFetch("/api/memories/export");
       const blob = new Blob([JSON.stringify(exp, null, 2)], { type: "application/json" });
+      const dlUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
+      a.href = dlUrl;
       a.download = `anna_memories_${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
-      URL.revokeObjectURL(a.href);
+      setTimeout(() => URL.revokeObjectURL(dlUrl), 1000);
     } catch (err) {
       showUiToast(`Lỗi Export JSON: ${err.message}`, true);
     }
@@ -236,9 +245,11 @@ async function renderMemoriesTab(body) {
       const arr = Array.isArray(parsed) ? parsed : parsed.memories || [];
       const r = await brainFetch("/api/memories/import", { method: "POST", body: JSON.stringify({ memories: arr }) });
       showUiToast(`Import xong: thêm ${r.added}, bỏ qua ${r.skipped}.`);
-      await renderMemoriesTab(body);
+      if (!isStale()) await renderActiveSubtab();
     } catch (err) {
       showUiToast(`Lỗi Import JSON: ${err.message}`, true);
+    } finally {
+      impFile.value = "";
     }
   });
 }
@@ -247,8 +258,9 @@ async function renderMemoriesTab(body) {
 // 2. Persona & 2-Tier Profile Editors
 // ------------------------------------------------------------------
 
-async function renderPersonaProfileTab(body) {
+async function renderPersonaProfileTab(body, isStale = () => false) {
   const [persona, profile] = await Promise.all([brainFetch("/api/persona"), brainFetch("/api/profile")]);
+  if (isStale()) return;
 
   body.innerHTML =
     `<div class="grid-2">` +
@@ -307,7 +319,7 @@ async function renderPersonaProfileTab(body) {
     try {
       await brainFetch("/api/persona/reset", { method: "POST" });
       showUiToast("Đã reset Persona (đã sao lưu .bak).");
-      await renderPersonaProfileTab(body);
+      if (!isStale()) await renderActiveSubtab();
     } catch (err) {
       showUiToast(`Lỗi reset Persona: ${err.message}`, true);
     }
@@ -318,7 +330,7 @@ async function renderPersonaProfileTab(body) {
       const content = document.getElementById("profileEditor").value;
       const r = await brainFetch("/api/profile", { method: "PUT", body: JSON.stringify({ content }) });
       showUiToast(`Đã lưu user_profile.md (Core ~${r.core_est_tokens} tok) — có hiệu lực ngay!`);
-      await renderPersonaProfileTab(body);
+      if (!isStale()) await renderActiveSubtab();
     } catch (err) {
       showUiToast(`Lỗi lưu Profile: ${err.message}`, true);
     }
@@ -334,7 +346,7 @@ async function renderPersonaProfileTab(body) {
     try {
       await brainFetch("/api/profile/reset", { method: "POST" });
       showUiToast("Đã reset Profile.");
-      await renderPersonaProfileTab(body);
+      if (!isStale()) await renderActiveSubtab();
     } catch (err) {
       showUiToast(`Lỗi reset Profile: ${err.message}`, true);
     }
@@ -345,8 +357,9 @@ async function renderPersonaProfileTab(body) {
 // 3. PC Agent & Permissions + Whitelist CRUD + Approvals + Audit Log
 // ------------------------------------------------------------------
 
-async function renderPcAgentTab(body) {
+async function renderPcAgentTab(body, isStale = () => false) {
   const [tools, audit] = await Promise.all([pcFetch("/api/pc/tools"), pcFetch("/api/pc/audit?limit=80")]);
+  if (isStale()) return;
   const perms = tools.permissions || {};
   const pending = tools.pending_approvals || [];
 
@@ -465,22 +478,30 @@ async function renderPcAgentTab(body) {
 
   body.querySelectorAll("[data-approve]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if (btn.disabled) return;
+      btn.disabled = true;
       try {
-        const r = await pcFetch(`/api/pc/approvals/${btn.dataset.approve}/approve`, { method: "POST" });
+        const r = await pcFetch(`/api/pc/approvals/${encodeURIComponent(btn.dataset.approve)}/approve`, { method: "POST" });
         showUiToast(r.ok ? `Đã thực thi ${r.action}!` : `Thất bại: ${r.result?.reason || ""}`, !r.ok);
-        await renderPcAgentTab(body);
+        if (onApprovalsChangedCb) onApprovalsChangedCb();
+        if (!isStale()) await renderActiveSubtab();
       } catch (err) {
+        btn.disabled = false;
         showUiToast(`Lỗi duyệt lệnh: ${err.message}`, true);
       }
     });
   });
   body.querySelectorAll("[data-reject]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if (btn.disabled) return;
+      btn.disabled = true;
       try {
-        await pcFetch(`/api/pc/approvals/${btn.dataset.reject}/reject`, { method: "POST" });
+        await pcFetch(`/api/pc/approvals/${encodeURIComponent(btn.dataset.reject)}/reject`, { method: "POST" });
         showUiToast("Đã hủy lệnh chờ duyệt.");
-        await renderPcAgentTab(body);
+        if (onApprovalsChangedCb) onApprovalsChangedCb();
+        if (!isStale()) await renderActiveSubtab();
       } catch (err) {
+        btn.disabled = false;
         showUiToast(`Lỗi hủy lệnh: ${err.message}`, true);
       }
     });
@@ -492,7 +513,7 @@ async function renderPcAgentTab(body) {
     try {
       await pcFetch("/api/pc/dirs", { method: "POST", body: JSON.stringify({ notes_dirs, workspace_dirs }) });
       showUiToast("Đã lưu danh sách thư mục!");
-      await renderPcAgentTab(body);
+      if (!isStale()) await renderActiveSubtab();
     } catch (err) {
       showUiToast(err.message, true);
     }
@@ -511,7 +532,7 @@ async function renderPcAgentTab(body) {
         }),
       });
       showUiToast("Đã thêm App vào whitelist!");
-      await renderPcAgentTab(body);
+      if (!isStale()) await renderActiveSubtab();
     } catch (err) {
       showUiToast(err.message, true);
     }
@@ -520,7 +541,7 @@ async function renderPcAgentTab(body) {
     btn.addEventListener("click", async () => {
       try {
         await pcFetch(`/api/pc/apps/${encodeURIComponent(btn.dataset.delApp)}`, { method: "DELETE" });
-        await renderPcAgentTab(body);
+        if (!isStale()) await renderActiveSubtab();
       } catch (err) {
         showUiToast(`Lỗi xóa App: ${err.message}`, true);
       }
@@ -552,7 +573,7 @@ async function renderPcAgentTab(body) {
         }),
       });
       showUiToast("Đã lưu Script preset (shell=False)!");
-      await renderPcAgentTab(body);
+      if (!isStale()) await renderActiveSubtab();
     } catch (err) {
       showUiToast(err.message, true);
     }
@@ -561,7 +582,7 @@ async function renderPcAgentTab(body) {
     btn.addEventListener("click", async () => {
       try {
         await pcFetch(`/api/pc/scripts/${encodeURIComponent(btn.dataset.delScript)}`, { method: "DELETE" });
-        await renderPcAgentTab(body);
+        if (!isStale()) await renderActiveSubtab();
       } catch (err) {
         showUiToast(`Lỗi xóa Script: ${err.message}`, true);
       }
@@ -573,13 +594,14 @@ async function renderPcAgentTab(body) {
 // 4. Context Hub & Gemini Token / Cost Overview
 // ------------------------------------------------------------------
 
-async function renderContextHubTab(body) {
+async function renderContextHubTab(body, isStale = () => false) {
   const [inv, notes, sleep, usage] = await Promise.all([
     brainFetch("/api/inventory/status"),
     pcFetch("/api/notes/preview"),
     brainFetch("/api/sleep/recent?limit=10").catch(() => ({ sessions: [] })),
     brainFetch("/api/usage/tokens?days=14"),
   ]);
+  if (isStale()) return;
 
   const totals = usage.totals || { calls: 0, prompt_tokens: 0, output_tokens: 0, est_cost_usd: 0 };
   const daily = usage.daily || [];
@@ -644,7 +666,7 @@ async function renderContextHubTab(body) {
            .map(
              (s) =>
                `<tr><td class="mono-text">${escapeHtml(s.start_ts)}</td><td class="mono-text">${escapeHtml(s.end_ts)}</td>` +
-               `<td><strong>${Math.floor(s.dur_min / 60)}h ${s.dur_min % 60}m</strong></td><td>${escapeHtml(s.type || "sleep")}</td>` +
+               `<td><strong>${Math.floor(Number(s.dur_min || 0) / 60)}h ${Number(s.dur_min || 0) % 60}m</strong></td><td>${escapeHtml(s.type || "sleep")}</td>` +
                `<td>${escapeHtml(s.avg_temp_c)}°C</td><td>${escapeHtml(s.avg_co2_ppm)} ppm</td><td>${escapeHtml(s.max_co2_ppm)} ppm</td></tr>`
            )
            .join("") || '<tr><td colspan="7" class="muted">Bedlight đang offline hoặc chưa có phiên ngủ.</td></tr>'}` +

@@ -93,6 +93,54 @@ _SPECIAL_VK: dict[str, int] = {
 for _i in range(1, 13):
     _SPECIAL_VK[f"f{_i}"] = 0x6F + _i
 
+_SETTINGS_WRITE_LOCK = threading.Lock()
+_USER32_DLL = None
+
+
+def _get_user32():
+    """Return a module-private 64-bit-safe user32 WinDLL without mutating ctypes.windll.user32."""
+    global _USER32_DLL
+    if _USER32_DLL is None and sys.platform == "win32":
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        u.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        u.FindWindowW.restype = wintypes.HWND
+        u.IsZoomed.argtypes = [wintypes.HWND]
+        u.IsZoomed.restype = wintypes.BOOL
+        u.IsIconic.argtypes = [wintypes.HWND]
+        u.IsIconic.restype = wintypes.BOOL
+        u.IsWindowVisible.argtypes = [wintypes.HWND]
+        u.IsWindowVisible.restype = wintypes.BOOL
+        u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.ShowWindow.restype = wintypes.BOOL
+        u.BringWindowToTop.argtypes = [wintypes.HWND]
+        u.BringWindowToTop.restype = wintypes.BOOL
+        u.SetForegroundWindow.argtypes = [wintypes.HWND]
+        u.SetForegroundWindow.restype = wintypes.BOOL
+        u.GetForegroundWindow.argtypes = []
+        u.GetForegroundWindow.restype = wintypes.HWND
+        u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        u.GetWindowThreadProcessId.restype = wintypes.DWORD
+        u.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        u.AttachThreadInput.restype = wintypes.BOOL
+        u.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+        u.RegisterHotKey.restype = wintypes.BOOL
+        u.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.UnregisterHotKey.restype = wintypes.BOOL
+        u.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        u.PostThreadMessageW.restype = wintypes.BOOL
+        u.PeekMessageW.argtypes = [
+            ctypes.POINTER(wintypes.MSG),
+            wintypes.HWND,
+            wintypes.UINT,
+            wintypes.UINT,
+            wintypes.UINT,
+        ]
+        u.PeekMessageW.restype = wintypes.BOOL
+        u.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+        u.GetMessageW.restype = ctypes.c_int
+        _USER32_DLL = u
+    return _USER32_DLL
+
 
 def generate_and_save_nonce(nonce_file: Path = NONCE_FILE) -> str:
     """Generate a per-launch cryptographic nonce for /api/desktop/bootstrap."""
@@ -134,10 +182,28 @@ def load_local_desktop_settings(path: Optional[Path] = None) -> dict[str, Any]:
 
 def save_local_desktop_settings(data: dict[str, Any], path: Optional[Path] = None) -> None:
     target = path or DESKTOP_SETTINGS_PATH
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, target)
+    with _SETTINGS_WRITE_LOCK:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        replaced = False
+        try:
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            for attempt in range(3):
+                try:
+                    os.replace(tmp, target)
+                    replaced = True
+                    break
+                except OSError:
+                    if attempt < 2:
+                        time.sleep(0.025)
+                    else:
+                        raise
+        finally:
+            if not replaced:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
 
 def parse_hotkey_combo(combo: str) -> Optional[tuple[int, int]]:
@@ -160,6 +226,8 @@ def parse_hotkey_combo(combo: str) -> Optional[tuple[int, int]]:
         elif p in ("win", "meta", "super"):
             mods |= _MOD_WIN
         else:
+            if key_tok:
+                return None
             key_tok = p
     if not key_tok:
         return None
@@ -197,10 +265,8 @@ def _find_hwnd_by_title(title: str) -> int:
     if sys.platform != "win32":
         return 0
     try:
-        u = ctypes.WinDLL("user32", use_last_error=True)
-        u.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
-        u.FindWindowW.restype = wintypes.HWND
-        return int(u.FindWindowW(None, title) or 0)
+        u = _get_user32()
+        return int(u.FindWindowW(None, title) or 0) if u is not None else 0
     except Exception:
         return 0
 
@@ -226,10 +292,8 @@ def _is_window_maximized(hwnd: int) -> bool:
     if sys.platform != "win32" or not hwnd:
         return False
     try:
-        u = ctypes.WinDLL("user32", use_last_error=True)
-        u.IsZoomed.argtypes = [wintypes.HWND]
-        u.IsZoomed.restype = wintypes.BOOL
-        return bool(u.IsZoomed(wintypes.HWND(hwnd)))
+        u = _get_user32()
+        return bool(u.IsZoomed(wintypes.HWND(hwnd))) if u is not None else False
     except Exception:
         return False
 
@@ -238,10 +302,8 @@ def _is_window_minimized(hwnd: int) -> bool:
     if sys.platform != "win32" or not hwnd:
         return False
     try:
-        u = ctypes.WinDLL("user32", use_last_error=True)
-        u.IsIconic.argtypes = [wintypes.HWND]
-        u.IsIconic.restype = wintypes.BOOL
-        return bool(u.IsIconic(wintypes.HWND(hwnd)))
+        u = _get_user32()
+        return bool(u.IsIconic(wintypes.HWND(hwnd))) if u is not None else False
     except Exception:
         return False
 
@@ -251,19 +313,9 @@ def _maximize_and_focus_hwnd(hwnd: int, *, focus: bool = True) -> bool:
     if sys.platform != "win32" or not hwnd:
         return False
     try:
-        u = ctypes.WinDLL("user32", use_last_error=True)
-        u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-        u.ShowWindow.restype = wintypes.BOOL
-        u.BringWindowToTop.argtypes = [wintypes.HWND]
-        u.BringWindowToTop.restype = wintypes.BOOL
-        u.SetForegroundWindow.argtypes = [wintypes.HWND]
-        u.SetForegroundWindow.restype = wintypes.BOOL
-        u.GetForegroundWindow.argtypes = []
-        u.GetForegroundWindow.restype = wintypes.HWND
-        u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-        u.GetWindowThreadProcessId.restype = wintypes.DWORD
-        u.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
-        u.AttachThreadInput.restype = wintypes.BOOL
+        u = _get_user32()
+        if u is None:
+            return False
 
         hwnd_obj = wintypes.HWND(hwnd)
         sw_showmaximized = 3
@@ -333,31 +385,46 @@ class Win32GlobalHotkeyThread:
         self._thread: Optional[threading.Thread] = None
         self._tid: Optional[int] = None
         self._stop_ev = threading.Event()
+        self._ready_ev = threading.Event()
+        self._registered_ok = False
         self._lock = threading.Lock()
 
-    def start(self) -> None:
+    def start(self) -> bool:
         if sys.platform != "win32":
-            return
+            return True
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
-                return
+                return self._registered_ok
             self._stop_ev.clear()
+            self._ready_ev.clear()
+            self._registered_ok = False
             self._thread = threading.Thread(target=self._run, daemon=True)
             self._thread.start()
+        self._ready_ev.wait(timeout=0.6)
+        return self._registered_ok
 
     def set_combo(self, new_combo: str) -> bool:
         if parse_hotkey_combo(new_combo) is None:
             return False
+        prev_combo = self._combo
         self.stop()
         self._combo = new_combo
-        self.start()
-        return True
+        ok = self.start()
+        if not ok and prev_combo and prev_combo != new_combo:
+            # Roll back to previous working hotkey if OS rejected the new combo
+            self.stop()
+            self._combo = prev_combo
+            self.start()
+            return False
+        return ok
 
     def stop(self) -> None:
         self._stop_ev.set()
         if sys.platform == "win32" and self._tid:
             try:
-                ctypes.windll.user32.PostThreadMessageW(self._tid, _WM_QUIT, 0, 0)
+                u = _get_user32()
+                if u is not None:
+                    u.PostThreadMessageW(wintypes.DWORD(self._tid), _WM_QUIT, 0, 0)
             except Exception:
                 pass
         t = self._thread
@@ -369,15 +436,25 @@ class Win32GlobalHotkeyThread:
     def _run(self) -> None:
         parsed = parse_hotkey_combo(self._combo)
         if not parsed:
+            self._ready_ev.set()
             return
         mods, vk = parsed
-        user32 = ctypes.windll.user32
+        user32 = _get_user32()
         kernel32 = ctypes.windll.kernel32
+        if user32 is None:
+            self._ready_ev.set()
+            return
         self._tid = int(kernel32.GetCurrentThreadId())
         hotkey_id = 0xA11A
         if not user32.RegisterHotKey(None, hotkey_id, mods, vk):
+            self._registered_ok = False
+            self._ready_ev.set()
             return
         msg = wintypes.MSG()
+        # Force OS message queue creation before signalling ready so immediate stop() PostThreadMessageW never drops WM_QUIT
+        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
+        self._registered_ok = True
+        self._ready_ev.set()
         try:
             while not self._stop_ev.is_set():
                 ret = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
@@ -501,8 +578,12 @@ class DesktopNotificationWatcher:
                 return
             hdata = h.json()
             if need_co2:
-                nodes = (hdata.get("nodes") or {}).values()
-                for n in nodes:
+                co2_sources = []
+                room_obj = hdata.get("room")
+                if isinstance(room_obj, dict):
+                    co2_sources.append(room_obj)
+                co2_sources.extend((hdata.get("nodes") or {}).values())
+                for n in co2_sources:
                     co2 = n.get("co2_ppm") if isinstance(n, dict) else None
                     if isinstance(co2, (int, float)) and co2 >= 1200:
                         self._last_co2_toast = now_mono
@@ -742,10 +823,26 @@ class AnnaDesktopWindowController:
                 self._pet_click_through = False
                 if proc is not None and proc.poll() is None:
                     changed = True
+                    closed_gracefully = False
                     try:
-                        proc.terminate()
-                    except OSError:
-                        pass
+                        from desktop_pet import send_pet_ipc_command
+
+                        if send_pet_ipc_command("CLOSE", port=PET_IPC_PORT, timeout=0.25) is not None:
+                            if hasattr(proc, "wait"):
+                                try:
+                                    proc.wait(timeout=1.2)
+                                except Exception:
+                                    pass
+                            closed_gracefully = proc.poll() is not None
+                    except Exception:
+                        closed_gracefully = False
+                    if not closed_gracefully and proc.poll() is None:
+                        try:
+                            proc.terminate()
+                            if hasattr(proc, "wait"):
+                                proc.wait(timeout=0.8)
+                        except Exception:
+                            pass
                 if persist:
                     self._merge_and_save_settings(pet_enabled=False)
                 result = False
@@ -782,12 +879,27 @@ class AnnaDesktopWindowController:
         try:
             import webview
 
-            dialog_type = getattr(webview, "OPEN_DIALOG", None) or webview.FileDialog.OPEN
-            paths = self._window.create_file_dialog(
-                dialog_type,
-                allow_multiple=False,
-                file_types=("Audio Files (*.wav;*.mp3;*.m4a;*.ogg;*.flac)", "All files (*.*)"),
-            )
+            file_dialog = getattr(webview, "FileDialog", None)
+            dialog_type = file_dialog.OPEN if file_dialog is not None else webview.OPEN_DIALOG
+            paths_box: dict[str, Any] = {"paths": None}
+
+            def _open_dialog():
+                paths_box["paths"] = self._window.create_file_dialog(
+                    dialog_type,
+                    allow_multiple=False,
+                    file_types=("Audio Files (*.wav;*.mp3;*.m4a;*.ogg;*.flac)", "All files (*.*)"),
+                )
+
+            native = getattr(self._window, "native", None)
+            if sys.platform == "win32" and native is not None and getattr(native, "InvokeRequired", False):
+                import clr  # noqa: F401
+                from System import Action  # type: ignore
+
+                native.Invoke(Action(_open_dialog))
+            else:
+                _open_dialog()
+
+            paths = paths_box["paths"]
             if not paths:
                 return None
             fp = Path(paths[0])
@@ -807,8 +919,11 @@ class AnnaDesktopWindowController:
             hwnd = _get_window_hwnd(self._window, WINDOW_TITLE)
             if not hwnd:
                 return self._visible
-            user32 = ctypes.windll.user32
-            if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            user32 = _get_user32()
+            if user32 is None:
+                return self._visible
+            hwnd_obj = wintypes.HWND(hwnd)
+            if not user32.IsWindowVisible(hwnd_obj) or user32.IsIconic(hwnd_obj):
                 return False
             return int(user32.GetForegroundWindow() or 0) == hwnd
         except Exception:
@@ -986,6 +1101,18 @@ class AnnaDesktopWindowController:
             threading.Thread(target=_style, daemon=True).start()
 
         self._window.events.shown += _on_shown
+        self._perm_handler = None
+
+        def _on_loaded():
+            if self._perm_handler is None and sys.platform == "win32":
+                try:
+                    from desktop_pet import attach_loopback_mic_permission_handler
+
+                    self._perm_handler = attach_loopback_mic_permission_handler(self._window)
+                except Exception:
+                    pass
+
+        self._window.events.loaded += _on_loaded
 
         self._hotkey.start()
         self._watcher.start()

@@ -54,6 +54,7 @@ const chatState = {
   turnAudioMeta: new Map(),
   forcedContext: new Set(),
   attachments: [],
+  pendingAttachments: 0,
   streaming: false,
   abortCtrl: null,
   language: "vi",
@@ -61,7 +62,10 @@ const chatState = {
   ttsEnabled: true,
   quietMode: loadSavedQuietMode(),
   searchQuery: "",
+  searchSeq: 0,
+  sessionLoadSeq: 0,
   recording: false,
+  micStarting: false,
   mediaRecorder: null,
   audioChunks: [],
   activeAudioEl: null,
@@ -297,7 +301,7 @@ async function persistSessionPrefs() {
         tts_enabled: chatState.ttsEnabled,
       }),
     });
-    if (res.session) chatState.activeSession = res.session;
+    if (res.session && chatState.activeSession?.id === s.id) chatState.activeSession = res.session;
   } catch (_) {}
 }
 
@@ -319,8 +323,10 @@ async function refreshSessions(selectFirst = false) {
 }
 
 async function runSessionSearch(q) {
+  const mySeq = ++chatState.searchSeq;
   try {
     const res = await brainFetch(`/api/sessions/search?q=${encodeURIComponent(q)}`);
+    if (mySeq !== chatState.searchSeq || chatState.searchQuery !== q) return;
     renderSessionList(res.results || [], true);
   } catch (_) {}
 }
@@ -507,6 +513,12 @@ async function createNewSession(incognito = false) {
 }
 
 async function selectSession(sess) {
+  const myLoadSeq = ++chatState.sessionLoadSeq;
+  if (chatState.streaming && chatState.abortCtrl && chatState.activeSession?.id !== sess.id) {
+    try {
+      chatState.abortCtrl.abort();
+    } catch (_) {}
+  }
   if (chatState.activeSession?.incognito && !sess.incognito) {
     chatState.incognitoTurns = [];
   }
@@ -527,6 +539,7 @@ async function selectSession(sess) {
   }
   try {
     const res = await brainFetch(`/api/sessions/${sess.id}/turns?limit=200`);
+    if (myLoadSeq !== chatState.sessionLoadSeq || chatState.activeSession?.id !== sess.id) return;
     chatState.turns = (res.turns || []).map((t) => {
       const extra = t.id ? chatState.turnAudioMeta.get(t.id) : null;
       return extra ? { ...t, ...extra } : t;
@@ -541,6 +554,7 @@ async function selectSession(sess) {
     updateSessionHeader();
     renderMessages();
   } catch (err) {
+    if (myLoadSeq !== chatState.sessionLoadSeq) return;
     showUiToast(`Không tải được lịch sử: ${err.message}`, true);
   }
 }
@@ -603,7 +617,7 @@ function renderAttachmentsStrip() {
 }
 
 function addAttachmentFile(file) {
-  if (chatState.attachments.length >= 4) {
+  if (chatState.attachments.length + chatState.pendingAttachments >= 4) {
     showUiToast("Tối đa 4 tệp đính kèm mỗi lượt.", true);
     return;
   }
@@ -611,8 +625,14 @@ function addAttachmentFile(file) {
     showUiToast(`Tệp ${file.name} vượt quá 4 MB.`, true);
     return;
   }
+  chatState.pendingAttachments += 1;
   const reader = new FileReader();
+  const donePending = () => {
+    chatState.pendingAttachments = Math.max(0, chatState.pendingAttachments - 1);
+  };
   reader.onload = () => {
+    donePending();
+    if (chatState.attachments.length >= 4) return;
     const res = String(reader.result || "");
     const b64 = res.includes(",") ? res.split(",")[1] : res;
     chatState.attachments.push({
@@ -622,6 +642,8 @@ function addAttachmentFile(file) {
     });
     renderAttachmentsStrip();
   };
+  reader.onerror = donePending;
+  reader.onabort = donePending;
   reader.readAsDataURL(file);
 }
 
@@ -827,20 +849,35 @@ function fillBubbleContent(bubble, text, attachments = []) {
     subTxt = parts.slice(1).join("---VIETSUB---").trim();
   }
   const rendered = renderMarkdown(mainTxt);
-  const subHtml = subTxt ? `<div class="vietsub-box"><strong>Vietsub:</strong> ${renderMarkdown(subTxt).html}</div>` : "";
+  const subRendered = subTxt ? renderMarkdown(subTxt) : null;
+  const allCodeBlocks = [...rendered.codeBlocks];
+  let subHtml = "";
+  if (subRendered) {
+    const offset = allCodeBlocks.length;
+    allCodeBlocks.push(...subRendered.codeBlocks);
+    const shiftedSubHtml = subRendered.html
+      .replace(/data-code-idx="(\d+)"/g, (_m, n) => `data-code-idx="${Number(n) + offset}"`)
+      .replace(/data-copy-code="(\d+)"/g, (_m, n) => `data-copy-code="${Number(n) + offset}"`)
+      .replace(/data-open-artifact="(\d+)"/g, (_m, n) => `data-open-artifact="${Number(n) + offset}"`);
+    subHtml = `<div class="vietsub-box"><strong>Vietsub:</strong> ${shiftedSubHtml}</div>`;
+  }
   bubble.innerHTML = attHtml + rendered.html + subHtml;
 
   bubble.querySelectorAll("[data-copy-code]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const cb = rendered.codeBlocks[Number(btn.dataset.copyCode)];
+      const cb = allCodeBlocks[Number(btn.dataset.copyCode)];
       if (!cb) return;
-      await navigator.clipboard.writeText(cb.code);
-      showUiToast("Đã sao chép code!");
+      try {
+        await navigator.clipboard.writeText(cb.code);
+        showUiToast("Đã sao chép code!");
+      } catch (err) {
+        showUiToast(`Không sao chép được: ${err?.message || err}`, true);
+      }
     });
   });
   bubble.querySelectorAll("[data-open-artifact]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const cb = rendered.codeBlocks[Number(btn.dataset.openArtifact)];
+      const cb = allCodeBlocks[Number(btn.dataset.openArtifact)];
       if (!cb) return;
       const isSvg = cb.lang.toLowerCase() === "svg" || cb.code.trim().startsWith("<svg");
       openArtifact({
@@ -851,7 +888,7 @@ function fillBubbleContent(bubble, text, attachments = []) {
       });
     });
   });
-  return rendered;
+  return { html: rendered.html + subHtml, codeBlocks: allCodeBlocks };
 }
 
 function makeMiniBtn(label, onClick) {
@@ -950,6 +987,7 @@ async function sendCurrentMessage({ overrideText = null, editFromTurnId = null, 
   }
   if (!regenerate && !text && !chatState.attachments.length) return;
   if (!chatState.activeSession) await createNewSession(false);
+  if (!chatState.activeSession) return;
 
   const sess = chatState.activeSession;
   const isIncog = Boolean(sess.incognito);
@@ -992,7 +1030,8 @@ async function sendCurrentMessage({ overrideText = null, editFromTurnId = null, 
   host.scrollTop = host.scrollHeight;
 
   chatState.streaming = true;
-  chatState.abortCtrl = new AbortController();
+  const myAbort = new AbortController();
+  chatState.abortCtrl = myAbort;
   const sendBtn = document.getElementById("btnSendChat");
   const statusEl = document.getElementById("composerStatus");
   if (sendBtn) sendBtn.textContent = "Dừng ■";
@@ -1020,12 +1059,15 @@ async function sendCurrentMessage({ overrideText = null, editFromTurnId = null, 
         incognito_history: isIncog ? chatState.incognitoTurns.slice(0, -1) : [],
       },
       (eventName, data) => {
-        if (eventName === "meta" && statusEl) {
+        const stillHere = chatState.activeSession?.id === sess.id;
+        if (eventName === "meta" && statusEl && stillHere) {
           statusEl.textContent = `Model: ${data.model_used || data.route} · đang nhận...`;
         } else if (eventName === "delta") {
           accText += data.text || "";
-          fillBubbleContent(liveBubble, accText);
-          host.scrollTop = host.scrollHeight;
+          if (stillHere) {
+            fillBubbleContent(liveBubble, accText);
+            host.scrollTop = host.scrollHeight;
+          }
         } else if (eventName === "approval") {
           showUiToast(`Cần duyệt lệnh PC: ${data.approval?.label || ""}`);
           if (chatState.onApprovalsChanged) chatState.onApprovalsChanged();
@@ -1033,11 +1075,13 @@ async function sendCurrentMessage({ overrideText = null, editFromTurnId = null, 
           doneData = data;
         } else if (eventName === "error") {
           const detail = data?.detail || "unknown";
-          liveBubble.innerHTML = `<span style="color:var(--rose);">⚠ Lỗi stream: ${escapeHtml(detail)}</span>`;
+          if (stillHere) {
+            liveBubble.innerHTML = `<span style="color:var(--rose);">⚠ Lỗi stream: ${escapeHtml(detail)}</span>`;
+          }
           showUiToast(`Lỗi stream: ${detail}`, true);
         }
       },
-      chatState.abortCtrl.signal
+      myAbort.signal
     );
 
     if (doneData) {
@@ -1079,9 +1123,9 @@ async function sendCurrentMessage({ overrideText = null, editFromTurnId = null, 
       if (doneData.remembered_fact) {
         showUiToast(`🧠 Anna đã ghi nhớ: ${doneData.remembered_fact}`);
       }
-      if (doneData.audio_url && chatState.ttsEnabled && !doneData.audio_muted) {
+      if (doneData.audio_url && chatState.ttsEnabled && !doneData.audio_muted && stillOnSession) {
         playAudioUrl(doneData.audio_url);
-      } else if (chatState.ttsEnabled && doneData.audio_muted_reason === "tts_unavailable") {
+      } else if (chatState.ttsEnabled && doneData.audio_muted_reason === "tts_unavailable" && stillOnSession) {
         showUiToast("TTS Worker (:8090) chưa sẵn sàng — bấm 🔊 Phát trên tin nhắn để thử lại.", true);
       }
       if (doneData.pending_approval && chatState.onApprovalsChanged) {
@@ -1096,10 +1140,12 @@ async function sendCurrentMessage({ overrideText = null, editFromTurnId = null, 
       showUiToast(`Lỗi gửi tin nhắn: ${err.message}`, true);
     }
   } finally {
-    chatState.streaming = false;
-    chatState.abortCtrl = null;
-    if (sendBtn) sendBtn.textContent = "Gửi ↵";
-    if (statusEl) statusEl.textContent = "Enter gửi · Shift+Enter xuống dòng";
+    if (chatState.abortCtrl === myAbort) {
+      chatState.streaming = false;
+      chatState.abortCtrl = null;
+      if (sendBtn) sendBtn.textContent = "Gửi ↵";
+      if (statusEl) statusEl.textContent = "Enter gửi · Shift+Enter xuống dòng";
+    }
   }
 }
 
@@ -1110,8 +1156,11 @@ async function toggleMicRecording() {
     chatState.mediaRecorder.stop();
     return;
   }
+  if (chatState.micStarting) return;
+  chatState.micStarting = true;
+  let stream = null;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     chatState.audioChunks = [];
     const rec = new MediaRecorder(stream);
     chatState.mediaRecorder = rec;
@@ -1127,13 +1176,17 @@ async function toggleMicRecording() {
     };
     rec.onstop = async () => {
       chatState.recording = false;
+      chatState.mediaRecorder = null;
       stream.getTracks().forEach((t) => t.stop());
       if (btn) {
         btn.textContent = "🎤";
         btn.classList.remove("btn-rose");
       }
       const blob = new Blob(chatState.audioChunks, { type: rec.mimeType || "audio/webm" });
-      if (blob.size < 200) return;
+      if (blob.size < 200) {
+        if (statusEl) statusEl.textContent = "Enter gửi · Shift+Enter xuống dòng";
+        return;
+      }
       if (statusEl) statusEl.textContent = "⏳ Đang nhận dạng giọng nói (Gemini Transcribe)...";
       try {
         const resp = await fetch(`${apiState.brainUrl}/api/voice/transcribe?lang=${chatState.language}`, {
@@ -1161,6 +1214,17 @@ async function toggleMicRecording() {
     };
     rec.start();
   } catch (err) {
+    if (stream) {
+      try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+    }
+    chatState.recording = false;
+    chatState.mediaRecorder = null;
+    if (btn) {
+      btn.textContent = "🎤";
+      btn.classList.remove("btn-rose");
+    }
     showUiToast(`Không mở được Micro: ${err.message}`, true);
+  } finally {
+    chatState.micStarting = false;
   }
 }

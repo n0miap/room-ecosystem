@@ -734,9 +734,28 @@ class PcToolsManager:
 
     def _save_atomic_locked(self) -> None:
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.config_path.with_suffix(self.config_path.suffix + ".tmp")
-        tmp.write_text(json.dumps(self._config, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, self.config_path)
+        tmp = self.config_path.with_name(
+            f".{self.config_path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:6]}.tmp"
+        )
+        replaced = False
+        try:
+            tmp.write_text(json.dumps(self._config, ensure_ascii=False, indent=2), encoding="utf-8")
+            for attempt in range(3):
+                try:
+                    os.replace(tmp, self.config_path)
+                    replaced = True
+                    break
+                except OSError:
+                    if attempt < 2:
+                        time.sleep(0.025)
+                    else:
+                        raise
+        finally:
+            if not replaced:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
         try:
             self._cached_mtime = self.config_path.stat().st_mtime
         except OSError:

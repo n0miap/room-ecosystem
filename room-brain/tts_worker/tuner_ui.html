@@ -177,6 +177,7 @@
     let LAST_MIC_EXT = 'webm';
     let LAST_MIC_URL = null;
     let MEDIA_REC = null;
+    let REC_STARTING = false;
     let REC_CHUNKS = [];
 
     function syncVals() {
@@ -223,16 +224,26 @@
         ms.textContent = 'Đang xử lý bản thu...';
         return;
       }
+      if (REC_STARTING) return;
+      REC_STARTING = true;
+      let stream = null;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
         REC_CHUNKS = [];
         const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
         MEDIA_REC = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
         MEDIA_REC.ondataavailable = (e) => { if (e.data && e.data.size > 0) REC_CHUNKS.push(e.data); };
         MEDIA_REC.onstop = async () => {
+          const rec = MEDIA_REC;
+          MEDIA_REC = null;
           stream.getTracks().forEach((t) => t.stop());
-          const blob = new Blob(REC_CHUNKS, { type: MEDIA_REC.mimeType || 'audio/webm' });
-          const ext = (MEDIA_REC.mimeType || '').includes('mp4') ? 'mp4' : 'webm';
+          const mimeOut = (rec && rec.mimeType) || 'audio/webm';
+          const blob = new Blob(REC_CHUNKS, { type: mimeOut });
+          if (blob.size < 200) {
+            ms.textContent = 'Bản thu quá ngắn — hãy giữ mic lâu hơn một chút.';
+            return;
+          }
+          const ext = mimeOut.includes('mp4') ? 'mp4' : 'webm';
           setMicSource(blob, ext, `Đã thu ${(blob.size / 1024).toFixed(1)} KB — đang chuyển sang Anna...`);
           await convertLastMic();
         };
@@ -240,12 +251,20 @@
         btn.textContent = '■ Dừng & Chuyển ngay';
         ms.textContent = 'Đang thu âm... (bấm Dừng khi nói xong)';
       } catch (err) {
+        if (stream) {
+          try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+        }
+        MEDIA_REC = null;
+        btn.textContent = '● Bắt đầu thu';
         ms.textContent = 'Không mở được mic: ' + err.message;
+      } finally {
+        REC_STARTING = false;
       }
     }
 
     async function onPickFile(input) {
       const file = input.files && input.files[0];
+      input.value = '';
       if (!file) return;
       const parts = file.name.split('.');
       const ext = parts.length > 1 ? parts.pop().toLowerCase() : 'wav';
@@ -346,12 +365,29 @@
         MODELS = data.models || [];
 
         const mEl = document.getElementById('modelName');
-        mEl.innerHTML = MODELS.length
-          ? MODELS.map((m) => `<option value="${m.name}">${m.name} (${m.embedder})</option>`).join('')
-          : '<option value="">Chưa tìm thấy model nào</option>';
+        mEl.innerHTML = '';
+        if (MODELS.length) {
+          for (const m of MODELS) {
+            const opt = document.createElement('option');
+            opt.value = String(m.name || '');
+            opt.textContent = `${m.name || ''} (${m.embedder || ''})`;
+            mEl.appendChild(opt);
+          }
+        } else {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.textContent = 'Chưa tìm thấy model nào';
+          mEl.appendChild(opt);
+        }
 
         const vEl = document.getElementById('baseVoice');
-        vEl.innerHTML = (data.base_voices || []).map((v) => `<option value="${v.slug}">${v.label}</option>`).join('');
+        vEl.innerHTML = '';
+        for (const v of (data.base_voices || [])) {
+          const opt = document.createElement('option');
+          opt.value = String(v.slug || '');
+          opt.textContent = String(v.label || v.slug || '');
+          vEl.appendChild(opt);
+        }
 
         const p = data.preset || {};
         const preferred = MODELS.find((x) => x.name === p.model_name && x.epochs && x.epochs.length);
@@ -381,12 +417,17 @@
     async function synthesize() {
       const btn = document.getElementById('btnGen');
       const st = document.getElementById('status');
+      const txtVal = document.getElementById('txt').value.trim();
+      if (!txtVal) {
+        st.textContent = 'Nhập câu thoại trước khi tạo giọng.';
+        return;
+      }
       btn.disabled = true;
       st.textContent = 'Đang chạy VieNeu/Edge + RVC + EQ...';
       try {
         const epRaw = document.getElementById('epoch').value;
         const payload = {
-          text: document.getElementById('txt').value.trim(),
+          text: txtVal,
           preset: document.getElementById('profile').value,
           language: 'vietnamese',
           model_name: document.getElementById('modelName').value || null,

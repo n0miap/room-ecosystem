@@ -6,6 +6,7 @@ import { apiState, isTrustedLoopbackOrigin } from "./api.js";
 import { escapeHtml } from "./markdown.js";
 
 let mounted = false;
+let mountedPwaUrl = "";
 let msgListenerBound = false;
 
 function getLabTargetOrigin() {
@@ -35,21 +36,30 @@ export function postLabAuthToken() {
 }
 
 export function mountLabFrame() {
+  const pwaUrl = `${apiState.brainUrl}/pwa/`;
   if (mounted) {
-    postLabAuthToken();
+    if (mountedPwaUrl !== pwaUrl) {
+      mountedPwaUrl = pwaUrl;
+      const f = document.getElementById("labPwaIframe");
+      const badge = document.getElementById("labUrlBadge");
+      if (badge) badge.textContent = pwaUrl;
+      if (f) f.src = pwaUrl;
+    } else {
+      postLabAuthToken();
+    }
     return;
   }
   const root = document.getElementById("labRoot");
   if (!root) return;
   mounted = true;
+  mountedPwaUrl = pwaUrl;
 
-  const pwaUrl = `${apiState.brainUrl}/pwa/`;
   const safeUrl = escapeHtml(pwaUrl);
   root.innerHTML =
     `<div style="height:42px;padding:0 14px;border-bottom:1px solid var(--border);background:var(--bg-elev);display:flex;align-items:center;justify-content:space-between;gap:8px;">` +
     `  <div style="display:flex;align-items:center;gap:8px;">` +
     `    <strong>⚡ EE Lab & Bedlight PWA (Single Source)</strong>` +
-    `    <span class="pill cyan mono-text">${safeUrl}</span>` +
+    `    <span class="pill cyan mono-text" id="labUrlBadge">${safeUrl}</span>` +
     `  </div>` +
     `  <div style="display:flex;gap:6px;">` +
     `    <button class="btn btn-xs" id="btnReloadPwa">↻ Tải lại</button>` +

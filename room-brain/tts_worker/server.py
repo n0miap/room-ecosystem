@@ -169,11 +169,32 @@ def load_preset(path: Path = PRESET_FILE) -> VoiceTuningPreset:
     return defaults
 
 
+_PRESET_FILE_LOCK = Lock()
+
+
 def save_preset_file(preset: VoiceTuningPreset, path: Path = PRESET_FILE) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(asdict(preset), ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    with _PRESET_FILE_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.{id(preset)}.tmp")
+        replaced = False
+        try:
+            tmp.write_text(json.dumps(asdict(preset), ensure_ascii=False, indent=2), encoding="utf-8")
+            for attempt in range(3):
+                try:
+                    os.replace(tmp, path)
+                    replaced = True
+                    break
+                except OSError:
+                    if attempt < 2:
+                        time.sleep(0.025)
+                    else:
+                        raise
+        finally:
+            if not replaced:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
 
 def preset_fingerprint(preset: VoiceTuningPreset) -> str:
@@ -818,6 +839,10 @@ def create_tts_app(
         gain_db: float = Query(default=0.0, ge=-12.0, le=18.0),
     ):
         body = await request.body()
+        if not body:
+            raise HTTPException(status_code=400, detail="Empty audio payload")
+        if len(body) > 25 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Audio payload exceeds 25 MB limit")
         if active_backend == "stub":
             return {"ok": True, "backend": "stub", "bytes": len(body), "ext": ext}
         if active_backend != "vieneu_rvc":

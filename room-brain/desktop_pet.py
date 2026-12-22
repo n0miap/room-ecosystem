@@ -32,6 +32,7 @@ _WIN32_STYLE_LOCK = threading.Lock()
 _PREFS_WRITE_LOCK = threading.Lock()
 _LAYERED_ADDED_HWNDS: set[int] = set()
 _USER32_DLL = None
+_DWMAPI_DLL = None
 
 DEFAULT_PET_PREFS: dict[str, Any] = {
     "size": 210,
@@ -305,6 +306,16 @@ class _MARGINS(ctypes.Structure):
     ]
 
 
+def _get_win32_dwmapi():
+    global _DWMAPI_DLL
+    if _DWMAPI_DLL is None and sys.platform == "win32":
+        dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
+        dwm.DwmExtendFrameIntoClientArea.argtypes = [wintypes.HWND, ctypes.POINTER(_MARGINS)]
+        dwm.DwmExtendFrameIntoClientArea.restype = ctypes.c_long
+        _DWMAPI_DLL = dwm
+    return _DWMAPI_DLL
+
+
 def apply_win32_transparency(window: Any, hwnd: int) -> bool:
     """Enable true per-pixel alpha transparency for WinForms + WebView2 via DWM glass margins."""
     if sys.platform != "win32":
@@ -313,7 +324,8 @@ def apply_win32_transparency(window: Any, hwnd: int) -> bool:
     native = getattr(window, "native", None) if window is not None else None
     if native is not None:
         try:
-            from System import Func, Type  # type: ignore
+            import clr  # noqa: F401
+            from System import Action  # type: ignore
             from System.Drawing import Color  # type: ignore
 
             def _apply_form():
@@ -323,7 +335,7 @@ def apply_win32_transparency(window: Any, hwnd: int) -> bool:
                     wv.DefaultBackgroundColor = Color.Transparent
 
             if getattr(native, "InvokeRequired", False):
-                native.Invoke(Func[Type](_apply_form))
+                native.Invoke(Action(_apply_form))
             else:
                 _apply_form()
             ok = True
@@ -331,13 +343,12 @@ def apply_win32_transparency(window: Any, hwnd: int) -> bool:
             pass
     if hwnd:
         try:
-            dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
-            dwm.DwmExtendFrameIntoClientArea.argtypes = [wintypes.HWND, ctypes.POINTER(_MARGINS)]
-            dwm.DwmExtendFrameIntoClientArea.restype = ctypes.c_long
-            margins = _MARGINS(-1, -1, -1, -1)
-            hr = int(dwm.DwmExtendFrameIntoClientArea(wintypes.HWND(hwnd), ctypes.byref(margins)))
-            if hr == 0:
-                ok = True
+            dwm = _get_win32_dwmapi()
+            if dwm is not None:
+                margins = _MARGINS(-1, -1, -1, -1)
+                hr = int(dwm.DwmExtendFrameIntoClientArea(wintypes.HWND(hwnd), ctypes.byref(margins)))
+                if hr == 0:
+                    ok = True
         except Exception:
             pass
     return ok
@@ -352,7 +363,8 @@ def attach_loopback_mic_permission_handler(window: Any) -> Optional[Any]:
         return None
     holder: dict[str, Any] = {"handler": None}
     try:
-        from System import Func, Type  # type: ignore
+        import clr  # noqa: F401
+        from System import Action  # type: ignore
         from Microsoft.Web.WebView2.Core import (  # type: ignore
             CoreWebView2PermissionKind,
             CoreWebView2PermissionState,
@@ -376,7 +388,7 @@ def attach_loopback_mic_permission_handler(window: Any) -> Optional[Any]:
             holder["handler"] = _on_perm
 
         if getattr(native, "InvokeRequired", False):
-            native.Invoke(Func[Type](_hook))
+            native.Invoke(Action(_hook))
         else:
             _hook()
     except Exception:
@@ -694,7 +706,8 @@ class PetOverlayBridge:
         try:
             import webview
 
-            dialog_type = getattr(webview, "OPEN_DIALOG", None) or webview.FileDialog.OPEN
+            file_dialog = getattr(webview, "FileDialog", None)
+            dialog_type = file_dialog.OPEN if file_dialog is not None else webview.OPEN_DIALOG
             paths_box: dict[str, Any] = {"paths": None}
 
             def _open_dialog():
@@ -706,9 +719,10 @@ class PetOverlayBridge:
 
             native = getattr(self._window, "native", None)
             if sys.platform == "win32" and native is not None and getattr(native, "InvokeRequired", False):
-                from System import Func, Type  # type: ignore
+                import clr  # noqa: F401
+                from System import Action  # type: ignore
 
-                native.Invoke(Func[Type](_open_dialog))
+                native.Invoke(Action(_open_dialog))
             else:
                 _open_dialog()
 
@@ -791,7 +805,10 @@ class PetIpcServer:
 
     def start(self) -> bool:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind(("127.0.0.1", self._port))
             sock.listen(4)
@@ -865,6 +882,62 @@ class PetIpcServer:
         return "UNKNOWN"
 
 
+def _acquire_pet_single_instance_mutex(port: int) -> tuple[bool, Optional[int]]:
+    """Acquire a per-port Win32 Named Mutex so rapid CLOSE->reopen avoids TIME_WAIT bind failures."""
+    if sys.platform != "win32":
+        return (True, None)
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+        k32.CreateMutexW.restype = wintypes.HANDLE
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+        name = f"Local\\AnnaDesktopPetOverlay_{int(port)}"
+        ctypes.set_last_error(0)
+        handle = k32.CreateMutexW(None, False, name)
+        err = ctypes.get_last_error()
+        if not handle:
+            return (True, None)
+        if err == 183:  # ERROR_ALREADY_EXISTS
+            k32.CloseHandle(handle)
+            return (False, None)
+        return (True, int(handle))
+    except Exception:
+        return (True, None)
+
+
+def _release_pet_single_instance_mutex(handle: Optional[int]) -> None:
+    if sys.platform != "win32" or not handle:
+        return
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+        k32.CloseHandle(wintypes.HANDLE(handle))
+    except Exception:
+        pass
+
+
+def _wait_for_loopback_brain_ready(brain_url: str, timeout_sec: float = 6.0) -> bool:
+    """Avoid launching WebView2 into an opaque white Edge error page if local Brain is still booting."""
+    if not _is_loopback_uri(brain_url):
+        return True
+    try:
+        parsed = urlparse(brain_url)
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return True
+    deadline = time.monotonic() + max(0.2, float(timeout_sec))
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=0.25):
+                return True
+        except OSError:
+            time.sleep(0.2)
+    return False
+
+
 def run_pet_overlay(
     brain_url: str = "http://127.0.0.1:8080",
     nonce: str = "",
@@ -880,6 +953,28 @@ def run_pet_overlay(
             pass
 
     title = "Anna Companion Overlay"
+    acquired, mutex_handle = _acquire_pet_single_instance_mutex(ipc_port)
+    if not acquired:
+        # Another live Desktop Pet overlay already owns the single-instance mutex
+        return 0
+
+    bridge = PetOverlayBridge(window_title=title)
+    ipc_server = PetIpcServer(bridge, port=ipc_port)
+    ipc_started = False
+    for _attempt in range(3):
+        if ipc_server.start():
+            ipc_started = True
+            break
+        time.sleep(0.15)
+    if not ipc_started and sys.platform != "win32":
+        _release_pet_single_instance_mutex(mutex_handle)
+        return 0
+
+    if not _wait_for_loopback_brain_ready(brain_url, timeout_sec=6.0):
+        ipc_server.stop()
+        _release_pet_single_instance_mutex(mutex_handle)
+        return 1
+
     url = f"{brain_url.rstrip('/')}/studio/pet.html"
     if boot_nonce:
         url += f"?boot={boot_nonce}"
@@ -907,7 +1002,6 @@ def run_pet_overlay(
     init_x_logical = int(round(init_x_phys / scale))
     init_y_logical = int(round(init_y_phys / scale))
 
-    bridge = PetOverlayBridge(window_title=title)
     # pywebview 6.2.1 EdgeChromium overrides DefaultBackgroundColor=Color.Transparent when transparent=True;
     # omit background_color so no opaque color is requested on WinForms/WebView2.
     # Use easy_drag=False so custom pointer drag drives dangling-leg physics & gravity drop cleanly.
@@ -927,8 +1021,6 @@ def run_pet_overlay(
         resizable=False,
     )
     bridge.bind_window(win)
-    ipc_server = PetIpcServer(bridge, port=ipc_port)
-    ipc_server.start()
 
     def _on_shown():
         def _style_later():
@@ -976,6 +1068,7 @@ def run_pet_overlay(
         )
     finally:
         ipc_server.stop()
+        _release_pet_single_instance_mutex(mutex_handle)
         bridge.notify_tray_closed()
     return 0
 

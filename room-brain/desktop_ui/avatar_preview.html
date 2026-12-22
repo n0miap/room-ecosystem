@@ -330,13 +330,14 @@
         const tmpMorphQuat = new THREE.Quaternion();
         let meshMaterials = [];
         let restMatTransparent = [];
+        let meshRevealed = false;
 
         // Auto-blink state
         let nextBlinkAt = 2.6 + Math.random() * 2.4;
         let blinkTimer = -1;
 
         const applyCombinedMorphs = () => {
-          if (!loadedMesh || !pmxMeta) return;
+          if (!loadedMesh || !pmxMeta || !meshRevealed) return;
           const merged = Object.create(null);
           for (const [k, v] of Object.entries(userMorphs)) {
             if (v > 0) merged[k] = v;
@@ -551,7 +552,39 @@
           applyCombinedMorphs();
         };
 
-        const loader = new MMDLoader();
+        let revealFallbackTimer = null;
+        const loadingManager = new THREE.LoadingManager();
+        const areCoreTexturesReady = () => {
+          if (!meshMaterials.length) return false;
+          for (let i = 0; i < meshMaterials.length; i++) {
+            const mat = meshMaterials[i];
+            const baseAlpha = pmxMeta?.materials?.[i]?.diffuseAlpha ?? 1.0;
+            if (!mat || baseAlpha < 0.05) continue;
+            const img = mat.map?.image;
+            if (mat.map && (!img || !(img.naturalWidth > 0 || img.width > 0))) {
+              return false;
+            }
+          }
+          return true;
+        };
+        const revealLoadedMesh = (pruneInfo) => {
+          if (disposed || !loadedMesh || meshRevealed) return;
+          meshRevealed = true;
+          clearTimeout(revealFallbackTimer);
+          revealFallbackTimer = null;
+          restMatTransparent = meshMaterials.map((m) => Boolean(m?.transparent));
+          applyCombinedMorphs();
+          loadedMesh.visible = true;
+          if (pruneInfo) {
+            statusEl.textContent = `Sẵn sàng · ${pruneInfo.kept}/${pruneInfo.total} morphs`;
+            statusEl.className = "pill emerald";
+          }
+        };
+        let lastPruneInfo = null;
+        loadingManager.onLoad = () => {
+          if (loadedMesh && areCoreTexturesReady()) revealLoadedMesh(lastPruneInfo);
+        };
+        const loader = new MMDLoader(loadingManager);
         statusEl.textContent = "Đang dựng 3D 八奈見杏菜制服01.pmx...";
         loader.load(
           MODEL_URL,
@@ -562,6 +595,7 @@
             // Prune unused vertex morphs (~65-80% morph RAM/VRAM reduction)
             const keepVertexSet = collectUsedVertexMorphNames(pmxMeta);
             const pruneInfo = pruneGeometryMorphTargets(mesh, keepVertexSet);
+            lastPruneInfo = pruneInfo;
 
             loadedMesh = mesh;
             meshMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -586,11 +620,14 @@
             }
             activeBoneMorphIndices = Array.from(collectBoneMorphIndices(pmxMeta));
 
+            mesh.visible = false;
             scene.add(mesh);
-            applyCombinedMorphs();
-
-            statusEl.textContent = `Sẵn sàng · ${pruneInfo.kept}/${pruneInfo.total} morphs`;
-            statusEl.className = "pill emerald";
+            if (areCoreTexturesReady()) {
+              revealLoadedMesh(pruneInfo);
+            } else {
+              statusEl.textContent = "Đang nạp texture trang phục...";
+              revealFallbackTimer = setTimeout(() => revealLoadedMesh(pruneInfo), 4500);
+            }
             metaEl.innerHTML +=
               `<div style="color:var(--emerald);margin-top:4px;">Đã lọc morph RAM/VRAM: giữ ${pruneInfo.kept}/${pruneInfo.total} vertex morphs (-${pruneInfo.removed} thừa) · DPR ≤ 1.25 · 30fps idle</div>`;
           },
@@ -630,6 +667,10 @@
           for (const [bName, rot] of restBoneRot.entries()) {
             const b = bonesByName[bName];
             if (b) b.rotation.copy(rot);
+          }
+          if (loadedMesh) {
+            loadedMesh.position.set(0, 0, 0);
+            loadedMesh.rotation.set(0, 0, 0);
           }
           applyCombinedMorphs();
           if (btnToggleVmd) btnToggleVmd.style.display = "none";
@@ -830,6 +871,9 @@
           const dt = lastUpdateTs ? Math.min(0.1, (now - lastUpdateTs) / 1000) : 0.033;
           lastUpdateTs = now;
 
+          if (loadedMesh && !meshRevealed && areCoreTexturesReady()) {
+            revealLoadedMesh(lastPruneInfo);
+          }
           if (autoSpin && loadedMesh) loadedMesh.rotation.y += dt * 0.55;
           if (vmdActive && vmdHelper && vmdPlaying) {
             vmdHelper.update(dt);
@@ -857,6 +901,8 @@
         rafId = requestAnimationFrame(animate);
 
         registerCleanup(() => {
+          clearTimeout(revealFallbackTimer);
+          revealFallbackTimer = null;
           if (rafId !== null) cancelAnimationFrame(rafId);
           rafId = null;
           document.removeEventListener("visibilitychange", onVisChange);

@@ -1230,6 +1230,186 @@ class SessionsAndStudioApiTests(unittest.TestCase):
             finally:
                 u.DestroyWindow(wintypes.HWND(hwnd))
 
+    def test_audit_fixes_hotkey_validation_sta_audio_picker_pet_guards_and_brain_api(self):
+        # 1. parse_hotkey_combo rejects multi-key invalid strings
+        self.assertIsNone(desktop_app.parse_hotkey_combo("alt+a+b"))
+        self.assertIsNotNone(desktop_app.parse_hotkey_combo("ctrl+shift+f12"))
+
+        # 2. save_local_desktop_settings retries transient PermissionError & cleans up tmp on persistent failure
+        with tempfile.TemporaryDirectory() as tmp:
+            ds = Path(tmp) / "desktop_settings.json"
+            real_replace = desktop_app.os.replace
+            tries = {"n": 0}
+
+            def _flaky_replace(src, dst):
+                tries["n"] += 1
+                if tries["n"] == 1:
+                    raise PermissionError("locked once")
+                return real_replace(src, dst)
+
+            with patch.object(desktop_app.os, "replace", _flaky_replace), patch.object(desktop_app.time, "sleep"):
+                desktop_app.save_local_desktop_settings({"global_hotkey": "ctrl+space"}, path=ds)
+            self.assertEqual(tries["n"], 2)
+            self.assertEqual(json.loads(ds.read_text(encoding="utf-8"))["global_hotkey"], "ctrl+space")
+
+            with patch.object(desktop_app.os, "replace", side_effect=PermissionError("always locked")), patch.object(
+                desktop_app.time, "sleep"
+            ):
+                with self.assertRaises(PermissionError):
+                    desktop_app.save_local_desktop_settings({"global_hotkey": "alt+space"}, path=ds)
+            self.assertEqual(list(Path(tmp).glob("*.tmp")), [])
+
+        # 3. pick_audio_file marshals create_file_dialog onto WinForms STA thread when InvokeRequired=True
+        # Mock clr/System in sys.modules so unittest doesn't spin up the full .NET CLR runtime in-process
+        if sys.platform == "win32":
+            import types as _types
+
+            with tempfile.TemporaryDirectory() as tmp:
+                wav_file = Path(tmp) / "clip.wav"
+                wav_file.write_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt ")
+                invoked = {"called": False}
+
+                class _FakeNative:
+                    InvokeRequired = True
+
+                    def Invoke(self, delegate):
+                        invoked["called"] = True
+                        delegate()
+
+                class _FakeWin:
+                    native = _FakeNative()
+
+                    def create_file_dialog(self, *_a, **_kw):
+                        return (str(wav_file),)
+
+                fake_clr = _types.ModuleType("clr")
+                fake_sys = _types.ModuleType("System")
+                fake_sys.Action = lambda fn: fn
+
+                ctrl = desktop_app.AnnaDesktopWindowController()
+                ctrl._window = _FakeWin()
+                with patch.dict(sys.modules, {"clr": fake_clr, "System": fake_sys}):
+                    picked = ctrl.pick_audio_file()
+                self.assertTrue(invoked["called"], "pick_audio_file must STA-marshal via native.Invoke")
+                self.assertIsNotNone(picked)
+                self.assertEqual(picked["filename"], "clip.wav")
+
+        # 4. desktop_pet single-instance IPC guard + Win32 Named Mutex + loopback Brain readiness check
+        b1 = desktop_pet.PetOverlayBridge(window_title="t1")
+        ipc1 = desktop_pet.PetIpcServer(b1, port=0)
+        self.assertTrue(ipc1.start())
+        open_port = int(ipc1.bound_port)
+        try:
+            b2 = desktop_pet.PetOverlayBridge(window_title="t2")
+            ipc2 = desktop_pet.PetIpcServer(b2, port=open_port)
+            self.assertFalse(ipc2.start(), "Second PetIpcServer must fail to co-bind the same loopback IPC port on Windows")
+            self.assertTrue(desktop_pet._wait_for_loopback_brain_ready(f"http://127.0.0.1:{open_port}", timeout_sec=0.5))
+            if sys.platform == "win32":
+                ok_m1, h_m1 = desktop_pet._acquire_pet_single_instance_mutex(open_port)
+                self.assertTrue(ok_m1)
+                try:
+                    ok_m2, h_m2 = desktop_pet._acquire_pet_single_instance_mutex(open_port)
+                    self.assertFalse(ok_m2, "Second Win32 Named Mutex acquire must fail while first holds it")
+                    self.assertIsNone(h_m2)
+                    # Mutex already held -> run_pet_overlay exits cleanly (0) without spawning duplicate window
+                    self.assertEqual(desktop_pet.run_pet_overlay(brain_url=f"http://127.0.0.1:{open_port}", ipc_port=open_port), 0)
+                finally:
+                    desktop_pet._release_pet_single_instance_mutex(h_m1)
+                # After release, mutex immediately re-acquires cleanly (no TIME_WAIT stall)
+                ok_m3, h_m3 = desktop_pet._acquire_pet_single_instance_mutex(open_port)
+                self.assertTrue(ok_m3)
+                desktop_pet._release_pet_single_instance_mutex(h_m3)
+            else:
+                self.assertEqual(desktop_pet.run_pet_overlay(brain_url=f"http://127.0.0.1:{open_port}", ipc_port=open_port), 0)
+        finally:
+            ipc1.stop()
+        self.assertFalse(desktop_pet._wait_for_loopback_brain_ready(f"http://127.0.0.1:{open_port}", timeout_sec=0.25))
+
+        # 4b. DesktopNotificationWatcher detects CO2 >= 1200 from /health 'room' snapshot even when 'nodes' is empty
+        class _FakeResp:
+            def __init__(self, code, payload):
+                self.status_code = code
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        class _FakeClient:
+            def get(self, url):
+                if url.endswith("/api/pc/approvals"):
+                    return _FakeResp(200, {"pending_approvals": []})
+                return _FakeResp(200, {"sleep_state": "AWAKE", "room": {"co2_ppm": 1350}, "nodes": {}})
+
+        toasts = []
+        watcher = desktop_app.DesktopNotificationWatcher("http://127.0.0.1:8080", "")
+        with patch.object(desktop_app, "load_local_desktop_settings", return_value={"toast_co2": True, "toast_approvals": False}), patch.object(
+            desktop_app, "show_windows_toast", side_effect=lambda title, body, **kw: toasts.append((title, body)) or True
+        ):
+            watcher.poll_once(_FakeClient(), now_m=100.0, now_dt=datetime(2026, 4, 20, 14, 0, 0))
+        self.assertTrue(any("1350 ppm" in t[0] for t in toasts), f"Expected CO2 toast from hdata['room'], got {toasts}")
+
+        # 5. Brain API: literal /api/sessions/incognito/turns, /health room snapshot, strict hotkey validation,
+        # non-destructive empty edit_from_turn_id, and /api/voice/text audio_cache_id
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = BrainConfig(
+                sqlite_path=str(Path(tmp) / "brain.db"),
+                voice_cache_dir=str(Path(tmp) / "voice_cache"),
+                pc_tools_path=str(Path(tmp) / "pc_tools.json"),
+                inventory_snapshot_path=str(Path(tmp) / "inv.json"),
+                desktop_settings_path=str(Path(tmp) / "desktop_settings.json"),
+                room_brain_token="",
+                bedlight_url="",
+                tts_worker_url="http://127.0.0.1:8090",
+                fft_stream_enabled=False,
+            )
+            app = create_app(cfg)
+            client = TestClient(app)
+
+            # Literal 'incognito' matches /stream incognito logic
+            inc_r = client.get("/api/sessions/incognito/turns")
+            self.assertEqual(inc_r.status_code, 200)
+            self.assertTrue(inc_r.json()["session"]["incognito"])
+            self.assertEqual(inc_r.json()["turns"], [])
+
+            # /health includes merged 'room' dict
+            client.post("/api/telemetry", json={"node_id": "fft", "temp_c": 26.4, "co2_ppm": 650, "lux": 42.0})
+            h = client.get("/health").json()
+            self.assertIn("room", h)
+            self.assertAlmostEqual(h["room"]["temp_c"], 26.4, places=1)
+            self.assertEqual(h["room"]["co2_ppm"], 650)
+
+            # Strict hotkey validation matching desktop_app.parse_hotkey_combo
+            for bad_combo in ("alt+$$$", "alt+a+b", "space", "ctrl+", "foo"):
+                bad_hk = client.post("/api/desktop/settings", json={"global_hotkey": bad_combo})
+                self.assertEqual(bad_hk.status_code, 400, f"Expected 400 for invalid hotkey {bad_combo!r}")
+            good_hk = client.post("/api/desktop/settings", json={"global_hotkey": "ctrl+shift+f12"})
+            self.assertEqual(good_hk.status_code, 200)
+
+            # /api/voice/text saves audio_cache_id onto assistant turn
+            with patch("brain.app.main.request_tts_wav", return_value=(b"RIFF\x24\x00\x00\x00WAVEfmt ", {"X-Preset-Sig": "sig1"})):
+                vr = client.post("/api/voice/text", json={"text": "Bật đèn", "speak": True, "hour_override": 14})
+            self.assertEqual(vr.status_code, 200)
+            vdata = vr.json()
+            self.assertTrue(vdata["audio_url"])
+            turns = client.get("/api/sessions/default/turns").json()["turns"]
+            asst_turn = next(t for t in reversed(turns) if t["role"] == "assistant")
+            self.assertEqual(asst_turn["audio_cache_id"], vdata["cache_key"])
+
+            # Empty edit_from_turn_id must return 400 WITHOUT deleting existing turns from SQLite
+            first_tid = turns[0]["id"]
+            bad_edit = client.post("/api/sessions/default/stream", json={"text": "", "edit_from_turn_id": first_tid})
+            self.assertEqual(bad_edit.status_code, 400)
+            turns_after = client.get("/api/sessions/default/turns").json()["turns"]
+            self.assertEqual(len(turns_after), len(turns), "Empty edit_from_turn_id must not truncate DB history")
+
+        # 6. TTS worker /rvc-convert rejects empty body cleanly with HTTP 400
+        from tts_worker.server import create_tts_app
+
+        tts_client = TestClient(create_tts_app(backend="stub"))
+        with patch.dict(os.environ, {"ROOM_BRAIN_TOKEN": ""}):
+            empty_rvc = tts_client.post("/rvc-convert", content=b"")
+        self.assertEqual(empty_rvc.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

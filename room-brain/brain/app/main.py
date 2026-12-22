@@ -281,12 +281,60 @@ def _load_desktop_settings(config: BrainConfig) -> dict[str, Any]:
     return defaults
 
 
+_HOTKEY_MODS = frozenset({"ctrl", "control", "alt", "shift", "win", "meta", "super"})
+_HOTKEY_SPECIAL_KEYS = frozenset(
+    {"space", "tab", "esc", "escape", "enter", "return", "~", "`", *(f"f{i}" for i in range(1, 13))}
+)
+
+
+def _is_valid_global_hotkey(combo: str) -> bool:
+    """Match desktop_app.parse_hotkey_combo() rules: >=1 modifier + exactly 1 valid key."""
+    parts = [p.strip().lower() for p in str(combo or "").split("+") if p.strip()]
+    if len(parts) < 2:
+        return False
+    has_mod = False
+    key_tok = ""
+    for p in parts:
+        if p in _HOTKEY_MODS:
+            has_mod = True
+        else:
+            if key_tok:
+                return False
+            key_tok = p
+    if not has_mod or not key_tok:
+        return False
+    if key_tok in _HOTKEY_SPECIAL_KEYS:
+        return True
+    return len(key_tok) == 1 and key_tok.isascii() and key_tok.isalnum()
+
+
+_DESKTOP_SETTINGS_LOCK = threading.Lock()
+
+
 def _save_desktop_settings(config: BrainConfig, data: dict[str, Any]) -> dict[str, Any]:
     p = Path(config.desktop_settings_path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, p)
+    with _DESKTOP_SETTINGS_LOCK:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(f".{p.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:6]}.tmp")
+        replaced = False
+        try:
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            for attempt in range(3):
+                try:
+                    os.replace(tmp, p)
+                    replaced = True
+                    break
+                except OSError:
+                    if attempt < 2:
+                        time.sleep(0.025)
+                    else:
+                        raise
+        finally:
+            if not replaced:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
     return data
 
 
@@ -478,9 +526,26 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                         cached_wav = os.path.join(config.voice_cache_dir, f"{cache_id}.wav")
                     os.makedirs(config.voice_cache_dir, exist_ok=True)
                     tmp_wav = f"{cached_wav}.{uuid.uuid4().hex[:8]}.tmp"
-                    with open(tmp_wav, "wb") as wf:
-                        wf.write(wav_bytes)
-                    os.replace(tmp_wav, cached_wav)
+                    replaced_wav = False
+                    try:
+                        with open(tmp_wav, "wb") as wf:
+                            wf.write(wav_bytes)
+                        for attempt in range(3):
+                            try:
+                                os.replace(tmp_wav, cached_wav)
+                                replaced_wav = True
+                                break
+                            except OSError:
+                                if attempt < 2:
+                                    time.sleep(0.02)
+                                elif not os.path.isfile(cached_wav):
+                                    raise
+                    finally:
+                        if not replaced_wav:
+                            try:
+                                os.unlink(tmp_wav)
+                            except OSError:
+                                pass
                     audio_url = f"/api/voice/audio/{cache_id}.wav"
 
             if wav_bytes and config.fft_stream_enabled and config.fft_udp_host:
@@ -541,6 +606,16 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
         with state_lock:
             slp = state["sleep_state"]
             nodes = dict(state["last_telemetry"])
+            room_snap: dict[str, Any] = {
+                "sleep_state": slp,
+                **dict(state.get("bedlight_snapshot") or {}),
+            }
+            for node_data in list(nodes.values()):
+                if not isinstance(node_data, dict):
+                    continue
+                for k in ("temp_c", "hum", "lux", "co2_ppm", "sleep_state"):
+                    if room_snap.get(k) is None and node_data.get(k) is not None:
+                        room_snap[k] = node_data[k]
         return {
             "status": "ok",
             "version": "0.4.0",
@@ -557,6 +632,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             "pending_approvals_count": len(pc_manager.list_pending_approvals()),
             "studio_available": Path(config.desktop_ui_dir).is_dir(),
             "pwa_available": Path(config.pwa_static_dir).is_dir(),
+            "room": room_snap,
             "nodes": nodes,
         }
 
@@ -675,7 +751,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
     def api_get_session_turns(sid: str, limit: int = 200) -> dict[str, Any]:
         if not _SESSION_ID_RE.match(sid):
             raise HTTPException(status_code=400, detail="Invalid session id")
-        if sid.startswith("incog_"):
+        if sid.startswith("incog_") or sid == "incognito":
             return {"ok": True, "session": {"id": sid, "incognito": True, "title": "Phiên Ẩn danh"}, "turns": []}
         sess = get_session(config.sqlite_path, sid)
         if sess is None:
@@ -705,10 +781,12 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
         model_mode = req.model_mode or (sess_obj["model_mode"] if sess_obj else "auto")
         speak = bool(req.tts_enabled if req.tts_enabled is not None else (sess_obj["tts_enabled"] if sess_obj else True))
 
-        # Handle Edit & Regenerate cleanly
+        # Handle Edit & Regenerate cleanly (validate non-empty edit before truncating DB history)
         raw_user_text = (req.text or "").strip()
         if not is_incognito:
             if req.edit_from_turn_id is not None:
+                if not raw_user_text and not req.attachments:
+                    raise HTTPException(status_code=400, detail="Message text or attachment is required")
                 truncate_session_turns_from(config.sqlite_path, sid, int(req.edit_from_turn_id))
             elif req.regenerate and not raw_user_text:
                 existing_turns = get_session_turns(config.sqlite_path, sid, limit=200)
@@ -1325,6 +1403,11 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                 if s and not re.match(r"^https?://", s, flags=re.IGNORECASE):
                     raise HTTPException(status_code=400, detail=f"Invalid URL for {k}")
                 cur[k] = s or cur[k]
+            elif k == "global_hotkey":
+                hk = str(v).strip().lower()
+                if not _is_valid_global_hotkey(hk):
+                    raise HTTPException(status_code=400, detail="Invalid global_hotkey format (e.g. alt+space, ctrl+shift+a)")
+                cur[k] = hk
             else:
                 cur[k] = v
         _save_desktop_settings(config, cur)
@@ -1569,16 +1652,6 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                 if saved_mem:
                     remembered_fact = saved_mem["fact"]
 
-        append_chat_turn(config.sqlite_path, "user", req.text, action=action)
-        append_chat_turn(config.sqlite_path, "assistant", reply, action=action, model_used=model_used, route=route, speak_text=speak_text)
-
-        with closing(sqlite3.connect(config.sqlite_path)) as conn:
-            with conn:
-                conn.execute(
-                    "INSERT INTO voice_logs (ts, utterance, action, muted_by_quiet_hours) VALUES (?, ?, ?, ?)",
-                    (datetime.now().isoformat(timespec="seconds"), req.text, action, int(quiet_locked)),
-                )
-
         cache_id, cache_hit, audio_url = _synthesize_or_fetch_audio(
             speak_text=speak_text,
             preset=preset,
@@ -1586,6 +1659,25 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
             speak=req.speak,
             quiet_locked=quiet_locked,
         )
+
+        append_chat_turn(config.sqlite_path, "user", req.text, action=action)
+        append_chat_turn(
+            config.sqlite_path,
+            "assistant",
+            reply,
+            action=action,
+            model_used=model_used,
+            route=route,
+            audio_cache_id=cache_id if audio_url else "",
+            speak_text=speak_text,
+        )
+
+        with closing(sqlite3.connect(config.sqlite_path)) as conn:
+            with conn:
+                conn.execute(
+                    "INSERT INTO voice_logs (ts, utterance, action, muted_by_quiet_hours) VALUES (?, ?, ?, ?)",
+                    (datetime.now().isoformat(timespec="seconds"), req.text, action, int(quiet_locked)),
+                )
         if not req.speak:
             audio_muted_reason = "tts_disabled"
         elif quiet_locked:
