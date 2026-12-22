@@ -14,11 +14,13 @@ import {
   showPromptModal,
   showUiToast,
   streamSsePost,
+  syncSessionSettings,
 } from "./api.js";
 import { openArtifact } from "./artifact.js";
 import { escapeHtml, renderMarkdown } from "./markdown.js";
 
 const LS_QUIET_MODE_KEY = "anna_desktop_quiet_mode_v1";
+const LS_ACTIVE_SESSION_KEY = "anna_desktop_active_session_v1";
 const VALID_SPEAK_PRESETS = new Set(["playful", "butler", "night", "tease", "alert"]);
 
 const SLASH_COMMANDS = [
@@ -43,6 +45,23 @@ function saveQuietMode(val) {
   try {
     localStorage.setItem(LS_QUIET_MODE_KEY, val ? "1" : "0");
   } catch (_) {}
+}
+
+function saveActiveSessionPref(sessionId) {
+  const sid = String(sessionId || "").trim();
+  if (!sid || sid.startsWith("incog_")) return;
+  try {
+    localStorage.setItem(LS_ACTIVE_SESSION_KEY, sid);
+  } catch (_) {}
+  if (apiState.settings?.active_session_id === sid) return;
+  if (apiState.settings && typeof apiState.settings === "object") {
+    apiState.settings.active_session_id = sid;
+    syncSessionSettings(apiState.settings);
+  }
+  brainFetch("/api/desktop/settings", {
+    method: "POST",
+    body: JSON.stringify({ active_session_id: sid }),
+  }).catch(() => {});
 }
 
 const chatState = {
@@ -76,7 +95,23 @@ const chatState = {
 
 export async function initChatStudio({ onApprovalsChanged } = {}) {
   chatState.onApprovalsChanged = onApprovalsChanged || null;
+  if (typeof apiState.settings?.quiet_mode === "boolean") {
+    chatState.quietMode = apiState.settings.quiet_mode;
+    saveQuietMode(chatState.quietMode);
+  }
   bindChatEvents();
+  syncComposerToggles();
+  try {
+    const res = await brainFetch("/api/desktop/settings");
+    if (res?.settings && typeof res.settings === "object") {
+      syncSessionSettings(res.settings);
+      if (typeof res.settings.quiet_mode === "boolean") {
+        chatState.quietMode = res.settings.quiet_mode;
+        saveQuietMode(chatState.quietMode);
+        syncComposerToggles();
+      }
+    }
+  } catch (_) {}
   await refreshSessions(true);
 }
 
@@ -145,6 +180,14 @@ function bindChatEvents() {
   document.getElementById("btnQuietModeToggle")?.addEventListener("click", () => {
     chatState.quietMode = !chatState.quietMode;
     saveQuietMode(chatState.quietMode);
+    if (apiState.settings && typeof apiState.settings === "object") {
+      apiState.settings.quiet_mode = chatState.quietMode;
+      syncSessionSettings(apiState.settings);
+    }
+    brainFetch("/api/desktop/settings", {
+      method: "POST",
+      body: JSON.stringify({ quiet_mode: chatState.quietMode }),
+    }).catch(() => {});
     syncComposerToggles();
     showUiToast(
       chatState.quietMode
@@ -312,7 +355,12 @@ async function refreshSessions(selectFirst = false) {
     renderSessionList(chatState.sessions);
     if (selectFirst) {
       if (chatState.sessions.length > 0) {
-        await selectSession(chatState.sessions[0]);
+        let savedSid = String(apiState.settings?.active_session_id || "").trim();
+        if (!savedSid && typeof localStorage !== "undefined") {
+          try { savedSid = String(localStorage.getItem(LS_ACTIVE_SESSION_KEY) || "").trim(); } catch (_) {}
+        }
+        const preferred = savedSid ? chatState.sessions.find((x) => x && x.id === savedSid) : null;
+        await selectSession(preferred || chatState.sessions[0]);
       } else {
         await createNewSession(false);
       }
@@ -525,6 +573,7 @@ async function selectSession(sess) {
   chatState.activeSession = sess;
   if (!sess.incognito && sess.id) {
     chatState.lastNormalSessionId = sess.id;
+    saveActiveSessionPref(sess.id);
   }
   chatState.language = sess.language || "vi";
   chatState.modelMode = sess.model_mode || "auto";

@@ -425,3 +425,50 @@ test("Audit fixes: Markdown table/LaTeX edge cases & UI race/XSS guards", () => 
   assert.ok(discordJs.includes("pttHeld") && discordJs.includes("pttChain") && discordJs.includes('addEventListener("blur"') && discordJs.includes("sseReconnectTimer"), "discord.js must serialize PTT, release on blur, and reconnect SSE meter");
   assert.ok(!tunerHtml.includes('MODELS.map((m) => `<option value="${m.name}">') && tunerHtml.includes("REC_STARTING"), "tuner_ui.html must escape model options via DOM and guard mic double-click");
 });
+
+test("Offline Three.js vendor bundle covers pet.html and avatar_preview.html with zero CDN refs", () => {
+  const uiDir = path.join(ROOM_BRAIN_ROOT, "desktop_ui");
+  const vendorRoot = path.join(uiDir, "vendor", "three");
+  assert.ok(fs.existsSync(vendorRoot), "Expected offline Three.js vendor directory");
+
+  for (const page of ["pet.html", "avatar_preview.html"]) {
+    const html = fs.readFileSync(path.join(uiDir, page), "utf8");
+    assert.ok(!/cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com/i.test(html), `${page} must not depend on external CDN`);
+    assert.ok(html.includes('"three": "./vendor/three/build/three.module.js"'), `${page} importmap must reference local three.module.js`);
+    assert.ok(html.includes('"three/addons/": "./vendor/three/examples/jsm/"'), `${page} importmap must reference local jsm addons`);
+  }
+
+  const walkJs = (dir) => {
+    let out = [];
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory()) out = out.concat(walkJs(p));
+      else if (ent.name.endsWith(".js")) out.push(p);
+    }
+    return out;
+  };
+  const files = walkJs(vendorRoot);
+  assert.ok(files.length >= 10, `Expected >=10 vendored Three.js files, got ${files.length}`);
+
+  for (const f of files) {
+    const txt = fs.readFileSync(f, "utf8");
+    const re = /^\s*(?:import|export)\s+[\s\S]*?from\s*['"]([^'"]+)['"]/gm;
+    let m;
+    while ((m = re.exec(txt)) !== null) {
+      const spec = m[1];
+      if (spec === "three") continue;
+      assert.ok(spec.startsWith("./") || spec.startsWith("../"), `Unexpected bare import '${spec}' in ${f}`);
+      assert.ok(fs.existsSync(path.resolve(path.dirname(f), spec)), `Missing vendored dependency '${spec}' imported by ${f}`);
+    }
+  }
+
+  // Verify shared Quiet Mode & active_session_id sync hooks and telemetry poll
+  const apiJs = fs.readFileSync(path.join(uiDir, "js", "api.js"), "utf8");
+  const appJs = fs.readFileSync(path.join(uiDir, "js", "app.js"), "utf8");
+  const chatJs = fs.readFileSync(path.join(uiDir, "js", "chat.js"), "utf8");
+  const petHtml = fs.readFileSync(path.join(uiDir, "pet.html"), "utf8");
+  assert.ok(apiJs.includes("export function syncSessionSettings"), "api.js must export syncSessionSettings to prevent stale sessionStorage on F5");
+  assert.ok(appJs.includes("setStartMinimized") && appJs.includes("/api/room/status") && appJs.includes("syncSessionSettings"), "app.js must expose start_minimized toggle, room telemetry poll, and session settings sync");
+  assert.ok(chatJs.includes("active_session_id") && chatJs.includes("quiet_mode") && chatJs.includes("syncSessionSettings") && chatJs.includes('brainFetch("/api/desktop/settings")'), "chat.js must sync quiet_mode/active_session_id and refresh settings on boot");
+  assert.ok(petHtml.includes("syncSharedDesktopSettings") && petHtml.includes("manual_quiet_mode") && petHtml.includes("/api/sessions"), "pet.html must sync Quiet Mode and validate non-default active session against /api/sessions");
+});

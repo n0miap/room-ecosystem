@@ -63,8 +63,10 @@ from .storage import (
     list_audit_log,
     list_memories,
     list_sessions,
+    prune_wav_cache_lru,
     record_token_usage,
     search_sessions_and_turns,
+    touch_wav_cache_entry,
     truncate_session_turns_from,
     update_memory,
     update_session,
@@ -210,6 +212,8 @@ class DesktopSettingsPatchRequest(BaseModel):
     global_hotkey: Optional[str] = None
     close_to_tray: Optional[bool] = None
     start_minimized: Optional[bool] = None
+    quiet_mode: Optional[bool] = None
+    active_session_id: Optional[str] = None
     toast_approvals: Optional[bool] = None
     toast_co2: Optional[bool] = None
     toast_errors: Optional[bool] = None
@@ -261,6 +265,8 @@ def _load_desktop_settings(config: BrainConfig) -> dict[str, Any]:
         "global_hotkey": config.global_hotkey or "alt+space",
         "close_to_tray": bool(config.close_to_tray),
         "start_minimized": bool(config.start_minimized),
+        "quiet_mode": False,
+        "active_session_id": "default",
         "toast_approvals": True,
         "toast_co2": True,
         "toast_errors": True,
@@ -487,10 +493,17 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
         if speak and not quiet_locked and speak_text.strip():
             wav_bytes: Optional[bytes] = None
             if cache_hit:
-                with open(cached_wav, "rb") as wf:
-                    wav_bytes = wf.read()
-                audio_url = f"/api/voice/audio/{cache_id}.wav"
-            elif config.tts_worker_url:
+                try:
+                    touch_wav_cache_entry(cached_wav)
+                    with open(cached_wav, "rb") as wf:
+                        wav_bytes = wf.read()
+                    audio_url = f"/api/voice/audio/{cache_id}.wav"
+                except FileNotFoundError:
+                    # Concurrent LRU eviction deleted the WAV between isfile() and open(); fall through to synthesis
+                    cache_hit = False
+                    wav_bytes = None
+                    audio_url = None
+            if not cache_hit and config.tts_worker_url:
                 tts_kwargs: dict[str, Any] = {
                     "text": speak_text,
                     "preset": preset,
@@ -546,6 +559,8 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                                 os.unlink(tmp_wav)
                             except OSError:
                                 pass
+                    if replaced_wav:
+                        prune_wav_cache_lru(config.voice_cache_dir, protect_paths=(cached_wav,))
                     audio_url = f"/api/voice/audio/{cache_id}.wav"
 
             if wav_bytes and config.fft_stream_enabled and config.fft_udp_host:
@@ -1408,6 +1423,12 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
                 if not _is_valid_global_hotkey(hk):
                     raise HTTPException(status_code=400, detail="Invalid global_hotkey format (e.g. alt+space, ctrl+shift+a)")
                 cur[k] = hk
+            elif k == "active_session_id":
+                sid_val = str(v).strip()
+                if sid_val and _SESSION_ID_RE.match(sid_val) and not sid_val.startswith("incog_"):
+                    cur[k] = sid_val
+                else:
+                    raise HTTPException(status_code=400, detail="Invalid active_session_id")
             else:
                 cur[k] = v
         _save_desktop_settings(config, cur)
@@ -1747,6 +1768,7 @@ def create_app(cfg: Optional[BrainConfig] = None) -> FastAPI:
         wav_path = os.path.join(config.voice_cache_dir, f"{cache_id}.wav")
         if not os.path.isfile(wav_path):
             raise HTTPException(status_code=404, detail="Cached audio not found")
+        touch_wav_cache_entry(wav_path)
         with open(wav_path, "rb") as wf:
             return Response(content=wf.read(), media_type="audio/wav")
 

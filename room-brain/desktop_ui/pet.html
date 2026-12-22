@@ -520,7 +520,7 @@
       <div class="fx-layer" id="fxLayer"></div>
       <div class="loading-badge" id="loadingBadge">Đang gọi Anna 3D...</div>
 
-      <!-- Graceful 2D fallback (only if Three.js CDN or WebGL is unavailable) -->
+      <!-- Graceful 2D fallback (only if local Three.js bundle or WebGL is unavailable) -->
       <div class="fallback-2d" id="fallback2d">
         <img id="annaSpriteImg" class="pet-sprite-img" alt="Anna Companion" />
         <svg viewBox="0 0 120 120" width="112" height="112" id="annaSvg">
@@ -552,8 +552,8 @@
   <script type="importmap">
   {
     "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/"
+      "three": "./vendor/three/build/three.module.js",
+      "three/addons/": "./vendor/three/examples/jsm/"
     }
   }
   </script>
@@ -722,6 +722,8 @@
     let micChunks = [];
     let chatReqSeq = 0;
     let activeChatAbort = null;
+    let sharedQuietMode = false;
+    let sharedActiveSessionId = "default";
     let envPollInFlight = false;
     let lastTopmostCheckTs = 0;
 
@@ -1432,6 +1434,74 @@
       return computeLipSyncMorphs(env, 0.33, 0.34, 0.33, t);
     }
 
+    async function syncSharedDesktopSettings() {
+      const sanitizeSid = (raw) => {
+        const sid = String(raw || "").trim();
+        return sid && /^[a-zA-Z0-9_-]{1,64}$/.test(sid) && !sid.startsWith("incog_") ? sid : "default";
+      };
+      try {
+        if (typeof apiState.settings?.quiet_mode === "boolean") {
+          sharedQuietMode = apiState.settings.quiet_mode;
+        } else if (localStorage.getItem("anna_desktop_quiet_mode_v1") === "1") {
+          sharedQuietMode = true;
+        }
+        if (apiState.settings?.active_session_id) {
+          sharedActiveSessionId = sanitizeSid(apiState.settings.active_session_id);
+        } else {
+          sharedActiveSessionId = sanitizeSid(localStorage.getItem("anna_desktop_active_session_v1"));
+        }
+      } catch (_) {}
+
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 800);
+      try {
+        const resp = await fetch(`${apiState.brainUrl}/api/desktop/settings`, {
+          method: "GET",
+          headers: authHeaders(),
+          signal: ctrl.signal,
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          const st = data?.settings;
+          if (st && typeof st === "object") {
+            apiState.settings = st;
+            if (typeof st.quiet_mode === "boolean") sharedQuietMode = st.quiet_mode;
+            sharedActiveSessionId = sanitizeSid(st.active_session_id);
+          }
+        }
+        // Guard against deleted sessions because POST /api/sessions/{sid}/stream auto-creates unknown IDs.
+        // Default safely to "default" unless /api/sessions positively confirms the non-default ID still exists.
+        if (sharedActiveSessionId !== "default") {
+          let sessionConfirmed = false;
+          const sessCtrl = new AbortController();
+          const sessTimer = setTimeout(() => sessCtrl.abort(), 800);
+          try {
+            const sessResp = await fetch(`${apiState.brainUrl}/api/sessions`, {
+              method: "GET",
+              headers: authHeaders(),
+              signal: sessCtrl.signal,
+            });
+            if (sessResp.ok) {
+              const sessData = await sessResp.json();
+              const list = Array.isArray(sessData?.sessions) ? sessData.sessions : null;
+              if (list && list.some((s) => s && s.id === sharedActiveSessionId)) {
+                sessionConfirmed = true;
+              }
+            }
+          } catch (_) {
+          } finally {
+            clearTimeout(sessTimer);
+          }
+          if (!sessionConfirmed) {
+            sharedActiveSessionId = "default";
+          }
+        }
+      } catch (_) {
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
     // Bilingual Chat (Japanese Voice + Prominent Vietsub + Toggleable JP Strip)
     async function sendQuick(overrideText = null, { heardText = "" } = {}) {
       const text = (overrideText !== null ? String(overrideText) : inputEl.value).trim();
@@ -1466,16 +1536,22 @@
       let doneData = null;
       let streamErr = "";
 
-      try {
+      await syncSharedDesktopSettings();
+      if (disposed || mySeq !== chatReqSeq) return;
+      const runStream = async (sid) => {
+        acc = "";
+        doneData = null;
+        streamErr = "";
         await streamSsePost(
           apiState.brainUrl,
-          "/api/sessions/default/stream",
+          `/api/sessions/${encodeURIComponent(sid)}/stream`,
           {
             text,
             tts_enabled: true,
             model_mode: "auto",
             language: "ja",
-            ignore_clock_quiet_hours: true,
+            ignore_clock_quiet_hours: !sharedQuietMode,
+            quiet_mode: sharedQuietMode,
           },
           (ev, data) => {
             if (disposed || mySeq !== chatReqSeq) return;
@@ -1499,6 +1575,20 @@
           },
           abortCtrl.signal
         );
+      };
+
+      try {
+        const targetSid = sharedActiveSessionId || "default";
+        try {
+          await runStream(targetSid);
+        } catch (firstErr) {
+          if (targetSid !== "default" && (firstErr?.status === 404 || /\b404\b|session not found/i.test(String(firstErr?.message || "")))) {
+            sharedActiveSessionId = "default";
+            await runStream("default");
+          } else {
+            throw firstErr;
+          }
+        }
         if (disposed || mySeq !== chatReqSeq) return;
 
         isThinking = false;
@@ -1531,6 +1621,9 @@
         } else {
           if (muteReason === "sleep_state") {
             bubbleMeta.textContent = "😴 Bedlight đang ngủ — Anna giữ im lặng";
+            bubbleMeta.classList.add("visible");
+          } else if (muteReason === "manual_quiet_mode") {
+            bubbleMeta.textContent = "🌙 Giờ yên tĩnh đang bật — chỉ hiện chữ";
             bubbleMeta.classList.add("visible");
           } else if (muteReason === "tts_unavailable") {
             bubbleMeta.textContent = "⚠ TTS Worker (:8090) chưa bật — chỉ hiện chữ";
@@ -1857,6 +1950,7 @@
     async function boot3dPet() {
       loadLocalPrefsSync();
       await bootstrapDesktopAuth();
+      await syncSharedDesktopSettings();
       await waitForPywebviewApi(2000);
       await loadNativePrefs();
       syncUiChips();

@@ -126,6 +126,22 @@ export async function bootstrapDesktopAuth() {
   return false;
 }
 
+export function syncSessionSettings(nextSettings = null) {
+  if (nextSettings && typeof nextSettings === "object") {
+    apiState.settings = nextSettings;
+  }
+  try {
+    const raw = sessionStorage.getItem(SS_AUTH_KEY);
+    if (raw) {
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === "object") {
+        obj.settings = apiState.settings || {};
+        sessionStorage.setItem(SS_AUTH_KEY, JSON.stringify(obj));
+      }
+    }
+  } catch (_) {}
+}
+
 export function authHeaders(extra = {}) {
   const hdrs = { ...extra };
   if (apiState.token) {
@@ -217,7 +233,9 @@ export async function streamSsePost(baseUrl, path, bodyObj, onEvent, signal = un
       const j = await resp.json();
       detail = j.detail || detail;
     } catch (_) {}
-    throw new Error(detail);
+    const err = new Error(detail);
+    err.status = resp.status;
+    throw err;
   }
   await consumeSseBody(resp.body, onEvent);
 }

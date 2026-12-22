@@ -316,6 +316,20 @@ def _get_win32_dwmapi():
     return _DWMAPI_DLL
 
 
+def hide_form_from_taskbar(window: Any) -> bool:
+    """Hide overlay from Windows Taskbar via pure Win32 WS_EX_TOOLWINDOW | ~WS_EX_APPWINDOW.
+
+    Avoid mutating WinForms ShowInTaskbar after WebView2 EnsureCoreWebView2Async has started,
+    because RecreateHandle() destroys the parent HWND and aborts WebView2 with E_ABORT (0x80004004).
+    """
+    if sys.platform != "win32" or window is None:
+        return False
+    hwnd = _get_window_hwnd(window, "")
+    if not hwnd:
+        return False
+    return _apply_win32_overlay_styles(hwnd, click_through=False)
+
+
 def apply_win32_transparency(window: Any, hwnd: int) -> bool:
     """Enable true per-pixel alpha transparency for WinForms + WebView2 via DWM glass margins."""
     if sys.platform != "win32":
@@ -341,12 +355,15 @@ def apply_win32_transparency(window: Any, hwnd: int) -> bool:
             ok = True
         except Exception:
             pass
-    if hwnd:
+    target_hwnd = _get_window_hwnd(window, "") if window is not None else 0
+    if not target_hwnd:
+        target_hwnd = hwnd
+    if target_hwnd:
         try:
             dwm = _get_win32_dwmapi()
             if dwm is not None:
                 margins = _MARGINS(-1, -1, -1, -1)
-                hr = int(dwm.DwmExtendFrameIntoClientArea(wintypes.HWND(hwnd), ctypes.byref(margins)))
+                hr = int(dwm.DwmExtendFrameIntoClientArea(wintypes.HWND(target_hwnd), ctypes.byref(margins)))
                 if hr == 0:
                     ok = True
         except Exception:
@@ -499,7 +516,7 @@ def send_pet_ipc_command(
 
 
 def _apply_win32_overlay_styles(hwnd: int, click_through: bool = False) -> bool:
-    """Apply WS_EX_TOOLWINDOW | WS_EX_TOPMOST (+ WS_EX_LAYERED | WS_EX_TRANSPARENT when click_through=True)."""
+    """Apply WS_EX_TOOLWINDOW | WS_EX_TOPMOST (clearing WS_EX_APPWINDOW) so Pet stays off Windows Taskbar."""
     if sys.platform != "win32" or not hwnd:
         return False
     try:
@@ -510,6 +527,7 @@ def _apply_win32_overlay_styles(hwnd: int, click_through: bool = False) -> bool:
         ws_ex_layered = 0x00080000
         ws_ex_transparent = 0x00000020
         ws_ex_toolwindow = 0x00000080
+        ws_ex_appwindow = 0x00040000
         ws_ex_topmost = 0x00000008
         lwa_alpha = 0x00000002
         hwnd_obj = wintypes.HWND(hwnd)
@@ -523,6 +541,7 @@ def _apply_win32_overlay_styles(hwnd: int, click_through: bool = False) -> bool:
                 return False
             had_layered = bool(style & ws_ex_layered)
             style |= ws_ex_toolwindow | ws_ex_topmost
+            style &= ~ws_ex_appwindow
             added_layered_now = False
             if click_through:
                 if not had_layered:
@@ -594,7 +613,15 @@ class PetOverlayBridge:
 
     def _resolve_hwnd(self) -> int:
         if self._cached_hwnd:
-            return self._cached_hwnd
+            if sys.platform == "win32":
+                try:
+                    u = _get_win32_user32()
+                    if u is not None and hasattr(u, "IsWindow") and not u.IsWindow(wintypes.HWND(self._cached_hwnd)):
+                        self._cached_hwnd = 0
+                except Exception:
+                    pass
+            if self._cached_hwnd:
+                return self._cached_hwnd
         hwnd = _get_window_hwnd(self._window, self._title)
         if hwnd:
             self._cached_hwnd = hwnd
@@ -1022,6 +1049,9 @@ def run_pet_overlay(
     )
     bridge.bind_window(win)
 
+    def _on_before_show():
+        hide_form_from_taskbar(win)
+
     def _on_shown():
         def _style_later():
             import time
@@ -1030,6 +1060,11 @@ def run_pet_overlay(
                 hwnd = _get_window_hwnd(win, title)
                 if hwnd:
                     apply_win32_transparency(win, hwnd)
+                    # Re-fetch live HWND in case ShowInTaskbar triggered WinForms RecreateHandle().
+                    live_hwnd = _get_window_hwnd(win, title) or hwnd
+                    if live_hwnd != hwnd:
+                        bridge._cached_hwnd = 0
+                    hwnd = live_hwnd
                     _apply_win32_overlay_styles(hwnd, click_through=bridge.is_click_through())
                     cur_work = get_desktop_work_area(hwnd)
                     cur_scale = get_window_dpi_scale(hwnd)
@@ -1051,7 +1086,12 @@ def run_pet_overlay(
             bridge._perm_handler = attach_loopback_mic_permission_handler(win)
         hwnd = _get_window_hwnd(win, title)
         apply_win32_transparency(win, hwnd)
+        live_hwnd = _get_window_hwnd(win, title)
+        if live_hwnd and live_hwnd != hwnd:
+            bridge._cached_hwnd = 0
 
+    if hasattr(win.events, "before_show"):
+        win.events.before_show += _on_before_show
     win.events.shown += _on_shown
     win.events.loaded += _on_loaded
     cur_wv = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "").strip()

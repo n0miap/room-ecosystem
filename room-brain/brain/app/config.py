@@ -94,7 +94,7 @@ class BrainConfig:
     )
     global_hotkey: str = os.getenv("ANNA_GLOBAL_HOTKEY", "alt+space")
     close_to_tray: bool = _env_bool("ANNA_CLOSE_TO_TRAY", True)
-    start_minimized: bool = _env_bool("ANNA_START_MINIMIZED", True)
+    start_minimized: bool = _env_bool("ANNA_START_MINIMIZED", False)
 
 
 # Matches bedlight/include/AppTypes.h SleepDetectState values where audio must stay muted

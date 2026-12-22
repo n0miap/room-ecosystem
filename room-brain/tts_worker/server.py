@@ -29,6 +29,7 @@ if str(TTS_DIR) not in sys.path:
 from discord_api import create_discord_router  # noqa: E402
 from rvc_pipeline import (  # noqa: E402
     BASE_VOICES,
+    F5_PY,
     F5TtsPersistentWorker,
     RvcPersistentWorker,
     get_base_voice,
@@ -49,7 +50,84 @@ TTS_BACKEND = os.getenv("TTS_BACKEND", "vieneu_rvc")  # vieneu_rvc | stub
 TTS_FORCE_CPU = os.getenv("TTS_FORCE_CPU", "").strip() in ("1", "true", "yes")
 PRESET_FILE = Path(os.getenv("ANNA_PRESET_PATH", str(TTS_DIR / "anna_preset.json")))
 CACHE_DIR = Path(os.getenv("TTS_CACHE_DIR", str(TTS_DIR / "outputs" / "tts_cache")))
+MAX_VOICE_CACHE_BYTES = 200 * 1024 * 1024
+MAX_VOICE_CACHE_FILES = 500
+_CACHE_PRUNE_LOCK = Lock()
 TUNER_HTML_PATH = TTS_DIR / "tuner_ui.html"
+
+
+def touch_wav_cache_entry(path: str | Path) -> None:
+    """Refresh mtime/atime on cache hit so LRU eviction keeps hot WAV clips."""
+    try:
+        os.utime(path, None)
+    except OSError:
+        pass
+
+
+def prune_wav_cache_lru(
+    cache_dir: str | Path,
+    *,
+    max_bytes: int = MAX_VOICE_CACHE_BYTES,
+    max_files: int = MAX_VOICE_CACHE_FILES,
+    protect_paths: tuple[str | Path, ...] = (),
+) -> int:
+    """Evict oldest `.wav` cache files strictly inside `cache_dir` until within size & count budgets.
+
+    Mirrors `brain.app.storage.prune_wav_cache_lru` (kept local because `tts_worker` runs standalone on GPU laptop).
+    Skips non-`.wav`, symlinks, and active `_tmp_*` / `*.tmp` files mid-write.
+    """
+    root = Path(cache_dir).resolve()
+    if not root.is_dir():
+        return 0
+    protected: set[Path] = set()
+    for p in protect_paths:
+        try:
+            protected.add(Path(p).resolve())
+        except OSError:
+            continue
+
+    entries: list[tuple[int, str, Path, int]] = []
+    total_bytes = 0
+    total_files = 0
+    deleted = 0
+    with _CACHE_PRUNE_LOCK:
+        try:
+            with os.scandir(root) as it:
+                for de in it:
+                    name_low = de.name.lower()
+                    if not name_low.endswith(".wav") or name_low.startswith("_tmp_") or ".tmp" in name_low:
+                        continue
+                    try:
+                        if not de.is_file(follow_symlinks=False):
+                            continue
+                        st = de.stat(follow_symlinks=False)
+                        fp = Path(de.path).resolve()
+                    except OSError:
+                        continue
+                    if fp.parent != root:
+                        continue
+                    total_bytes += st.st_size
+                    total_files += 1
+                    if fp not in protected:
+                        entries.append((st.st_mtime_ns, de.name, fp, st.st_size))
+        except OSError:
+            return 0
+
+        if total_bytes <= max_bytes and total_files <= max_files:
+            return 0
+
+        entries.sort(key=lambda item: (item[0], item[1]))
+        for _mtime, _name, fp, sz in entries:
+            if total_bytes <= max_bytes and total_files <= max_files:
+                break
+            try:
+                fp.unlink(missing_ok=True)
+                total_bytes -= sz
+                total_files -= 1
+                deleted += 1
+            except OSError:
+                continue
+    return deleted
 FAVICON_PATH = TTS_DIR.parent / "data" / "anna_hub.ico"
 ALLOWED_ORIGINS = [
     "https://n0miap.github.io",
@@ -66,7 +144,7 @@ ALLOWED_ORIGINS = [
 class VoiceTuningPreset:
     model_name: str = "anna_yanami_v2_cv"
     epoch: Optional[int] = 250
-    base_voice: str = "f5_anna_calm"
+    base_voice: str = "myduyen"
     speed: float = 1.0
     pitch: int = 0
     protect: float = 0.20
@@ -104,7 +182,7 @@ class TtsRequest(BaseModel):
 class PresetSaveRequest(BaseModel):
     model_name: Optional[str] = None
     epoch: Optional[int] = Field(default=250, ge=0, le=5000)
-    base_voice: str = "f5_anna_calm"
+    base_voice: str = "myduyen"
     speed: float = Field(default=1.0, ge=0.65, le=1.40)
     pitch: int = Field(default=0, ge=-12, le=12)
     protect: float = Field(default=0.20, ge=0.0, le=0.5)
@@ -343,6 +421,7 @@ class VieNeuRvcEngine:
 
         if (not req.skip_cache) and cached_path.is_file():
             t0 = time.perf_counter()
+            touch_wav_cache_entry(cached_path)
             wav_bytes = cached_path.read_bytes()
             metrics = analyze_wav_metrics(cached_path)
             rubric = evaluate_rubric(metrics, profile=req.preset)
@@ -369,6 +448,11 @@ class VieNeuRvcEngine:
             with self._lock:
                 t_base0 = time.perf_counter()
                 if params["base_engine"] == "f5_tts_vi":
+                    if not F5_PY.is_file():
+                        raise HTTPException(
+                            status_code=503,
+                            detail="F5-TTS-Vietnamese (.venv_f5) đã được gỡ để giải phóng dung lượng — hãy chọn giọng VieNeu (như 'myduyen') hoặc Edge-TTS.",
+                        )
                     f5_worker = self._get_f5_worker()
                     f5_worker.infer(
                         text=norm_text,
@@ -437,6 +521,7 @@ class VieNeuRvcEngine:
             rubric = evaluate_rubric(metrics, profile=req.preset)
             wav_bytes = tmp_eq.read_bytes()
             os.replace(tmp_eq, cached_path)
+            prune_wav_cache_lru(self.cache_dir, protect_paths=(cached_path,))
             return wav_bytes, {
                 "cache_hit": False,
                 "elapsed": elapsed,

@@ -16,12 +16,14 @@ import subprocess
 import sys
 import threading
 import time
-from typing import Any, Callable, Optional
+from typing import IO, Any, Callable, Optional
 from urllib.parse import urlparse
 import webbrowser
 
 ROOT_DIR = Path(__file__).resolve().parent
 DATA_DIR = ROOT_DIR / "data"
+LOG_DIR = DATA_DIR / "logs"
+MAX_PET_LOG_BYTES = 2 * 1024 * 1024
 ICON_PATH = DATA_DIR / "anna_hub.ico"
 NONCE_FILE = DATA_DIR / ".desktop_nonce"
 DESKTOP_SETTINGS_PATH = DATA_DIR / "desktop_settings.json"
@@ -161,6 +163,8 @@ def load_local_desktop_settings(path: Optional[Path] = None) -> dict[str, Any]:
         "global_hotkey": "alt+space",
         "close_to_tray": True,
         "start_minimized": False,
+        "quiet_mode": False,
+        "active_session_id": "default",
         "toast_approvals": True,
         "toast_co2": True,
         "toast_errors": True,
@@ -703,6 +707,7 @@ class AnnaDesktopWindowController:
         self._reassert_timer: Optional[threading.Timer] = None
         self._timer_lock = threading.Lock()
         self._pet_proc: Optional[subprocess.Popen] = None
+        self._pet_log_fh: Optional[IO[bytes]] = None
         self._pet_click_through: bool = False
         self._pet_lock = threading.Lock()
         self._settings = load_local_desktop_settings()
@@ -774,24 +779,42 @@ class AnnaDesktopWindowController:
             self._pet_click_through = bool(enabled)
         self._emit_pet_state_change()
 
+    def _close_pet_log_locked(self) -> None:
+        if self._pet_log_fh is not None:
+            try:
+                self._pet_log_fh.close()
+            except OSError:
+                pass
+            self._pet_log_fh = None
+
+    def _rotate_pet_log_if_large(self, path: Path) -> None:
+        try:
+            if path.is_file() and path.stat().st_size > MAX_PET_LOG_BYTES:
+                old = path.with_suffix(path.suffix + ".old")
+                old.unlink(missing_ok=True)
+                path.replace(old)
+        except OSError:
+            pass
+
+    def _wait_and_refresh(self, proc: Optional[subprocess.Popen]) -> None:
+        if proc is not None:
+            try:
+                proc.wait(timeout=0.5)
+            except Exception:
+                pass
+            with self._pet_lock:
+                if self._pet_proc is proc and proc.poll() is not None:
+                    self._pet_proc = None
+                    self._close_pet_log_locked()
+        self._emit_pet_state_change()
+
     def notify_pet_exited(self) -> None:
         """Called when desktop_pet.py notifies tray it closed; waits briefly for child exit then refreshes menu."""
         with self._pet_lock:
             self._pet_click_through = False
             proc = self._pet_proc
 
-        def _wait_and_refresh():
-            if proc is not None:
-                try:
-                    proc.wait(timeout=0.5)
-                except Exception:
-                    pass
-                with self._pet_lock:
-                    if self._pet_proc is proc and proc.poll() is not None:
-                        self._pet_proc = None
-            self._emit_pet_state_change()
-
-        threading.Thread(target=_wait_and_refresh, daemon=True).start()
+        threading.Thread(target=self._wait_and_refresh, args=(proc,), daemon=True).start()
 
     def set_pet_click_through(self, enabled: bool, *, ipc_port: int = PET_IPC_PORT) -> bool:
         if not self.is_pet_running():
@@ -843,6 +866,7 @@ class AnnaDesktopWindowController:
                                 proc.wait(timeout=0.8)
                         except Exception:
                             pass
+                self._close_pet_log_locked()
                 if persist:
                     self._merge_and_save_settings(pet_enabled=False)
                 result = False
@@ -853,21 +877,39 @@ class AnnaDesktopWindowController:
                 fresh = load_local_desktop_settings()
                 pet_brain_url = str(fresh.get("brain_url") or self.brain_url).strip().rstrip("/")
                 live_nonce = self._read_live_nonce()
+                pet_log_path = LOG_DIR / "pet.log"
+                fh: Optional[IO[bytes]] = None
                 try:
+                    pet_log_path.parent.mkdir(parents=True, exist_ok=True)
+                    self._rotate_pet_log_if_large(pet_log_path)
+                    self._close_pet_log_locked()
+                    fh = open(pet_log_path, "ab", buffering=0)
+                    fh.write(f"\n=== [{time.strftime('%Y-%m-%d %H:%M:%S')}] Starting Desktop Pet Overlay ===\n".encode("utf-8"))
+                    pet_env = dict(os.environ)
+                    pet_env["PYTHONIOENCODING"] = "utf-8"
+                    pet_env["PYTHONUTF8"] = "1"
                     self._pet_proc = subprocess.Popen(
                         [py, str(PET_SCRIPT), "--brain-url", pet_brain_url, "--nonce", live_nonce],
                         cwd=str(ROOT_DIR),
+                        env=pet_env,
                         stdin=subprocess.DEVNULL,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
+                        stdout=fh,
+                        stderr=subprocess.STDOUT,
                         creationflags=CREATE_NO_WINDOW,
                     )
+                    self._pet_log_fh = fh
+                    fh = None
                     self._pet_click_through = False
                     changed = True
                     if persist:
                         self._merge_and_save_settings(pet_enabled=True)
                     result = True
                 except OSError:
+                    if fh is not None:
+                        try:
+                            fh.close()
+                        except OSError:
+                            pass
                     result = False
         if changed:
             self._emit_pet_state_change()
@@ -1149,11 +1191,13 @@ def main() -> int:
     from brain.app.config import load_env_file
 
     load_env_file()
+    local_settings = load_local_desktop_settings()
+    start_hidden = bool(args.minimized or local_settings.get("start_minimized", False))
     token = os.getenv("ROOM_BRAIN_TOKEN", "").strip()
     ctrl = AnnaDesktopWindowController(
         brain_url=args.brain_url,
         bearer_token=token,
-        start_hidden=args.minimized,
+        start_hidden=start_hidden,
     )
     ctrl.start_blocking()
     return 0

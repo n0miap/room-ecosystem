@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -135,6 +136,74 @@ def build_tray_icon_image(brain_up: bool, tts_up: bool):
     return img
 
 
+def _stop_external_uvicorn_on_port(port: int, cmd_marker: str, timeout_sec: float = 4.0) -> bool:
+    """Safely terminate an externally started loopback uvicorn process matching `cmd_marker` on `port`."""
+    if os.name != "nt" or not cmd_marker or port <= 0:
+        return False
+    marker_escaped = re.escape(cmd_marker).replace("'", "''")
+    ps_script = (
+        f"$pids = @(Get-NetTCPConnection -LocalPort {int(port)} -State Listen -ErrorAction SilentlyContinue "
+        f"| Where-Object {{ $_.LocalAddress -in @('127.0.0.1','::1','0.0.0.0','::') }} "
+        f"| Select-Object -ExpandProperty OwningProcess -Unique); "
+        f"foreach ($p in $pids) {{ "
+        f"if (-not $p -or $p -eq {os.getpid()}) {{ continue }}; "
+        f"$pr = Get-CimInstance Win32_Process -Filter \"ProcessId=$p\" -ErrorAction SilentlyContinue; "
+        f"if ($pr -and $pr.Name -match '^(python|uvicorn)' -and $pr.CommandLine -match 'uvicorn' -and $pr.CommandLine -match '(?:^|[\\s\"\\x27=]){marker_escaped}(?:$|[\\s\"\\x27])') {{ "
+        f"Write-Output $p }} }}"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+            creationflags=CREATE_NO_WINDOW,
+            capture_output=True,
+            text=True,
+            timeout=8.0,
+        )
+    except Exception:
+        return False
+    if res.returncode != 0:
+        return False
+    pids: list[int] = []
+    for line in res.stdout.splitlines():
+        tok = line.strip()
+        if tok.isdigit():
+            pid = int(tok)
+            if pid > 0 and pid != os.getpid():
+                pids.append(pid)
+    if not pids:
+        return False
+    for pid in pids:
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T"],
+                creationflags=CREATE_NO_WINDOW,
+                capture_output=True,
+                timeout=3.0,
+            )
+        except Exception:
+            pass
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        if not is_port_open(port, timeout=0.15):
+            return True
+        time.sleep(0.15)
+    for pid in pids:
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                creationflags=CREATE_NO_WINDOW,
+                capture_output=True,
+                timeout=3.0,
+            )
+        except Exception:
+            pass
+    for _ in range(10):
+        if not is_port_open(port, timeout=0.15):
+            return True
+        time.sleep(0.15)
+    return not is_port_open(port, timeout=0.15)
+
+
 class ManagedService:
     """Thread-safe subprocess supervisor for a single local uvicorn service."""
 
@@ -146,6 +215,7 @@ class ManagedService:
         cwd: Path,
         log_path: Path,
         extra_env: Optional[dict[str, str]] = None,
+        cmd_match_marker: str = "",
     ) -> None:
         self.name = name
         self.port = port
@@ -153,6 +223,7 @@ class ManagedService:
         self.cwd = cwd
         self.log_path = log_path
         self.extra_env = dict(extra_env or {})
+        self.cmd_match_marker = cmd_match_marker
         self._lock = threading.Lock()
         self._proc: Optional[subprocess.Popen] = None
         self._log_fh: Optional[IO[bytes]] = None
@@ -214,7 +285,10 @@ class ManagedService:
             self._close_log_locked()
 
     def restart(self) -> bool:
+        had_managed = self.is_managed_running()
         self.stop()
+        if not had_managed and is_port_open(self.port, timeout=0.2) and self.cmd_match_marker:
+            _stop_external_uvicorn_on_port(self.port, self.cmd_match_marker)
         for _ in range(15):
             if not is_port_open(self.port, timeout=0.15):
                 break
@@ -247,6 +321,7 @@ class AnnaTrayHub:
             cwd=ROOT_DIR,
             log_path=LOG_DIR / "brain.log",
             extra_env={"ANNA_DESKTOP_NONCE": "", "ANNA_DESKTOP_NONCE_FILE": str(NONCE_FILE)},
+            cmd_match_marker="brain.app.main:app",
         )
         self.tts = ManagedService(
             name="Anna TTS Worker",
@@ -254,6 +329,7 @@ class AnnaTrayHub:
             cmd=[py, "-m", "uvicorn", "server:app", "--host", "127.0.0.1", "--port", str(TTS_PORT)],
             cwd=TTS_DIR,
             log_path=LOG_DIR / "tts.log",
+            cmd_match_marker="server:app",
         )
         self._stop_ev = threading.Event()
         self._brain_up = False
@@ -406,20 +482,32 @@ class AnnaTrayHub:
             pass
 
     def _on_toggle_pet(self, icon, item) -> None:
-        if self._desktop is not None:
-            self._desktop.set_pet_enabled(not self._desktop.is_pet_running())
+        if self._desktop is None:
+            return
+        target = not self._desktop.is_pet_running()
+
+        def _job():
+            self._desktop.set_pet_enabled(target)
             try:
                 icon.update_menu()
             except Exception:
                 pass
 
+        self._run_bg(_job)
+
     def _on_toggle_pet_click_through(self, icon, item) -> None:
-        if self._desktop is not None and self._desktop.is_pet_running():
-            self._desktop.set_pet_click_through(not self._desktop.is_pet_click_through())
-            try:
-                icon.update_menu()
-            except Exception:
-                pass
+        if self._desktop is None or not self._desktop.is_pet_running():
+            return
+
+        def _job():
+            if self._desktop.is_pet_running():
+                self._desktop.set_pet_click_through(not self._desktop.is_pet_click_through())
+                try:
+                    icon.update_menu()
+                except Exception:
+                    pass
+
+        self._run_bg(_job)
 
     def _on_quit(self, icon, item) -> None:
         self._stop_ev.set()
@@ -550,7 +638,10 @@ def main() -> int:
         send_single_instance_command("SHOW")
         return 0
     try:
-        hub = AnnaTrayHub(start_minimized=args.minimized, no_gui=args.no_gui)
+        from desktop_app import load_local_desktop_settings
+
+        start_min = bool(args.minimized or load_local_desktop_settings().get("start_minimized", False))
+        hub = AnnaTrayHub(start_minimized=start_min, no_gui=args.no_gui)
         hub.run(lock_sock=lock_sock)
     finally:
         try:

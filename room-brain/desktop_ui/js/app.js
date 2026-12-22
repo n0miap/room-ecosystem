@@ -2,7 +2,7 @@
  * Anna Hub Unified Desktop App Shell Coordinator.
  * Handles auth bootstrap, rail navigation, global approval banner, health polling & settings modal.
  */
-import { apiState, bootstrapDesktopAuth, brainFetch, pcFetch, saveLocalEndpoints, showUiToast, ttsFetch } from "./api.js";
+import { apiState, bootstrapDesktopAuth, brainFetch, pcFetch, saveLocalEndpoints, showUiToast, syncSessionSettings, ttsFetch } from "./api.js";
 import { initArtifactPane } from "./artifact.js";
 import { focusChatInput, initChatStudio } from "./chat.js";
 import { mountControlCenter } from "./control.js";
@@ -14,6 +14,9 @@ import { mountTunerFrame, postTunerAuthToken } from "./tuner_frame.js";
 let currentRoute = "chat";
 let avatarMounted = false;
 let approvalList = [];
+let windowHidden = false;
+let roomPollInFlight = false;
+const ROOM_TELEMETRY_POLL_MS = 25000;
 
 async function boot() {
   await bootstrapDesktopAuth();
@@ -28,13 +31,21 @@ async function boot() {
     focusChatInput();
   };
   window.annaOnWindowHidden = () => {
+    windowHidden = true;
     unmountDiscordMeter();
     unmountAvatarFrame();
   };
   window.annaOnWindowShown = () => {
+    windowHidden = false;
     if (currentRoute === "discord") mountDiscordStudio();
     else if (currentRoute === "avatar") mountAvatarFrame();
+    pollRoomStatusBackground();
   };
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !windowHidden) {
+      pollRoomStatusBackground();
+    }
+  });
 
   await initChatStudio({ onApprovalsChanged: pollApprovalsAndHealth });
   const initialHash = window.location.hash.replace(/^#/, "").trim();
@@ -42,7 +53,13 @@ async function boot() {
     navigateTo(initialHash);
   }
   await pollApprovalsAndHealth();
+  await pollRoomStatusBackground();
   setInterval(pollApprovalsAndHealth, 6000);
+  setInterval(() => {
+    if (!windowHidden && !document.hidden) {
+      pollRoomStatusBackground();
+    }
+  }, ROOM_TELEMETRY_POLL_MS);
   setInterval(tickApprovalCountdown, 1000);
 }
 
@@ -114,24 +131,41 @@ export function navigateTo(route) {
   else if (clean === "avatar") mountAvatarFrame();
 }
 
+function applyRoomTelemetry(roomObj, nodesObj, sleepState) {
+  const roomPill = document.getElementById("roomTelemetryPill");
+  if (!roomPill) return;
+  const room = roomObj && typeof roomObj === "object" ? roomObj : null;
+  const nodes = Object.values(nodesObj || {});
+  const src = room && (room.temp_c != null || room.co2_ppm != null || room.lux != null) ? room : nodes[0] || null;
+  const bits = [];
+  if (src?.temp_c != null) bits.push(`${Number(src.temp_c).toFixed(1)}°C`);
+  if (src?.co2_ppm != null) bits.push(`${src.co2_ppm} ppm`);
+  if (src?.lux != null) bits.push(`${Number(src.lux).toFixed(0)} lux`);
+  roomPill.textContent = bits.length ? `Phòng: ${bits.join(" · ")}` : `Ngủ: ${room?.sleep_state || sleepState || "AWAKE"}`;
+}
+
+async function pollRoomStatusBackground() {
+  if (roomPollInFlight || windowHidden || document.hidden) return;
+  roomPollInFlight = true;
+  try {
+    const res = await brainFetch("/api/room/status");
+    if (res && res.room) {
+      applyRoomTelemetry(res.room, res.nodes, res.room.sleep_state);
+    }
+  } catch (_) {
+  } finally {
+    roomPollInFlight = false;
+  }
+}
+
 async function pollApprovalsAndHealth() {
   const dotBrain = document.getElementById("dotBrain");
   const dotTts = document.getElementById("dotTts");
-  const roomPill = document.getElementById("roomTelemetryPill");
 
   try {
     const h = await brainFetch("/health");
     if (dotBrain) dotBrain.className = "status-dot on";
-    const room = (h.room && typeof h.room === "object") ? h.room : null;
-    const nodes = Object.values(h.nodes || {});
-    const src = (room && (room.temp_c != null || room.co2_ppm != null || room.lux != null)) ? room : nodes[0] || null;
-    if (roomPill) {
-      const bits = [];
-      if (src?.temp_c != null) bits.push(`${Number(src.temp_c).toFixed(1)}°C`);
-      if (src?.co2_ppm != null) bits.push(`${src.co2_ppm} ppm`);
-      if (src?.lux != null) bits.push(`${Number(src.lux).toFixed(0)} lux`);
-      roomPill.textContent = bits.length ? `Phòng: ${bits.join(" · ")}` : `Ngủ: ${h.sleep_state || "AWAKE"}`;
-    }
+    applyRoomTelemetry(h.room, h.nodes, h.sleep_state);
   } catch (_) {
     if (dotBrain) dotBrain.className = "status-dot off";
   }
@@ -264,6 +298,7 @@ async function openSettingsModal() {
     `  <label class="small">PC Agent URL:<input class="input mono-text" id="setPcUrl" value="${escapeHtml(s.pc_agent_url || apiState.pcAgentUrl)}" style="width:100%;margin-top:3px;" /></label>` +
     `  <label class="small">Phím tắt gọi nhanh Anna:<input class="input mono-text" id="setHotkey" value="${escapeHtml(s.global_hotkey || "alt+space")}" style="width:100%;margin-top:3px;" /></label>` +
     `  <div class="toggle-row"><span>Bấm X ẩn xuống khay hệ thống (chạy ngầm)</span><input type="checkbox" class="switch" id="setCloseTray" ${s.close_to_tray !== false ? "checked" : ""} /></div>` +
+    `  <div class="toggle-row"><span>Luôn khởi động ẩn xuống khay</span><input type="checkbox" class="switch" id="setStartMinimized" ${s.start_minimized ? "checked" : ""} /></div>` +
     `  <div class="toggle-row"><span>Tự khởi động cùng Windows (thu nhỏ vào khay)</span><input type="checkbox" class="switch" id="setAutostart" ${autoStart ? "checked" : ""} /></div>` +
     `  <div class="toggle-row"><span>Windows Toast: Duyệt lệnh PC, CO2 & nhắc ngủ khuya</span><input type="checkbox" class="switch" id="setToasts" ${s.toast_approvals !== false ? "checked" : ""} /></div>` +
     `  <div class="toggle-row"><span>Windows Toast: Cảnh báo lỗi / Room Brain offline</span><input type="checkbox" class="switch" id="setToastErrors" ${s.toast_errors !== false ? "checked" : ""} /></div>` +
@@ -297,6 +332,7 @@ async function openSettingsModal() {
       pc_agent_url: pcUrlVal,
       global_hotkey: requestedHotkey,
       close_to_tray: document.getElementById("setCloseTray").checked,
+      start_minimized: document.getElementById("setStartMinimized").checked,
       toast_approvals: document.getElementById("setToasts").checked,
       toast_co2: document.getElementById("setToasts").checked,
       toast_errors: document.getElementById("setToastErrors").checked,
@@ -317,7 +353,7 @@ async function openSettingsModal() {
       }
       const saved = await brainFetch("/api/desktop/settings", { method: "POST", body: JSON.stringify(patch) });
       if (saved?.settings) {
-        apiState.settings = saved.settings;
+        syncSessionSettings(saved.settings);
         s = saved.settings;
       }
       saveLocalEndpoints({ brainUrl: patch.brain_url, ttsUrl: patch.tts_url, pcAgentUrl: patch.pc_agent_url });

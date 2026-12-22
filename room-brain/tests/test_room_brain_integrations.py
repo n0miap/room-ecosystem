@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+import types
 import unittest
 from unittest.mock import patch
 import wave
@@ -644,6 +645,205 @@ class RoomBrainIntegrationTests(unittest.TestCase):
                 r = tc.post("/api/voice/transcribe?lang=vi", content=b"RIFF0000", headers={"Content-Type": "audio/wav"})
             self.assertEqual(r.status_code, 200)
             self.assertEqual(r.json()["text"], "Chào Anna")
+
+    def test_voice_cache_lru_size_and_count_eviction(self):
+        from brain.app.storage import prune_wav_cache_lru, touch_wav_cache_entry
+        import server as tts_server
+
+        for label, pruner, toucher in (
+            ("brain", prune_wav_cache_lru, touch_wav_cache_entry),
+            ("tts", tts_server.prune_wav_cache_lru, tts_server.touch_wav_cache_entry),
+        ):
+            with self.subTest(module=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                outside = root.parent / f"_outside_{label}_{os.getpid()}.wav"
+                outside.write_bytes(b"0" * 512)
+                try:
+                    c1 = root / "a1.wav"
+                    c2 = root / "a2.wav"
+                    c3 = root / "a3.wav"
+                    c4 = root / "a4.wav"
+                    tmp_in_flight = root / "_tmp_raw_123.wav"
+                    dot_tmp = root / "partial.wav.abc.tmp"
+                    non_wav = root / "readme.txt"
+                    for f, sz, mtime in (
+                        (c1, 100, 1000),
+                        (c2, 100, 2000),
+                        (c3, 100, 3000),
+                        (c4, 100, 4000),
+                        (tmp_in_flight, 500, 500),
+                        (dot_tmp, 500, 500),
+                        (non_wav, 500, 500),
+                    ):
+                        f.write_bytes(b"x" * sz)
+                        os.utime(f, (mtime, mtime))
+
+                    # Touch oldest file (c1) so it becomes MRU; c2 must be evicted first on count limit
+                    toucher(c1)
+                    deleted_cnt = pruner(root, max_bytes=10_000, max_files=3)
+                    self.assertEqual(deleted_cnt, 1)
+                    self.assertTrue(c1.is_file())
+                    self.assertFalse(c2.is_file())
+                    self.assertTrue(c3.is_file())
+                    self.assertTrue(c4.is_file())
+
+                    # Size limit eviction with protect_paths preserving c3 even though it's older than c4
+                    deleted_sz = pruner(root, max_bytes=200, max_files=100, protect_paths=(c3,))
+                    self.assertEqual(deleted_sz, 1)
+                    self.assertTrue(c3.is_file())
+                    self.assertFalse(c4.is_file())
+                    self.assertTrue(c1.is_file())
+
+                    # Non-cache/temp/outside files untouched
+                    self.assertTrue(tmp_in_flight.is_file())
+                    self.assertTrue(dot_tmp.is_file())
+                    self.assertTrue(non_wav.is_file())
+                    self.assertTrue(outside.is_file())
+                finally:
+                    outside.unlink(missing_ok=True)
+
+    def test_phase2_defaults_shared_settings_and_tray_restart_markers(self):
+        import anna_tray
+        import desktop_app
+        import desktop_pet
+        import server as tts_server
+
+        self.assertFalse(BrainConfig().start_minimized)
+        self.assertFalse(desktop_app.load_local_desktop_settings(Path("nonexistent_settings_xyz.json"))["start_minimized"])
+        self.assertEqual(tts_server.VoiceTuningPreset().base_voice, "myduyen")
+        self.assertEqual(tts_server.PresetSaveRequest().base_voice, "myduyen")
+
+        # Verify Pet taskbar hiding uses pure Win32 WS_EX_TOOLWINDOW | ~WS_EX_APPWINDOW
+        # (never mutating WinForms ShowInTaskbar after EnsureCoreWebView2Async, which causes E_ABORT).
+        pet_src = (REPO_ROOT / "desktop_pet.py").read_text(encoding="utf-8")
+        self.assertIn("def hide_form_from_taskbar", pet_src)
+        self.assertIn("win.events.before_show += _on_before_show", pet_src)
+        self.assertNotIn("native.ShowInTaskbar = False", pet_src)
+        self.assertIn("ws_ex_appwindow = 0x00040000", pet_src)
+        self.assertIn("style &= ~ws_ex_appwindow", pet_src)
+
+        # Verify apply_win32_transparency re-fetches live HWND and does not mutate ShowInTaskbar
+        fake_handle_state = {"val": 22222}
+
+        class _FakeHandle:
+            def ToInt64(self):
+                return fake_handle_state["val"]
+
+        class _FakeNative:
+            def __init__(self):
+                self._show_in_taskbar = True
+                self.BackColor = None
+                self.InvokeRequired = False
+                self.webview = types.SimpleNamespace(DefaultBackgroundColor=None)
+
+            @property
+            def ShowInTaskbar(self):
+                return self._show_in_taskbar
+
+            @ShowInTaskbar.setter
+            def ShowInTaskbar(self, val):
+                raise AssertionError("Must not mutate WinForms ShowInTaskbar (triggers RecreateHandle E_ABORT)")
+
+            @property
+            def Handle(self):
+                return _FakeHandle()
+
+        fake_win = types.SimpleNamespace(native=_FakeNative())
+        dwm_hwnds: list[int] = []
+
+        class _FakeDwm:
+            def DwmExtendFrameIntoClientArea(self, hwnd_arg, _margins_ptr):
+                dwm_hwnds.append(int(hwnd_arg.value))
+                return 0
+
+        fake_clr = types.ModuleType("clr")
+        fake_sys = types.ModuleType("System")
+        fake_sys.Action = lambda fn: fn
+        fake_drawing = types.ModuleType("System.Drawing")
+        fake_drawing.Color = types.SimpleNamespace(FromArgb=lambda *a: a, Transparent="transparent")
+        with (
+            patch.object(desktop_pet.sys, "platform", "win32"),
+            patch.object(desktop_pet, "_get_win32_dwmapi", return_value=_FakeDwm()),
+            patch.dict(sys.modules, {"clr": fake_clr, "System": fake_sys, "System.Drawing": fake_drawing}),
+        ):
+            self.assertTrue(desktop_pet.apply_win32_transparency(fake_win, 11111))
+            self.assertTrue(fake_win.native.ShowInTaskbar)
+            self.assertEqual(dwm_hwnds, [22222])
+
+        captured_ps: list[str] = []
+        def _fake_run(cmd, **_kw):
+            captured_ps.append(cmd[-1])
+            return types.SimpleNamespace(returncode=0, stdout="")
+
+        with (
+            patch.object(anna_tray.os, "name", "nt"),
+            patch.object(anna_tray.subprocess, "run", side_effect=_fake_run),
+        ):
+            self.assertFalse(anna_tray._stop_external_uvicorn_on_port(8090, "server:app"))
+            self.assertTrue(captured_ps)
+            self.assertIn("^(python|uvicorn)", captured_ps[0])
+            self.assertIn(r'(?:^|[\s"\x27=])server:app(?:$|[\s"\x27])', captured_ps[0])
+
+        # Verify desktop_app passes UTF-8 env when redirecting pet.log
+        da_src = (REPO_ROOT / "desktop_app.py").read_text(encoding="utf-8")
+        self.assertIn('pet_env["PYTHONIOENCODING"] = "utf-8"', da_src)
+        self.assertIn('pet_env["PYTHONUTF8"] = "1"', da_src)
+
+        # Verify ManagedService.restart handles external uvicorn only when unmanaged + port open
+        svc = anna_tray.ManagedService(
+            name="TestBrain",
+            port=8080,
+            cmd=["python"],
+            cwd=REPO_ROOT,
+            log_path=REPO_ROOT / "data" / "logs" / "test.log",
+            cmd_match_marker="brain.app.main:app",
+        )
+        with (
+            patch.object(svc, "is_managed_running", return_value=False),
+            patch.object(svc, "stop"),
+            patch.object(svc, "start", return_value=True) as mock_start,
+            patch("anna_tray.is_port_open", side_effect=[True, False]),
+            patch("anna_tray._stop_external_uvicorn_on_port", return_value=True) as mock_ext_stop,
+        ):
+            self.assertTrue(svc.restart())
+            mock_ext_stop.assert_called_once_with(8080, "brain.app.main:app")
+            mock_start.assert_called_once()
+
+        # Verify /api/desktop/settings persists quiet_mode & active_session_id and rejects bad session IDs
+        with tempfile.TemporaryDirectory() as tmp:
+            tc = TestClient(
+                create_app(
+                    BrainConfig(
+                        bedlight_url="",
+                        tts_worker_url="",
+                        gemini_api_key="",
+                        room_brain_token="",
+                        fft_stream_enabled=False,
+                        sqlite_path=os.path.join(tmp, "s.db"),
+                        voice_cache_dir=os.path.join(tmp, "vc"),
+                        desktop_settings_path=os.path.join(tmp, "ds.json"),
+                    )
+                )
+            )
+            init_s = tc.get("/api/desktop/settings").json()["settings"]
+            self.assertFalse(init_s["start_minimized"])
+            self.assertFalse(init_s["quiet_mode"])
+            self.assertEqual(init_s["active_session_id"], "default")
+
+            bad = tc.post("/api/desktop/settings", json={"active_session_id": "incog_abc123"})
+            self.assertEqual(bad.status_code, 400)
+            bad2 = tc.post("/api/desktop/settings", json={"active_session_id": "../evil"})
+            self.assertEqual(bad2.status_code, 400)
+
+            upd = tc.post(
+                "/api/desktop/settings",
+                json={"start_minimized": True, "quiet_mode": True, "active_session_id": "sess_abc123"},
+            )
+            self.assertEqual(upd.status_code, 200)
+            got = tc.get("/api/desktop/settings").json()["settings"]
+            self.assertTrue(got["start_minimized"])
+            self.assertTrue(got["quiet_mode"])
+            self.assertEqual(got["active_session_id"], "sess_abc123")
 
 
 if __name__ == "__main__":

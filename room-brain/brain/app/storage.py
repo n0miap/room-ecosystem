@@ -7,9 +7,15 @@ from datetime import datetime, timedelta
 import hashlib
 import json
 import os
+from pathlib import Path
 import sqlite3
+import threading
 from typing import Any, Optional
 import uuid
+
+MAX_VOICE_CACHE_BYTES = 200 * 1024 * 1024
+MAX_VOICE_CACHE_FILES = 500
+_CACHE_PRUNE_LOCK = threading.Lock()
 
 MEMORY_CATEGORIES = frozenset({"pref", "study", "room", "pc", "general"})
 DEFAULT_SESSION_ID = "default"
@@ -1011,3 +1017,76 @@ def voice_cache_key(text: str, preset: str, voice_sig: str = "", language: str =
     lang_prefix = "ja:" if lang_norm.startswith("ja") else ""
     base_prefix = f"{preset}:{voice_sig}" if voice_sig else preset
     return hashlib.sha256(f"{lang_prefix}{base_prefix}:{text.strip()}".encode("utf-8")).hexdigest()[:24]
+
+
+def touch_wav_cache_entry(path: str | Path) -> None:
+    """Refresh mtime/atime on cache hit so LRU eviction preserves hot WAV clips."""
+    try:
+        os.utime(path, None)
+    except OSError:
+        pass
+
+
+def prune_wav_cache_lru(
+    cache_dir: str | Path,
+    *,
+    max_bytes: int = MAX_VOICE_CACHE_BYTES,
+    max_files: int = MAX_VOICE_CACHE_FILES,
+    protect_paths: tuple[str | Path, ...] = (),
+) -> int:
+    """Evict oldest `.wav` cache files strictly inside `cache_dir` until within size & count budgets.
+
+    Skips non-`.wav`, symlinks, and active `_tmp_*` / `*.tmp` files mid-write.
+    """
+    root = Path(cache_dir).resolve()
+    if not root.is_dir():
+        return 0
+    protected: set[Path] = set()
+    for p in protect_paths:
+        try:
+            protected.add(Path(p).resolve())
+        except OSError:
+            continue
+
+    entries: list[tuple[int, str, Path, int]] = []
+    total_bytes = 0
+    total_files = 0
+    deleted = 0
+    with _CACHE_PRUNE_LOCK:
+        try:
+            with os.scandir(root) as it:
+                for de in it:
+                    name_low = de.name.lower()
+                    if not name_low.endswith(".wav") or name_low.startswith("_tmp_") or ".tmp" in name_low:
+                        continue
+                    try:
+                        if not de.is_file(follow_symlinks=False):
+                            continue
+                        st = de.stat(follow_symlinks=False)
+                        fp = Path(de.path).resolve()
+                    except OSError:
+                        continue
+                    if fp.parent != root:
+                        continue
+                    total_bytes += st.st_size
+                    total_files += 1
+                    if fp not in protected:
+                        entries.append((st.st_mtime_ns, de.name, fp, st.st_size))
+        except OSError:
+            return 0
+
+        if total_bytes <= max_bytes and total_files <= max_files:
+            return 0
+
+        entries.sort(key=lambda item: (item[0], item[1]))
+        for _mtime, _name, fp, sz in entries:
+            if total_bytes <= max_bytes and total_files <= max_files:
+                break
+            try:
+                fp.unlink(missing_ok=True)
+                total_bytes -= sz
+                total_files -= 1
+                deleted += 1
+            except OSError:
+                continue
+    return deleted

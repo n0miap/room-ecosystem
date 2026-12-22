@@ -9,6 +9,8 @@ desktop.ini
 # PlatformIO / ESP-IDF builds
 **/.pio/
 **/build/
+!room-brain/desktop_ui/vendor/three/build/
+!room-brain/desktop_ui/vendor/three/build/three.module.js
 **/managed_components/
 **/sdkconfig.old
 **/.cache/
