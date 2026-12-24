@@ -391,3 +391,168 @@ test('blSetLogChartGroup, blToggleLogSmooth, and 5-canvas blRenderChartsOnly run
   }) + '; blRenderChartsOnly();', ctx);
   assert.equal(stats.chart5LiveArcs, 0);
 });
+
+test('blMergeLogRows deduplicates by timestamp and sorts chronologically', () => {
+  const ctx = createBedlightLogsSandbox();
+  const a = ctx.blParseSleepCsv([
+    'Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm,MoveEng,SleepState,RoomLux',
+    '2026-12-22 10:00:00,28.0,70,0,NONE,0,0,0,29.0,50,600,0,0,10.0',
+    '2026-12-23 10:00:00,27.0,72,5,STATIC_SLEEP,100,10,1,28.0,52,700,3,2,1.0',
+  ].join('\n'));
+  const b = ctx.blParseSleepCsv([
+    'Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm,MoveEng,SleepState,RoomLux',
+    '2026-12-23 10:00:00,27.0,72,5,STATIC_SLEEP,100,10,1,28.5,53,710,4,2,1.5',
+    '2026-12-24 10:00:00,29.0,68,0,MOVING,120,80,1,30.0,48,800,20,0,50.0',
+  ].join('\n'));
+  const merged = ctx.blMergeLogRows(a, b);
+  assert.equal(merged.length, 3);
+  assert.equal(merged[0].ts, '2026-12-22 10:00:00');
+  assert.equal(merged[1].ts, '2026-12-23 10:00:00');
+  assert.equal(merged[1].roomT, 28.5); // later chunk wins on duplicate ts
+  assert.equal(merged[2].ts, '2026-12-24 10:00:00');
+});
+
+test('blSelectDailyDatesForSpan picks needed dates up to 14 days for 3n/7n/all and none for 24g', () => {
+  const ctx = createBedlightLogsSandbox();
+  const avail = Array.from({ length: 16 }, (_, i) => `2026-12-${String(9 + i).padStart(2, '0')}`); // 09..24
+  assert.deepEqual([...ctx.blSelectDailyDatesForSpan(avail, 1440)], []);
+  assert.deepEqual([...ctx.blSelectDailyDatesForSpan(avail, 4320)], ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24']);
+  assert.equal(ctx.blSelectDailyDatesForSpan(avail, 10080).length, 8);
+  assert.equal(ctx.blSelectDailyDatesForSpan(avail, 0).length, 14);
+  assert.equal(ctx.blSelectDailyDatesForSpan(avail, 0)[0], '2026-12-11');
+});
+
+test('blLoadLogs lazy-loads /logs_daily on Firebase only when span > 24g and caches historical days', async () => {
+  const fetched = [];
+  const hdr = 'Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm,MoveEng,SleepState,RoomLux';
+  const liveCsv = `${hdr}\n2026-12-24 08:00:00,28,70,0,NONE,0,0,0,29.0,50,600,0,0,10`;
+  const day22 = `${hdr}\n2026-12-22 08:00:00,27,71,0,NONE,0,0,0,27.5,52,650,0,0,8`;
+  const day23 = `${hdr}\n2026-12-23 08:00:00,26,73,0,NONE,0,0,0,26.8,54,700,0,0,5`;
+  const ctx = createBedlightLogsSandbox();
+  ctx.getBedlightTransportMode = () => 'firebase';
+  ctx.blGetFirebaseBase = () => 'https://fb.test/ee_lab_v2/bedlight';
+  ctx.blFetchWithTimeout = async (url) => {
+    fetched.push(url);
+    if (url.endsWith('/logs.json')) return { ok: true, json: async () => ({ csv: liveCsv, sessions: '' }) };
+    if (url.endsWith('/logs_daily.json?shallow=true')) return { ok: true, json: async () => ({ '2026-12-22': true, '2026-12-23': true, '2026-12-24': true }) };
+    if (url.includes('/logs_daily/2026-12-22.json')) return { ok: true, json: async () => ({ csv: day22 }) };
+    if (url.includes('/logs_daily/2026-12-23.json')) return { ok: true, json: async () => ({ csv: day23 }) };
+    if (url.includes('/logs_daily/2026-12-24.json')) return { ok: true, json: async () => ({ csv: liveCsv }) };
+    return { ok: false, json: async () => null };
+  };
+  const spanEl = { value: '1440' };
+  ctx.blEl = (id) => (id === 'blLogSpan' ? spanEl : null);
+
+  // 24g: MUST NOT touch logs_daily
+  await ctx.blLoadLogs();
+  assert.equal(fetched.some(u => u.includes('logs_daily')), false);
+  assert.equal(ctx.readState().blCachedLogs.length, 1);
+
+  // 7n: fetches logs_daily shallow + missing daily chunks and merges
+  spanEl.value = '10080';
+  fetched.length = 0;
+  await ctx.blLoadLogs();
+  assert.ok(fetched.some(u => u.includes('logs_daily.json?shallow=true')));
+  assert.ok(fetched.some(u => u.includes('2026-12-22.json')));
+  assert.ok(fetched.some(u => u.includes('2026-12-23.json')));
+  assert.equal(ctx.readState().blCachedLogs.length, 3);
+
+  // Reload 7n: historical days (22, 23) MUST hit cache (not re-fetched)
+  fetched.length = 0;
+  await ctx.blLoadLogs();
+  assert.equal(fetched.some(u => u.includes('2026-12-22.json')), false);
+  assert.equal(fetched.some(u => u.includes('2026-12-23.json')), false);
+});
+
+test('drag zoom computes normalized range, rejects tiny drags, filters rows, and hides live dot on history', () => {
+  const ctx = createBedlightLogsSandbox();
+  const rows = [
+    { ts: '2026-12-24 00:00:00', roomT: 26, outT: 25, roomH: 60, outH: 70, rain: 0, co2: 500, occ: false, rDist: 0, moveEng: 0, lampBr: 0, lampPct: 0, lamp: false, fan: false, lux: 0 },
+    { ts: '2026-12-24 01:00:00', roomT: 27, outT: 25, roomH: 58, outH: 70, rain: 0, co2: 600, occ: true, rDist: 100, moveEng: 5, lampBr: 0, lampPct: 0, lamp: false, fan: false, lux: 1 },
+    { ts: '2026-12-24 02:00:00', roomT: 28, outT: 25, roomH: 55, outH: 70, rain: 0, co2: 700, occ: true, rDist: 100, moveEng: 5, lampBr: 0, lampPct: 0, lamp: false, fan: false, lux: 1 },
+    { ts: '2026-12-24 03:00:00', roomT: 29, outT: 25, roomH: 52, outH: 70, rain: 0, co2: 800, occ: true, rDist: 100, moveEng: 5, lampBr: 0, lampPct: 0, lamp: false, fan: false, lux: 1 },
+    { ts: '2026-12-24 04:00:00', roomT: 30, outT: 25, roomH: 50, outH: 70, rain: 0, co2: 900, occ: false, rDist: 0, moveEng: 0, lampBr: 0, lampPct: 0, lamp: false, fan: false, lux: 10 },
+  ];
+
+  // Tiny drag (< 6px) must be ignored
+  assert.equal(ctx.blComputeZoomRangeFromDrag(rows, 100, 104, 400, 48), null);
+
+  // Right-to-left drag selects middle window cleanly
+  const zr = ctx.blComputeZoomRangeFromDrag(rows, 348, 148, 400, 48);
+  assert.ok(zr && zr.startTs === '2026-12-24 01:00:00' && zr.endTs === '2026-12-24 03:00:00');
+
+  const zoomed = ctx.blFilterRowsByZoom(rows, zr);
+  assert.equal(zoomed.length, 3);
+  assert.equal(zoomed[0].ts, '2026-12-24 01:00:00');
+  assert.equal(zoomed[2].ts, '2026-12-24 03:00:00');
+
+  // Historical zoom does NOT include latest sample
+  assert.equal(ctx.blIsRowsShowingLatest(zoomed, rows), false);
+  assert.equal(ctx.blIsRowsShowingLatest(rows, rows), true);
+
+  // Changing span resets zoom
+  vm.runInContext('blLogZoomRange = { startMs: 1, endMs: 2, startTs: "a", endTs: "b" };', ctx);
+  ctx.blSetLogSpan(1440);
+  assert.equal(vm.runInContext('blLogZoomRange', ctx), null);
+});
+
+test('blLoadLogs does not poison daily cache on non-OK HTTP responses', async () => {
+  const hdr = 'Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm,MoveEng,SleepState,RoomLux';
+  const liveCsv = `${hdr}\n2026-12-24 08:00:00,28,70,0,NONE,0,0,0,29.0,50,600,0,0,10`;
+  const day22Csv = `${hdr}\n2026-12-22 08:00:00,27,71,0,NONE,0,0,0,27.5,52,650,0,0,8`;
+  let day22Calls = 0;
+  let failDay22 = true;
+  const ctx = createBedlightLogsSandbox();
+  ctx.getBedlightTransportMode = () => 'firebase';
+  ctx.blGetFirebaseBase = () => 'https://fb.test/ee_lab_v2/bedlight';
+  ctx.blEl = (id) => (id === 'blLogSpan' ? { value: '10080' } : null);
+  ctx.blFetchWithTimeout = async (url) => {
+    if (url.endsWith('/logs.json')) return { ok: true, json: async () => ({ csv: liveCsv, sessions: '' }) };
+    if (url.endsWith('/logs_daily.json?shallow=true')) return { ok: true, json: async () => ({ '2026-12-22': true }) };
+    if (url.includes('/logs_daily/2026-12-22.json')) {
+      day22Calls++;
+      if (failDay22) return { ok: false, status: 503, json: async () => ({ error: 'unavailable' }) };
+      return { ok: true, json: async () => ({ csv: day22Csv }) };
+    }
+    return { ok: false, status: 404, json: async () => null };
+  };
+
+  await ctx.blLoadLogs();
+  assert.equal(ctx.readState().blCachedLogs.length, 1);
+  assert.equal(day22Calls, 1);
+
+  // Recovery: failed response must NOT have been cached as empty
+  failDay22 = false;
+  await ctx.blLoadLogs();
+  assert.equal(day22Calls, 2);
+  assert.equal(ctx.readState().blCachedLogs.length, 2);
+});
+
+test('blLoadLogs ignores stale in-flight responses after blClearLogs', async () => {
+  const hdr = 'Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm,MoveEng,SleepState,RoomLux';
+  const liveCsv = `${hdr}\n2026-12-24 08:00:00,28,70,0,NONE,0,0,0,29.0,50,600,0,0,10`;
+  let resolveSlowFetch = null;
+  const ctx = createBedlightLogsSandbox();
+  ctx.confirm = () => true;
+  ctx.blPostForm = async () => ({});
+  ctx.getBedlightTransportMode = () => 'firebase';
+  ctx.blGetFirebaseBase = () => 'https://fb.test/ee_lab_v2/bedlight';
+  ctx.blEl = (id) => (id === 'blLogSpan' ? { value: '1440' } : null);
+  ctx.blFetchWithTimeout = (url) => {
+    if (url.endsWith('/logs.json')) {
+      return new Promise(res => {
+        resolveSlowFetch = () => res({ ok: true, json: async () => ({ csv: liveCsv, sessions: '' }) });
+      });
+    }
+    return Promise.resolve({ ok: false, json: async () => null });
+  };
+
+  const loadPromise = ctx.blLoadLogs();
+  await ctx.blClearLogs();
+  assert.equal(ctx.readState().blCachedLogs.length, 0);
+
+  // Stale response resolves after clear — MUST NOT resurrect logs
+  resolveSlowFetch();
+  await loadPromise;
+  assert.equal(ctx.readState().blCachedLogs.length, 0);
+});

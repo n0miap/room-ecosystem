@@ -23,6 +23,18 @@ inline String fbOutIr       = "";
 inline String fbOutGifs     = "";
 inline uint8_t* fbOutLogsBuf = nullptr;
 inline size_t   fbOutLogsLen = 0;
+inline uint8_t* fbOutDailyLogBuf = nullptr;
+inline size_t   fbOutDailyLogLen = 0;
+inline char     fbOutDailyLogDate[12] = "";
+inline char     fbDeleteDailyLogDate[12] = "";
+#define FB_MAX_CLOUD_DAILY_DAYS 14
+#define FB_MAX_DAILY_MANIFEST_DATES 32
+inline char     fbExistingDailyDates[FB_MAX_DAILY_MANIFEST_DATES][12];
+inline int      fbExistingDailyCount = 0;
+inline std::atomic<bool> fbDailyManifestNeeded{true};
+inline std::atomic<bool> fbDailyManifestReady{false};
+inline std::atomic<bool> fbClearDailyLogsFlag{false};
+inline std::atomic<bool> fbDailyResetLocalState{false};
 inline String fbOutBackups  = "";
 inline String fbOutHealth   = "";
 inline String fbOutFavorites = "";
@@ -33,6 +45,7 @@ inline bool fbDirtyWeather = false;
 inline bool fbDirtyIr      = false;
 inline bool fbDirtyGifs    = false;
 inline bool fbDirtyLogs    = false;
+inline bool fbDirtyDailyLog = false;
 inline bool fbDirtyBackups = false;
 inline bool fbDirtyHealth  = false;
 inline bool fbDirtyFavorites = false;

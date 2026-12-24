@@ -9,6 +9,7 @@
 #include "BackupManager.h"
 #include "WeatherClient.h"
 #include "RadarControl.h"
+#include "FirebaseBridge.h"
 
 int cmdJsonInt(JsonVariantConst v, int defVal) {
   if (v.isNull()) return defVal;
@@ -487,14 +488,34 @@ bool cmdApplyIrAction(const char* opRaw, int idx, const char* hexStr) {
 void cmdApplyLogsClear(const char* scopeRaw) {
   fbNoteActiveWindow();
   const char* scope = (scopeRaw && scopeRaw[0] != '\0') ? scopeRaw : "raw";
+  bool clearedRaw = false;
   if (sdCardMounted) {
     if (strcmp(scope, "sessions") == 0) {
       if (SD_MMC.exists("/logs/sleep_sessions.csv")) SD_MMC.remove("/logs/sleep_sessions.csv");
     } else if (strcmp(scope, "all") == 0) {
       if (SD_MMC.exists("/logs/sleep.csv")) SD_MMC.remove("/logs/sleep.csv");
+      if (SD_MMC.exists("/logs/sleep_prev.csv")) SD_MMC.remove("/logs/sleep_prev.csv");
       if (SD_MMC.exists("/logs/sleep_sessions.csv")) SD_MMC.remove("/logs/sleep_sessions.csv");
+      clearedRaw = true;
     } else {
       if (SD_MMC.exists("/logs/sleep.csv")) SD_MMC.remove("/logs/sleep.csv");
+      if (SD_MMC.exists("/logs/sleep_prev.csv")) SD_MMC.remove("/logs/sleep_prev.csv");
+      clearedRaw = true;
+    }
+  } else if (strcmp(scope, "sessions") != 0) {
+    clearedRaw = true;
+  }
+  if (clearedRaw) {
+    fbClearDailyLogsFlag = true;
+    fbDailyResetLocalState = true;
+    if (fbMutex && xSemaphoreTake(fbMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+      if (fbOutDailyLogBuf) { free(fbOutDailyLogBuf); fbOutDailyLogBuf = nullptr; }
+      fbOutDailyLogLen = 0;
+      fbOutDailyLogDate[0] = '\0';
+      fbDeleteDailyLogDate[0] = '\0';
+      fbDirtyDailyLog = false;
+      fbExistingDailyCount = 0;
+      xSemaphoreGive(fbMutex);
     }
   }
   firebaseLogsDirtyFlag = true;

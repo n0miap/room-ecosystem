@@ -876,9 +876,97 @@ void streamCsvTailResponse(const char* path, const char* header, size_t maxTail)
 }
 
 
+static void streamCombinedSleepCsvTail(const char* header, size_t maxTail) {
+  bool hasCur = sdCardMounted && SD_MMC.exists("/logs/sleep.csv");
+  bool hasPrev = sdCardMounted && SD_MMC.exists("/logs/sleep_prev.csv");
+  if (!hasCur && !hasPrev) {
+    webServer.send(200, "text/csv", header);
+    return;
+  }
+  File fCur = hasCur ? SD_MMC.open("/logs/sleep.csv", FILE_READ) : File();
+  size_t curSz = fCur ? fCur.size() : 0;
+  if (!hasPrev || curSz >= maxTail) {
+    if (fCur) fCur.close();
+    streamCsvTailResponse("/logs/sleep.csv", header, maxTail);
+    return;
+  }
+
+  File fPrev = SD_MMC.open("/logs/sleep_prev.csv", FILE_READ);
+  if (!fPrev) {
+    if (fCur) fCur.close();
+    streamCsvTailResponse("/logs/sleep.csv", header, maxTail);
+    return;
+  }
+
+  auto skipOneLine = [](File& f) {
+    while (f.available()) {
+      int ch = f.read();
+      if (ch < 0 || ch == '\n') break;
+    }
+  };
+  size_t prevBudget = maxTail - curSz;
+  size_t prevSz = fPrev.size();
+  if (prevSz > prevBudget) {
+    fPrev.seek(prevSz - prevBudget);
+  }
+  skipOneLine(fPrev); // Skip partial line or header line of sleep_prev.csv
+  size_t prevPos = fPrev.position();
+  size_t prevBytes = (prevSz > prevPos) ? (prevSz - prevPos) : 0;
+
+  if (fCur) {
+    skipOneLine(fCur); // Skip header line of sleep.csv
+  }
+  size_t curPos = fCur ? fCur.position() : 0;
+  size_t curBytes = (curSz > curPos) ? (curSz - curPos) : 0;
+
+  size_t hdrBytes = strlen(header);
+  webServer.setContentLength(hdrBytes + prevBytes + curBytes);
+  webServer.send(200, "text/csv", "");
+
+  WiFiClient client = webServer.client();
+  auto writeAll = [&](const uint8_t* data, size_t len) -> bool {
+    size_t sent = 0;
+    unsigned long stallStart = millis();
+    while (sent < len && client.connected()) {
+      size_t w = client.write(data + sent, len - sent);
+      if (w > 0) {
+        sent += w;
+        stallStart = millis();
+      } else {
+        if (millis() - stallStart > 3000UL) return false;
+        delay(2);
+      }
+    }
+    return (sent == len);
+  };
+
+  bool ok = writeAll((const uint8_t*)header, hdrBytes);
+  uint8_t buf[2048];
+  size_t rem = prevBytes;
+  while (ok && rem > 0 && client.connected()) {
+    size_t want = rem > sizeof(buf) ? sizeof(buf) : rem;
+    size_t n = fPrev.read(buf, want);
+    if (n == 0) break;
+    ok = writeAll(buf, n);
+    rem -= n;
+  }
+  fPrev.close();
+
+  rem = curBytes;
+  while (ok && fCur && rem > 0 && client.connected()) {
+    size_t want = rem > sizeof(buf) ? sizeof(buf) : rem;
+    size_t n = fCur.read(buf, want);
+    if (n == 0) break;
+    ok = writeAll(buf, n);
+    rem -= n;
+  }
+  if (fCur) fCur.close();
+}
+
+
 void handleWebLogs() {
-  const char* header = "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm,MoveEng,SleepState\n";
-  if (!sdCardMounted || !SD_MMC.exists("/logs/sleep.csv")) {
+  const char* header = "Timestamp,TempC,HumidityPct,RainProbPct,RadarState,RadarDistCm,LampBr,FanOn,RoomTempC,RoomHumPct,Co2Ppm,MoveEng,SleepState,RoomLux\n";
+  if (!sdCardMounted || (!SD_MMC.exists("/logs/sleep.csv") && !SD_MMC.exists("/logs/sleep_prev.csv"))) {
     webServer.send(200, "text/csv", header);
     return;
   }
@@ -893,7 +981,7 @@ void handleWebLogs() {
     f.close();
     return;
   }
-  streamCsvTailResponse("/logs/sleep.csv", header, 524288);
+  streamCombinedSleepCsvTail(header, 1572864UL);
 }
 
 

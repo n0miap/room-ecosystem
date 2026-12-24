@@ -267,7 +267,7 @@ aerial-hologram-s31/
 | HTTP `:8080` | `room-brain` FastAPI | `/studio/`, `/pwa/`, `/api/sessions/*` (SSE), `/api/voice/speak`, `/api/memories/*`, `/api/{persona,profile}`, `/api/pc/*`, `/api/usage/tokens`, `/api/desktop/bootstrap` |
 | HTTP `:8090` | `tts_worker` | Worker tổng hợp giọng nói GPU (lazy warmup, `/warmup`), `/tuner` và Discord Voice headless API (`/discord/*`) |
 | `<firebase-rtdb>/ee_lab_v2/bedlight` | Đồng bộ trạng thái & lệnh từ xa | Xác thực qua Firebase Rules & `ee-lab-pwa/js/auth.js` |
-| `/logs/sleep.csv` & `/logs/sleep_sessions.csv` | Dữ liệu giấc ngủ / môi trường | Schema cố định **13 cột** và **10 cột** |
+| `/logs/sleep.csv` & `/logs/sleep_sessions.csv` | Dữ liệu giấc ngủ / môi trường | Schema **14 cột** (gồm `RoomLux`) và **10 cột** · LAN ghép `sleep_prev.csv` + `sleep.csv` (~1.5 MB), Cloud lazy-load kho `/logs_daily/YYYY-MM-DD` (14 ngày), biểu đồ hỗ trợ kéo chọn vùng zoom |
 | **Quiet Hours Lock** | Khóa loa ngoài khi ngủ | `room-brain` đồng bộ `SleepDetectState` (`PRE_SLEEP`, `SLEEPING`) từ `bedlight` |
 | **PWA Cache Busting** | Cập nhật sạch cho điện thoại | Sửa JS/CSS/HTML trong `ee-lab-pwa/` phải chạy `npm run bump:cache` |
 
@@ -278,7 +278,7 @@ Mở cả 5 phần trong 1 cửa sổ VS Code bằng [`room-ecosystem.code-works
 ### PWA & Cloudflare Worker (`ee-lab-pwa/`)
 ```bash
 cd ee-lab-pwa
-npm test                  # Chạy 47 test unit & kiểm tra hợp đồng liên repo
+npm test                  # Chạy 53 test unit & kiểm tra hợp đồng liên repo
 npm run bump:cache        # Tăng CACHE_NAME trong sw.js và ?v= trong index.html
 npm run build:worker      # Đóng gói cloudflare_worker/src → worker.js
 npm run build:css         # Build lại css/tailwind.min.css
@@ -580,7 +580,7 @@ aerial-hologram-s31/
 | HTTP `:8080` | `room-brain` FastAPI | `/studio/`, `/pwa/`, `/api/sessions/*` (SSE), `/api/voice/speak`, `/api/memories/*`, `/api/{persona,profile}`, `/api/pc/*`, `/api/usage/tokens`, `/api/desktop/bootstrap` |
 | HTTP `:8090` | `tts_worker` | Local GPU speech synthesis worker (lazy warmup, `/warmup`), `/tuner`, and headless Discord Voice API (`/discord/*`) |
 | `<firebase-rtdb>/ee_lab_v2/bedlight` | Remote state & command sync | Protected via Firebase Rules & `ee-lab-pwa/js/auth.js` |
-| `/logs/sleep.csv` & `/logs/sleep_sessions.csv` | Sleep & env logs | Fixed **13-column** and **10-column** schemas |
+| `/logs/sleep.csv` & `/logs/sleep_sessions.csv` | Sleep & env logs | **14-column** (incl. `RoomLux`) and **10-column** schemas · LAN merges `sleep_prev.csv` + `sleep.csv` (~1.5 MB), Cloud lazy-loads `/logs_daily/YYYY-MM-DD` (14 days), charts support drag-to-zoom |
 | **Quiet Hours Lock** | Prevents loudspeaker output while sleeping | `room-brain` syncs `SleepDetectState` (`PRE_SLEEP`, `SLEEPING`) from `bedlight` |
 | **PWA Cache Busting** | Clean mobile updates | Run `npm run bump:cache` after any JS/CSS/HTML edit in `ee-lab-pwa/` |
 
@@ -591,7 +591,7 @@ Open all five subprojects in one VS Code window via [`room-ecosystem.code-worksp
 ### PWA & Cloudflare Worker (`ee-lab-pwa/`)
 ```bash
 cd ee-lab-pwa
-npm test                  # Run 47 unit & cross-repo contract tests
+npm test                  # Run 53 unit & cross-repo contract tests
 npm run bump:cache        # Bump CACHE_NAME in sw.js and ?v= in index.html
 npm run build:worker      # Bundle cloudflare_worker/src → worker.js
 npm run build:css         # Rebuild css/tailwind.min.css

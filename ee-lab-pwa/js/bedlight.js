@@ -28,7 +28,13 @@ let blCfgInit = false;
 let blLastIrVer = '';
 let blCachedLogs = [];
 let blCachedSessions = [];
+let blLogBaseRows = [];
 let blLogActiveRows = [];
+let blLogZoomRange = null;
+let blLogDragState = null;
+let blDailyLogsCache = {};
+let blDailyLogsDates = [];
+let blDailyLoading = false;
 let blLogVisible = { roomT: true, outT: true, roomH: true, outH: false, rain: true, thresh: true, dist: true, lamp: true, moveEng: false, lux: true };
 let blLogHoverIdx = -1;
 let blLogChartGroup = (() => {
@@ -718,9 +724,10 @@ function buildBedlightUI() {
               <button type="button" data-group="climate" onclick="blSetLogChartGroup('climate')" class="bl-group-pill px-2.5 py-1 rounded-full text-[11px] font-semibold border transition bg-slate-900/80 border-slate-800 text-slate-400 hover:text-white">Khí hậu (3)</button>
               <button type="button" data-group="light_radar" onclick="blSetLogChartGroup('light_radar')" class="bl-group-pill px-2.5 py-1 rounded-full text-[11px] font-semibold border transition bg-slate-900/80 border-slate-800 text-slate-400 hover:text-white">Ánh sáng &amp; Radar (2)</button>
             </div>
-            <div class="flex items-center gap-2 text-[11px]">
+            <div class="flex flex-wrap items-center gap-2 text-[11px]">
+              <button type="button" id="blLogZoomResetBtn" onclick="blResetLogZoom()" class="hidden px-2.5 py-1 rounded-full text-[11px] font-semibold border border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 transition">Đặt lại zoom</button>
               <button type="button" id="blLogSmoothBtn" onclick="blToggleLogSmooth()" title="Làm mượt đường cong khi xem khung dài (rê chuột vẫn hiện số gốc)" class="px-2.5 py-1 rounded-full text-[11px] font-semibold border transition bg-cyan-500/20 border-cyan-400/60 text-cyan-200">Đường mượt</button>
-              <span class="hidden sm:inline text-[10px] text-slate-400">Rê/chạm để soi số gốc</span>
+              <span class="hidden sm:inline text-[10px] text-slate-400">Kéo chuột zoom · Nhấp đúp reset</span>
             </div>
           </div>
 
@@ -1603,8 +1610,8 @@ function startBedlightRealtime() {
   const base = getBedlightApiBase();
 
   blLogsTimer = setInterval(() => {
-    if (!document.hidden && blCurrentApp === 'bedlight' && blSubTab === 1 && blLogHoverIdx === -1) {
-      blLoadLogs();
+    if (!document.hidden && blCurrentApp === 'bedlight' && blSubTab === 1 && blLogHoverIdx === -1 && !(blLogDragState && blLogDragState.active)) {
+      blLoadLogs({ keepZoom: true });
     }
   }, 60000);
 
